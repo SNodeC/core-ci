@@ -597,7 +597,10 @@ namespace coreci::app {
             void routes() {
                 server.setStrictRouting().setCaseInsensitiveRouting(false);
                 server.use([](const Req& req, const Res& res, express::Next& next) {
-                    if (req->path != "/api/v1/github/webhook" && req->body.size() > 64U * 1024U) {
+                    const bool report = req->method == "POST" && req->path.ends_with("/report") && !req->path.ends_with("//report") &&
+                                        (req->path.starts_with("/api/v1/requests/") || req->path.starts_with("/api/v1/publications/")) &&
+                                        std::ranges::count(req->path, '/') == 5;
+                    if (req->path != "/api/v1/github/webhook" && req->body.size() > (report ? 1024U : 64U) * 1024U) {
                         answer(res, 413, "body too large");
                     } else {
                         next();

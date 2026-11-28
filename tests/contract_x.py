@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).parent / "dashboard"))
 from fixture import fixture
@@ -389,6 +390,31 @@ def finish_build(fx, run, values):
     fx.runs[run].update(status="completed", conclusion="success")
 
 
+def check_report_size(build):
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        fx.ready()
+        assert fx.webhook("owner/a") == 200
+        run, values = fx.dispatches.get(timeout=12)
+        owner = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
+        assert fx.callback(values, "claim", **owner).status == 200
+        inventory = [{"name": f"split-{index}", "version": "3.3.2-1.fc44", "arch": "aarch64", "sha256": "a" * 64,
+                      "runtime_dependencies": [f"library-{number:02d}(ABI_VERSION)(64bit)" for number in range(45)]}
+                     for index in range(79)]
+        report = dict(owner, status="finished", outcome="built", artifact_id=5, artifact_digest="b" * 64,
+                      inventory=json.dumps(inventory, separators=(",", ":")))
+        assert 150_000 < len(urlencode(report).encode()) < 200_000
+        assert fx.callback(values, "report", **report).status == 200
+        padding = 1024 * 1024 - len(urlencode(dict(report, padding="")).encode())
+        assert fx.callback(values, "report", **report, padding="x" * padding).status == 200
+        assert fx.callback(values, "report", **report, padding="x" * (padding + 1)).status == 413
+        oversized = b"x" * (64 * 1024 + 1)
+        assert fx.request(fx.workflow_path(values) + "/report", oversized, browser=False).status == 401
+        assert fx.request("/api/v1/publications/unknown/report", oversized, browser=False).status == 401
+        for path in (fx.workflow_path(values) + "/claim", "/api/v1/requests/unknown/nested/report", "/api/dispatch-paused"):
+            assert fx.request(path, oversized, browser=False).status == 413
+    return None
+
+
 def check_pending_publication(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True, virtual_clock=True, wave_deadline=1200) as fx:
@@ -563,6 +589,8 @@ if __name__ == "__main__":
         check_pagination(build)
     elif mode == "Http_Rerun":
         check_rerun(build)
+    elif mode == "Http_Report_Size":
+        check_report_size(build)
     elif mode == "Http_Publish_Pending":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":
