@@ -140,8 +140,10 @@ Use SNode.C express routing, HTTP, TLS, and timers. Answer 405 for an unsupporte
 method on a known route and 404 for an unknown route or request. Use no-store for
 dynamic public responses. Status, requests, and plans return 503 during
 recovery. The optional plain HTTP listener redirects with 308 to the configured
-HTTPS origin. Preserve parser limits of 25 MiB for webhook bodies, 64 KiB for
-other bodies, 64 KiB and 100 fields for headers, and 8 KiB for the start line.
+HTTPS origin. Preserve parser limits of 25 MiB for webhook bodies, 1 MiB for
+POSTs to the signed build and publication report routes, and 64 KiB for all
+other bodies. Preserve limits of 64 KiB and 100 fields for headers and 8 KiB
+for the start line.
 
 ### 6.2 GitHub API
 

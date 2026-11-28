@@ -153,6 +153,7 @@ if(CORECI_WITH_SNODEC)
         Http_Kill_Claimed
         Http_Pagination
         Http_Rerun
+        Http_Report_Size
         Http_Publish_Pending
         Http_Repository_Policy
         Http_Restore
