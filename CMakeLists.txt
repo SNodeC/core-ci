@@ -46,6 +46,8 @@ foreach(
     targets_and_receipts
     attempts
     closure
+    pending_parent_refresh
+    bound_native_identity
     identity
     retry_identity
     revision_floor

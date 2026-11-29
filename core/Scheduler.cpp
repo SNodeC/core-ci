@@ -20,6 +20,11 @@ namespace coreci {
                    (target.is_string() ? target : target.at("id")).get<Text>();
         }
 
+        bool sameOutput(const Json& left, const Json& right) {
+            return keyFor(left) == keyFor(right) && left.at("revision") == right.at("revision") &&
+                   left.value("identity", "") == right.value("identity", "");
+        }
+
         unsigned eligibility(const Json& state) {
             return state.at("pass").get<unsigned>() + 1;
         }
@@ -102,15 +107,16 @@ namespace coreci {
                     item.value("condition", "") != "unsupported");
         }
 
-        void mergeBinding(Selection& selection, const Json& output, const Json& state) {
+        void mergeBinding(Selection& selection, const Json& output, const Json& state, const Json& producer) {
             const auto found = std::ranges::find_if(selection.closure, [&](const auto& bound) {
                 return bound.at("package") == output.at("package");
             });
             if (found == selection.closure.end()) {
                 selection.closure.push_back(output);
-            } else if (found->at("identity") != output.at("identity") || found->at("revision") != output.at("revision")) {
+            } else if (!sameOutput(*found, output)) {
                 const bool pending = std::ranges::any_of(state.at("items"), [&](const auto& item) {
-                    return eligible(state, item) && item.at("package") == output.at("package") &&
+                    return eligible(state, item) &&
+                           (item.at("package") == output.at("package") || item.at("package") == producer.at("package")) &&
                            item.at("target") == output.at("target") && inProgress(item);
                 });
                 selection.condition = pending ? "waiting" : "blocked";
@@ -185,14 +191,14 @@ namespace coreci {
                             result.reason = pending ? "newer prerequisite in progress" : blocked;
                         } else {
                             for (const auto& bound : best->at("closure")) {
-                                mergeBinding(result, bound, state);
+                                mergeBinding(result, bound, state, *best);
                             }
                             auto output = *best;
                             output["target"] = target;
                             output["repository"] = output.at("repo");
                             output.erase("closure");
                             output.erase("repo");
-                            mergeBinding(result, output, state);
+                            mergeBinding(result, output, state, *best);
                             result.direct.push_back({{"package", best->at("package")}, {"identity", best->at("identity")}});
                         }
                     }
@@ -243,7 +249,7 @@ namespace coreci {
             const auto& declaration = state.at("declarations").at(item.at("repo").get<Text>());
             Json identities = Json::array();
             for (const auto& binding : selection.closure) {
-                identities.push_back(Json::array({binding.at("identity"), binding.at("revision")}));
+                identities.push_back(Json::array({keyFor(binding), binding.at("revision"), binding.at("identity")}));
             }
             return sha256(
                 Json::array({item.at("commit"), declaration.at("tree"), targetEnvironment(state, item), "Xv2", identities}).dump());
@@ -874,11 +880,6 @@ namespace coreci {
     }
 
     namespace {
-        bool sameOutput(const Json& left, const Json& right) {
-            return keyFor(left) == keyFor(right) && left.at("revision") == right.at("revision") &&
-                   left.value("identity", "") == right.value("identity", "");
-        }
-
         Text revisionKey(const Json& output) {
             return keyFor(output) + "/" + std::to_string(output.at("revision").get<unsigned>());
         }
