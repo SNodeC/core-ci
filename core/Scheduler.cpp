@@ -108,7 +108,7 @@ namespace coreci {
             });
             if (found == selection.closure.end()) {
                 selection.closure.push_back(output);
-            } else if (found->at("identity") != output.at("identity")) {
+            } else if (found->at("identity") != output.at("identity") || found->at("revision") != output.at("revision")) {
                 const bool pending = std::ranges::any_of(state.at("items"), [&](const auto& item) {
                     return eligible(state, item) && item.at("package") == output.at("package") &&
                            item.at("target") == output.at("target") && inProgress(item);
@@ -243,7 +243,7 @@ namespace coreci {
             const auto& declaration = state.at("declarations").at(item.at("repo").get<Text>());
             Json identities = Json::array();
             for (const auto& binding : selection.closure) {
-                identities.push_back(binding.at("identity"));
+                identities.push_back(Json::array({binding.at("identity"), binding.at("revision")}));
             }
             return sha256(
                 Json::array({item.at("commit"), declaration.at("tree"), targetEnvironment(state, item), "Xv2", identities}).dump());

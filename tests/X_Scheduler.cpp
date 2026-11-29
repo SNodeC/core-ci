@@ -1262,6 +1262,24 @@ namespace {
         state["entries"] = Json::array({left, right});
         turn(scheduler, state, 4);
         CHECK_EQ(state.at("items").at(item).at("state"), "processing");
+
+        // Equal build hashes can exist at different native package revisions.
+        // A consumer must retain the producer revision its prerequisite used.
+        for (const auto* family : {"deb", "rpm"}) {
+            auto environment = target;
+            environment["family"] = family;
+            state = ready(scheduler, {{consumer, package("consumer", dependencies)}}, Json::array({release(consumer, "v1.0.0")}));
+            state["catalog"]["native"] = environment;
+            newer["identity"] = original.at("identity");
+            left["closure"] = Json::array({original});
+            right["closure"] = Json::array({newer});
+            state["entries"] = Json::array({left, right});
+            turn(scheduler, state, 5);
+            const auto& selected = state.at("items").at(item);
+            CHECK_EQ(selected.value("condition", ""), "blocked");
+            CHECK_EQ(selected.value("reason", ""), "closure conflict");
+            CHECK(state.at("attempts").empty());
+        }
     }
 
     void identity() {
@@ -1277,7 +1295,8 @@ namespace {
         const auto original = state.at("items").at(item).at("identity");
         auto frozenTarget = target;
         frozenTarget.erase("runner_prefix");
-        CHECK_EQ(original, sha256(Json::array({head, head, frozenTarget, "Xv2", Json::array({bound.at("identity")})}).dump()));
+        CHECK_EQ(original,
+                 sha256(Json::array({head, head, frozenTarget, "Xv2", Json::array({Json::array({bound.at("identity"), 1})})}).dump()));
         state["items"][item]["state"] = "published";
         decl["ci_commit"] = std::string(40, 'b');
         environment["runner_prefix"] = "different-route";
@@ -1291,6 +1310,15 @@ namespace {
         state["entries"] = Json::array({bound});
         turn(scheduler, state, 4);
         CHECK_EQ(state.at("items").at(item).at("state"), "published");
+        bound["revision"] = 2;
+        state["entries"] = Json::array({bound});
+        turn(scheduler, state, 4);
+        CHECK_EQ(state.at("items").at(item).at("state"), "processing");
+        CHECK_EQ(state.at("items").at(item).at("revision"), 2);
+        const auto revisionRequest = state.at("items").at(item).at("request").get<std::string>();
+        const auto revisionInputs = Json::parse(state.at("attempts").at(attemptKey(revisionRequest, 1)).at("document").get<std::string>());
+        CHECK_EQ(revisionInputs.at("inputs").at("closure").at(0).at("revision"), 2);
+        state = unchanged;
         bound["identity"] = sha256("new binding");
         state["entries"] = Json::array({bound});
         turn(scheduler, state, 5);
@@ -1485,7 +1513,9 @@ namespace {
             const auto& deletion = next.at("delete_snapshots");
             CHECK_EQ(std::ranges::find(deletion, Json(base + "older-head")) != deletion.end(), stage == "released");
             for (const auto* protectedName : {"pre-x", "published", "2", "3", "4"}) {
-                CHECK(std::ranges::find(deletion, Json(base + protectedName)) == deletion.end());
+                CHECK(std::ranges::none_of(deletion, [&](const Json& ref) {
+                    return ref.get_ref<const std::string&>() == base + protectedName;
+                }));
             }
         }
     }
