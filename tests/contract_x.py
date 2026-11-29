@@ -415,6 +415,57 @@ def check_report_size(build):
     return None
 
 
+def check_large_ledger(build):
+    with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment):
+        packet_limit = 16 * 1024 * 1024
+        subprocess.run([*cli, "-e", f"SET GLOBAL max_allowed_packet={packet_limit}"], check=True)
+        with fixture(build, small=True, coreci_options={"batch-delay": "0"}) as fx:
+            fx.sources["owner/a"]["targets"] = ["t1"]
+            fx.ready()
+            assert fx.webhook("owner/a") == 200
+            run, request = fx.dispatches.get(timeout=10)
+            finish_build(fx, run, request)
+            run, publication = fx.dispatches.get(timeout=10)
+            pid = publication["publication_id"]
+            plan = fx.plan(publication)
+            assert fx.callback(publication, "claim", attempt=1, run_id=run, run_attempt=1).status == 200
+            entry = dict(plan["items"][0], published_at=fx.now())
+            historical = [
+                dict(entry, package=f"historical-{i}", legacy=True, inventory=[
+                    dict(name=f"bin-{i}", runtime_dependencies=["dependency-€" * 7500])])
+                for i in range(90)
+            ]
+            entries = [*historical, entry]
+            raw = json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()
+            assert packet_limit // 2 < len(raw) < packet_limit
+            head = "e" * 40
+            fx.ledgers[head] = dict(publication=pid, entries=entries, receipts=[
+                dict(publication=pid, attempt=1, request=request["request_id"], outcome="published")
+            ])
+            fx.snapshots[f"refs/snapshots/feed/{pid}"] = head
+            old_head = fx.status()["feed_commit"]
+            # Let the first part be written, then cut the connection before the second part.
+            proxy.arm("VALUES (_utf8mb4 X'656E7472696573',_utf8mb4 X'31',", "before")
+            fx.head = head
+            fx.runs[run].update(status="completed", conclusion="success")
+            assert proxy.fired.wait(15), "second inventory write was never attempted"
+            fx.feed_response.clear()
+            state = subprocess.check_output([*cli, "probe", "-e",
+                "SELECT COUNT(*) FROM coreci_records WHERE section='entries'; "
+                "SELECT JSON_UNQUOTE(payload) FROM coreci_records WHERE section='head'"], text=True)
+            assert state.splitlines() == ["0", old_head]
+            fx.feed_response.set()
+            assert eventually(lambda: item_state(fx, request) == "published")
+            assert fx.status()["feed_commit"] == head
+            assert fx.status()["publications"][0]["reconciled"]
+            restart(fx, request, publication, hard=True)
+            assert fx.status()["feed_commit"] == head
+            assert len(fx.dispatch_posts) == 2
+            assert fx.request("/").status == 200
+            assert fx.post("/api/reconcile", {})[0] == 200
+            assert len(fx.dispatch_posts) == 2
+
+
 def check_pending_publication(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True, virtual_clock=True, wave_deadline=1200) as fx:
@@ -591,6 +642,8 @@ if __name__ == "__main__":
         check_rerun(build)
     elif mode == "Http_Report_Size":
         check_report_size(build)
+    elif mode == "Http_Large_Ledger":
+        check_large_ledger(build)
     elif mode == "Http_Publish_Pending":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":

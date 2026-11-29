@@ -71,7 +71,10 @@ if(CORECI_WITH_SNODEC)
         snodec REQUIRED COMPONENTS db-mariadb http-client net-in-stream-tls
                                    http-server-express-tls-in
     )
-    find_package(snodec-auth 2 REQUIRED)
+    find_package(snodec-auth REQUIRED)
+    if(snodec-auth_VERSION VERSION_LESS 2.0 OR NOT snodec-auth_VERSION VERSION_LESS 2.2)
+        message(FATAL_ERROR "core-ci requires snodec-auth >=2.0,<2.2 (found ${snodec-auth_VERSION})")
+    endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_library(
         coreci_github
@@ -154,6 +157,7 @@ if(CORECI_WITH_SNODEC)
         Http_Pagination
         Http_Rerun
         Http_Report_Size
+        Http_Large_Ledger
         Http_Publish_Pending
         Http_Repository_Policy
         Http_Restore

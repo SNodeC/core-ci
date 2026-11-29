@@ -91,11 +91,11 @@ namespace coreci::mariadb {
                         "SELECT COUNT(*),MIN(version) FROM coreci_schema",
                         [this, valid, done](const MYSQL_ROW version) {
                             if (version) {
-                                *valid = version[0] && version[1] && std::string(version[0]) == "1" && std::string(version[1]) == "9";
+                                *valid = version[0] && version[1] && std::string(version[0]) == "1" && std::string(version[1]) == "10";
                             } else if (*valid) {
                                 done();
                             } else {
-                                fail({StoreError::Kind::Corrupt, "Contract X requires a fresh schema 9 database"});
+                                fail({StoreError::Kind::Corrupt, "Contract X requires schema 10"});
                             }
                         },
                         [this](const auto& message, auto) {
@@ -103,7 +103,7 @@ namespace coreci::mariadb {
                         });
                 } else {
                     createSchema(0, [this, done] {
-                        execute("INSERT INTO coreci_schema (version) VALUES (9)", done);
+                        execute("INSERT INTO coreci_schema (version) VALUES (10)", done);
                     });
                 }
             },
@@ -118,7 +118,8 @@ namespace coreci::mariadb {
             onFailure = std::move(error);
             const auto state = std::make_shared<Json>(initialState());
             client.query(
-                "SELECT HEX(section), HEX(record_key), HEX(payload) FROM coreci_records",
+                "SELECT HEX(section), HEX(record_key), HEX(payload) FROM coreci_records "
+                "ORDER BY section, LENGTH(record_key), record_key",
                 [this, state, done](const MYSQL_ROW row) {
                     if (row) {
                         try {
@@ -130,8 +131,15 @@ namespace coreci::mariadb {
                             fail({StoreError::Kind::Corrupt, failure.what()});
                         }
                     } else {
-                        onFailure = {};
-                        done(std::move(*state));
+                        try {
+                            persistence::finishRecords(*state);
+                        } catch (const std::exception& failure) {
+                            fail({StoreError::Kind::Corrupt, failure.what()});
+                        }
+                        if (ready) {
+                            onFailure = {};
+                            done(std::move(*state));
+                        }
                     }
                 },
                 [this](const auto& message, auto) {

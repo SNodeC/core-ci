@@ -21,6 +21,27 @@ namespace coreci::persistence {
             }
             return result;
         }
+        Json ledgerParts(const Json& entries) {
+            constexpr std::size_t charsPerPart = 262144;
+            Json parts = Json::array();
+            if (!entries.empty()) {
+                const auto bytes = entries.dump();
+                std::size_t start = 0;
+                std::size_t chars = 0;
+                for (std::size_t offset = 0; offset < bytes.size(); ++offset) {
+                    if ((static_cast<unsigned char>(bytes[offset]) & 0xc0) != 0x80) {
+                        if (chars == charsPerPart) {
+                            parts.push_back(bytes.substr(start, offset - start));
+                            start = offset;
+                            chars = 0;
+                        }
+                        ++chars;
+                    }
+                }
+                parts.push_back(bytes.substr(start));
+            }
+            return parts;
+        }
     } // namespace
 
     std::string sqlText(const std::string& bytes) {
@@ -41,7 +62,13 @@ namespace coreci::persistence {
         if (!state.contains(name) || item.find('\0') != std::string::npos) {
             throw std::runtime_error("unknown state record");
         }
-        if (state.at(name).is_object()) {
+        if (name == "entries") {
+            auto& parts = state.at(name);
+            if (item != std::to_string(parts.size()) || !record.is_string()) {
+                throw std::runtime_error("invalid feed inventory part");
+            }
+            parts.push_back(record);
+        } else if (state.at(name).is_object()) {
             if (item.empty()) {
                 throw std::runtime_error("missing record key");
             }
@@ -54,15 +81,46 @@ namespace coreci::persistence {
         }
     }
 
+    void finishRecords(Json& state) {
+        auto& entries = state.at("entries");
+        if (!entries.empty()) {
+            std::string bytes;
+            for (const auto& part : entries) {
+                bytes += part.get_ref<const std::string&>();
+            }
+            auto decoded = Json::parse(bytes);
+            if (!decoded.is_array()) {
+                throw std::runtime_error("invalid feed inventory");
+            }
+            entries = std::move(decoded);
+        }
+    }
+
     std::vector<std::string> stateSql(const Json& before, const Json& after, const std::string& description) {
         std::vector<std::string> statements;
         const auto write = [&statements](const auto& section, const auto& key, const Json& value) {
             statements.push_back("INSERT INTO coreci_records (section,record_key,payload) VALUES (" + sqlText(section) + "," +
                                  sqlText(key) + "," + sqlText(value.dump()) + ") ON DUPLICATE KEY UPDATE payload=VALUES(payload)");
         };
+        const auto erase = [&statements](const auto& section, const auto& key) {
+            statements.push_back("DELETE FROM coreci_records WHERE section=" + sqlText(section) + " AND record_key=" + sqlText(key));
+        };
         for (const auto& [section, entries] : after.items()) {
             const auto& prior = before.at(section);
-            if (entries.is_object()) {
+            if (section == "entries") {
+                if (prior != entries) {
+                    const auto previous = ledgerParts(prior);
+                    const auto next = ledgerParts(entries);
+                    for (std::size_t i = 0; i < next.size(); ++i) {
+                        if (i >= previous.size() || previous[i] != next[i]) {
+                            write(section, std::to_string(i), next[i]);
+                        }
+                    }
+                    for (std::size_t i = next.size(); i < previous.size(); ++i) {
+                        erase(section, std::to_string(i));
+                    }
+                }
+            } else if (entries.is_object()) {
                 for (const auto& [key, entry] : entries.items()) {
                     if (!prior.contains(key) || prior.at(key) != entry) {
                         write(section, key, entry);
@@ -70,8 +128,7 @@ namespace coreci::persistence {
                 }
                 for (const auto& [key, _] : prior.items()) {
                     if (!entries.contains(key)) {
-                        statements.push_back("DELETE FROM coreci_records WHERE section=" + sqlText(section) +
-                                             " AND record_key=" + sqlText(key));
+                        erase(section, key);
                     }
                 }
             } else if (prior != entries) {
