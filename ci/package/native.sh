@@ -4,6 +4,9 @@ family=$(printf '%s' "$TARGET_JSON" | jq -r .family)
 if [ "$(printf '%s' "$TARGET_JSON" | jq -r '.distribution + "-" + .release')" = rocky-9 ]; then
     . /opt/rh/gcc-toolset-14/enable
 fi
+if [ "$(printf '%s' "$TARGET_JSON" | jq -r .arch)" = armhf ]; then
+    export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Wno-error=sign-compare"
+fi
 build=/tmp/codex/build/core-ci/wave
 mkdir -p "$build" "$OUTPUT_DIR"
 export TMPDIR="$build"
