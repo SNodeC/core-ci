@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <map>
 #include <openssl/sha.h>
 #include <ranges>
 #include <set>
@@ -325,8 +326,13 @@ namespace coreci {
         bool publicationWork(const Json& state, Time now) {
             const bool retirement = state.value("retirement_at", Time{0}) > 0 && state.value("retirement_at", Time{0}) <= now &&
                                     !state.value("legacy_retired", false);
-            return retirement || std::ranges::any_of(state.at("items"), [&](const auto& item) {
-                       return item.at("state") == "built" && eligible(state, item) && !item.contains("publication");
+            return retirement || state.value("retention", "") == "pending" ||
+                   std::ranges::any_of(state.at("items"),
+                                       [&](const auto& item) {
+                                           return item.at("state") == "built" && eligible(state, item) && !item.contains("publication");
+                                       }) ||
+                   std::ranges::any_of(state.at("attempts"), [](const auto& source) {
+                       return source.contains("restore_identity");
                    });
         }
 
@@ -340,29 +346,10 @@ namespace coreci {
             state["attempts"][attemptKey(id, 1)] = std::move(record);
         }
 
-        void freezePublication(Json& state, Json& record, Time now, const Options& options) {
-            Json items = Json::array(), deletion = Json::array();
+        void publicationPlan(Json& state, Json& record, const Json& items, Time now, Time queueStart, const Options& options) {
+            Json deletion = Json::array();
             const auto number = record.at("attempt").get<unsigned>();
             const auto id = record.at("id").get<Text>();
-            for (auto& item : state["items"]) {
-                if (item.at("state") == "built" && eligible(state, item) && !item.contains("publication")) {
-                    const auto& source =
-                        state.at("attempts").at(attemptKey(item.at("request").get<Text>(), item.at("attempt").get<unsigned>()));
-                    const auto frozen = Json::parse(source.at("document").get<Text>()).at("inputs");
-                    Json entry = source.at("report");
-                    for (const auto* key : {"package", "version", "revision", "target", "repo", "commit", "ci_commit", "closure"}) {
-                        entry[key] = frozen.at(key);
-                    }
-                    entry.update({{"bindings", source.at("bindings")},
-                                  {"request", item.at("request")},
-                                  {"attempt", item.at("attempt")},
-                                  {"run_id", source.at("run")},
-                                  {"identity", item.at("identity")},
-                                  {"openwrt_register", source.value("openwrt_register", "")}});
-                    items.push_back(std::move(entry));
-                    item["publication"] = id;
-                }
-            }
             const auto retire = retirements(state.at("entries"), now, items);
             record["retiring"] = Json::object();
             for (const auto& item : retire) {
@@ -388,7 +375,7 @@ namespace coreci {
                     deletion.push_back(ref);
                 }
             }
-            const bool fault = !options.fault.empty() && state["faults"].emplace(options.fault, true).second;
+            const bool fault = number == 1 && !options.fault.empty() && state["faults"].emplace(options.fault, true).second;
             const bool legacy = state.value("retirement_at", Time{0}) > 0 && state.value("retirement_at", Time{0}) <= now &&
                                 !state.value("legacy_retired", false);
             const Json plan{{"publication", id},
@@ -399,13 +386,63 @@ namespace coreci {
                             {"retirements", retire},
                             {"retire_legacy_apt", legacy},
                             {"delete_snapshots", deletion},
-                            {"deadline", now + options.queue + options.execution},
+                            {"deadline", queueStart + options.queue + options.execution},
                             {"acknowledged_receipts", state.at("acks")},
                             {"legacy_dates", state.at("legacy_dates")},
                             {"fault", fault ? "after_push" : "none"}};
             record["document"] = plan.dump();
             record["dispatch"] = "pending";
-            record["queue_at"] = now + options.queue;
+            record["queue_at"] = queueStart + options.queue;
+            if (items.empty() && retire.empty() && !legacy) {
+                record["run_state"] = "completed";
+                record["reconciled"] = true;
+                record["dispatch"] = "sent";
+            }
+        }
+
+        Json publicationItem(const Json& source, const Json& identity) {
+            const auto frozen = Json::parse(source.at("document").get<Text>()).at("inputs");
+            Json entry = source.at("report");
+            for (const auto* key : {"package", "version", "revision", "target", "repo", "commit", "ci_commit", "closure"}) {
+                entry[key] = frozen.at(key);
+            }
+            entry.update({{"bindings", source.at("bindings")},
+                          {"request", source.at("id")},
+                          {"attempt", source.at("attempt")},
+                          {"run_id", source.at("run")},
+                          {"identity", identity},
+                          {"openwrt_register", source.value("openwrt_register", "")}});
+            return entry;
+        }
+
+        Json frozenPublication(const Json& state, const Json& record) {
+            const auto number = record.at("attempt").get<unsigned>();
+            const auto& source = record.at("document") == "" && number > 1
+                                     ? state.at("attempts").at(attemptKey(record.at("id").get<Text>(), number - 1))
+                                     : record;
+            return Json::parse(source.at("document").get<Text>());
+        }
+
+        void freezePublication(Json& state, Json& record, Time now, const Options& options) {
+            Json items = Json::array();
+            if (record.at("attempt") > 1) {
+                items = frozenPublication(state, record).at("items");
+            } else {
+                for (auto& item : state["items"]) {
+                    if (item.at("state") == "built" && eligible(state, item) && !item.contains("publication")) {
+                        const auto& source =
+                            state.at("attempts").at(attemptKey(item.at("request").get<Text>(), item.at("attempt").get<unsigned>()));
+                        items.push_back(publicationItem(source, item.at("identity")));
+                        item["publication"] = record.at("id");
+                    }
+                }
+                for (const auto& source : state.at("attempts")) {
+                    if (source.contains("restore_identity")) {
+                        items.push_back(publicationItem(source, source.at("restore_identity")));
+                    }
+                }
+            }
+            publicationPlan(state, record, items, now, now, options);
         }
     } // namespace
 
@@ -420,6 +457,7 @@ namespace coreci {
                       {"observed_sequence", 0},
                       {"feed_status", ""},
                       {"legacy_retired", false},
+                      {"retention", ""},
                       {"retirement_at", 0},
                       {"cutoff_open", false}};
         for (const auto* name :
@@ -615,8 +653,12 @@ namespace coreci {
                     ++used;
                 }
                 for (auto& record : state["attempts"]) {
-                    if (record.at("dispatch") == "batching" && record.at("batch_at").get<Time>() <= now) {
+                    if (record.at("dispatch") == "batching" && !record.at("reconciled").get<bool>() &&
+                        record.at("batch_at").get<Time>() <= now) {
                         freezePublication(state, record, now, config);
+                        if (!reserved(record)) {
+                            --used;
+                        }
                         if (!record.at("retiring").empty()) {
                             updateDesired(state);
                         }
@@ -651,6 +693,15 @@ namespace coreci {
                     item.erase("publication");
                 }
             }
+            if (!record.value("retiring", Json::object()).empty()) {
+                state["retention"] = "failed";
+            }
+            const auto plan = Json::parse(record.at("document").get<Text>());
+            for (const auto& planned : plan.at("items")) {
+                state["attempts"]
+                    .at(attemptKey(planned.at("request").get<Text>(), planned.at("attempt").get<unsigned>()))
+                    .erase("restore_identity");
+            }
             record["reconciled"] = true;
         }
 
@@ -678,12 +729,8 @@ namespace coreci {
             const bool publication = old.at("publication").get<bool>();
             const auto queueStart = std::max(now, old.value("retry_at", now));
             document["attempt"] = number;
-            if (publication) {
-                document["fault"] = "none";
-                document["deadline"] = queueStart + options.queue + options.execution;
-            }
-            auto next = attempt(id, number, publication, document.dump(), queueStart, options);
-            for (const auto* field : {"item", "pin", "bindings", "retiring", "failures", "openwrt_register"}) {
+            auto next = attempt(id, number, publication, publication ? "" : document.dump(), queueStart, options);
+            for (const auto* field : {"item", "pin", "bindings", "failures", "openwrt_register"}) {
                 if (old.contains(field)) {
                     next[field] = old.at(field);
                 }
@@ -696,6 +743,10 @@ namespace coreci {
             }
             old["reconciled"] = true;
             old["fenced"] = true;
+            if (publication) {
+                next["dispatch"] = "batching";
+                next["batch_at"] = queueStart;
+            }
             state["attempts"][attemptKey(id, number)] = std::move(next);
         }
 
@@ -823,7 +874,61 @@ namespace coreci {
     }
 
     namespace {
+        bool sameOutput(const Json& left, const Json& right) {
+            return keyFor(left) == keyFor(right) && left.at("revision") == right.at("revision") &&
+                   left.value("identity", "") == right.value("identity", "");
+        }
+
+        Text revisionKey(const Json& output) {
+            return keyFor(output) + "/" + std::to_string(output.at("revision").get<unsigned>());
+        }
+
+        void restoreHistory(Json& state, const Json& entries) {
+            auto& attempts = state["attempts"];
+            const auto available = [&](const Json& original) {
+                return std::ranges::any_of(entries, [&](const auto& output) {
+                    return sameOutput(output, original);
+                });
+            };
+            for (auto& source : attempts) {
+                if (source.contains("restore_identity") && available(publicationItem(source, source.at("restore_identity")))) {
+                    source.erase("restore_identity");
+                }
+            }
+            std::map<Text, const Json*> missing;
+            for (const auto& output : state.at("entries")) {
+                const auto item = state.at("items").find(keyFor(output));
+                if (!output.value("legacy", false) && item != state.at("items").end() && item->at("revision") > output.at("revision") &&
+                    !available(output)) {
+                    missing.emplace(revisionKey(output), &output);
+                }
+            }
+            if (!missing.empty()) {
+                std::map<Text, Json*> originals;
+                for (const auto& publication : attempts) {
+                    if (publication.at("publication") == true && publication.at("reconciled") == true && publication.at("document") != "") {
+                        const auto plan = Json::parse(publication.at("document").get<Text>());
+                        for (const auto& planned : plan.at("items")) {
+                            const auto key = revisionKey(planned);
+                            if (const auto output = missing.find(key); output != missing.end() && sameOutput(planned, *output->second)) {
+                                auto& candidate =
+                                    attempts.at(attemptKey(planned.at("request").get<Text>(), planned.at("attempt").get<unsigned>()));
+                                auto& original = originals[key];
+                                if (!original || candidate.at("attempt") > original->at("attempt")) {
+                                    original = &candidate;
+                                }
+                            }
+                        }
+                    }
+                }
+                for (const auto& [key, original] : originals) {
+                    (*original)["restore_identity"] = missing.at(key)->at("identity");
+                }
+            }
+        }
+
         void restoreOutputs(Json& state, const Json& entries) {
+            restoreHistory(state, entries);
             for (auto& item : state["items"]) {
                 if (wasPublished(item)) {
                     const auto present = [&](const Json& output) {
@@ -853,36 +958,48 @@ namespace coreci {
                 }
             }
             for (auto& record : state["attempts"]) {
-                if (record.at("publication") == true && !record.value("reconciled", false) && record.at("document") != "") {
-                    const auto plan = Json::parse(record.at("document").get<Text>());
+                if (record.at("publication") == true && !record.value("reconciled", false) &&
+                    (record.at("document") != "" || record.at("attempt") > 1)) {
+                    const auto plan = frozenPublication(state, record);
                     const Text ref = "refs/snapshots/" + config.branch + "/" + record.at("id").get<Text>();
                     if (snapshots.contains(ref)) {
                         for (const auto& itemPlan : plan.at("items")) {
                             auto& item = state["items"][keyFor(itemPlan)];
-                            item["eligible"] = eligibility(state);
+                            auto& source = state["attempts"].at(
+                                attemptKey(itemPlan.at("request").get<Text>(), itemPlan.at("attempt").get<unsigned>()));
+                            source.erase("restore_identity");
+                            const bool historic = item.at("request") != itemPlan.at("request");
                             const auto receipt = std::ranges::find_if(receipts, [&](const auto& value) {
-                                return value.at("publication") == record.at("id") && value.at("attempt") == record.at("attempt") &&
+                                return value.at("publication") == record.at("id") && value.at("attempt") <= record.at("attempt") &&
                                        value.at("request") == itemPlan.at("request");
                             });
                             if (receipt != receipts.end()) {
+                                state["acks"].push_back(
+                                    Json::array({receipt->at("publication"), receipt->at("attempt"), receipt->at("request")}));
+                            }
+                            if (!historic && receipt != receipts.end()) {
                                 item["state"] = receipt->at("outcome");
                                 item["reason"] = receipt->value("reason", "");
                                 if (receipt->value("failure", "") == "artifact-expired") {
                                     item["state"] = "enrolled";
                                     item["retry"] = !wasPublished(item);
                                 } else if (item.at("state") == "published") {
-                                    item["output_eligible"] = item.at("eligible");
                                     item["published_revision"] = item.at("revision");
                                 }
-                                state["acks"].push_back(
-                                    Json::array({receipt->at("publication"), receipt->at("attempt"), receipt->at("request")}));
-                            } else {
+                            } else if (!historic) {
                                 item["state"] = "failed";
                                 item["reason"] = "publication receipt is missing";
                             }
-                            item.erase("publication");
-                            if (record.contains("started_at") && record.contains("completed_at")) {
-                                item["publication_seconds"] = record.at("completed_at").get<Time>() - record.at("started_at").get<Time>();
+                            if (!historic) {
+                                item["eligible"] = eligibility(state);
+                                if (item.at("state") == "published") {
+                                    item["output_eligible"] = item.at("eligible");
+                                }
+                                item.erase("publication");
+                                if (record.contains("started_at") && record.contains("completed_at")) {
+                                    item["publication_seconds"] =
+                                        record.at("completed_at").get<Time>() - record.at("started_at").get<Time>();
+                                }
                             }
                         }
                         if (plan.at("retire_legacy_apt") == true) {
@@ -891,6 +1008,11 @@ namespace coreci {
                         state["rollback"].push_back(ref);
                         if (state["rollback"].size() > 3) {
                             state["rollback"].erase(state["rollback"].begin());
+                        }
+                        if (record.at("dispatch") != "sent" && record.at("run") == 0) {
+                            record["run_state"] = "completed";
+                            record["dispatch"] = "sent";
+                            record["fenced"] = true;
                         }
                         record["reconciled"] = true;
                     } else if (record.at("run_state") == "completed" &&
@@ -947,6 +1069,9 @@ namespace coreci {
             state["snapshots"] = snapshots;
             state["entries"] = entries;
             reconcileFeed(state, snapshots, ledger, now, config);
+            if (changed || state.at("retention") != "failed") {
+                state["retention"] = retirements(entries, now).empty() ? "" : "pending";
+            }
         }
         return result;
     }
