@@ -10,7 +10,10 @@ settings belong to the coreci and coreci-redirect WebApp instances. Use the
 instance selections in the supplied systemd unit. Application settings and
 secret-file paths come from the SNode.C configuration.
 
-Use a fresh schema 9 database. While paused and with the service stopped, seed
+For a schema 9 database, stop core-ci, take a verified backup, and execute
+`migrate-inventory-v9.sql` against that database before starting a schema 10
+daemon. Use the SQL client without `--force` so an error aborts the transaction.
+For a new installation, use a fresh schema 10 database. While paused and with the service stopped, seed
 revision floors as the next allowable revision for each
 `package/version/target`. Import matched legacy publication dates into
 `legacy_dates` with keys `package/version/revision/target` and Unix seconds as
