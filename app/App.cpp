@@ -421,32 +421,58 @@ namespace coreci::app {
                     });
             }
 
+            using RunResult = std::function<void(std::optional<Json>)>;
+            using VerifyRun = std::function<void(const Json&, RunResult)>;
+
+            void matchingRun(Json runs, const std::function<bool(const Json&)>& match, const VerifyRun& verify, const RunResult& done) {
+                const auto found = std::ranges::find_if(runs, match);
+                if (found == runs.end()) {
+                    done(std::nullopt);
+                } else if (!verify) {
+                    done(*found);
+                } else {
+                    auto run = *found;
+                    runs.erase(runs.begin(), std::next(found));
+                    verify(run, [this, runs = std::move(runs), match, verify, done](auto result) mutable {
+                        if (result) {
+                            done(std::move(result));
+                        } else {
+                            matchingRun(std::move(runs), match, verify, done);
+                        }
+                    });
+                }
+            }
+
             void findRun(const std::string& page,
                          std::function<bool(const Json&)> match,
-                         std::function<void(std::optional<Json>)> done,
+                         RunResult done,
+                         VerifyRun verify = {},
                          std::set<std::string> visited = {}) {
                 visited.insert(page);
-                github->request(page, [this, match, done, visited = std::move(visited)](int status, std::string body, std::string link) {
-                    const auto result = Json::parse(body, nullptr, false);
-                    if (status == 200 && result.is_object() && result.contains("workflow_runs") && result.at("workflow_runs").is_array()) {
-                        const auto& runs = result.at("workflow_runs");
-                        const auto found = std::ranges::find_if(runs, match);
-                        if (found != runs.end()) {
-                            done(std::optional<Json>(std::in_place, *found));
-                        } else if (const auto next = gh::nextLink(link, *base); std::holds_alternative<std::optional<std::string>>(next)) {
-                            const auto uri = std::get<std::optional<std::string>>(next);
-                            if (uri && !visited.contains(gh::httpsUrl(*uri).value().path)) {
-                                findRun(gh::httpsUrl(*uri).value().path, match, done, visited);
-                            } else {
-                                done(uri ? std::nullopt : std::optional{Json::object()});
-                            }
+                github->request(
+                    page, [this, match, done, verify, visited = std::move(visited)](int status, std::string body, std::string link) {
+                        const auto result = Json::parse(body, nullptr, false);
+                        if (status == 200 && result.is_object() && result.contains("workflow_runs") &&
+                            result.at("workflow_runs").is_array()) {
+                            matchingRun(result.at("workflow_runs"), match, verify, [this, match, done, verify, visited, link](auto found) {
+                                if (found) {
+                                    done(std::move(found));
+                                } else if (const auto next = gh::nextLink(link, *base);
+                                           std::holds_alternative<std::optional<std::string>>(next)) {
+                                    const auto uri = std::get<std::optional<std::string>>(next);
+                                    if (uri && !visited.contains(gh::httpsUrl(*uri).value().path)) {
+                                        findRun(gh::httpsUrl(*uri).value().path, match, done, verify, visited);
+                                    } else {
+                                        done(uri ? std::nullopt : std::optional{Json::object()});
+                                    }
+                                } else {
+                                    done(std::nullopt);
+                                }
+                            });
                         } else {
                             done(std::nullopt);
                         }
-                    } else {
-                        done(std::nullopt);
-                    }
-                });
+                    });
             }
 
             void observeOriginal(const std::string& key, std::uint64_t run) {
@@ -484,51 +510,57 @@ namespace coreci::app {
                 }
             }
 
-            void findRestore(const std::string& head, std::function<void(std::optional<RestoreProof>)> done) {
-                github->request(remote + "/git/matching-refs/snapshots/", [this, head, done](int code, std::string body, const auto&) {
-                    const auto refs = Json::parse(body, nullptr, false);
-                    std::set<std::string> names;
-                    const auto prefix = "restore " + scheduling.branch + " ";
-                    if (code == 200 && refs.is_array()) {
-                        for (const auto& ref : refs) {
-                            if (ref.at("object").at("sha").get_ref<const std::string&>() == head) {
-                                names.insert(prefix + ref.at("ref").get<std::string>());
+            void findRestore(const std::string& head, Time after, std::function<void(std::optional<RestoreProof>)> done) {
+                github->request(
+                    remote + "/git/matching-refs/snapshots/", [this, head, after, done](int code, std::string body, const auto&) {
+                        const auto refs = Json::parse(body, nullptr, false);
+                        std::set<std::string> names;
+                        const auto prefix = "restore " + scheduling.branch + " ";
+                        if (code == 200 && refs.is_array()) {
+                            for (const auto& ref : refs) {
+                                if (ref.at("object").at("sha").get_ref<const std::string&>() == head) {
+                                    names.insert(prefix + ref.at("ref").get<std::string>());
+                                }
                             }
                         }
-                    }
-                    if (names.empty()) {
-                        done(std::nullopt);
-                    } else {
-                        findRun(
-                            remote + "/actions/workflows/restore.yml/runs?branch=main&event=workflow_dispatch&per_page=100",
-                            [names](const Json& run) {
-                                return run.value("status", "") == "completed" && run.value("conclusion", "") == "success" &&
-                                       names.contains(run.value("display_title", ""));
-                            },
-                            [this, prefix, done](const std::optional<Json>& run) {
-                                if (!run || run->empty()) {
-                                    done(std::nullopt);
-                                } else {
-                                    const auto ref = run->at("display_title").get<std::string>().substr(prefix.size());
-                                    const auto jobs = remote + "/actions/runs/" + run->at("id").dump() + "/attempts/" +
-                                                      run->at("run_attempt").dump() + "/jobs";
-                                    github->request(jobs, [ref, done](int status, std::string body, const auto&) {
-                                        std::optional<RestoreProof> proof;
+                        if (names.empty()) {
+                            done(std::nullopt);
+                        } else {
+                            findRun(
+                                remote + "/actions/workflows/restore.yml/runs?branch=main&event=workflow_dispatch&per_page=100",
+                                [names](const Json& run) {
+                                    return run.value("status", "") == "completed" && run.value("conclusion", "") == "success" &&
+                                           names.contains(run.value("display_title", ""));
+                                },
+                                [prefix, done](const std::optional<Json>& run) {
+                                    std::optional<RestoreProof> proof;
+                                    if (run && !run->empty()) {
+                                        proof = RestoreProof{run->at("display_title").get<std::string>().substr(prefix.size()),
+                                                             run->at("restore_completed").get<Time>()};
+                                    }
+                                    done(proof);
+                                },
+                                [this, after](const Json& run, RunResult checked) {
+                                    const auto jobs = remote + "/actions/runs/" + run.at("id").dump() + "/attempts/" +
+                                                      run.at("run_attempt").dump() + "/jobs";
+                                    github->request(jobs, [run, after, checked](int status, std::string body, const auto&) {
+                                        std::optional<Json> proof;
                                         try {
                                             if (status == 200) {
                                                 const auto job = Json::parse(body).at("jobs").at(0);
-                                                if (job.at("name") == "restore" && job.at("conclusion") == "success") {
-                                                    proof = RestoreProof{ref, gh::isoTime(job.at("completed_at").get<std::string>())};
+                                                const auto completed = gh::isoTime(job.at("completed_at").get<std::string>());
+                                                if (job.at("name") == "restore" && job.at("conclusion") == "success" && completed > after) {
+                                                    proof = run;
+                                                    (*proof)["restore_completed"] = completed;
                                                 }
                                             }
                                         } catch (const std::exception&) {
                                         }
-                                        done(proof);
+                                        checked(std::move(proof));
                                     });
-                                }
-                            });
-                    }
-                });
+                                });
+                        }
+                    });
             }
 
             void acceptFeed(const std::string& head, const Json& snapshots, const Json& ledger, bool pick) {
@@ -549,7 +581,7 @@ namespace coreci::app {
                 const auto sequence = feedSequence(ledger);
                 if (state && sequence && state->at("head") != "" && state->at("head").get_ref<const std::string&>() != head &&
                     (state->at("paused") == true || *sequence < state->at("observed_sequence").get<unsigned>())) {
-                    findRestore(head, commit);
+                    findRestore(head, state->at("head_changed_at").get<Time>(), commit);
                 } else {
                     commit(std::nullopt);
                 }

@@ -300,13 +300,15 @@ def check_hard_restart(build, checkpoint):
             fx.ready()
             if checkpoint in ("pending", "sent"):
                 field = json.dumps({"dispatch": checkpoint}, separators=(",", ":"))[1:-1]
-                proxy.arm(field.encode().hex().upper(), "commit")
+                encoded = json.dumps(field)[1:-1]
+                proxy.arm(encoded.encode().hex().upper(), "commit")
             assert fx.webhook("owner/a") == 200
             if checkpoint in ("pending", "sent"):
                 assert proxy.fired.wait(10), f"commit boundary for {checkpoint} was not reached"
                 raw = subprocess.check_output(
-                    [*cli, "probe", "-e", "SELECT HEX(payload) FROM coreci_records WHERE section = 'attempts'"], text=True)
-                record = json.loads(bytes.fromhex(raw.strip()))
+                    [*cli, "probe", "-e", "SELECT HEX(payload) FROM coreci_records WHERE section = 'attempts' "
+                     "ORDER BY LENGTH(record_key), record_key"], text=True)
+                record = json.loads("".join(json.loads(bytes.fromhex(part)) for part in raw.splitlines()))
                 assert record["dispatch"] == checkpoint and record["run"] == 0
                 assert not fx.dispatch_posts
                 original = dict(request_id=record["id"], attempt="1", feed_branch="feed")
@@ -489,10 +491,19 @@ def check_pending_publication(build):
             assert eventually(lambda: len(fx.status()["publications"]) == 2)
             assert fx.status()["reservations"]["publication"] == 1
             assert len(fx.dispatch_posts) == 2
+            assert fx.request(f"/api/v1/publications/{pid}/attempts/2", browser=False).status == 404
+            new_head = "c" * 40
+            fx.snapshots["refs/snapshots/feed/p.1"] = new_head
+            fx.ledgers[new_head] = dict(publication="p.1", entries=[], receipts=[])
+            fx.head = new_head
+            assert eventually(lambda: fx.status()["feed_commit"] == new_head)
             fx.advance(65)
             recovered_run, recovered = fx.dispatches.get(timeout=10)
             assert recovered["publication_id"] == pid and recovered["attempt"] == "2"
-            assert fx.plan(recovered)["items"] == frozen["items"]
+            recovered_plan = fx.plan(recovered)
+            assert recovered_plan["items"] == frozen["items"]
+            assert recovered_plan["expected_head"] == new_head
+            assert "refs/snapshots/feed/p.1" not in recovered_plan["delete_snapshots"]
             assert fx.callback(recovered, "claim", attempt=2, run_id=recovered_run, run_attempt=1).status == 200
             receipt = dict(publication=pid, attempt=2, request=build_request["request_id"], outcome="published")
             latest = "e" * 40
@@ -567,6 +578,8 @@ def check_restore(build):
 
             fx.advance(3)
             fx.restore_run(branch, pre_x_ref, "success")
+            # A newer workflow-list entry can have an older completion than a rerun behind it.
+            fx.restore_run(branch, pre_x_ref, "success", old_time)
             assert eventually(lambda: fx.status().get("feed_status") == f"restored to {pre_x_ref}")
             assert fx.status()["paused"] and fx.status()["feed_commit"] == pre_x
             assert item_state(fx, build_request) == "built"

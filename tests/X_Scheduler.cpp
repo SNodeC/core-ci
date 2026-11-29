@@ -896,6 +896,7 @@ namespace {
         publishing.observed(idle, old, {{"id", 10}, {"status", "queued"}}, 16);
         CHECK_EQ(publishing.claim(idle, true, publication, owner(1, 10), 16).code, 409);
         CHECK_EQ(view(idle, config).at("reservations").at("publication"), 1);
+        publishing.turn(idle, 16);
         CHECK_EQ(publishing.claim(idle, true, publication, owner(2, 11), 16).code, 200);
     }
 
@@ -1008,6 +1009,34 @@ namespace {
                                           output("consumer", "1.0.0", 3, 1, Json::array({"needed (= 1.0.0)"}))});
         const auto selected = retirements(entries, 8 * 86400);
         CHECK_EQ(selected, Json::array({Json::array({"needed", "2.0.0", 1, "native"}), Json::array({"other", "1.0.0", 1, "native"})}));
+
+        Options options;
+        options.batch = 0;
+        const Scheduler scheduler(options);
+        auto state = ready(scheduler, Json::object(), Json::array());
+        const std::string replacementHead(40, 'c');
+        const auto ref = "refs/snapshots/feed/p.1";
+        const auto now = 8 * 86400;
+        const auto published =
+            Json::array({output("producer", "1.0.0", 1, 1), output("producer", "1.0.0", 2, 2), output("producer", "1.0.0", 3, now)});
+        state["next"] = 1;
+        CHECK_EQ(scheduler
+                     .feed(state,
+                           replacementHead,
+                           {{ref, replacementHead}},
+                           {{"publication", "p.1"}, {"entries", published}, {"receipts", Json::array()}},
+                           now)
+                     .code,
+                 200);
+        turn(scheduler, state, now);
+        const auto publications = view(state, options).at("publications");
+        CHECK_EQ(publications.size(), 1U);
+        const auto publication = publications.empty() ? Json::object() : publications.front();
+        const auto id = publication.value("id", "");
+        const auto attempt = state.at("attempts").value(attemptKey(id, 1), Json::object());
+        const auto plan = Json::parse(attempt.value("document", "{}"));
+        CHECK_EQ(plan.value("items", Json()), Json::array());
+        CHECK_EQ(plan.value("retirements", Json()), Json::array({Json::array({"producer", "1.0.0", 1, "native"})}));
     }
 
     void retiringBinding() {
@@ -1111,15 +1140,62 @@ namespace {
         snapshots.erase(prefix + "p.1");
         snapshots[prefix + publication] = publishedHead;
         const Json published{{"publication", publication}, {"attempt", 1}, {"request", request}, {"outcome", "published"}};
+        auto publishedEntries = plan.at("items");
+        publishedEntries.at(0)["published_at"] = 5;
         CHECK_EQ(scheduler
                      .feed(state,
                            publishedHead,
                            snapshots,
-                           {{"publication", publication}, {"entries", plan.at("items")}, {"receipts", Json::array({published})}},
+                           {{"publication", publication}, {"entries", publishedEntries}, {"receipts", Json::array({published})}},
                            5)
                      .code,
                  200);
         CHECK_EQ(state.at("items").at(itemKey).at("state"), "published");
+        {
+            auto withNewerFailure = state;
+            auto changed = package("producer");
+            changed["tree"] = std::string(40, 'e');
+            scheduler.declarations(withNewerFailure, {{"native", target}}, {{idp, changed}}, Json::array({release(idp, "v1.0.0")}));
+            turn(scheduler, withNewerFailure, 6);
+            const auto nextRequest = withNewerFailure.at("items").at(itemKey).at("request").get<std::string>();
+            CHECK(nextRequest != request);
+            auto failed = owner(1, 12);
+            CHECK_EQ(scheduler.claim(withNewerFailure, false, nextRequest, failed, 7).code, 200);
+            failed.update(Json{{"status", "finished"}, {"outcome", "failed"}, {"reason", "fixture build failure"}});
+            CHECK_EQ(scheduler.report(withNewerFailure, false, nextRequest, failed, 7).code, 200);
+            scheduler.observed(
+                withNewerFailure, attemptKey(nextRequest, 1), {{"id", 12}, {"status", "completed"}, {"conclusion", "failure"}}, 7);
+            CHECK_EQ(withNewerFailure.at("items").at(itemKey).at("state"), "failed");
+            CHECK_EQ(scheduler.feed(withNewerFailure, preX, snapshots, Json::array(), 8, RestoreProof{prefix + "pre-x", 7}).code, 200);
+            CHECK_EQ(scheduler.action(withNewerFailure, "dispatch-paused", {{"paused", false}}).code, 200);
+            turn(scheduler, withNewerFailure, 9);
+            const auto publications = view(withNewerFailure, options).at("publications");
+            CHECK_EQ(publications.size(), 2U);
+            const auto repair = publications.back().at("id").get<std::string>();
+            CHECK(repair != publication);
+            const auto repaired = Json::parse(withNewerFailure.at("attempts").at(attemptKey(repair, 1)).at("document").get<std::string>());
+            CHECK_EQ(repaired.at("items"), plan.at("items"));
+            CHECK_EQ(withNewerFailure.at("items").at(itemKey).at("request"), nextRequest);
+            CHECK_EQ(scheduler.claim(withNewerFailure, true, repair, owner(1, 13), 9).code, 200);
+            scheduler.observed(
+                withNewerFailure, attemptKey(repair, 1), {{"id", 13}, {"status", "completed"}, {"conclusion", "success"}}, 10);
+            auto recoveredSnapshots = snapshots;
+            recoveredSnapshots[prefix + repair] = expiredHead;
+            auto expired = published;
+            expired.update(Json{{"publication", repair}, {"outcome", "failed"}, {"failure", "artifact-expired"}});
+            CHECK_EQ(scheduler
+                         .feed(withNewerFailure,
+                               expiredHead,
+                               recoveredSnapshots,
+                               {{"publication", repair}, {"entries", Json::array()}, {"receipts", Json::array({expired})}},
+                               10)
+                         .code,
+                     200);
+            turn(scheduler, withNewerFailure, 11);
+            CHECK_EQ(withNewerFailure.at("items").at(itemKey).at("revision"), 2U);
+            CHECK_EQ(withNewerFailure.at("items").at(itemKey).at("request"), nextRequest);
+            CHECK_EQ(view(withNewerFailure, options).at("publications").size(), 2U);
+        }
         CHECK_EQ(scheduler.feed(state, preX, snapshots, Json::array(), 7, RestoreProof{prefix + "pre-x", 6}).code, 200);
         CHECK_EQ(state.at("paused"), true);
         CHECK_EQ(state.at("items").at(itemKey).at("state"), "built");
@@ -1428,11 +1504,38 @@ namespace {
             return record.at("publication") == true;
         });
         const auto id = first->at("id").get<std::string>();
+        auto late = state;
+        const auto firstOwner = owner(1, 20);
+        CHECK_EQ(scheduler.claim(late, true, id, firstOwner, 3).code, 200);
+        auto lost = firstOwner;
+        lost.update(Json{{"status", "finished"}, {"outcome", "failed"}, {"reason", "push acknowledgement lost"}});
+        CHECK_EQ(scheduler.report(late, true, id, lost, 4).code, 200);
+        scheduler.observed(late, attemptKey(id, 1), {{"id", 20}, {"status", "completed"}, {"conclusion", "failure"}}, 5);
+        auto snapshots = late.at("snapshots");
+        scheduler.feed(late, head, snapshots, Json::array(), 5);
+        scheduler.turn(late, 5);
+        CHECK_EQ(late.at("attempts").at(attemptKey(id, 2)).at("document"), "");
+        CHECK_EQ(view(late, options).at("reservations").at("publication"), 1U);
+        const std::string committed(40, 'b');
+        snapshots["refs/snapshots/" + options.branch + "/" + id] = committed;
+        auto entries = Json::parse(first->at("document").get<std::string>()).at("items");
+        entries.at(0)["published_at"] = 4;
+        const Json ledger{
+            {"publication", id},
+            {"entries", entries},
+            {"receipts", Json::array({{{"publication", id}, {"attempt", 1}, {"request", request}, {"outcome", "published"}}})}};
+        CHECK_EQ(scheduler.feed(late, committed, snapshots, ledger, 6).code, 200);
+        const auto& recovered = late.at("attempts").at(attemptKey(id, 2));
+        CHECK_EQ(recovered.at("run_state"), "completed");
+        CHECK_EQ(recovered.at("document"), "");
+        CHECK_EQ(late.at("items").at("producer/1.0.0/native").at("state"), "published");
+        CHECK_EQ(view(late, options).at("reservations").at("publication"), 0U);
         for (unsigned attempt = 1; attempt <= 4; ++attempt) {
             const auto key = attemptKey(id, attempt);
             const auto run = attempt + 20;
-            const auto at = 200 * static_cast<Time>(attempt);
+            const auto at = 300 * static_cast<Time>(attempt);
             const auto token = owner(attempt, run);
+            scheduler.turn(state, at);
             CHECK_EQ(scheduler.claim(state, true, id, token, at).code, 200);
             auto failed = token;
             failed.update(Json{{"status", "finished"}, {"outcome", "failed"}, {"reason", "feed push failed"}});
@@ -1530,6 +1633,12 @@ namespace {
         after["revisions"]["a/1.0.0/native"] = 3;
         CHECK_EQ(persistence::stateSql(initial, after, "ready").size(), 3U);
         CHECK(persistence::stateSql(after, after, "duplicate").empty());
+        auto largePlan = initial;
+        largePlan["attempts"]["p.1/1"] = {{"document", std::string(9U * 1024U * 1024U, 'a')}};
+        const auto statements = persistence::stateSql(initial, largePlan, "");
+        CHECK(std::ranges::all_of(statements, [](const auto& sql) {
+            return sql.size() < 16U * 1024U * 1024U;
+        }));
         persistence::readRecord(initial, "70617373", "", "31");
         CHECK_EQ(initial.at("pass"), 1);
         Store store;

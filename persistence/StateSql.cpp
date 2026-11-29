@@ -21,11 +21,11 @@ namespace coreci::persistence {
             }
             return result;
         }
-        Json ledgerParts(const Json& entries) {
+        Json recordParts(const Json& record) {
             constexpr std::size_t charsPerPart = 262144;
             Json parts = Json::array();
-            if (!entries.empty()) {
-                const auto bytes = entries.dump();
+            if (!record.is_null()) {
+                const auto bytes = record.dump();
                 std::size_t start = 0;
                 std::size_t chars = 0;
                 for (std::size_t offset = 0; offset < bytes.size(); ++offset) {
@@ -41,6 +41,30 @@ namespace coreci::persistence {
                 parts.push_back(bytes.substr(start));
             }
             return parts;
+        }
+
+        void appendPart(Json& parts, const std::string& index, const Json& record) {
+            if (parts.is_null()) {
+                parts = Json::array();
+            }
+            if (index != std::to_string(parts.size()) || !record.is_string()) {
+                throw std::runtime_error("invalid state record part");
+            }
+            parts.push_back(record);
+        }
+
+        void finishParts(Json& parts, Json::value_t expected) {
+            if (!parts.empty()) {
+                std::string bytes;
+                for (const auto& part : parts) {
+                    bytes += part.get_ref<const std::string&>();
+                }
+                auto decoded = Json::parse(bytes);
+                if (decoded.type() != expected) {
+                    throw std::runtime_error("invalid joined state record");
+                }
+                parts = std::move(decoded);
+            }
         }
     } // namespace
 
@@ -63,11 +87,13 @@ namespace coreci::persistence {
             throw std::runtime_error("unknown state record");
         }
         if (name == "entries") {
-            auto& parts = state.at(name);
-            if (item != std::to_string(parts.size()) || !record.is_string()) {
-                throw std::runtime_error("invalid feed inventory part");
+            appendPart(state.at(name), item, record);
+        } else if (name == "attempts") {
+            const auto slash = item.rfind('/');
+            if (slash == std::string::npos || item.find('/') == slash) {
+                throw std::runtime_error("missing attempt part key");
             }
-            parts.push_back(record);
+            appendPart(state.at(name)[item.substr(0, slash)], item.substr(slash + 1), record);
         } else if (state.at(name).is_object()) {
             if (item.empty()) {
                 throw std::runtime_error("missing record key");
@@ -82,17 +108,9 @@ namespace coreci::persistence {
     }
 
     void finishRecords(Json& state) {
-        auto& entries = state.at("entries");
-        if (!entries.empty()) {
-            std::string bytes;
-            for (const auto& part : entries) {
-                bytes += part.get_ref<const std::string&>();
-            }
-            auto decoded = Json::parse(bytes);
-            if (!decoded.is_array()) {
-                throw std::runtime_error("invalid feed inventory");
-            }
-            entries = std::move(decoded);
+        finishParts(state.at("entries"), Json::value_t::array);
+        for (auto& attempt : state.at("attempts")) {
+            finishParts(attempt, Json::value_t::object);
         }
     }
 
@@ -105,30 +123,41 @@ namespace coreci::persistence {
         const auto erase = [&statements](const auto& section, const auto& key) {
             statements.push_back("DELETE FROM coreci_records WHERE section=" + sqlText(section) + " AND record_key=" + sqlText(key));
         };
+        const auto writeParts = [&](const auto& section, const std::string& prefix, const Json& beforeRecord, const Json& afterRecord) {
+            const auto previous = recordParts(beforeRecord);
+            const auto next = recordParts(afterRecord);
+            for (std::size_t i = 0; i < next.size(); ++i) {
+                if (i >= previous.size() || previous[i] != next[i]) {
+                    write(section, prefix + std::to_string(i), next[i]);
+                }
+            }
+            for (std::size_t i = next.size(); i < previous.size(); ++i) {
+                erase(section, prefix + std::to_string(i));
+            }
+        };
         for (const auto& [section, entries] : after.items()) {
             const auto& prior = before.at(section);
             if (section == "entries") {
                 if (prior != entries) {
-                    const auto previous = ledgerParts(prior);
-                    const auto next = ledgerParts(entries);
-                    for (std::size_t i = 0; i < next.size(); ++i) {
-                        if (i >= previous.size() || previous[i] != next[i]) {
-                            write(section, std::to_string(i), next[i]);
-                        }
-                    }
-                    for (std::size_t i = next.size(); i < previous.size(); ++i) {
-                        erase(section, std::to_string(i));
-                    }
+                    writeParts(section, "", prior.empty() ? Json() : prior, entries.empty() ? Json() : entries);
                 }
             } else if (entries.is_object()) {
                 for (const auto& [key, entry] : entries.items()) {
                     if (!prior.contains(key) || prior.at(key) != entry) {
-                        write(section, key, entry);
+                        if (section == "attempts") {
+                            writeParts(section, key + "/", prior.value(key, Json()), entry);
+                        } else {
+                            write(section, key, entry);
+                        }
                     }
                 }
-                for (const auto& [key, _] : prior.items()) {
+                for (const auto& [key, entry] : prior.items()) {
                     if (!entries.contains(key)) {
-                        erase(section, key);
+                        if (section == "attempts") {
+                            writeParts(section, key + "/", entry, Json());
+                        } else {
+                            erase(section, key);
+                        }
                     }
                 }
             } else if (prior != entries) {

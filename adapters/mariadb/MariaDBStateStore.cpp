@@ -91,11 +91,11 @@ namespace coreci::mariadb {
                         "SELECT COUNT(*),MIN(version) FROM coreci_schema",
                         [this, valid, done](const MYSQL_ROW version) {
                             if (version) {
-                                *valid = version[0] && version[1] && std::string(version[0]) == "1" && std::string(version[1]) == "10";
+                                *valid = version[0] && version[1] && std::string(version[0]) == "1" && std::string(version[1]) == "11";
                             } else if (*valid) {
                                 done();
                             } else {
-                                fail({StoreError::Kind::Corrupt, "Contract X requires schema 10"});
+                                fail({StoreError::Kind::Corrupt, "Contract X requires schema 11"});
                             }
                         },
                         [this](const auto& message, auto) {
@@ -103,7 +103,7 @@ namespace coreci::mariadb {
                         });
                 } else {
                     createSchema(0, [this, done] {
-                        execute("INSERT INTO coreci_schema (version) VALUES (10)", done);
+                        execute("INSERT INTO coreci_schema (version) VALUES (11)", done);
                     });
                 }
             },
