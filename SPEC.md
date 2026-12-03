@@ -224,11 +224,14 @@ reading, snapshots, receipts, staging feeds or restore evidence, they are supers
 are rewritten to match this section.
 
 Principles:
-- MariaDB is the only authority of core-ci. core-ci never reads the feed (no branch
-  head, refs, ledger or feed file). The feed is output, written only by publish.yml and
-  restore.yml.
-- There is one feed: branch `feed` of SNodeC/Packages.
+- MariaDB is the only authority of core-ci. Every binding, retirement, restore target
+  and retry is decided from committed MariaDB facts. core-ci never reads the feed (no
+  branch head, refs, ledger or feed file). The workflows that write the feed read it
+  to execute their own operation; their authenticated report is the only way core-ci
+  learns what happened.
+- There is one feed: branch `feed` of SNodeC/Packages. No workflow takes a feed input.
 - Central code (core-ci, Packages) contains no project-specific knowledge.
+- One writer: at most one publication or restore attempt is unsettled at any time.
 
 Y1 Roles.
  - Repositories (listed in Packages ci/registry.json, an allowlist) own ci/packages.json
@@ -237,7 +240,7 @@ Y1 Roles.
    distribution repository setup (with sha256), host packages, OpenWrt SDKs (digest,
    pinned feed revisions), runners.
  - Packages owns the workflows build.yml, publish.yml, restore.yml and smoke.yml.
- - core-ci owns admission, selection, revisions, retention decisions, dispatch, recovery.
+ - core-ci owns admission, selection, revisions, retention, dispatch and recovery.
 
 Y2 Admission.
  - Release = (repository, stable tag vMAJOR.MINOR.PATCH, peeled commit); ordering =
@@ -246,11 +249,13 @@ Y2 Admission.
    discovery admits the highest stable tag.
  - Every admitted release yields one item per declared target. A tag outside the
    declaration's "releases" range → item unsupported.
- - Pass counter N: every admission, declaration change, retry and outcome gets
-   eligibility N+1. A scheduler turn opens pass N+1 if such entries exist, commits the
-   cutoff, and fills all free reservations considering only eligibility <= N.
- - One queue per repository (admission order, tie-break SemVer); fill order = oldest
-   ready item across all queues.
+ - Every admission, declaration change, retry and committed outcome gets eligibility
+   N+1, where N is the last opened pass. A scheduler turn that finds such entries opens
+   pass N+1 and commits it as the cutoff; it then considers everything with
+   eligibility <= the newly opened pass. Mutations after the cutoff wait for the next
+   turn.
+ - One queue per repository (admission order, tie-break SemVer, then item id); fill
+   order = oldest ready item across all queues.
  - A default-branch push with a changed ci/ tree hash re-reads the declaration.
 
 Y3 Declaration, schema 2 (read at the default-branch tip = ci_commit):
@@ -265,20 +270,29 @@ Y3 Declaration, schema 2 (read at the default-branch tip = ci_commit):
    build.openwrt and build.openwrt_register) → item unsupported "no <family> hook
    declared".
 
-Y4 Items, reservations, selection.
+Y4 Items, outputs, reservations, selection.
  - Item states: enrolled → processing → built → published, or failed. Conditions of
    enrolled items, with reason: waiting, blocked (range unsatisfiable, target missing,
    prerequisite failed, closure conflict, cycle, dependency lacks openwrt_register),
    unsupported.
- - Every attempt (build, publication, restore) has a run state: dispatched → claimed →
-   completed | superseded. Reservations = attempts not completed/superseded
-   <= github_slots. A completing build hands its reservation to waiting publication
-   work first.
- - Selection per depends_on, same target, from MariaDB only: if a newer eligible
-   version in range is in progress → waiting; otherwise bind the highest published
-   output in range (highest revision). For ipk/apk only outputs whose frozen
-   declaration declares openwrt_register are bindable. Closure: one output identity
-   per package; a mismatch due to a pending refresh → waiting, otherwise blocked.
+ - Output = a published revision as recorded in MariaDB from a validated publisher
+   report: package, repository, version, revision, target, identity, source commit,
+   ci_commit, its frozen closure, and its inventory. Inventory = per split package:
+   namespace path, native name, full native version, architecture, original sha256,
+   served sha256, runtime dependencies (names of packages it requires).
+ - Availability of an output = member of the current effective feed membership in
+   MariaDB and not pending retirement.
+ - Attempt kinds: build, publication, restore. Run state: dispatched → claimed →
+   completed | superseded. Execution slots = attempts whose run is not observed
+   completed or superseded <= github_slots. A slot is released at observed
+   completion; a publication or restore remains the unsettled writer until its result
+   is applied. When a slot frees, pending writer work takes it before builds.
+ - Selection per depends_on, same target: if a newer eligible version in range is in
+   progress → waiting. Otherwise bind the highest available output in range (highest
+   revision) whose complete frozen closure is available. For ipk/apk only outputs whose
+   frozen declaration declares openwrt_register are bindable. Closure: one output
+   identity per package; a mismatch due to a pending refresh → waiting, otherwise
+   blocked.
  - A pick is committed (pick, frozen request, attempt, pending dispatch) in one
    transaction before the dispatch.
 
@@ -286,89 +300,136 @@ Y5 Identity, revisions, retry.
  - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
    contract version, identities of the bound outputs).
  - Changed identity → next revision; a running attempt is never overwritten.
- - Retry = next attempt of the same revision with byte-identical frozen inputs; only
-   while the identity is unchanged.
+ - Retry = next attempt of the same revision with byte-identical frozen inputs; allowed
+   only while the identity is unchanged and its complete frozen closure is available.
+   Otherwise the item gets a new selection (and a new revision if the identity changes).
  - A revision that was ever published is never rebuilt; it may only be republished
    from its original artifact.
- - Revision high-water mark per package×version×target in MariaDB; at cutover set
-   above every revision in the old database backup.
+ - Revision high-water mark per package×version×target in MariaDB; at cutover seeded to
+   max(revision in the old production database backup) + 1 per key. Never lowered by
+   restart or restore.
  - Refresh: a newly published producer output re-enrolls the newest published consumer
    version per target only if its binding vector changes.
+ - Operation ids (requests, publications, restores) carry an epoch chosen when the
+   database is created, so they never collide with runs of an earlier database.
 
-Y6 Retention (decided by core-ci from MariaDB, executed by the publisher).
- - Kept per package×target: the two highest published version-revisions; the runtime
-   closure of everything kept (from the recorded inventories); everything bound by an
-   active or retry-eligible attempt; everything published within the last 7 days.
- - Everything else is listed for retirement in the next publication plan.
+Y6 Retention (decided by core-ci from MariaDB at plan freeze; executed by the publisher).
+ - Keep set per target: the two highest version-revisions per package; everything
+   published within the last 7 days; the complete frozen closures of every active or
+   retry-eligible attempt and of every built item awaiting publication; the outputs
+   being published; then the runtime fixed point of all of these over the inventories'
+   runtime dependencies (every own package named in a dependency, including every
+   alternative, is kept).
+ - Everything else is marked pending retirement in the same transaction that freezes
+   the plan. Picks and retries exclude pending outputs and outputs whose closure
+   contains one. On a failed publication the marks are released; on success the
+   outputs leave the effective membership.
+ - Retention is evaluated on every scheduler turn, including idle turns. A non-empty
+   retirement set is publication work on its own; an empty set creates no attempt.
 
-Y7 build.yml (workflow_dispatch; inputs request_id, attempt, feed_branch; run-name
+Y7 build.yml (workflow_dispatch; inputs request_id, attempt; run-name
    "build <request>/<attempt>"; core-ci URLs only from the Actions variable
    CORECI_ORIGIN).
  - Request document (immutable per attempt): package, repository, commit, ci_commit,
    version, revision, target (catalog entry), closure (each bound output: package,
    repository, version, revision, identity, commit, ci_commit, inventory), contract.
- - Job: claim → catalog setup → declared build dependencies → install the exact
-   closure inventory (name, version) from the feed and verify each file's sha256
-   before installing → check out source (submodules) and ci/ at ci_commit → hook
-   (SOURCE_DIR, CI_DIR, OUTPUT_DIR, SDK_DIR, TARGET_JSON, PACKAGE_VERSION,
-   PACKAGE_RELEASE, DEPENDENCIES_JSON; no secrets in the hook environment) → upload
-   artifact (90 days) with sha256 manifest and inventory → report finished.
+ - Job: claim → catalog setup → declared build dependencies → download the exact
+   closure inventory by namespace path from `feed`, verify each served sha256, install,
+   and verify the installed native names, versions and architectures → check out
+   source (submodules) and ci/ at ci_commit → hook (SOURCE_DIR, CI_DIR, OUTPUT_DIR,
+   SDK_DIR, TARGET_JSON, PACKAGE_VERSION, PACKAGE_RELEASE, DEPENDENCIES_JSON; no
+   secrets in the hook environment) → upload artifact (90 days) with sha256 manifest
+   and inventory → report finished.
  - OpenWrt: closure recipes registered and built from their bound commit/ci_commit in
    the same SDK (staging only); only the requested item is uploaded.
  - No signing keys; never writes the feed.
 
-Y8 publish.yml (one job; environment publish; sole holder of signing keys; writes the
-   feed; run-name "publish <publication>/<attempt>").
- - Plan (immutable per publication, all attempts identical): items (request, attempt,
-   run, artifact id, artifact sha256), retirements.
- - Job: claim → download and verify artifacts → for each item decide immutability from
-   the feed itself: same native identity with the same original bytes → already
-   published; different bytes → failed "immutable-conflict"; malformed → failed
-   "artifact-invalid" → place, sign, rebuild touched indices (by-hash: previous 2
-   generations kept), apply retirements → one commit, push with lease against the head
-   it read → keep refs/rollback/feed/<publication> for the 3 newest publications plus
-   refs/rollback/feed/pre-x → report per item (published | already published |
-   failed + reason, inventory with original and served sha256 and runtime
-   dependencies) and the resulting feed commit → finished.
- - Lost confirmation (attempt completed without a final report): core-ci dispatches
-   the next attempt of the SAME plan; the publisher's immutability check makes it
-   idempotent.
- - Artifact unavailable for an item never published → next attempt of the same
-   revision (identity unchanged) or next revision (identity changed).
- - Legacy content of the pre-X feed is handled only by the publisher: carried over
-   byte-identical, indexed together with new packages, and removed 30 days after the
-   first X publication (date recorded by the publisher in the feed). core-ci knows
-   nothing about it.
- - At most one publication at a time; it may contain only retirements.
+Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-name
+   "publish <publication>/<attempt>").
+ - Plan document: stored once per publication id, byte-identical for every attempt.
+   Contents: items (request, attempt, run, artifact id, artifact sha256, package,
+   version, revision, target, identity, inventory), retirements (namespace paths).
+   Attempt, claim, run and deadlines belong to the attempt envelope, not the plan.
+ - Job: claim and verify the plan digest →
+   REPLAY: if refs/rollback/feed/<publication> exists, read the result recorded in that
+   commit and report it again (successful items as already published, same commit); no
+   download, no push, no ref change →
+   otherwise download and verify artifacts; per item decide immutability from the
+   feed: same native identity with the same original sha256 → already published;
+   different bytes → failed "immutable-conflict"; malformed → failed
+   "artifact-invalid"; retrieval error → failed "artifact-unavailable" (transient) or
+   "artifact-expired" (confirmed) → place, sign, rebuild every affected index
+   (by-hash: previous 2 generations kept), apply retirements, record the result in the
+   commit → one commit, one atomic push with lease against the head it read, creating
+   refs/rollback/feed/<publication> and deleting the rollback ref that falls out of
+   the 3 newest (pre-x and first-y are never deleted) → ONE final report.
+ - Final report (also for zero items): publication, attempt, resulting commit, per
+   item result (published | already published | failed + class + reason, inventory),
+   retirement outcome. core-ci validates it against the plan (planned items only,
+   inventories, common commit) and applies it in one transaction. Identical duplicates
+   succeed; conflicting duplicates are rejected.
+ - No final report after observed completion + grace → next attempt of the same plan.
+ - Item failures: artifact-unavailable → the next publication retries it (bounded
+   backoff); artifact-expired → never-published revision: next build attempt of the
+   same revision if Y5 retry rules allow, else a new selection; ever-published
+   revision: next revision; immutable-conflict and artifact-invalid → item failed,
+   terminal, with reason (siblings unaffected).
+ - Writer failure (push, signing, other): bounded backoff, then the publication is
+   failed with reason and can be retried by publication id; waiting consumes no slot.
+ - Legacy content of the pre-Y feed is handled only by the publisher: legacy RPM and
+   OpenWrt payloads stay byte-identical and are included in their rebuilt indices;
+   the legacy APT tree (apt/dists, apt/pool) stays frozen for old clients and is not
+   indexed with the new layout. Legacy entries are never reported as outputs and can
+   never establish "already published". The publisher removes legacy content at its
+   first invocation at or after 30 days after the commit time of
+   refs/rollback/feed/first-y (created by the first Y publication), reclaiming only
+   paths no kept entry or by-hash generation needs.
 
-Y9 restore.yml (environment publish; dispatched only by core-ci on the owner's action
-   "restore to <rollback point>"; claim-protected like every attempt).
- - Sets the feed to the rollback point's commit, push with lease; reports finished.
- - On a successful report core-ci commits in one transition: publications after that
-   point are undone; their items → built (artifact available, republished) or next
-   revision (artifact expired); core-ci becomes paused. Only the owner unpauses.
+Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
+ - Owner action "restore to <rollback point>" (a point known to MariaDB: one of the 3
+   newest publications or pre-x). core-ci persists the restore intent, pauses new
+   picks, waits until the current writer is settled and no build is processing, then
+   dispatches restore.yml with an immutable restore document (target point and its
+   commit). Pause never blocks settling the previous writer or executing the restore.
+ - Job: claim and verify → if the feed head already equals the target commit, report
+   success (idempotent) → otherwise move `feed` to the target commit with lease → one
+   final report (target, resulting commit).
+ - core-ci stores the effective output membership of every retained rollback point
+   (pre-x: no Y outputs). On a validated success it applies in one transaction: the
+   effective membership becomes the point's membership (outputs published later leave
+   it, outputs retired later return), items published later → built (original
+   artifact available, republished) or next revision (artifact expired), publication
+   history, ever-published facts and revision maxima are kept, and core-ci stays
+   paused. Only the owner resumes.
 
 Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
  - POST /api/v1/{requests|publications|restores}/{id}/claim (run_id, run_attempt,
-   attempt): 200 signed {"id","attempt","run_id","run_attempt","document_sha256"} for
-   the owner, idempotently; 409 for another run, a stale attempt or run_attempt > 1.
-   The workflow works only on a valid signature (<= 5 min), matching ids and a
-   matching document hash.
- - POST …/report: started | per item (publications) | finished. finished may arrive
-   before started; duplicates idempotent; terminal states monotonic; 503 when storage
-   is unavailable (workflow retries with backoff).
+   attempt): 200 signed {"id","attempt","run_id","run_attempt","granted":true,
+   "document_sha256"} for the owner, idempotently; 409 for another run, a stale
+   attempt or run_attempt > 1. The workflow works only on a valid signature
+   (<= 5 min), matching ids and a matching document hash.
+ - GET /api/v1/{requests|publications|restores}/{id}/attempts/{attempt}: the document.
+ - POST …/report: started | finished. finished may arrive before started; duplicates
+   idempotent; terminal states monotonic; 503 when storage is unavailable (workflow
+   retries with backoff).
 
-Y11 Recovery (all from MariaDB plus the GitHub Actions API for runs, never the feed).
- - Runs are observed by polling (default 5 min) independently of callbacks; unknown
-   run ids are looked up by run-name.
+Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
+ - Runs are observed by polling (default 5 min) independently of callbacks; unknown run
+   ids are looked up by run-name among runs created after the attempt was dispatched,
+   and adopted only if the claim owner matches. Runs of an earlier database are never
+   adopted.
  - Deadlines: queue 2 h, execution claim + 6 h, callback grace 15 min after observed
-   completion. Completed without a final report → failed (builds) or next attempt of
-   the same plan (publications, restores).
- - Dispatch failure: 4xx → bounded retries, then failed "dispatch rejected <status>";
-   5xx/transport error → re-dispatch the same attempt with backoff (the claim fences
-   duplicates). No run found and no claim past the queue deadline → superseded, the
-   reservation passes to the next attempt.
- - Pause stops new builds and publications; observation and reconciliation continue.
+   completion. Overdue known runs: request cancellation, observe completion, then
+   replace. Completed without a final report → failed (builds) or next attempt of the
+   same document (publications, restores).
+ - Dispatch failure: 4xx with no earlier uncertain dispatch of the same attempt →
+   bounded retries, then failed "dispatch rejected <status>"; 5xx/transport error →
+   re-dispatch the same attempt with backoff (the claim fences duplicates); an earlier
+   uncertain dispatch stays uncertain despite a later 4xx. Absence is established only
+   by an exhaustive run lookup plus no claim past the queue deadline → superseded, and
+   the slot passes to the next attempt.
+ - Pause stops new builds and publications; observation, settling the current writer
+   and an owner restore continue.
 
 Y12 Versions and feed layout.
  - deb <version>-<revision>~<codename>; rpm <version>-<revision>.<disttag>;
@@ -377,7 +438,7 @@ Y12 Versions and feed layout.
    <release>/<arch>/; openwrt/<release>/<arch>/; keys/. Release fields: Origin
    SNodeC/Packages, Label SNode.C, Acquire-By-Hash, SHA256 only, InRelease +
    Release.gpg. The ledger publications.json is written by the publisher for humans
-   and for its own immutability check.
+   and for its own immutability and replay checks.
 
 Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
  - Input: family or target id, optional repositories and refs. Builds all selected
