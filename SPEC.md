@@ -466,6 +466,51 @@ Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
    repositories in dependency order in one job with the same catalog, hooks and
    build.py functions; uploads an artifact with packages and a summary.
 
+Y14 Scheduling by resumable graph traversal.
+ - Each build item (package version × target) is a node. Enrollment records its
+   forward prerequisite edges and allowed versions for that target, including
+   prerequisites with no published output. Live enrollment and declaration or
+   target changes update the affected edges at the applicable Y2 cutoff. No item
+   records or queries its dependents.
+ - One root pass enumerates every non-retired item once per round, including
+   published consumers and blocked items. Y2 limits decisions to eligible inputs.
+   A consumer calls its prerequisites and compares the revisions and identities
+   it was built against with the current selection. Apply Y4 selection and Y5
+   refresh before any fast path. Reconsider a blocked item when a missing
+   prerequisite appears. This traversal replaces the separate global dependency
+   rescan.
+ - When A calls B, an available output selected under Y4 returns immediately.
+   A queued or building B, or a built B awaiting publication, returns "in
+   progress" to later callers. A failed or blocked B returns its reason under
+   the existing blocking rules. Recursive calls may revisit shared prerequisites.
+   Cycle detection uses the active dependency path. There is no round-wide
+   visited set or prerequisite counter.
+ - If B needs a build and none is underway, the calling traversal visits B's
+   prerequisites and discovers readiness. The existing queue alone selects work
+   under Y2/Y4, including writer priority, and atomically commits the reservation,
+   frozen request, attempt and pending dispatch before dispatch. This prevents
+   duplicate triggers. The traversal that takes on B parks one continuation
+   recording where to resume A. Parking never holds a round open. Other callers
+   continue with other work. Later root passes revisit their waiting items.
+ - B returns its output to the parked A only after the publisher's validated Y8
+   final report commits "published" or "already published" for B's selected
+   revision in MariaDB. Core-ci never inspects the feed. A continues at its next
+   prerequisite or becomes ready for queue selection. Terminal failure releases
+   the parked call with the reason. Transient failure follows Y8 retry rules.
+   Before dispatching A, recheck its inputs and Y2 cutoff. Resumed and newly
+   discovered items use the same queue order and priority.
+ - Parked continuations are derived state and are never persisted. At startup a
+   root pass picks up unfinished work from committed state. Startup arms the
+   applicable Y11 timers; due deadlines wake the scheduler and timers are
+   rearmed as needed. After startup, only commits changing readiness, eligibility
+   or capacity trigger a dependency round. Claims and started reports alone do
+   not. At most one root pass runs at a time. Qualifying commits during a pass
+   coalesce into one further pass. A no-op pass never marks itself dirty. With
+   no pending work the scheduler sleeps until the next relevant event or deadline.
+ - Version selection, pass cutoffs, slot limits, retry rules, publication
+   priority, retirement, frozen build inputs and the GitHub dispatch, claim,
+   report and cancel interfaces retain their existing meaning.
+
 ---
 
 ## 8. Acceptance
