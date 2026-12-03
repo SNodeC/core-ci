@@ -1172,27 +1172,48 @@ namespace coreci {
 
     Json view(const Json& state, const Options& options, Time now) {
         Json items = Json::array(), publications = Json::array(), ready = Json::array(), slots = Json::array(), blockers = Json::object();
+        Json publicationAwaitingReport;
         Json reservations{{"slots", options.slots}, {"queued", 0}, {"running", 0}, {"publication", 0}};
         for (const auto* item : readyItems(state)) {
             ready.push_back(keyFor(*item));
         }
         for (const auto& record : state.at("attempts")) {
-            if (reserved(record)) {
-                const bool publication = record.at("publication") == true;
-                const auto* kind = publication ? "publication" : (record.at("run_state") == "claimed" ? "running" : "queued");
-                reservations[kind] = reservations[kind].get<unsigned>() + 1;
+            const bool publication = record.at("publication") == true;
+            const bool held = reserved(record);
+            const bool awaitingReport = publication && !held && record.at("run_state") == "completed" && record.at("reconciled") == false &&
+                                        !record.contains("report") && !record.contains("retry_at");
+            if (held || awaitingReport) {
+                const bool claimed = record.at("run_state") == "claimed";
                 const auto revision =
                     publication ? Json(nullptr) : Json::parse(record.at("document").get<Text>()).at("inputs").at("revision");
-                slots.push_back({{"kind", publication ? "publication" : "build"},
-                                 {"item", record.at(publication ? "id" : "item")},
-                                 {"revision", revision},
-                                 {"attempt", record.at("attempt")},
-                                 {"run", record.at("run")},
-                                 {"run_state", record.at("run_state")},
-                                 {"stage", record.at("dispatch") == "batching" ? "batching" : attemptStage(record)},
-                                 {"since", record.value("claimed_at", record.at("queue_at").get<Time>() - options.queue)}});
+                Text stage = publication ? "dispatched" : attemptStage(record);
+                if (awaitingReport) {
+                    stage = "awaiting_report";
+                } else if (publication && record.at("dispatch") == "batching") {
+                    stage = "batching";
+                } else if (publication && claimed) {
+                    stage = "running";
+                }
+                Json slot{{"kind", publication ? "publication" : "build"},
+                          {"item", record.at(publication ? "id" : "item")},
+                          {"revision", revision},
+                          {"attempt", record.at("attempt")},
+                          {"run", record.at("run")},
+                          {"run_state", record.at("run_state")},
+                          {"stage", stage},
+                          {"since", record.value("claimed_at", record.at("queue_at").get<Time>() - options.queue)}};
+                if (publication && record.at("document") != "") {
+                    slot["item_count"] = frozenPublication(state, record).at("items").size();
+                }
+                if (held) {
+                    const auto* kind = publication ? "publication" : (claimed ? "running" : "queued");
+                    reservations[kind] = reservations[kind].get<unsigned>() + 1;
+                    slots.push_back(std::move(slot));
+                } else {
+                    publicationAwaitingReport = std::move(slot);
+                }
             }
-            if (record.at("publication") == true) {
+            if (publication) {
                 publications.push_back({{"id", record.at("id")},
                                         {"attempt", record.at("attempt")},
                                         {"run", record.at("run")},
@@ -1258,6 +1279,7 @@ namespace coreci {
                 {"generated_at", now},
                 {"ready", std::move(ready)},
                 {"slots", std::move(slots)},
+                {"publication_awaiting_report", std::move(publicationAwaitingReport)},
                 {"blockers", std::move(blockers)},
                 {"dispatch_gate", gate},
                 {"publication_next", reservations.at("publication") == 0 && publicationWork(state, now)},

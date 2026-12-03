@@ -5,7 +5,7 @@ import {mkdir, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
-const [origin, profile, screenshots, id] = process.argv.slice(2);
+const [origin, profile, screenshots, id, publicationId, publicationRun] = process.argv.slice(2);
 const chrome = spawn(process.env.CHROME_BIN || "google-chrome", [
     "--headless", "--no-first-run", "--disable-background-networking", "--ignore-certificate-errors",
     "--remote-debugging-pipe", "--window-size=1440,1080", "--user-data-dir=" + profile
@@ -82,6 +82,9 @@ try {
     assert.match(before, /\d+s$/);
     assert.match(await evaluate(`${duration}.title`), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/);
     await waitFor(`${duration}.textContent !== ${JSON.stringify(before)}`);
+    const publication = `document.querySelector('.overview section:first-child a[href$="/actions/runs/${publicationRun}"]')`;
+    assert.equal(await evaluate(`${publication}.textContent`), "Publication " + publicationId);
+    assert.match(await evaluate(`${publication}.closest("li").textContent`), / · running · 1 item · \d+s$/);
     const blockerRows = await evaluate(`Array.from(document.querySelectorAll(".overview section:last-child > ul:first-of-type > li"),
         row => [row.textContent, row.querySelectorAll("a").length])`);
     assert.equal(blockerRows.length, 11);
@@ -128,7 +131,7 @@ try {
     assert(await evaluate(`${card}.innerText.includes("1.0.0-99") && ${card}.innerText.includes("${"c".repeat(64)}")`));
     assert(await evaluate(`${card}.querySelector('a[href$="/commit/${"a".repeat(40)}"]') !== null`));
     assert(await evaluate(`${card}.querySelector('a[href$="/tree/${"b".repeat(40)}"]') !== null`));
-    console.log("Dashboard overview, elapsed time, repository, exact revision and historical fallback passed");
+    console.log("Dashboard overview, publication run link, elapsed time, repository and historical fallback passed");
 } finally {
     const exited = once(chrome, "exit");
     chrome.kill();

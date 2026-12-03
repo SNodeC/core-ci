@@ -63,16 +63,27 @@ function elapsed(since) {
     return (hours ? hours + "h " : "") + (minutes || hours ? minutes + "m " : "") + seconds % 60 + "s";
 }
 
+function slotRow(slot) {
+    const item = items.get(slot.item);
+    const run = slot.run && github(state.workflow_repository, "actions/runs/" + slot.run);
+    const duration = node("time", elapsed(slot.since));
+    duration.dataset.since = slot.since;
+    duration.title = stamp(slot.since);
+    let label = item ? itemLink(item, slot.revision, slot.attempt) : slot.item;
+    let detail = "";
+    if (slot.kind === "publication") {
+        const name = "Publication " + slot.item;
+        label = run ? link(run, name) : name;
+        if (slot.item_count !== undefined) {
+            detail = " · " + slot.item_count + (slot.item_count === 1 ? " item" : " items");
+        }
+    }
+    return [label, " · " + title(slot.stage) + detail + " · ", duration,
+        ...(slot.kind === "build" && run ? [" · ", link(run, "Run " + slot.run)] : [])];
+}
+
 function overview() {
-    const running = state.slots.map(slot => {
-        const item = items.get(slot.item);
-        const label = item ? itemLink(item, slot.revision, slot.attempt) : slot.item;
-        const duration = node("time", elapsed(slot.since));
-        duration.dataset.since = slot.since;
-        duration.title = stamp(slot.since);
-        return [label, " · " + title(slot.stage) + " · ", duration,
-            ...(slot.run ? [" · ", link(github(state.workflow_repository, "actions/runs/" + slot.run), "Run " + slot.run)] : [])];
-    });
+    const running = state.slots.map(slotRow);
     const ready = new Set(state.ready);
     const next = state.ready.slice(0, 6).map(id => [itemLink(items.get(id))]);
     const groups = Object.entries(Object.groupBy(state.items.filter(item => item.blocker), item => item.blocker))
@@ -89,7 +100,8 @@ function overview() {
     const failures = state.items.filter(item => item.stage === "failed").sort((a, b) => b.finished_at - a.finished_at)
         .slice(0, 6).map(item => [itemLink(item), " · " + item.reason, ...(item.retryable ? [" ", retry(item)] : [])]);
     work.replaceChildren(
-        panel("Running", node("p", state.slots.length + " of " + state.reservations.slots + " slots reserved"), list(running, "No reserved attempts.")),
+        panel("Running", node("p", state.slots.length + " of " + state.reservations.slots + " slots reserved"), list(running, "No reserved attempts."),
+            ...(state.publication_awaiting_report ? [node("p", ...slotRow(state.publication_awaiting_report))] : [])),
         panel("Next", node("p", "Dispatch gate · " + title(state.dispatch_gate)),
             node("p", state.publication_next ? "Unreserved publication work" : "No publication waiting"),
             node("h3", "Ready now, as of " + stamp(state.generated_at) + ", pass " + state.pass), list(next, "No ready targets.", "ol")),

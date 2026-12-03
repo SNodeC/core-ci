@@ -38,7 +38,9 @@ def item_state(fx, values):
 def check_dashboard(build):
     assets = Path(__file__).resolve().parents[1] / "app" / "dashboard"
     screenshots = os.environ.get("CORECI_DASHBOARD_SCREENSHOTS")
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+    options = {"github_slots": "3", "batch-delay": "4", "callback-grace": "30"} if screenshots else {}
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, coreci_options=options) as fx:
         if screenshots:
             fx.catalog["targets"].extend(dict(fx.catalog["targets"][0], id=f"t{index}") for index in range(3, 7))
             for package in ("owner/a", "owner/b", "owner/c"):
@@ -75,15 +77,38 @@ def check_dashboard(build):
             assert fx.callback(failed_values, "report", **facts, status="finished", outcome="failed",
                                reason="Package tests failed").status == 200
             fx.runs[failed_run].update(status="completed", conclusion="failure")
+            built_run, built_values = fx.dispatches.get(timeout=12)
+            finish_build(fx, built_run, built_values)
+
+            def publication_slot(stage):
+                return next((slot for slot in fx.status()["slots"] if slot["kind"] == "publication"
+                             and slot["stage"] == stage), None)
+
+            batching = eventually(lambda: publication_slot("batching"))
+            assert batching and batching["run"] == 0 and "item_count" not in batching
+            publication_run, publication = fx.dispatches.get(timeout=12)
+            while "publication_id" not in publication:
+                publication_run, publication = fx.dispatches.get(timeout=12)
+            publication_id = publication["publication_id"]
+            dispatched = eventually(lambda: publication_slot("dispatched"))
+            assert dispatched and dispatched["item"] == publication_id and dispatched["item_count"] == 1
+            assert fx.callback(publication, "claim", attempt=1, run_id=publication_run, run_attempt=1).status == 200
             assert fx.webhook("owner/a", "v0.9.0") == 200
             assert fx.post("/api/admit-tag", {"repo": "owner/a", "tag": "v0.9.0"})[0] == 200
-            assert eventually(lambda: fx.status()["ready"] and len(fx.status()["slots"]) == 2
+            assert eventually(lambda: fx.status()["ready"] and len(fx.status()["slots"]) == 3
                               and any(slot["stage"] == "queued_on_github" and slot["run"] for slot in fx.status()["slots"])
                               and item_state(fx, failed_values) == "failed"
                               and any(row["version"] == "0.9.0" and row.get("condition") == "unsupported"
                                       for row in fx.status()["items"]))
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
-                            fx.app, str(fx.work / "chrome"), screenshots, item["id"]], check=True, timeout=40)
+                            fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
+                           check=True, timeout=40)
+            fx.runs[publication_run].update(status="completed", conclusion="success")
+            pending = eventually(lambda: fx.status()["publication_awaiting_report"])
+            assert pending and pending["stage"] == "awaiting_report" and pending["item"] == publication_id
+            assert pending["run"] == publication_run and pending["item_count"] == 1
+            assert fx.status()["reservations"]["publication"] == 0
+            assert all(slot["item"] != publication_id for slot in fx.status()["slots"])
 
         custom = fx.work / "custom"
         custom.mkdir()
