@@ -220,8 +220,9 @@ and Pause. Public JSON and badges derive from the same committed state.
 ## 7. Contract Y — scheduling, execution, publication (authoritative)
 
 Contract Y replaces Contract X v2 completely. Where §0–§6 or §8 still describe feed
-reading, snapshots, receipts, staging feeds or restore evidence, they are superseded and
-are rewritten to match this section.
+reading, snapshots, receipts, staging feeds, feed_branch inputs, restore evidence or
+the X rollout, they are superseded. The Y implementation rewrites §0–§6 and §8 to
+match this section and removes IMPLEMENTATION-X.md in the same change.
 
 Principles:
 - MariaDB is the only authority of core-ci. Every binding, retirement, restore target
@@ -301,7 +302,10 @@ Y5 Identity, revisions, retry.
    contract version, identities of the bound outputs).
  - Changed identity → next revision; a running attempt is never overwritten.
  - Retry = next attempt of the same revision with byte-identical frozen inputs; allowed
-   only while the identity is unchanged and its complete frozen closure is available.
+   only while the identity is unchanged, its complete frozen closure is available, and
+   every frozen split path and served sha256 equals the current MariaDB inventory. A
+   mismatch requires a fresh selection; changed bound bytes mean a new identity and so a
+   new revision.
    Otherwise the item gets a new selection (and a new revision if the identity changes).
  - A revision that was ever published is never rebuilt; it may only be republished
    from its original artifact.
@@ -368,6 +372,11 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
    retirement outcome. core-ci validates it against the plan (planned items only,
    inventories, common commit) and applies it in one transaction. Identical duplicates
    succeed; conflicting duplicates are rejected.
+ - core-ci freezes only plans whose complete encoded success report fits the receiver
+   limit (§6); an item whose report alone cannot fit is never planned and is failed
+   with reason "report too large".
+ - A confirmed failure before the push reports finished with its failure class and
+   reason and no resulting commit. An uncertain push outcome follows same-plan replay.
  - No final report after observed completion + grace → next attempt of the same plan.
  - Item failures: artifact-unavailable → the next publication retries it (bounded
    backoff); artifact-expired → never-published revision: next build attempt of the
@@ -376,14 +385,20 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
    terminal, with reason (siblings unaffected).
  - Writer failure (push, signing, other): bounded backoff, then the publication is
    failed with reason and can be retried by publication id; waiting consumes no slot.
+ - Retry by publication id first rechecks and atomically reacquires every retirement
+   mark against the current keep set (Y6); if any planned retirement is now protected,
+   the old plan is ineligible and the remaining work is planned afresh. Idle turns never
+   recreate an unchanged, terminally failed retirement set; a retry or a changed set
+   makes it eligible again.
  - Legacy content of the pre-Y feed is handled only by the publisher: legacy RPM and
    OpenWrt payloads stay byte-identical and are included in their rebuilt indices;
    the legacy APT tree (apt/dists, apt/pool) stays frozen for old clients and is not
    indexed with the new layout. Legacy entries are never reported as outputs and can
-   never establish "already published". The publisher removes legacy content at its
-   first invocation at or after 30 days after the commit time of
-   refs/rollback/feed/first-y (created by the first Y publication), reclaiming only
-   paths no kept entry or by-hash generation needs.
+   never establish "already published". The publisher removes legacy content in the
+   first invocation that executes a fresh plan (not a replay) at or after 30 days after
+   the commit time of refs/rollback/feed/first-y (created by the first Y publication),
+   reclaiming only paths no kept entry or by-hash generation needs. Replay never
+   mutates anything.
 
 Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
  - Owner action "restore to <rollback point>" (a point known to MariaDB: one of the 3
@@ -397,10 +412,13 @@ Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
  - core-ci stores the effective output membership of every retained rollback point
    (pre-x: no Y outputs). On a validated success it applies in one transaction: the
    effective membership becomes the point's membership (outputs published later leave
-   it, outputs retired later return), items published later → built (original
-   artifact available, republished) or next revision (artifact expired), publication
-   history, ever-published facts and revision maxima are kept, and core-ci stays
-   paused. Only the owner resumes.
+   it, outputs retired later return); a current item whose exact revision and identity
+   are present at the target becomes published and loses any pending republication;
+   only revisions absent at the target take the missing-output rule (→ built with the
+   original artifact available, republished, or next revision if the artifact expired);
+   newer item attempts, publication history, ever-published facts and revision maxima
+   are kept; core-ci stays paused. Only the owner resumes. Restore works in both
+   directions between retained points.
 
 Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
  - POST /api/v1/{requests|publications|restores}/{id}/claim (run_id, run_attempt,
@@ -427,7 +445,10 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    re-dispatch the same attempt with backoff (the claim fences duplicates); an earlier
    uncertain dispatch stays uncertain despite a later 4xx. Absence is established only
    by an exhaustive run lookup plus no claim past the queue deadline → superseded, and
-   the slot passes to the next attempt.
+   the slot passes to the next attempt. After the queue deadline, if an exhaustive
+   lookup finds only terminal matching runs and no claim exists, the unclaimed attempt
+   is fenced (later claims get 409) and superseded the same way. A non-terminal match
+   or an inconclusive lookup stays under observation.
  - Pause stops new builds and publications; observation, settling the current writer
    and an owner restore continue.
 
