@@ -501,17 +501,22 @@ namespace coreci {
         return attempt.at("run_state") != "completed" && attempt.at("run_state") != "superseded";
     }
 
+    static std::optional<unsigned> publicationSequence(const Text& id) {
+        std::optional<unsigned> sequence;
+        if (id.starts_with("p.")) {
+            unsigned number = 0;
+            const auto parsed = std::from_chars(id.data() + 2, id.data() + id.size(), number);
+            if (parsed.ec == std::errc{} && parsed.ptr == id.data() + id.size() && number > 0) {
+                sequence = number;
+            }
+        }
+        return sequence;
+    }
+
     std::optional<unsigned> feedSequence(const Json& ledger) {
         std::optional<unsigned> sequence = ledger.is_array() ? std::optional{0U} : std::nullopt;
         if (ledger.contains("publication") && ledger.at("publication").is_string()) {
-            const auto id = ledger.at("publication").get<Text>();
-            unsigned number = 0;
-            if (id.starts_with("p.")) {
-                const auto parsed = std::from_chars(id.data() + 2, id.data() + id.size(), number);
-                if (parsed.ec == std::errc{} && parsed.ptr == id.data() + id.size() && number > 0) {
-                    sequence = number;
-                }
-            }
+            sequence = publicationSequence(ledger.at("publication").get_ref<const Text&>());
         }
         return sequence;
     }
@@ -949,7 +954,8 @@ namespace coreci {
             }
         }
 
-        void reconcileFeed(Json& state, const Json& snapshots, const Json& ledger, Time now, const Options& config) {
+        void reconcileFeed(
+            Json& state, const Json& snapshots, const Json& ledger, unsigned sequence, Time now, const Options& config) {
             const auto receipts = ledger.is_object() ? ledger.at("receipts") : Json::array();
             state["acks"] = Json::array();
             for (const auto& receipt : receipts) {
@@ -961,9 +967,12 @@ namespace coreci {
             for (auto& record : state["attempts"]) {
                 if (record.at("publication") == true && !record.value("reconciled", false) &&
                     (record.at("document") != "" || record.at("attempt") > 1)) {
-                    const auto plan = frozenPublication(state, record);
-                    const Text ref = "refs/snapshots/" + config.branch + "/" + record.at("id").get<Text>();
-                    if (snapshots.contains(ref)) {
+                    const auto& id = record.at("id").get_ref<const Text&>();
+                    const Text ref = "refs/snapshots/" + config.branch + "/" + id;
+                    const bool snapshotVisible = snapshots.contains(ref);
+                    const auto publication = publicationSequence(id);
+                    if (snapshotVisible && publication && *publication <= sequence) {
+                        const auto plan = frozenPublication(state, record);
                         for (const auto& itemPlan : plan.at("items")) {
                             auto& item = state["items"][keyFor(itemPlan)];
                             auto& source = state["attempts"].at(
@@ -1016,7 +1025,7 @@ namespace coreci {
                             record["fenced"] = true;
                         }
                         record["reconciled"] = true;
-                    } else if (record.at("run_state") == "completed" &&
+                    } else if (!snapshotVisible && record.at("run_state") == "completed" &&
                                (record.contains("report") || record.at("completed_at").get<Time>() + config.grace <= now)) {
                         const auto failures = record.value("failures", 0U) + 1;
                         if (failures <= 3) {
@@ -1069,7 +1078,7 @@ namespace coreci {
             state["observed_sequence"] = *sequence;
             state["snapshots"] = snapshots;
             state["entries"] = entries;
-            reconcileFeed(state, snapshots, ledger, now, config);
+            reconcileFeed(state, snapshots, ledger, *sequence, now, config);
             if (changed || state.at("retention") != "failed") {
                 state["retention"] = retirements(entries, now).empty() ? "" : "pending";
             }
