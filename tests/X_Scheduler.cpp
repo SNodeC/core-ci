@@ -1550,7 +1550,8 @@ namespace {
         refs[base + "published"] = std::string(40, '5');
         auto rotated = state;
         refs[base + first.at("publication").get<std::string>()] = std::string(40, '5');
-        scheduler.feed(rotated, std::string(40, '5'), refs, Json::array(), 3);
+        const Json ledger{{"publication", first.at("publication")}, {"entries", Json::array()}, {"receipts", Json::array()}};
+        scheduler.feed(rotated, std::string(40, '5'), refs, ledger, 3);
         CHECK_EQ(rotated.at("rollback"), Json::array({base + "3", base + "4", base + first.at("publication").get<std::string>()}));
         CHECK_EQ(rotated.at("attempts").at(attemptKey(request, 1)).at("pin"), head);
         for (const std::string stage : {"processing", "built", "retry", "released"}) {
@@ -1613,6 +1614,22 @@ namespace {
             {"publication", id},
             {"entries", entries},
             {"receipts", Json::array({{{"publication", id}, {"attempt", 1}, {"request", request}, {"outcome", "published"}}})}};
+        auto mixed = state;
+        CHECK_EQ(scheduler.claim(mixed, true, id, firstOwner, 3).code, 200);
+        CHECK_EQ(scheduler.report(mixed, true, id, lost, 4).code, 200);
+        scheduler.observed(mixed, attemptKey(id, 1), {{"id", 20}, {"status", "completed"}, {"conclusion", "failure"}}, 5);
+        const auto buildState = mixed.at("items").at("producer/1.0.0/native").at("state");
+        CHECK_EQ(scheduler.feed(mixed, head, snapshots, Json::array(), 5).code, 200);
+        CHECK_EQ(mixed.at("items").at("producer/1.0.0/native").at("state"), buildState);
+        CHECK_EQ(mixed.at("attempts").at(attemptKey(id, 1)).at("reconciled"), false);
+        CHECK(!mixed.at("attempts").at(attemptKey(id, 1)).contains("retry_at"));
+        auto missingReceipt = mixed;
+        auto incompleteLedger = ledger;
+        incompleteLedger["receipts"] = Json::array();
+        CHECK_EQ(scheduler.feed(missingReceipt, committed, snapshots, incompleteLedger, 6).code, 200);
+        CHECK_EQ(missingReceipt.at("items").at("producer/1.0.0/native").at("reason"), "publication receipt is missing");
+        CHECK_EQ(scheduler.feed(mixed, committed, snapshots, ledger, 6).code, 200);
+        CHECK_EQ(mixed.at("items").at("producer/1.0.0/native").at("state"), "published");
         CHECK_EQ(scheduler.feed(late, committed, snapshots, ledger, 6).code, 200);
         const auto& recovered = late.at("attempts").at(attemptKey(id, 2));
         CHECK_EQ(recovered.at("run_state"), "completed");
