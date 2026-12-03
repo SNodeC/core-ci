@@ -41,7 +41,7 @@ def check_dashboard(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
         if screenshots:
             fx.catalog["targets"].extend(dict(fx.catalog["targets"][0], id=f"t{index}") for index in range(3, 7))
-            for package in ("owner/a", "owner/b"):
+            for package in ("owner/a", "owner/b", "owner/c"):
                 fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
         fx.ready()
         assert b'id="work"' in fx.request("/").read()
@@ -67,12 +67,8 @@ def check_dashboard(build):
             assert "attempts" not in snapshot and "publications" not in snapshot
             assert all("attempts" not in row for row in snapshot["items"])
 
-        def capture(layout):
-            subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
-                            fx.app, str(fx.work / ("chrome-" + layout)), screenshots, layout, item["id"]],
-                           check=True, timeout=40)
-
         if screenshots:
+            assert fx.webhook("owner/c") == 200
             failed_run, failed_values = fx.dispatches.get(timeout=12)
             facts = dict(attempt=1, run_id=failed_run, run_attempt=1)
             assert fx.callback(failed_values, "claim", **facts).status == 200
@@ -82,15 +78,17 @@ def check_dashboard(build):
             assert fx.webhook("owner/a", "v0.9.0") == 200
             assert fx.post("/api/admit-tag", {"repo": "owner/a", "tag": "v0.9.0"})[0] == 200
             assert eventually(lambda: fx.status()["ready"] and len(fx.status()["slots"]) == 2
+                              and any(slot["stage"] == "queued_on_github" and slot["run"] for slot in fx.status()["slots"])
                               and item_state(fx, failed_values) == "failed"
                               and any(row["version"] == "0.9.0" and row.get("condition") == "unsupported"
                                       for row in fx.status()["items"]))
-            capture("built-in")
+            subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
+                            fx.app, str(fx.work / "chrome"), screenshots, item["id"]], check=True, timeout=40)
 
         custom = fx.work / "custom"
         custom.mkdir()
         shutil.copyfile(assets / "index.html", custom / "index.html")
-        shutil.copyfile(assets / "mockup" / "style.css", custom / "style.css")
+        (custom / "style.css").write_bytes((assets / "style.css").read_bytes() + b"\n/* custom fixture */\n")
         shutil.copyfile(assets / "app.js", custom / "app.js")
         (custom / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
         (custom / "symlink.txt").symlink_to(fx.work / "fixture.crt")
@@ -105,8 +103,6 @@ def check_dashboard(build):
         assert icon.headers.get_content_type() == "image/svg+xml" and b"<svg" in icon.read()
         for invalid in ("", "symlink.txt", "../fixture.crt", "%2e%2e%2ffixture.crt", "%2Fetc%2Fpasswd"):
             assert fx.request("/dashboard-assets/" + invalid).status == 404, invalid
-        if screenshots:
-            capture("mock-up")
         (custom / "index.html").unlink()
         assert fx.request("/").status == 404
         assert fx.request(path, browser=False).status == 200

@@ -129,10 +129,6 @@ if(CORECI_WITH_SNODEC)
                   app/dashboard/app.js
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard
     )
-    install(FILES app/dashboard/index.html app/dashboard/app.js
-                  app/dashboard/mockup/style.css
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard-mockup
-    )
     install(FILES adapters/mariadb/Schema.sql
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci
     )

@@ -13,7 +13,7 @@ secret-file paths come from the SNode.C configuration.
 Set `dashboard-assets` in the coreci section to use a directory containing
 `index.html`, `style.css`, and `app.js`. Additional files with simple filenames
 are served at `/dashboard-assets/<filename>` after dashboard authentication.
-The installed `/usr/share/core-ci/dashboard-mockup` is a complete example.
+Use the files in `/usr/share/core-ci/dashboard` as a starting point for custom sets.
 Leave the setting empty for the compiled-in dashboard. The daemon must be able
 to read the selected asset files.
 

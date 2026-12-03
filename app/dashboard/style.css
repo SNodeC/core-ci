@@ -1,47 +1,40 @@
 :root {
-    color-scheme: light dark;
-    --page: light-dark(#f3f5f4, #101916);
-    --surface: light-dark(#fff, #17241f);
-    --ink: light-dark(#182922, #e1eee7);
-    --muted: light-dark(#496356, #a4bbaf);
-    --border: light-dark(#cedbd3, #344d41);
-    --accent: light-dark(#176346, #98dfbd);
-    font: 15px/1.5 system-ui, sans-serif;
+    color-scheme: light;
+    --page: #eef2f6;
+    --surface: #fff;
+    --ink: #142339;
+    --muted: #4a5b71;
+    --border: #d7e0eb;
+    --accent: #1452aa;
+    font: 16px/1.5 system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); }
 a { color: var(--accent); text-underline-offset: .2em; }
-header { background: var(--surface); border-bottom: 1px solid var(--border); }
-.bar, nav, main { width: min(1380px, calc(100% - 3rem)); margin: auto; }
-.bar, nav, form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-.bar { padding-block: .9rem; }
-.brand { color: var(--ink); font-size: 1.35rem; font-weight: 750; margin-right: auto; text-decoration: none; }
-#connection, #session, #context { color: var(--muted); }
-nav { padding-bottom: .85rem; gap: .5rem 1.4rem; }
-nav a { font-weight: 620; }
-main { padding-block: 2rem 3rem; }
-h1, h2, h3 { line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
-h1 { font-size: clamp(1.75rem, 3vw, 2.45rem); letter-spacing: -.035em; }
-h2 { font-size: 1.25rem; }
-h3 { font-size: .95rem; }
-p { margin: .55rem 0; overflow-wrap: anywhere; }
-#work { margin-top: 1.25rem; }
-.overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+header { background: #142339; color: #e4ecf7; }
+.bar, nav, main { width: min(1120px, calc(100% - 2rem)); margin: auto; }
+.bar, nav, form { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem; }
+.bar { padding-block: 1rem; }
+.brand { color: white; font-size: 1.4rem; font-weight: 750; margin-right: auto; text-decoration: none; }
+nav { padding-bottom: .65rem; }
+nav a { color: #e6effc; padding: .3rem .6rem; text-decoration: none; border-radius: .35rem; }
+nav a:hover { background: #334864; }
+main { padding-block: 2rem 4rem; }
+h1, h2, h3 { line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: clamp(2rem,4vw,2.85rem); letter-spacing: -.035em; }
+h2 { font-size: 1.2rem; }
+h3 { font-size: 1rem; }
+p { margin: .45rem 0; overflow-wrap: anywhere; }
 section, .repository > details, #admission {
-    background: var(--surface); border: 1px solid var(--border); border-radius: .55rem; padding: 1rem;
+    background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; padding: 1rem; margin-top: 1rem;
 }
-.repository section { margin-top: .8rem; }
-.repository > * + *, #admission { margin-top: 1rem; }
+.repository section { background: #f3f6fa; }
+article { padding-block: .7rem; border-top: 1px solid var(--border); margin-top: .55rem; overflow-wrap: anywhere; }
+summary { cursor: pointer; font-weight: 650; }
 li { overflow-wrap: anywhere; }
-li + li { margin-top: .55rem; }
-ul, ol { margin: .7rem 0; padding-left: 1.2rem; }
-article { border-top: 1px solid var(--border); padding-block: .7rem; margin-top: .55rem; overflow-wrap: anywhere; }
-summary { cursor: pointer; color: var(--muted); font-weight: 650; }
-article details details { border-left: 2px solid var(--border); margin-top: .55rem; padding-left: .7rem; }
-button, input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: .35rem; padding: .35rem .55rem; }
+li + li { margin-top: .35rem; }
+time[title] { text-decoration: underline dotted; text-underline-offset: .2em; }
+ul, ol { margin: .65rem 0; }
+button, input { background: white; color: var(--ink); border: 1px solid var(--border); border-radius: .35rem; font: inherit; padding: .3rem .5rem; }
 button { cursor: pointer; }
-button:hover { border-color: var(--accent); }
-form { margin-top: .65rem; }
-label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-@media (max-width: 880px) { .overview { grid-template-columns: 1fr; } }
-@media (max-width: 560px) { .bar, nav, main { width: calc(100% - 1.5rem); } }
+form { margin-top: .7rem; }

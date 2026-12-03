@@ -5,7 +5,7 @@ const requested = ["package", "version", "target"].map(key => query.get(key)).jo
 const revision = Number(query.get("revision"));
 const attempt = Number(location.hash.match(/^#attempt-(\d+)$/)?.[1]);
 const work = byId("work");
-let state, items, jump = true;
+let state, items, receivedAt, jump = true;
 
 function node(tag, ...children) {
     const element = document.createElement(tag);
@@ -34,6 +34,7 @@ function itemLink(item, rev = item.revision, number, snapshot, label = item.id) 
 const github = (repo, path) => "https://github.com/" + repo.split("/").map(encodeURIComponent).join("/") + "/" + path;
 const stamp = value => new Date(value * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
 const title = stage => stage.replaceAll("_", " ").replace(":", " · ").replace("github", "GitHub");
+const itemStage = (item, ready) => item.stage || item.condition || (ready.has(item.id) ? "ready" : item.state);
 const list = (rows, empty, tag = "ul") => rows.length ? node(tag, ...rows.map(row => node("li", ...row))) : node("p", empty);
 const details = (label, ...contents) => node("details", node("summary", label), ...contents);
 const panel = (label, ...contents) => node("section", node("h2", label), ...contents);
@@ -55,24 +56,43 @@ function retry(item) {
     return button;
 }
 
+function elapsed(since) {
+    const seconds = Math.max(0, state.generated_at - since + Math.floor((performance.now() - receivedAt) / 1000));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return (hours ? hours + "h " : "") + (minutes || hours ? minutes + "m " : "") + seconds % 60 + "s";
+}
+
 function overview() {
     const running = state.slots.map(slot => {
         const item = items.get(slot.item);
         const label = item ? itemLink(item, slot.revision, slot.attempt) : slot.item;
-        return [label, " · " + title(slot.stage) + " · " + stamp(slot.since),
+        const duration = node("time", elapsed(slot.since));
+        duration.dataset.since = slot.since;
+        duration.title = stamp(slot.since);
+        return [label, " · " + title(slot.stage) + " · ", duration,
             ...(slot.run ? [" · ", link(github(state.workflow_repository, "actions/runs/" + slot.run), "Run " + slot.run)] : [])];
     });
-    const ready = state.ready.slice(0, 6).map(id => [itemLink(items.get(id))]);
-    const unsupported = id => Number(items.get(id)?.condition === "unsupported");
-    const blockers = Object.entries(state.blockers).sort((a, b) => b[1] - a[1] || unsupported(a[0]) - unsupported(b[0])).slice(0, 6).map(([id, count]) =>
-        [items.has(id) ? itemLink(items.get(id)) : id, " · " + count + (count === 1 ? " target" : " targets")]);
+    const ready = new Set(state.ready);
+    const next = state.ready.slice(0, 6).map(id => [itemLink(items.get(id))]);
+    const groups = Object.entries(Object.groupBy(state.items.filter(item => item.blocker), item => item.blocker))
+        .sort((a, b) => b[1].length - a[1].length);
+    const blockers = groups.slice(0, 10).map(([id, held]) => {
+        const blocker = items.get(id);
+        const stage = blocker ? title(itemStage(blocker, ready)) : "stage unavailable";
+        const links = held.flatMap((item, index) => index ? [", ", itemLink(item)] : [itemLink(item)]);
+        return [blocker ? itemLink(blocker) : id, " · " + stage + " → ", ...links];
+    });
+    if (groups.length > blockers.length) {
+        blockers.push([(groups.length - blockers.length) + " more"]);
+    }
     const failures = state.items.filter(item => item.stage === "failed").sort((a, b) => b.finished_at - a.finished_at)
         .slice(0, 6).map(item => [itemLink(item), " · " + item.reason, ...(item.retryable ? [" ", retry(item)] : [])]);
     work.replaceChildren(
         panel("Running", node("p", state.slots.length + " of " + state.reservations.slots + " slots reserved"), list(running, "No reserved attempts.")),
         panel("Next", node("p", "Dispatch gate · " + title(state.dispatch_gate)),
-            node("p", state.publication_next ? "Unreserved publication work" : "No unreserved publication work"),
-            node("h3", "Ready now, as of " + stamp(state.generated_at) + ", pass " + state.pass), list(ready, "No ready targets.", "ol")),
+            node("p", state.publication_next ? "Unreserved publication work" : "No publication waiting"),
+            node("h3", "Ready now, as of " + stamp(state.generated_at) + ", pass " + state.pass), list(next, "No ready targets.", "ol")),
         panel("Blocking", list(blockers, "No blockers."), node("h3", "Recent failures"), list(failures, "No recent failures."))
     );
 }
@@ -141,7 +161,7 @@ function repository() {
     const ready = new Set(state.ready);
     work.replaceChildren();
     for (const [index, version] of releases.entries()) {
-        const stages = Object.groupBy(groups[version], item => item.stage || item.condition || (ready.has(item.id) ? "ready" : "enrolled"));
+        const stages = Object.groupBy(groups[version], item => itemStage(item, ready));
         const sections = Object.entries(stages).map(([stage, rows]) => panel(title(stage[0].toUpperCase() + stage.slice(1)) + " · " + rows.length, ...rows.map(item => {
             const row = node("article", node("h3", itemLink(item, item.revision, null, null, item.target)),
                 node("p", item.package + " " + item.version + (item.revision ? "-" + item.revision : "")));
@@ -179,6 +199,7 @@ function repository() {
 
 function update(event) {
     state = JSON.parse(event.data);
+    receivedAt = performance.now();
     items = new Map(state.items.map(item => [item.id, item]));
     byId("connection").textContent = state.load_error || (state.discovery_ready ? "Live" : "Recovering state");
     byId("session").textContent = state.email || "";
@@ -201,6 +222,13 @@ const events = new EventSource("/events");
 events.addEventListener("snapshot", update);
 events.addEventListener("update", update);
 events.onerror = () => { byId("connection").textContent = "Reconnecting"; };
+if (!repo) {
+    setInterval(() => {
+        for (const duration of work.querySelectorAll("time[data-since]")) {
+            duration.textContent = elapsed(Number(duration.dataset.since));
+        }
+    }, 1000);
+}
 byId("pause").onclick = () => action("dispatch-paused", {paused: !state.paused});
 byId("reconcile").onclick = () => action("reconcile", {});
 byId("admit").onsubmit = event => {
