@@ -52,6 +52,7 @@ jobs:
           repository: SNodeC/snode.c
           ref: refs/tags/${{ steps.releases.outputs.snode-c }}
           path: dependencies/snode.c
+          submodules: true
       - uses: actions/checkout@v4
         with:
           repository: SNodeC/snode.c-idp
