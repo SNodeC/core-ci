@@ -1,4 +1,5 @@
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <dlfcn.h>
@@ -7,20 +8,26 @@
 #include <unistd.h>
 
 namespace {
-    long long offset() {
-        long long result = 0;
+    timespec adjusted(clockid_t id, timespec value) {
         const auto* path = std::getenv("CORECI_TEST_CLOCK_FILE");
         if (path) {
             const int file = open(path, O_RDONLY);
             if (file >= 0) {
-                char value[32]{};
-                if (read(file, value, sizeof(value) - 1) > 0) {
-                    result = std::strtoll(value, nullptr, 10);
+                char input[64]{};
+                if (read(file, input, sizeof(input) - 1) > 0) {
+                    long long realtime = 0, monotonic = 0;
+                    if (std::sscanf(input, "freeze %lld %lld", &realtime, &monotonic) == 2) {
+                        const auto ns = id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE ? realtime : monotonic;
+                        value.tv_sec = ns / 1000000000;
+                        value.tv_nsec = ns % 1000000000;
+                    } else {
+                        value.tv_sec += std::strtoll(input, nullptr, 10);
+                    }
                 }
                 close(file);
             }
         }
-        return result;
+        return value;
     }
 } // namespace
 
@@ -29,7 +36,7 @@ extern "C" int clock_gettime(clockid_t id, timespec* value) noexcept {
     const int result = original(id, value);
     const int saved = errno;
     if (result == 0 && (id == CLOCK_REALTIME || id == CLOCK_MONOTONIC || id == CLOCK_REALTIME_COARSE || id == CLOCK_MONOTONIC_COARSE)) {
-        value->tv_sec += static_cast<decltype(value->tv_sec)>(offset());
+        *value = adjusted(id, *value);
     }
     errno = saved;
     return result;

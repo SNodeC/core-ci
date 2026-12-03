@@ -27,6 +27,7 @@ idp-base-url="REPLACE_WITH_IDP_HTTPS_BASE_URL"
 idp-client-id="REPLACE_WITH_IDP_CLIENT_ID"
 idp-public-key-path="REPLACE_WITH_IDP_PUBLIC_KEY_PATH"
 dashboard-users="REPLACE_WITH_ALLOWED_IDP_SUBJECTS"
+# dashboard-assets="/path/to/dashboard-assets"
 
 [coreci.local]
 host="0.0.0.0"

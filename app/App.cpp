@@ -206,6 +206,7 @@ namespace coreci::app {
                     dashboard = std::make_unique<Dashboard>(
                         auth,
                         users,
+                        config.get("dashboard-assets"),
                         *queue,
                         [this](auto done) {
                             reload(std::move(done));

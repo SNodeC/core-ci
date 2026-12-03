@@ -127,12 +127,29 @@ namespace coreci::app {
             if (const auto* facts = state.state()) {
                 res->set("Content-Type", "application/json")
                     .set("Cache-Control", "no-store")
-                    .send(view(*facts, state.scheduler().options()).dump());
+                    .send(view(*facts, state.scheduler().options(), now()).dump());
             } else {
                 answer(res, 503, "unavailable");
             }
         });
         router.all("/api/v1/status.json", method);
+        const auto itemPath = "/api/v1/items/:id";
+        router.head(itemPath, method);
+        router.get(itemPath, [&state](const Req& req, const Res& res) {
+            if (const auto* facts = state.state()) {
+                const auto id = github::decodePath(req->param("id"));
+                const auto history = id ? itemHistory(*facts, *id) : Json();
+                res->set("Cache-Control", "no-store");
+                if (history.is_null()) {
+                    answer(res, 404, "not found");
+                } else {
+                    res->json(history);
+                }
+            } else {
+                answer(res, 503, "unavailable");
+            }
+        });
+        router.all(itemPath, method);
         const auto badgePath = "/api/v1/badge/:package/:target.svg";
         router.head(badgePath, method);
         router.get(badgePath, [&state](const Req& req, const Res& res) {

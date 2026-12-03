@@ -35,6 +35,7 @@ target_link_libraries(X_Scheduler PRIVATE coreci_persistence)
 foreach(
     mode
     turns
+    projection
     registry_arrivals
     active_arrivals
     admission_stress
@@ -148,6 +149,11 @@ if(CORECI_WITH_SNODEC)
     set_tests_properties(A_SlimSource PROPERTIES LABELS adapters)
     set(http_cases
         Http
+        Http_Dashboard
+        Http_SseCoalescing
+        Http_SseExpiry
+        Http_SseRevocation
+        Http_SseKeepalive
         Http_Recovery
         Http_Dispatch_4xx
         Http_Dispatch_5xx

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -32,7 +33,8 @@ namespace coreci {
     bool stableTag(const std::string& tag);
     bool reserved(const Json& attempt);
     std::optional<unsigned> feedSequence(const Json& ledger);
-    Json view(const Json& state, const Options& options);
+    Json view(const Json& state, const Options& options, Time now = std::time(nullptr));
+    Json itemHistory(const Json& state, const std::string& id);
     Json retirements(const Json& entries, Time now, const Json& planned = Json::array());
 
     class Scheduler {

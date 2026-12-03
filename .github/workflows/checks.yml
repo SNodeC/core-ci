@@ -25,16 +25,48 @@ jobs:
           mkdir -p "${{ runner.temp }}/core-ci/integration/tmp"
           echo "TMPDIR=${{ runner.temp }}/core-ci/integration/tmp" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+      - name: Resolve dependency release tags
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          for dependency in snode.c snode.c-idp; do
+            repository="SNodeC/$dependency"
+            if ! tag=$(gh api "repos/$repository/releases/latest" --jq '.tag_name // empty' 2>&1); then
+              if [[ "$tag" != *"(HTTP 404)"* ]]; then
+                printf '%s\n' "$tag" >&2
+                exit 1
+              fi
+              tag=$(gh api --paginate "repos/$repository/tags?per_page=100" \
+                --jq '.[].name | select(startswith("v"))' | sort -V | tail -n 1)
+            fi
+            if ! git check-ref-format "refs/tags/$tag"; then
+              printf 'No valid release tag found for %s\n' "$repository" >&2
+              exit 1
+            fi
+            printf '%s=%s\n' "${dependency//./-}" "$tag" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/checkout@v4
         with:
           repository: SNodeC/snode.c
-          ref: 44ab18a8da4527937d3636ee44e3397a58a67fd0
+          ref: refs/tags/${{ steps.releases.outputs.snode-c }}
           path: dependencies/snode.c
+          submodules: true
       - uses: actions/checkout@v4
         with:
           repository: SNodeC/snode.c-idp
-          ref: 85a21618c47c82bd146d380c0de397f189a07a52
+          ref: refs/tags/${{ steps.releases.outputs.snode-c-idp }}
           path: dependencies/snode.c-idp
+      - name: Log checked-out dependency versions
+        env:
+          SNODE_TAG: ${{ steps.releases.outputs.snode-c }}
+          IDP_TAG: ${{ steps.releases.outputs.snode-c-idp }}
+        run: |
+          snode_commit=$(git -C dependencies/snode.c rev-parse HEAD)
+          idp_commit=$(git -C dependencies/snode.c-idp rev-parse HEAD)
+          printf 'SNodeC/snode.c %s %s\n' "$SNODE_TAG" "$snode_commit"
+          printf 'SNodeC/snode.c-idp %s %s\n' "$IDP_TAG" "$idp_commit"
       - name: Install build and disposable database dependencies
         run: |
           sudo apt-get update
@@ -55,3 +87,13 @@ jobs:
           cmake --build "${{ runner.temp }}/core-ci/integration" --parallel 2
           /usr/bin/python3 tests/database.py "${{ runner.temp }}/core-ci/integration"
           /usr/bin/python3 tests/database.py "${{ runner.temp }}/core-ci/integration"
+      - name: Check the dashboard in Chrome
+        env:
+          CORECI_DASHBOARD_SCREENSHOTS: "${{ runner.temp }}/core-ci/integration/dashboard-screenshots"
+          LD_LIBRARY_PATH: "${{ runner.temp }}/core-ci/dependencies/lib:${{ runner.temp }}/core-ci/dependencies/lib/snode.c/web/http"
+        run: /usr/bin/python3 tests/database.py "${{ runner.temp }}/core-ci/integration" -R '^X_Http_Dashboard$'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshots
+          path: "${{ runner.temp }}/core-ci/integration/dashboard-screenshots"
+          if-no-files-found: error

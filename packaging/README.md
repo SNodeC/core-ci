@@ -10,6 +10,18 @@ settings belong to the coreci and coreci-redirect WebApp instances. Use the
 instance selections in the supplied systemd unit. Application settings and
 secret-file paths come from the SNode.C configuration.
 
+Set `dashboard-assets` in the coreci section to use a directory containing
+`index.html`, `style.css`, and `app.js`. Additional files with simple filenames
+are served at `/dashboard-assets/<filename>` after dashboard authentication.
+Use the files in `/usr/share/core-ci/dashboard` as a starting point for custom sets.
+Leave the setting empty for the compiled-in dashboard. The daemon must be able
+to read the selected asset files.
+
+The status and SSE models expose scheduler-ordered item IDs in `ready`.
+Consumers that previously used the readiness boolean should use
+`discovery_ready`. Fetch attempt history and retained ledger entries from
+`GET /api/v1/items/<percent-encoded-item-id>` when needed.
+
 For a schema 9 database, stop core-ci, take a verified backup, and execute
 `migrate-inventory-v9.sql` against that database before starting a schema 10
 daemon. Use the SQL client without `--force` so an error aborts the transaction.

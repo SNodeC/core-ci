@@ -37,7 +37,8 @@ namespace coreci::app {
                                                           {"idp-base-url", "https://core.snodec.org:8088"},
                                                           {"idp-client-id", ""},
                                                           {"idp-public-key-path", ""},
-                                                          {"dashboard-users", ""}};
+                                                          {"dashboard-users", ""},
+                                                          {"dashboard-assets", ""}};
         for (const auto& [name, value] : defaults) {
             options[name] = section.addOption("--" + name, name, "value", value, CLI::Validator());
         }

@@ -13,6 +13,7 @@ namespace coreci::app {
         using Res = std::shared_ptr<express::Response>;
         Dashboard(std::shared_ptr<snodec::auth::OAuthClient> client,
                   std::set<std::string> users,
+                  std::string assetDirectory,
                   persistence::StateSession& queue,
                   std::function<void(std::function<void(bool)>)> reload,
                   std::function<void(const Json&, persistence::StateSession::Reply)> admit);
@@ -22,21 +23,35 @@ namespace coreci::app {
         void failed(const std::string& message);
 
     private:
+        struct UserContext {
+            std::string email, credential;
+            std::chrono::system_clock::time_point expiresAt;
+            bool bearer;
+        };
         struct Stream {
             Res res;
-            std::string token, email;
-            std::chrono::steady_clock::time_point keepAlive, checked;
-            bool snapshot = true, pending = false, bearer = false, authorized = true;
+            UserContext user;
+            core::timer::Timer expiry;
+            std::chrono::steady_clock::time_point checked;
+            std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
+            bool snapshot = true;
+            bool open() const;
+            void close();
         };
-        void tick();
+        void keepAlive();
+        void revalidate();
+        void sendState(Stream& stream, Json& model) const;
+        void removeClosedStreams();
+        static void armExpiry(const std::shared_ptr<Stream>& stream);
         std::shared_ptr<snodec::auth::OAuthClient> client;
         std::set<std::string> users;
+        std::string assetDirectory;
         persistence::StateSession& queue;
         std::function<void(std::function<void(bool)>)> reload;
         std::function<void(const Json&, persistence::StateSession::Reply)> admit;
         std::vector<std::shared_ptr<Stream>> streams;
-        std::unique_ptr<core::timer::Timer> timer;
+        core::timer::Timer heartbeat, authentication;
+        std::optional<core::timer::Timer> update;
         std::string loadError;
-        bool dirty = true;
     };
 } // namespace coreci::app

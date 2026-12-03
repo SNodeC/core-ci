@@ -1,17 +1,21 @@
 """Qualify the HTTP claim, ownership, run polling, restart, and dashboard boundaries."""
 
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import time
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).parent / "dashboard"))
 from fixture import fixture
+from checks import Stream
 from database import database, eventually
 
 
@@ -25,13 +29,246 @@ def restart(fx, *documents, hard=False):
     before = identities()
     frozen = [fx.plan_bytes(values) for values in documents]
     fx.restart(hard=hard)
-    assert eventually(lambda: fx.status()["ready"])
+    assert eventually(lambda: fx.status()["discovery_ready"])
     assert identities() == before
     assert [fx.plan_bytes(values) for values in documents] == frozen
 
 
 def item_state(fx, values):
     return next(item["state"] for item in fx.status()["items"] if item.get("request") == values["request_id"])
+
+
+@contextmanager
+def sse_clock(fx):
+    wall, steady = time.time_ns(), time.monotonic_ns()
+    current = wall
+
+    def freeze(at=wall):
+        nonlocal current
+        current = at
+        path = fx.clock_path.with_suffix(".next")
+        path.write_text(f"freeze {at} {steady + at - wall}")
+        path.replace(fx.clock_path)
+        assert fx.request("/api/v1/status.json", browser=False).status == 200
+
+    try:
+        yield freeze, wall
+    finally:
+        fx.advance(max(0, (current - time.time_ns() + 999_999_999) // 1_000_000_000))
+
+
+def check_sse_coalescing(fx, cli):
+    assert fx.request("/").status == 200
+    streams = []
+    try:
+        with sse_clock(fx) as (freeze, wall):
+            freeze()
+            for _ in range(2):
+                start = time.monotonic()
+                streams.append(Stream(fx))
+                assert streams[-1].next()[1] == "snapshot"
+                assert time.monotonic() - start < .750
+            paused = fx.status()["paused"]
+            for _ in range(100):
+                paused = not paused
+                assert fx.post("/api/dispatch-paused", {"paused": paused})[0] == 200
+            count = subprocess.check_output([*cli, "probe", "-e",
+                                             "SELECT COUNT(*) FROM coreci_log WHERE description='dispatch-paused'"], text=True)
+            assert count.strip() == "100"
+            freeze(wall + 249_000_000)
+            assert all(stream.messages.empty() for stream in streams)
+            freeze(wall + 251_000_000)
+            for stream in streams:
+                _, kind, model = stream.next()
+                assert kind == "update" and model["paused"] == paused
+            freeze(wall + 1_000_000_000)
+            assert all(stream.messages.empty() for stream in streams)
+    finally:
+        for stream in streams:
+            stream.close()
+
+
+def check_sse_expiry(fx, _):
+    fx.token_lifetime = 10
+    assert fx.request("/").status == 200
+    token, claims = next(iter(fx.tokens.items()))
+    streams = []
+    try:
+        with sse_clock(fx) as (freeze, _):
+            freeze()
+            streams.append(Stream(fx))
+            streams.append(Stream(fx, {"Authorization": f"Bearer {token}"}))
+            assert all(stream.next()[1] == "snapshot" for stream in streams)
+            expiry = claims["exp"] * 1_000_000_000
+            fx.unavailable = True  # Leave the cookie's verified access token unrenewed.
+            freeze(expiry - 100_000_000)
+            assert all(not stream.closed.wait(.1) for stream in streams)
+            freeze(expiry)
+            assert all(stream.closed.wait(2) and stream.error is None for stream in streams), [
+                (stream.closed.is_set(), stream.error) for stream in streams]
+    finally:
+        for stream in streams:
+            stream.close()
+
+
+def check_sse_revocation(fx, _):
+    fx.token_lifetime = 120
+    assert fx.request("/").status == 200
+    streams = [Stream(fx)]
+    try:
+        assert streams[0].next()[1] == "snapshot"
+        fx.advance(99)
+        assert eventually(lambda: fx.status() and fx.renewals, seconds=4)
+        fx.advance(25)
+        assert fx.status()["discovery_ready"] and not streams[0].closed.wait(.1)
+        token = max(fx.tokens, key=lambda token: fx.tokens[token]["exp"])
+        streams.append(Stream(fx, {"Authorization": f"Bearer {token}"}))
+        assert streams[1].next()[1] == "snapshot"
+        fx.revoked.add("owner")
+        revoked = fx.now()
+        fx.advance(59)
+        assert fx.status()["discovery_ready"]
+        assert all(stream.closed.wait(2) and stream.error is None for stream in streams)
+        assert fx.now() - revoked <= 60
+    finally:
+        for stream in streams:
+            stream.close()
+
+
+def check_sse_keepalive(fx, _):
+    stream = Stream(fx)
+    held = []
+    try:
+        assert stream.next()[1] == "snapshot"
+        held = [fx.request("/events") for _ in range(63)]
+        assert all(response.status == 200 for response in held)
+        assert fx.request("/events").status == 503
+        for response in held:
+            response.close()
+        held.clear()
+        fx.advance(30)
+        assert fx.status()["discovery_ready"]
+        stream.comments.get(timeout=3)
+        held = [fx.request("/events") for _ in range(63)]
+        assert all(response.status == 200 for response in held)
+        assert fx.request("/events").status == 503
+    finally:
+        for response in held:
+            response.close()
+        stream.close()
+
+
+def check_dashboard(build):
+    assets = Path(__file__).resolve().parents[1] / "app" / "dashboard"
+    screenshots = os.environ.get("CORECI_DASHBOARD_SCREENSHOTS")
+    options = {"github_slots": "3", "batch-delay": "4", "callback-grace": "30"} if screenshots else {}
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, coreci_options=options) as fx:
+        if screenshots:
+            fx.catalog["targets"].extend(dict(fx.catalog["targets"][0], id=f"t{index}") for index in range(3, 7))
+            for package in ("owner/a", "owner/b", "owner/c"):
+                fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
+        fx.ready()
+        assert b'id="work"' in fx.request("/").read()
+        assert fx.request("/style.css").headers.get_content_type() == "text/css"
+        assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
+        assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
+        run, values = fx.dispatches.get(timeout=12)
+        assert fx.callback(values, "claim", attempt=1, run_id=run, run_attempt=1).status == 200
+        item = next(row for row in fx.status()["items"] if row.get("request") == values["request_id"])
+        path = "/api/v1/items/" + quote(item["id"], safe="")
+        response = fx.request(path, browser=False)
+        assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+        history = json.loads(response.read())
+        assert history["attempts"][0]["revision"] == item["revision"]
+        assert history["attempts"][0]["run"] == run and history["attempts"][0]["run_state"] == "claimed"
+        assert history["attempts"][0]["bindings"] == []
+        assert fx.request(path, b"", browser=False).status == 405
+        assert fx.request("/api/v1/items/missing", browser=False).status == 404
+        with fx.request("/events") as stream:
+            assert stream.readline().strip() == b"event: snapshot"
+            snapshot = json.loads(stream.readline().removeprefix(b"data: "))
+            assert snapshot["slots"] and snapshot["blockers"]
+            assert "attempts" not in snapshot and "publications" not in snapshot
+            assert all("attempts" not in row for row in snapshot["items"])
+
+        if screenshots:
+            assert fx.webhook("owner/c") == 200
+            assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+            failed_run, failed_values = fx.dispatches.get(timeout=12)
+            facts = dict(attempt=1, run_id=failed_run, run_attempt=1)
+            assert fx.callback(failed_values, "claim", **facts).status == 200
+            assert fx.callback(failed_values, "report", **facts, status="finished", outcome="failed",
+                               reason="Package tests failed").status == 200
+            fx.runs[failed_run].update(status="completed", conclusion="failure")
+            built_run, built_values = fx.dispatches.get(timeout=12)
+            finish_build(fx, built_run, built_values)
+
+            def settled():
+                snapshot = fx.status()
+                by_request = {row.get("request"): row for row in snapshot["items"]}
+                failed, built = [by_request[values["request_id"]] for values in (failed_values, built_values)]
+                return (failed["state"] == "failed" and built["state"] == "built"
+                        and max(failed["eligible"], built["eligible"]) <= snapshot["pass"])
+
+            assert eventually(settled)
+            assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
+
+            def publication_slot(stage):
+                return next((slot for slot in fx.status()["slots"] if slot["kind"] == "publication"
+                             and slot["stage"] == stage), None)
+
+            batching = eventually(lambda: publication_slot("batching"))
+            observed = fx.status()
+            assert batching and batching["run"] == 0 and "item_count" not in batching, (
+                observed["dispatch_gate"], observed["reservations"], observed["slots"],
+                [(row["id"], row["state"], row["eligible"]) for row in observed["items"]])
+            publication_run, publication = fx.dispatches.get(timeout=12)
+            while "publication_id" not in publication:
+                publication_run, publication = fx.dispatches.get(timeout=12)
+            publication_id = publication["publication_id"]
+            dispatched = eventually(lambda: publication_slot("dispatched"))
+            assert dispatched and dispatched["item"] == publication_id and dispatched["item_count"] == 1
+            assert fx.callback(publication, "claim", attempt=1, run_id=publication_run, run_attempt=1).status == 200
+            assert fx.webhook("owner/a", "v0.9.0") == 200
+            assert fx.post("/api/admit-tag", {"repo": "owner/a", "tag": "v0.9.0"})[0] == 200
+            assert eventually(lambda: fx.status()["ready"] and len(fx.status()["slots"]) == 3
+                              and any(slot["stage"] == "queued_on_github" and slot["run"] for slot in fx.status()["slots"])
+                              and item_state(fx, failed_values) == "failed"
+                              and any(row["version"] == "0.9.0" and row.get("condition") == "unsupported"
+                                      for row in fx.status()["items"]))
+            subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
+                            fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
+                           check=True, timeout=40)
+            fx.runs[publication_run].update(status="completed", conclusion="success")
+            pending = eventually(lambda: fx.status()["publication_awaiting_report"])
+            assert pending and pending["stage"] == "awaiting_report" and pending["item"] == publication_id
+            assert pending["run"] == publication_run and pending["item_count"] == 1
+            assert fx.status()["reservations"]["publication"] == 0
+            assert all(slot["item"] != publication_id for slot in fx.status()["slots"])
+
+        custom = fx.work / "custom"
+        custom.mkdir()
+        shutil.copyfile(assets / "index.html", custom / "index.html")
+        (custom / "style.css").write_bytes((assets / "style.css").read_bytes() + b"\n/* custom fixture */\n")
+        shutil.copyfile(assets / "app.js", custom / "app.js")
+        (custom / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+        (custom / "symlink.txt").symlink_to(fx.work / "fixture.crt")
+        fx.settings["coreci"]["dashboard-assets"] = str(custom)
+        fx.write_config()
+        fx.restart()
+        assert eventually(lambda: fx.request("/api/v1/status.json", browser=False).status == 200)
+        assert fx.request("/").read() == (custom / "index.html").read_bytes()
+        assert fx.request("/style.css").read() == (custom / "style.css").read_bytes()
+        assert fx.request("/app.js").read() == (custom / "app.js").read_bytes()
+        icon = fx.request("/dashboard-assets/icon.svg")
+        assert icon.headers.get_content_type() == "image/svg+xml" and b"<svg" in icon.read()
+        for invalid in ("", "symlink.txt", "../fixture.crt", "%2e%2e%2ffixture.crt", "%2Fetc%2Fpasswd"):
+            assert fx.request("/dashboard-assets/" + invalid).status == 404, invalid
+        (custom / "index.html").unlink()
+        assert fx.request("/").status == 404
+        assert fx.request(path, browser=False).status == 200
+        assert fx.status()["discovery_ready"]
 
 
 def check(build):
@@ -641,8 +878,17 @@ if __name__ == "__main__":
     build = Path(sys.argv[1]).resolve()
     mode = sys.argv[2] if len(sys.argv) > 2 else "Http"
     failures = {"Http_Dispatch_4xx": 422, "Http_Dispatch_5xx": 503, "Http_Dispatch_Connection": 0}
+    streams = {"Http_SseCoalescing": check_sse_coalescing, "Http_SseExpiry": check_sse_expiry,
+               "Http_SseRevocation": check_sse_revocation, "Http_SseKeepalive": check_sse_keepalive}
     if mode == "Http_Recovery":
         check_recovery(build)
+    elif mode == "Http_Dashboard":
+        check_dashboard(build)
+    elif mode in streams:
+        with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
+                fixture(build, small=True, virtual_clock=True) as fx:
+            fx.ready()
+            streams[mode](fx, cli)
     elif mode in failures:
         check_dispatch(build, failures[mode])
     elif mode == "Http_Claimed_Cancel":
