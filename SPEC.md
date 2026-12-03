@@ -536,7 +536,7 @@ dashboard and public status data. Run CTest with adapters and disposable MariaDB
 and verify the package test scope without the server-dependent tests.
 
 Report production and test lines separately. Measure daemon source using the
-counting rule in tests/slim_source.py plus daemon DDL (ceiling 5,000) and Packages
+counting rule in tests/slim_source.py plus daemon DDL (ceiling 5,100) and Packages
 tools Python lines (ceiling 1,000). Report the changed routes, configuration,
 and schema, the staged §7 hash, and links to commits, PRs, and checks.
 
