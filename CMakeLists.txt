@@ -150,6 +150,10 @@ if(CORECI_WITH_SNODEC)
     set(http_cases
         Http
         Http_Dashboard
+        Http_SseCoalescing
+        Http_SseExpiry
+        Http_SseRevocation
+        Http_SseKeepalive
         Http_Recovery
         Http_Dispatch_4xx
         Http_Dispatch_5xx

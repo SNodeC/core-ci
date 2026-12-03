@@ -1,9 +1,4 @@
 const byId = id => document.getElementById(id);
-const query = new URLSearchParams(location.search);
-const repo = query.get("repository");
-const requested = ["package", "version", "target"].map(key => query.get(key)).join("/");
-const revision = Number(query.get("revision"));
-const attempt = Number(location.hash.match(/^#attempt-(\d+)$/)?.[1]);
 const work = byId("work");
 let state, items, receivedAt, jump = true;
 
@@ -128,7 +123,8 @@ function attemptCard(id, entry) {
     return card;
 }
 
-async function history(id, host, filterRevision = 0) {
+async function loadHistory(id, host, filterRevision = 0) {
+    const url = new URL(location.href);
     let focused;
     try {
         const response = await fetch("/api/v1/items/" + encodeURIComponent(id));
@@ -140,6 +136,9 @@ async function history(id, host, filterRevision = 0) {
             .sort((a, b) => b.revision - a.revision || b.attempt - a.attempt).map(entry => attemptCard(id, entry));
         host.replaceChildren(...cards);
         if (filterRevision) {
+            const query = url.searchParams;
+            const repo = query.get("repository");
+            const attempt = Number(url.hash.match(/^#attempt-(\d+)$/)?.[1]);
             focused = attempt ? cards.find(card => card.id.endsWith("#attempt-" + attempt)) : cards[0];
             if (focused) {
                 focused.open = true;
@@ -164,7 +163,10 @@ async function history(id, host, filterRevision = 0) {
     }
 }
 
-function repository() {
+function repository(repo, query) {
+    const requested = ["package", "version", "target"].map(key => query.get(key)).join("/");
+    const revision = Number(query.get("revision"));
+    const attempt = Number(location.hash.match(/^#attempt-(\d+)$/)?.[1]);
     const open = new Set([...work.querySelectorAll("details[open]")].map(element => element.id));
     const groups = Object.groupBy(state.items.filter(item => item.repo === repo), item => item.version);
     const releases = Object.keys(groups).sort((a, b) => b.localeCompare(a, undefined, {numeric: true}));
@@ -190,7 +192,7 @@ function repository() {
             const disclosure = details("Attempt history", body);
             disclosure.id = item.id + "/history";
             disclosure.open = open.has(disclosure.id);
-            disclosure.ontoggle = () => { if (disclosure.open) { history(item.id, body); } };
+            disclosure.ontoggle = () => { if (disclosure.open) { loadHistory(item.id, body); } };
             row.append(disclosure);
             return row;
         })));
@@ -205,7 +207,7 @@ function repository() {
     } else if (revision && !current) {
         const destination = node("div");
         work.prepend(destination);
-        history(requested, destination, revision);
+        loadHistory(requested, destination, revision);
     }
 }
 
@@ -217,30 +219,56 @@ function update(event) {
     byId("session").textContent = state.email || "";
     byId("pause").disabled = byId("reconcile").disabled = false;
     byId("pause").textContent = state.paused ? "Resume" : "Pause";
-    byId("title").textContent = repo || "Overview";
-    byId("context").textContent = repo ? state.items.filter(item => item.repo === repo).length + " release targets" : "";
     const repositories = [...new Set(state.items.map(item => item.repo))].sort();
     byId("repositories").replaceChildren(link("/", "Overview"),
         ...repositories.map(name => link("/?" + new URLSearchParams({repository: name}), name.split("/").at(-1))));
+    renderView();
+}
+
+function renderView() {
+    const query = new URLSearchParams(location.search);
+    const repo = query.get("repository");
+    byId("title").textContent = repo || "Overview";
+    byId("context").textContent = repo ? state.items.filter(item => item.repo === repo).length + " release targets" : "";
     work.className = repo ? "repository" : "overview";
     if (repo) {
-        repository();
+        repository(repo, query);
     } else {
         overview();
     }
 }
 
+function navigate() {
+    if (state) {
+        jump = true;
+        work.replaceChildren();
+        renderView();
+    }
+}
+
+document.querySelector("header").addEventListener("click", event => {
+    const link = event.target.closest("#repositories a, a.brand");
+    if (link && state && event.button === 0 && !event.defaultPrevented &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        if (link.href !== location.href) {
+            window.history.pushState(null, "", link.href);
+            navigate();
+            window.scrollTo(0, 0);
+        }
+    }
+});
+window.addEventListener("popstate", navigate);
+
 const events = new EventSource("/events");
 events.addEventListener("snapshot", update);
 events.addEventListener("update", update);
 events.onerror = () => { byId("connection").textContent = "Reconnecting"; };
-if (!repo) {
-    setInterval(() => {
-        for (const duration of work.querySelectorAll("time[data-since]")) {
-            duration.textContent = elapsed(Number(duration.dataset.since));
-        }
-    }, 1000);
-}
+setInterval(() => {
+    for (const duration of work.querySelectorAll("time[data-since]")) {
+        duration.textContent = elapsed(Number(duration.dataset.since));
+    }
+}, 1000);
 byId("pause").onclick = () => action("dispatch-paused", {paused: !state.paused});
 byId("reconcile").onclick = () => action("reconcile", {});
 byId("admit").onsubmit = event => {

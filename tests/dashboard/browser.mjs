@@ -38,8 +38,8 @@ function command(method, params = {}) {
     });
 }
 
-async function evaluate(expression) {
-    const {result, exceptionDetails} = await command("Runtime.evaluate", {expression, returnByValue: true});
+async function evaluate(expression, awaitPromise = false) {
+    const {result, exceptionDetails} = await command("Runtime.evaluate", {expression, returnByValue: true, awaitPromise});
     assert(!exceptionDetails, exceptionDetails?.exception?.description);
     return result.value;
 }
@@ -93,11 +93,28 @@ try {
     assert(blockerRows.some(([row]) => row === "a/1.0.0/t1 · build running → b/1.0.0/t1, c/1.0.0/t1"));
     await shot("overview");
 
+    const firstSnapshot = () => evaluate(`new Promise((resolve, reject) => {
+        const stream = new EventSource("/events");
+        let opened;
+        stream.onopen = () => { opened = performance.now(); };
+        stream.onerror = () => { stream.close(); reject(new Error("Snapshot stream failed")); };
+        stream.addEventListener("snapshot", () => { stream.close(); resolve(performance.now() - opened); });
+    })`, true);
+    // Opening the second stream just after the first snapshot exposes a tick-bound initial send.
+    await firstSnapshot();
+    assert(await firstSnapshot() < 750, "initial snapshot waited for the one-second update timer");
+    await evaluate("window.initialStream = events");
     const target = JSON.stringify(id);
     const targetRow = `document.getElementById(${target})`;
     const params = new URLSearchParams({repository: "owner/a"});
     await evaluate('document.querySelector(\'nav a[href="/?' + params + '"]\').click()');
     await waitFor(`Boolean(${targetRow})`);
+    assert(await evaluate("events === window.initialStream"));
+    await evaluate("window.history.back()");
+    await waitFor('document.querySelector(".overview") !== null');
+    await evaluate("window.history.forward()");
+    await waitFor(`Boolean(${targetRow})`);
+    assert(await evaluate("events === window.initialStream"));
     assert(await evaluate('!document.getElementById("release-0.9.0").open'));
     assert(await evaluate(`!${targetRow}.querySelector("details").open`));
     await evaluate(`${targetRow}.querySelector("summary").click()`);

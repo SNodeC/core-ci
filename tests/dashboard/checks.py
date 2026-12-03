@@ -11,8 +11,8 @@ from fixture import fixture
 
 
 class Stream:
-    def __init__(self, fx):
-        self.response = fx.request('/events', headers={'Accept': 'text/event-stream'})
+    def __init__(self, fx, headers=None):
+        self.response = fx.request('/events', headers={'Accept': 'text/event-stream', **(headers or {})})
         assert self.response.status == 200
         assert self.response.headers['Content-Type'] == 'text/event-stream'
         assert self.response.headers['Cache-Control'] == 'no-store'
@@ -270,9 +270,10 @@ def auth_checks(fx):
     print('S24: PKCE/state/nonce, subject allowlist, same-email denial, secure 12h cookie, public status and removed route isolation passed; revoked stream closed after %.3f s' % elapsed)
 
 
-result = 77
-if all(__import__('os').environ.get(key) for key in ('CORECI_TEST_DB_HOST', 'CORECI_TEST_DB_USER', 'CORECI_TEST_DB_NAME')):
-    with fixture(sys.argv[1], virtual_clock=sys.argv[2] == 'renewal', wave_deadline=3600 if sys.argv[2] == 'renewal' else 120) as fx:
-        {'stream': stream_checks, 'buttons': button_checks, 'auth': auth_checks, 'renewal': renewal_checks}[sys.argv[2]](fx)
-    result = 0
-raise SystemExit(result)
+if __name__ == '__main__':
+    result = 77
+    if all(__import__('os').environ.get(key) for key in ('CORECI_TEST_DB_HOST', 'CORECI_TEST_DB_USER', 'CORECI_TEST_DB_NAME')):
+        with fixture(sys.argv[1], virtual_clock=sys.argv[2] == 'renewal', wave_deadline=3600 if sys.argv[2] == 'renewal' else 120) as fx:
+            {'stream': stream_checks, 'buttons': button_checks, 'auth': auth_checks, 'renewal': renewal_checks}[sys.argv[2]](fx)
+        result = 0
+    raise SystemExit(result)
