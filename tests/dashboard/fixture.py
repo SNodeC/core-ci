@@ -436,7 +436,7 @@ class Fixture:
         deadline = time.monotonic() + 10
         ready = False
         while not ready and time.monotonic() < deadline:
-            ready = self.status()['ready']
+            ready = self.status()['discovery_ready']
             if not ready:
                 time.sleep(.05)
         assert ready

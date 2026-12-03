@@ -35,6 +35,7 @@ target_link_libraries(X_Scheduler PRIVATE coreci_persistence)
 foreach(
     mode
     turns
+    projection
     registry_arrivals
     active_arrivals
     admission_stress
@@ -128,6 +129,10 @@ if(CORECI_WITH_SNODEC)
                   app/dashboard/app.js
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard
     )
+    install(FILES app/dashboard/index.html app/dashboard/app.js
+                  app/dashboard/mockup/style.css
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard-mockup
+    )
     install(FILES adapters/mariadb/Schema.sql
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci
     )
@@ -148,6 +153,7 @@ if(CORECI_WITH_SNODEC)
     set_tests_properties(A_SlimSource PROPERTIES LABELS adapters)
     set(http_cases
         Http
+        Http_Dashboard
         Http_Recovery
         Http_Dispatch_4xx
         Http_Dispatch_5xx

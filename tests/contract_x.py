@@ -5,10 +5,11 @@ import hmac
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).parent / "dashboard"))
 from fixture import fixture
@@ -25,13 +26,90 @@ def restart(fx, *documents, hard=False):
     before = identities()
     frozen = [fx.plan_bytes(values) for values in documents]
     fx.restart(hard=hard)
-    assert eventually(lambda: fx.status()["ready"])
+    assert eventually(lambda: fx.status()["discovery_ready"])
     assert identities() == before
     assert [fx.plan_bytes(values) for values in documents] == frozen
 
 
 def item_state(fx, values):
     return next(item["state"] for item in fx.status()["items"] if item.get("request") == values["request_id"])
+
+
+def check_dashboard(build):
+    assets = Path(__file__).resolve().parents[1] / "app" / "dashboard"
+    screenshots = os.environ.get("CORECI_DASHBOARD_SCREENSHOTS")
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        if screenshots:
+            fx.catalog["targets"].extend(dict(fx.catalog["targets"][0], id=f"t{index}") for index in range(3, 7))
+            for package in ("owner/a", "owner/b"):
+                fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
+        fx.ready()
+        assert b'id="work"' in fx.request("/").read()
+        assert fx.request("/style.css").headers.get_content_type() == "text/css"
+        assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
+        assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
+        run, values = fx.dispatches.get(timeout=12)
+        assert fx.callback(values, "claim", attempt=1, run_id=run, run_attempt=1).status == 200
+        item = next(row for row in fx.status()["items"] if row.get("request") == values["request_id"])
+        path = "/api/v1/items/" + quote(item["id"], safe="")
+        response = fx.request(path, browser=False)
+        assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+        history = json.loads(response.read())
+        assert history["attempts"][0]["revision"] == item["revision"]
+        assert history["attempts"][0]["run"] == run and history["attempts"][0]["run_state"] == "claimed"
+        assert history["attempts"][0]["bindings"] == []
+        assert fx.request(path, b"", browser=False).status == 405
+        assert fx.request("/api/v1/items/missing", browser=False).status == 404
+        with fx.request("/events") as stream:
+            assert stream.readline().strip() == b"event: snapshot"
+            snapshot = json.loads(stream.readline().removeprefix(b"data: "))
+            assert snapshot["slots"] and snapshot["blockers"]
+            assert "attempts" not in snapshot and all("attempts" not in row for row in snapshot["items"])
+
+        def capture(layout):
+            subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
+                            fx.app, str(fx.work / ("chrome-" + layout)), screenshots, layout, item["id"]],
+                           check=True, timeout=40)
+
+        if screenshots:
+            failed_run, failed_values = fx.dispatches.get(timeout=12)
+            facts = dict(attempt=1, run_id=failed_run, run_attempt=1)
+            assert fx.callback(failed_values, "claim", **facts).status == 200
+            assert fx.callback(failed_values, "report", **facts, status="finished", outcome="failed",
+                               reason="Package tests failed").status == 200
+            fx.runs[failed_run].update(status="completed", conclusion="failure")
+            assert fx.webhook("owner/a", "v0.9.0") == 200
+            assert fx.post("/api/admit-tag", {"repo": "owner/a", "tag": "v0.9.0"})[0] == 200
+            assert eventually(lambda: fx.status()["ready"] and len(fx.status()["slots"]) == 2
+                              and item_state(fx, failed_values) == "failed"
+                              and any(row["version"] == "0.9.0" and row.get("condition") == "unsupported"
+                                      for row in fx.status()["items"]))
+            capture("built-in")
+
+        custom = fx.work / "custom"
+        custom.mkdir()
+        shutil.copyfile(assets / "index.html", custom / "index.html")
+        shutil.copyfile(assets / "mockup" / "style.css", custom / "style.css")
+        shutil.copyfile(assets / "app.js", custom / "app.js")
+        (custom / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+        (custom / "symlink.txt").symlink_to(fx.work / "fixture.crt")
+        fx.settings["coreci"]["dashboard-assets"] = str(custom)
+        fx.write_config()
+        fx.restart()
+        assert eventually(lambda: fx.request("/api/v1/status.json", browser=False).status == 200)
+        assert fx.request("/").read() == (custom / "index.html").read_bytes()
+        assert fx.request("/style.css").read() == (custom / "style.css").read_bytes()
+        assert fx.request("/app.js").read() == (custom / "app.js").read_bytes()
+        icon = fx.request("/dashboard-assets/icon.svg")
+        assert icon.headers.get_content_type() == "image/svg+xml" and b"<svg" in icon.read()
+        for invalid in ("", "symlink.txt", "../fixture.crt", "%2e%2e%2ffixture.crt", "%2Fetc%2Fpasswd"):
+            assert fx.request("/dashboard-assets/" + invalid).status == 404, invalid
+        if screenshots:
+            capture("mock-up")
+        (custom / "index.html").unlink()
+        assert fx.request("/").status == 404
+        assert fx.request(path, browser=False).status == 200
+        assert fx.status()["discovery_ready"]
 
 
 def check(build):
@@ -643,6 +721,8 @@ if __name__ == "__main__":
     failures = {"Http_Dispatch_4xx": 422, "Http_Dispatch_5xx": 503, "Http_Dispatch_Connection": 0}
     if mode == "Http_Recovery":
         check_recovery(build)
+    elif mode == "Http_Dashboard":
+        check_dashboard(build)
     elif mode in failures:
         check_dispatch(build, failures[mode])
     elif mode == "Http_Claimed_Cancel":

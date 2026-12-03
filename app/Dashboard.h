@@ -13,6 +13,7 @@ namespace coreci::app {
         using Res = std::shared_ptr<express::Response>;
         Dashboard(std::shared_ptr<snodec::auth::OAuthClient> client,
                   std::set<std::string> users,
+                  std::string assetDirectory,
                   persistence::StateSession& queue,
                   std::function<void(std::function<void(bool)>)> reload,
                   std::function<void(const Json&, persistence::StateSession::Reply)> admit);
@@ -31,6 +32,7 @@ namespace coreci::app {
         void tick();
         std::shared_ptr<snodec::auth::OAuthClient> client;
         std::set<std::string> users;
+        std::string assetDirectory;
         persistence::StateSession& queue;
         std::function<void(std::function<void(bool)>)> reload;
         std::function<void(const Json&, persistence::StateSession::Reply)> admit;

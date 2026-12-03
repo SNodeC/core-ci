@@ -1,0 +1,39 @@
+:root {
+    color-scheme: light;
+    --page: #eef2f6;
+    --surface: #fff;
+    --ink: #142339;
+    --muted: #4a5b71;
+    --border: #d7e0eb;
+    --accent: #1452aa;
+    font: 16px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); }
+a { color: var(--accent); text-underline-offset: .2em; }
+header { background: #142339; color: #e4ecf7; }
+.bar, nav, main { width: min(1120px, calc(100% - 2rem)); margin: auto; }
+.bar, nav, form { display: flex; flex-wrap: wrap; align-items: baseline; gap: .55rem; }
+.bar { padding-block: 1rem; }
+.brand { color: white; font-size: 1.4rem; font-weight: 750; margin-right: auto; text-decoration: none; }
+nav { padding-bottom: .65rem; }
+nav a { color: #e6effc; padding: .3rem .6rem; text-decoration: none; border-radius: .35rem; }
+nav a:hover { background: #334864; }
+main { padding-block: 2rem 4rem; }
+h1, h2, h3 { line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: clamp(2rem,4vw,2.85rem); letter-spacing: -.035em; }
+h2 { font-size: 1.2rem; }
+h3 { font-size: 1rem; }
+p { margin: .45rem 0; overflow-wrap: anywhere; }
+section, .repository > details, #admission {
+    background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; padding: 1rem; margin-top: 1rem;
+}
+.repository section { background: #f3f6fa; }
+article { padding-block: .7rem; border-top: 1px solid var(--border); margin-top: .55rem; overflow-wrap: anywhere; }
+summary { cursor: pointer; font-weight: 650; }
+li { overflow-wrap: anywhere; }
+li + li { margin-top: .35rem; }
+ul, ol { margin: .65rem 0; }
+button, input { background: white; color: var(--ink); border: 1px solid var(--border); border-radius: .35rem; font: inherit; padding: .3rem .5rem; }
+button { cursor: pointer; }
+form { margin-top: .7rem; }

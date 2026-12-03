@@ -3,7 +3,13 @@
 #include "DashboardAssets.h"
 #include "Http.h"
 #include "auth/OAuth2CallbackHandler.h"
+#include "core/file/FileReader.h"
+#include "web/http/MimeTypes.h"
 #include "web/http/server/SocketContext.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace coreci::app {
     namespace {
@@ -13,14 +19,37 @@ namespace coreci::app {
                 .set("Cache-Control", "no-store")
                 .send(Json{{"message", message}, {"error", status >= 400}}.dump());
         }
+
+        void asset(const Dashboard::Res& res, const std::string& directory, const std::string& name, const std::string& type) {
+            const auto allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
+            if (directory.empty() || name.empty() || name.front() == '.' || name.find_first_not_of(allowed) != std::string::npos) {
+                answer(res, 404, "not found");
+            } else {
+                const int fd = open((directory + "/" + name).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+                struct stat file{};
+                if (fd < 0 || fstat(fd, &file) != 0 || !S_ISREG(file.st_mode)) {
+                    if (fd >= 0) {
+                        close(fd);
+                    }
+                    answer(res, 404, "not found");
+                } else {
+                    res->set("Content-Type", type).set("Content-Length", std::to_string(file.st_size)).set("Cache-Control", "no-cache");
+                    if (!res->pipe(core::file::FileReader::adopt(fd))) {
+                        res->end();
+                    }
+                }
+            }
+        }
     } // namespace
     Dashboard::Dashboard(std::shared_ptr<snodec::auth::OAuthClient> client,
                          std::set<std::string> users,
+                         std::string assetDirectory,
                          persistence::StateSession& queue,
                          std::function<void(std::function<void(bool)>)> reload,
                          std::function<void(const Json&, persistence::StateSession::Reply)> admit)
         : client(std::move(client))
         , users(std::move(users))
+        , assetDirectory(std::move(assetDirectory))
         , queue(queue)
         , reload(std::move(reload))
         , admit(std::move(admit)) {
@@ -55,13 +84,23 @@ namespace coreci::app {
         };
         router.get("/auth/callback", snodec::auth::callback::OAuth2CallbackHandler(client));
         for (const auto& [path, type, bytes] : assets) {
-            router.get(path, auth, gate, [type, bytes](const auto&, const Res& res) {
-                res->set("Content-Type", type).set("Cache-Control", "no-cache").send(bytes);
+            router.get(path, auth, gate, [this, path, type, bytes](const auto&, const Res& res) {
+                if (assetDirectory.empty()) {
+                    res->set("Content-Type", type).set("Cache-Control", "no-cache").send(bytes);
+                } else {
+                    asset(res, assetDirectory, path == "/" ? "index.html" : path.substr(1), type);
+                }
             });
             router.all(path, auth, gate, [](const auto&, const Res& res) {
                 res->status(405).send("Method not allowed");
             });
         }
+        const auto assetPath = "/dashboard-assets/:file";
+        router.get(assetPath, auth, gate, [this](const Req& req, const Res& res) {
+            const auto& name = req->param("file");
+            asset(res, assetDirectory, name, web::http::MimeTypes::contentType(name));
+        });
+        router.all(assetPath, auth, gate, method);
 
         router.get("/events", auth, gate, [this](const auto& req, const Res& res) {
             std::erase_if(streams, [](const auto& stream) {
@@ -155,15 +194,18 @@ namespace coreci::app {
         if (state) {
             const bool update = dirty;
             dirty = false;
+            Json model;
             for (const auto& stream : streams) {
                 if (stream->res && stream->res->isConnected()) {
                     if (update && (stream->pending || !stream->authorized)) {
                         stream->snapshot = true;
                     }
                     if (stream->authorized && !stream->pending && (stream->snapshot || update)) {
-                        auto model = view(*state, queue.scheduler().options());
+                        if (model.is_null()) {
+                            model = view(*state, queue.scheduler().options(), now());
+                            model["load_error"] = loadError;
+                        }
                         model["email"] = stream->email;
-                        model["load_error"] = loadError;
                         stream->res->sendFragment(std::string("event: ") + (stream->snapshot ? "snapshot" : "update") +
                                                   "\ndata: " + model.dump() + "\n\n");
                         stream->snapshot = false;

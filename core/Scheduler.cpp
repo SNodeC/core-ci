@@ -33,6 +33,21 @@ namespace coreci {
             return item.at("eligible") <= state.at("pass");
         }
 
+        template <class State>
+        auto readyItems(State& state) {
+            std::vector<decltype(&state.at("items").front())> ready;
+            for (auto& item : state.at("items")) {
+                if (eligible(state, item) && item.at("state") == "enrolled" && item.value("condition", "").empty() &&
+                    item.contains("desired")) {
+                    ready.push_back(&item);
+                }
+            }
+            std::stable_sort(ready.begin(), ready.end(), [](const auto* a, const auto* b) {
+                return a->at("order") < b->at("order");
+            });
+            return ready;
+        }
+
         bool wasPublished(const Json& item) {
             return item.value("published_revision", 0U) == item.at("revision") && item.at("revision") != 0;
         }
@@ -87,7 +102,7 @@ namespace coreci {
         }
 
         struct Selection {
-            Text condition, reason;
+            Text condition, reason, blocker = "";
             Json direct = Json::array(), closure = Json::array();
         };
 
@@ -114,13 +129,19 @@ namespace coreci {
             if (found == selection.closure.end()) {
                 selection.closure.push_back(output);
             } else if (!sameOutput(*found, output)) {
-                const bool pending = std::ranges::any_of(state.at("items"), [&](const auto& item) {
+                const auto& items = state.at("items");
+                const auto pending = std::ranges::find_if(items, [&](const auto& item) {
                     return eligible(state, item) &&
                            (item.at("package") == output.at("package") || item.at("package") == producer.at("package")) &&
                            item.at("target") == output.at("target") && inProgress(item);
                 });
-                selection.condition = pending ? "waiting" : "blocked";
-                selection.reason = pending ? "checking dependency refresh" : "closure conflict";
+                const bool waiting = pending != items.end();
+                selection.condition = waiting ? "waiting" : "blocked";
+                selection.reason = waiting ? "checking dependency refresh" : "closure conflict";
+                const auto& target = output.at("target");
+                selection.blocker =
+                    waiting ? keyFor(*pending)
+                            : output.at("package").get<Text>() + "/" + (target.is_string() ? target : target.at("id")).get<Text>();
             }
         }
 
@@ -149,7 +170,10 @@ namespace coreci {
                         const auto range = dependency.at("version").get<Text>();
                         const Json* best = nullptr;
                         const Json* unregistered = nullptr;
-                        bool pending = false, failed = false, hasTarget = false;
+                        const Json* pending = nullptr;
+                        const Json* failed = nullptr;
+                        const Json* targetItem = nullptr;
+                        bool hasTarget = false;
                         for (const auto& output : state.at("entries")) {
                             if (!output.value("legacy", false) && output.at("package") == package &&
                                 output.at("target").at("id") == target) {
@@ -167,18 +191,24 @@ namespace coreci {
                         }
                         const auto* baseline = best ? best : unregistered;
                         for (const auto& candidate : state.at("items")) {
-                            if (eligible(state, candidate) && candidate.at("package") == package && candidate.at("target") == target) {
-                                hasTarget = true;
-                                if (version(candidate).satisfies(range)) {
+                            if (candidate.at("package") == package && candidate.at("target") == target) {
+                                targetItem = &candidate;
+                                const bool allowed = eligible(state, candidate);
+                                hasTarget = hasTarget || allowed;
+                                if (allowed && version(candidate).satisfies(range)) {
                                     const bool refresh =
                                         unregistered && (!best || newer(*unregistered, *best)) &&
                                         version(candidate) == version(*unregistered) &&
                                         (candidate.at("revision") > unregistered->at("revision") ||
                                          (candidate.at("state") == "enrolled" &&
                                           state.at("revisions").value(keyFor(candidate), 1U) > unregistered->at("revision")));
-                                    pending = pending ||
-                                              ((!baseline || version(candidate) > version(*baseline) || refresh) && inProgress(candidate));
-                                    failed = failed || candidate.at("state") == "failed" || candidate.value("condition", "") == "blocked";
+                                    if (!pending && (!baseline || version(candidate) > version(*baseline) || refresh) &&
+                                        inProgress(candidate)) {
+                                        pending = &candidate;
+                                    }
+                                    if (!failed && (candidate.at("state") == "failed" || candidate.value("condition", "") == "blocked")) {
+                                        failed = &candidate;
+                                    }
                                 }
                             }
                         }
@@ -189,6 +219,8 @@ namespace coreci {
                                                    unregistered->at("ci_commit").get<Text>()
                                              : (failed ? "prerequisite failed" : (hasTarget ? "range unsatisfiable" : "target missing"));
                             result.reason = pending ? "newer prerequisite in progress" : blocked;
+                            const auto* cause = pending ? pending : (unregistered ? unregistered : (failed ? failed : targetItem));
+                            result.blocker = keyFor(cause ? *cause : item);
                         } else {
                             for (const auto& bound : best->at("closure")) {
                                 mergeBinding(result, bound, state, *best);
@@ -203,6 +235,9 @@ namespace coreci {
                         }
                     }
                 }
+            }
+            if (!result.condition.empty() && result.blocker.empty()) {
+                result.blocker = keyFor(item);
             }
             return result;
         }
@@ -675,16 +710,7 @@ namespace coreci {
                         }
                     }
                 }
-                std::vector<Json*> ready;
-                for (auto& item : state["items"]) {
-                    if (eligible(state, item) && item.at("state") == "enrolled" && item.value("condition", "").empty() &&
-                        item.contains("desired")) {
-                        ready.push_back(&item);
-                    }
-                }
-                std::stable_sort(ready.begin(), ready.end(), [&](const auto& a, const auto& b) {
-                    return a->at("order") < b->at("order");
-                });
+                const auto ready = readyItems(state);
                 for (std::size_t i = 0; i < ready.size() && used < config.slots; ++i, ++used) {
                     makeBuild(state, *ready[i], resolve(state, *ready[i]), now, config);
                 }
@@ -1086,14 +1112,85 @@ namespace coreci {
         return result;
     }
 
-    Json view(const Json& state, const Options& options) {
-        Json items = Json::array(), publications = Json::array();
+    namespace {
+        Text attemptStage(const Json& record) {
+            Text stage = "queued_on_github";
+            if (record.at("run_state") == "completed") {
+                stage = "completed_awaiting_report";
+            } else if (record.contains("report")) {
+                stage = "report_received_awaiting_completion";
+            } else if (record.at("run_state") == "claimed") {
+                stage = "build_running";
+            }
+            return stage;
+        }
+
+        Json timings(const Json& record) {
+            auto result = record.value("report", Json::object()).value("timings", Json::object());
+            for (const auto* field : {"github_queue", "claimed_at", "started_at", "completed_at"}) {
+                if (record.contains(field)) {
+                    result[field] = record.at(field);
+                }
+            }
+            return result;
+        }
+    } // namespace
+
+    Json itemHistory(const Json& state, const std::string& id) {
+        Json attempts = Json::array(), entries = Json::array(), result;
+        for (const auto& record : state.at("attempts")) {
+            if (record.contains("item") && record.at("item") == id) {
+                const auto inputs = Json::parse(record.at("document").get<Text>()).at("inputs");
+                const auto report = record.value("report", Json::object());
+                const bool missingReport = report.empty() && record.at("run_state") == "completed" && record.at("reconciled") == true;
+                attempts.push_back(
+                    {{"attempt", record.at("attempt")},
+                     {"revision", inputs.at("revision")},
+                     {"run", record.at("run")},
+                     {"run_state", record.at("run_state")},
+                     {"outcome", report.value("outcome", missingReport ? "failed" : "")},
+                     {"reason",
+                      missingReport ? "conclusion " + record.at("conclusion").get<Text>() + ", no report" : report.value("reason", "")},
+                     {"timings", timings(record)},
+                     {"bindings", inputs.at("closure")},
+                     {"ci_commit", inputs.at("ci_commit")},
+                     {"feed_commit", inputs.at("feed_commit")}});
+            }
+        }
+        for (const auto& entry : state.at("entries")) {
+            if (keyFor(entry) == id) {
+                entries.push_back({{"revision", entry.at("revision")},
+                                   {"identity", entry.value("identity", "")},
+                                   {"ci_commit", entry.value("ci_commit", "")}});
+            }
+        }
+        if (state.at("items").contains(id) || !attempts.empty() || !entries.empty()) {
+            result = {{"attempts", std::move(attempts)}, {"entries", std::move(entries)}};
+        }
+        return result;
+    }
+
+    Json view(const Json& state, const Options& options, Time now) {
+        Json items = Json::array(), publications = Json::array(), ready = Json::array(), slots = Json::array(), blockers = Json::object();
         Json reservations{{"slots", options.slots}, {"queued", 0}, {"running", 0}, {"publication", 0}};
+        for (const auto* item : readyItems(state)) {
+            ready.push_back(keyFor(*item));
+        }
         for (const auto& record : state.at("attempts")) {
             if (reserved(record)) {
-                const auto* kind =
-                    record.at("publication") == true ? "publication" : (record.at("run_state") == "claimed" ? "running" : "queued");
+                const bool publication = record.at("publication") == true;
+                const auto* kind = publication ? "publication" : (record.at("run_state") == "claimed" ? "running" : "queued");
                 reservations[kind] = reservations[kind].get<unsigned>() + 1;
+                const auto revision =
+                    publication ? Json(nullptr) : Json::parse(record.at("document").get<Text>()).at("inputs").at("revision");
+                slots.push_back({{"kind", publication ? "publication" : "build"},
+                                 {"item", record.at(publication ? "id" : "item")},
+                                 {"revision", revision},
+                                 {"attempt", record.at("attempt")},
+                                 {"run", record.at("run")},
+                                 {"run_state", record.at("run_state")},
+                                 {"stage", record.at("dispatch") == "batching" ? "batching" : attemptStage(record)},
+                                 {"since", record.value("claimed_at", record.at("queue_at").get<Time>() - options.queue)}});
             }
             if (record.at("publication") == true) {
                 publications.push_back({{"id", record.at("id")},
@@ -1106,6 +1203,19 @@ namespace coreci {
         for (const auto& [key, stored] : state.at("items").items()) {
             Json item = stored;
             item["id"] = key;
+            const auto disposition = stored.at("state").get<Text>();
+            Text stage;
+            if (disposition == "enrolled" && !stored.value("condition", "").empty()) {
+                const auto blocker = resolve(state, stored).blocker;
+                item["blocker"] = blocker.empty() ? key : blocker;
+                const auto& cause = item.at("blocker").get_ref<const Text&>();
+                blockers[cause] = blockers.value(cause, 0U) + 1;
+            } else if (disposition == "built") {
+                stage = stored.contains("publication") ? "in_publication:" + stored.at("publication").get<Text>()
+                                                       : "built_awaiting_publication";
+            } else if (disposition == "published" || disposition == "failed") {
+                stage = disposition;
+            }
             item["retryable"] =
                 stored.at("state") == "failed" && stored.contains("desired") && stored.at("desired") == stored.at("identity");
             if (stored.contains("request")) {
@@ -1116,6 +1226,10 @@ namespace coreci {
                 item["feed_commit"] = inputs.at("feed_commit");
                 item["ci_commit"] = inputs.at("ci_commit");
                 item["run"] = record.at("run");
+                if (disposition == "processing") {
+                    stage = attemptStage(record);
+                }
+                item["finished_at"] = record.value("completed_at", Time{0});
                 if (record.contains("github_queue")) {
                     item["github_queue"] = record.at("github_queue");
                 }
@@ -1126,11 +1240,27 @@ namespace coreci {
                     item["timings"]["publication"] = stored.at("publication_seconds");
                 }
             }
+            item["stage"] = stage;
             items.push_back(std::move(item));
         }
+        const auto status = state.at("feed_status").get<Text>();
+        const bool verified = std::ranges::any_of(state.at("snapshots"), [&](const Json& commit) {
+            return commit == state.at("head");
+        });
+        const Text gate = state.at("paused") == true        ? "paused"
+                          : !status.empty()                 ? "feed:" + status
+                          : !verified                       ? "head_unverified"
+                          : state.at("cutoff_open") == true ? "cutoff_open"
+                                                            : "open";
         return {{"pass", state.at("pass")},
                 {"paused", state.at("paused")},
-                {"ready", state.at("head") != "" && state.at("discovery_ready") == true},
+                {"discovery_ready", state.at("head") != "" && state.at("discovery_ready") == true},
+                {"generated_at", now},
+                {"ready", std::move(ready)},
+                {"slots", std::move(slots)},
+                {"blockers", std::move(blockers)},
+                {"dispatch_gate", gate},
+                {"publication_next", reservations.at("publication") == 0 && publicationWork(state, now)},
                 {"workflow_repository", options.workflowRepository},
                 {"feed_commit", state.at("head")},
                 {"feed_status", state.at("feed_status")},

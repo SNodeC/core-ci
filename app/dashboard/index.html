@@ -9,35 +9,27 @@
 </head>
 <body>
   <header>
-    <h1>core-ci</h1>
-    <p id="session"></p>
-    <button id="pause">Pause</button>
-    <button id="reconcile">Reconcile</button>
+    <div class="bar">
+      <a class="brand" href="/">core-ci</a>
+      <span id="connection" role="status">Connecting</span>
+      <span id="session"></span>
+      <button id="pause" disabled>Pause</button>
+      <button id="reconcile" disabled>Reconcile</button>
+    </div>
+    <nav id="repositories" aria-label="Repositories"></nav>
   </header>
   <main>
-    <p id="connection" role="status">Connecting</p>
-    <p id="reservations"></p>
-    <form id="admit">
-      <label>Repository <input name="repo" required placeholder="owner/repository"></label>
-      <label>Stable tag <input name="tag" required placeholder="v1.2.3"></label>
-      <button type="submit">Admit tag</button>
-    </form>
-    <section aria-labelledby="publications-label">
-      <h2 id="publications-label">Publications</h2>
-      <ul id="publications"></ul>
-    </section>
-    <section aria-labelledby="queues-label">
-      <h2 id="queues-label">Repository queues</h2>
-      <div id="queues"></div>
-    </section>
-    <section aria-labelledby="matrix-label">
-      <h2 id="matrix-label">Packages and targets</h2>
-      <label>Filter <input id="filter" type="search" placeholder="Package, version or target"></label>
-      <table>
-        <thead><tr><th>Package</th><th>Target</th><th>Version</th><th>Status</th><th>Build</th><th>Timings</th><th>Bindings</th><th>Feed commit</th></tr></thead>
-        <tbody id="matrix"></tbody>
-      </table>
-    </section>
+    <h1 id="title">Overview</h1>
+    <p id="context"></p>
+    <div id="work"></div>
+    <details id="admission">
+      <summary>Admit a release tag</summary>
+      <form id="admit">
+        <label>Repository <input name="repo" required placeholder="owner/repository"></label>
+        <label>Stable tag <input name="tag" required placeholder="v1.2.3"></label>
+        <button type="submit">Admit tag</button>
+      </form>
+    </details>
   </main>
 </body>
 </html>

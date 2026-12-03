@@ -5,6 +5,7 @@
 #include "persistence/StateSql.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <set>
 
@@ -99,6 +100,113 @@ namespace {
         CHECK_EQ(queues.at("items").at("producer/1.0.0/native").at("state"), "processing");
         CHECK_EQ(queues.at("items").at("consumer/1.0.0/native").at("state"), "processing");
         CHECK_EQ(queues.at("items").at("producer/1.1.0/native").at("state"), "enrolled");
+    }
+
+    void projection() {
+        Options options;
+        options.slots = 4;
+        const Scheduler scheduler(options);
+        const std::string first = "producer/2.0.0/native", second = "producer/1.0.0/native", child = "consumer/1.0.0/native";
+        const auto dependent = package("consumer", Json::array({Json{{"package", "producer"}, {"version", ">=2"}}}));
+        auto state = ready(scheduler, {{idp, package("producer")}, {consumer, dependent}}, Json::array());
+        const auto model = [&] {
+            return view(state, options, 20);
+        };
+        const auto stage = [&](const std::string& id) {
+            const auto snapshot = model();
+            const auto& rows = snapshot.at("items");
+            const auto row = std::ranges::find_if(rows, [&](const Json& item) {
+                return item.at("id") == id;
+            });
+            return row->at("stage");
+        };
+        CHECK_EQ(view(initialState(), options, 20).at("dispatch_gate"), "head_unverified");
+        state["feed_status"] = "restored";
+        CHECK_EQ(model().at("dispatch_gate"), "feed:restored");
+        state["feed_status"] = "";
+        scheduler.admit(state, idp, "v2.0.0", head);
+        scheduler.admit(state, idp, "v1.0.0", head);
+        scheduler.admit(state, consumer, "v1.0.0", head);
+        scheduler.turn(state, 10);
+        CHECK_EQ(model().at("dispatch_gate"), "cutoff_open");
+        scheduler.action(state, "dispatch-paused", {{"paused", true}});
+        scheduler.turn(state, 10);
+        const auto before = state;
+        const auto paused = model();
+        CHECK_EQ(state, before);
+        CHECK_EQ(paused.at("generated_at"), 20);
+        CHECK_EQ(paused.at("dispatch_gate"), "paused");
+        CHECK_EQ(paused.at("ready"), Json::array({first, second}));
+        CHECK_EQ(paused.at("blockers"), (Json{{first, 1}}));
+        CHECK_EQ(paused.at("items").front().at("blocker"), first);
+        CHECK(!state.at("items").at(child).contains("blocker"));
+        auto cutoff = state;
+        cutoff["items"][first].update({{"eligible", 2}, {"state", "failed"}, {"identity", cutoff["items"][first].at("desired")}});
+        CHECK_EQ(view(cutoff, options, 20).at("items").front().at("blocker"), first);
+        scheduler.action(state, "dispatch-paused", {{"paused", false}});
+        CHECK_EQ(model().at("dispatch_gate"), "open");
+        scheduler.turn(state, 11);
+        const auto request = [&](const std::string& id) {
+            return state.at("items").at(id).at("request").get<std::string>();
+        };
+        CHECK_EQ(request(first), "b.4");
+        CHECK_EQ(request(second), "b.5");
+        CHECK_EQ(stage(first), "queued_on_github");
+        CHECK_EQ(model().at("slots").size(), 2U);
+        const auto build = request(first);
+        const auto key = attemptKey(build, 1);
+        CHECK_EQ(scheduler.claim(state, false, build, owner(1, 200), 12).code, 200);
+        CHECK_EQ(stage(first), "build_running");
+        {
+            auto nextRevision = state;
+            auto next = nextRevision.at("attempts").at(key);
+            next["id"] = "b.6";
+            auto document = Json::parse(next.at("document").get<std::string>());
+            document["inputs"]["revision"] = 2;
+            next["document"] = document.dump();
+            nextRevision["attempts"][attemptKey("b.6", 1)] = next;
+            nextRevision["items"][first].update({{"request", "b.6"}, {"revision", 2}});
+            const auto projected = view(nextRevision, options, 20);
+            CHECK_EQ(projected.at("slots").front().at("revision"), 1);
+            CHECK_EQ(projected.at("slots").back().at("revision"), 2);
+            CHECK_EQ(itemHistory(nextRevision, first).at("attempts").size(), 2U);
+        }
+        auto finished = owner(1, 200);
+        finished.update({{"status", "finished"},
+                         {"outcome", "built"},
+                         {"artifact_id", 78},
+                         {"artifact_digest", std::string(64, 'b')},
+                         {"inventory", Json::array({Json::object()})}});
+        CHECK_EQ(scheduler.report(state, false, build, finished, 13).code, 200);
+        CHECK_EQ(stage(first), "report_received_awaiting_completion");
+        scheduler.observed(state, key, {{"id", 200}, {"status", "completed"}, {"conclusion", "success"}}, 14);
+        CHECK_EQ(stage(first), "built_awaiting_publication");
+        scheduler.turn(state, 15);
+        CHECK_EQ(model().at("publication_next"), true);
+        scheduler.turn(state, 15);
+        CHECK_EQ(model().at("publication_next"), false);
+        const auto publication = model().at("slots").back().at("item").get<std::string>();
+        CHECK_EQ(model().at("slots").back().at("stage"), "batching");
+        turn(scheduler, state, 15 + options.batch);
+        CHECK_EQ(stage(first), "in_publication:" + publication);
+        const auto publishedHead = std::string(40, 'b');
+        scheduler.feed(
+            state,
+            publishedHead,
+            {{"refs/snapshots/feed/" + publication, publishedHead}},
+            {{"publication", publication},
+             {"entries", Json::array()},
+             {"receipts", Json::array({Json{{"publication", publication}, {"attempt", 1}, {"request", build}, {"outcome", "published"}}})}},
+            16 + options.batch);
+        CHECK_EQ(stage(first), "published");
+        const auto other = request(second);
+        scheduler.observed(state, attemptKey(other, 1), {{"id", 201}, {"status", "completed"}, {"conclusion", "failure"}}, 17);
+        CHECK_EQ(stage(second), "completed_awaiting_report");
+        turn(scheduler, state, 17 + options.grace);
+        CHECK_EQ(stage(second), "failed");
+        const auto history = itemHistory(state, second);
+        CHECK_EQ(history.at("attempts").front().at("reason"), "conclusion failure, no report");
+        CHECK_EQ(history.at("attempts").front().at("timings").at("completed_at"), 17);
     }
 
     void registryArrivals() {
@@ -264,7 +372,7 @@ namespace {
         CHECK_EQ(state.at("attempts").size(), 100U);
     }
 
-    void activeArrivalStress() {
+    void activeArrivalStress(bool trace) {
         struct Build {
             std::string key;
             std::string document;
@@ -403,6 +511,23 @@ namespace {
             }
             CHECK_EQ(dispatched, 864U);
             CHECK_EQ(state.at("attempts").size(), 864U);
+            if (trace) {
+                std::map<unsigned long, const Json*> sequence;
+                for (const auto& record : state.at("attempts")) {
+                    const auto request = record.at("id").get<std::string>();
+                    sequence.emplace(std::stoul(request.substr(request.find('.') + 1)), &record);
+                }
+                for (const auto& [serial, record] : sequence) {
+                    std::cout << slots << ' ' << record->at("id") << ' ' << record->at("item") << '\n';
+                }
+                using Clock = std::chrono::steady_clock;
+                const auto started = Clock::now();
+                for (int sample = 0; sample < 20; ++sample) {
+                    CHECK_EQ(view(state, options).at("items").size(), 864U);
+                }
+                const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
+                std::cerr << slots << " slots, 864 attempts, mean view " << elapsed / 20 << " ms\n";
+            }
             CHECK_EQ(view(state, options).at("reservations"), (Json{{"slots", slots}, {"queued", 0}, {"running", 0}, {"publication", 0}}));
         }
     }
@@ -1250,6 +1375,7 @@ namespace {
         turn(scheduler, state, 2);
         CHECK_EQ(state.at("items").at(item).at("condition"), "blocked");
         CHECK_EQ(state.at("items").at(item).at("reason"), "closure conflict");
+        CHECK_EQ(view(state, scheduler.options()).at("blockers").at("shared/native"), 1);
         CHECK_EQ(scheduler.admit(state, consumer, "v1.1.0", head).code, 200);
         scheduler.turn(state, 3); // Open the pass for the new consumer version.
         CHECK_EQ(scheduler.admit(state, idp, "v1.0.0", head).code, 200);
@@ -1258,6 +1384,7 @@ namespace {
         turn(scheduler, state, 3);
         CHECK_EQ(state.at("items").at(item).at("condition"), "waiting");
         CHECK_EQ(state.at("items").at(item).at("reason"), "checking dependency refresh");
+        CHECK_EQ(view(state, scheduler.options()).at("blockers").at("shared/1.0.0/native"), 2);
         left["closure"] = Json::array({newer});
         state["entries"] = Json::array({left, right});
         turn(scheduler, state, 4);
@@ -1786,6 +1913,8 @@ int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
     if (mode == "turns") {
         turns();
+    } else if (mode == "projection") {
+        projection();
     } else if (mode == "registry_arrivals") {
         registryArrivals();
     } else if (mode == "active_arrivals") {
@@ -1795,7 +1924,7 @@ int main(int argc, char** argv) {
     } else if (mode == "admission_stress") {
         admissionStress();
     } else if (mode == "active_arrival_stress") {
-        activeArrivalStress();
+        activeArrivalStress(argc > 2 && std::string_view(argv[2]) == "--dispatch-trace");
     } else if (mode == "dependency_stress") {
         dependencyStress();
     } else if (mode == "binding") {
