@@ -1262,6 +1262,80 @@ namespace {
         state["entries"] = Json::array({left, right});
         turn(scheduler, state, 4);
         CHECK_EQ(state.at("items").at(item).at("state"), "processing");
+
+        // Equal build hashes can exist at different native versions or revisions.
+        // A consumer must retain the exact native output its prerequisite used.
+        for (const auto* family : {"deb", "rpm"}) {
+            for (const auto& replacement : {output("shared", "1.1.0", 1, 1), output("shared", "1.0.0", 2, 1)}) {
+                auto environment = target;
+                environment["family"] = family;
+                state = ready(scheduler, {{consumer, package("consumer", dependencies)}}, Json::array({release(consumer, "v1.0.0")}));
+                state["catalog"]["native"] = environment;
+                newer = replacement;
+                newer["target"] = "native";
+                newer["repository"] = idp;
+                newer.erase("closure");
+                newer["identity"] = original.at("identity");
+                left["closure"] = Json::array({original});
+                right["closure"] = Json::array({newer});
+                state["entries"] = Json::array({left, right});
+                turn(scheduler, state, 5);
+                const auto& selected = state.at("items").at(item);
+                CHECK_EQ(selected.value("condition", ""), "blocked");
+                CHECK_EQ(selected.value("reason", ""), "closure conflict");
+                CHECK(state.at("attempts").empty());
+            }
+        }
+    }
+
+    void pendingParentRefresh() {
+        const Scheduler scheduler({});
+        const std::string parent = "example/Parent";
+        auto parentDependencies = Json::array({Json{{"package", "shared"}, {"version", ">=1"}}});
+        auto consumerDependencies =
+            Json::array({Json{{"package", "shared"}, {"version", ">=1"}}, Json{{"package", "parent"}, {"version", ">=1"}}});
+        auto state = ready(scheduler,
+                           {{parent, package("parent", parentDependencies)}, {consumer, package("consumer", consumerDependencies)}},
+                           Json::array({release(parent, "v1.0.0"), release(consumer, "v1.0.0")}));
+        auto original = output("shared", "1.0.0", 1, 1);
+        original["target"] = "native";
+        original["repository"] = original.at("repo");
+        original.erase("repo");
+        original.erase("closure");
+        auto newer = output("shared", "1.0.0", 2, 2);
+        newer["identity"] = original.at("identity");
+        auto publishedParent = output("parent", "1.0.0", 1, 1);
+        publishedParent["repo"] = parent;
+        publishedParent["closure"] = Json::array({original});
+        publishedParent["bindings"] = Json::array({Json{{"package", "shared"}, {"identity", original.at("identity")}}});
+        state["entries"] = Json::array({newer, publishedParent});
+        state["revisions"]["parent/1.0.0/native"] = 2;
+        turn(scheduler, state, 3);
+        CHECK_EQ(state.at("items").at("parent/1.0.0/native").at("state"), "processing");
+        const auto& child = state.at("items").at("consumer/1.0.0/native");
+        CHECK_EQ(child.value("condition", ""), "waiting");
+        CHECK(!child.contains("request"));
+    }
+
+    void boundNativeIdentity() {
+        const Scheduler scheduler({});
+        const auto dependencies = Json::array({Json{{"package", "shared"}, {"version", ">=1"}}});
+        auto original = output("shared", "1.0.0", 1, 1);
+        auto state = ready(scheduler,
+                           {{consumer, package("consumer", dependencies)}, {idp, package("shared")}},
+                           Json::array({release(consumer, "v1.0.0")}));
+        const auto initial = state;
+        state["entries"] = Json::array({original});
+        turn(scheduler, state, 2);
+        const auto identity = state.at("items").at("consumer/1.0.0/native").at("identity");
+        for (const auto& replacement : {output("shared", "1.1.0", 1, 1), output("shared", "1.0.0", 2, 1)}) {
+            state = initial;
+            auto changed = replacement;
+            changed["identity"] = original.at("identity");
+            state["entries"] = Json::array({changed});
+            turn(scheduler, state, 2);
+            CHECK(state.at("items").at("consumer/1.0.0/native").at("identity") != identity);
+        }
     }
 
     void identity() {
@@ -1277,7 +1351,10 @@ namespace {
         const auto original = state.at("items").at(item).at("identity");
         auto frozenTarget = target;
         frozenTarget.erase("runner_prefix");
-        CHECK_EQ(original, sha256(Json::array({head, head, frozenTarget, "Xv2", Json::array({bound.at("identity")})}).dump()));
+        CHECK_EQ(original,
+                 sha256(Json::array(
+                            {head, head, frozenTarget, "Xv2", Json::array({Json::array({"shared/1.0.0/native", 1, bound.at("identity")})})})
+                            .dump()));
         state["items"][item]["state"] = "published";
         decl["ci_commit"] = std::string(40, 'b');
         environment["runner_prefix"] = "different-route";
@@ -1291,6 +1368,16 @@ namespace {
         state["entries"] = Json::array({bound});
         turn(scheduler, state, 4);
         CHECK_EQ(state.at("items").at(item).at("state"), "published");
+        bound["revision"] = 2;
+        state["entries"] = Json::array({bound});
+        turn(scheduler, state, 4);
+        CHECK_EQ(state.at("items").at(item).at("state"), "processing");
+        CHECK_EQ(state.at("items").at(item).at("revision"), 2);
+        const auto revisionRequest = state.at("items").at(item).at("request").get<std::string>();
+        const auto revisionInputs = Json::parse(state.at("attempts").at(attemptKey(revisionRequest, 1)).at("document").get<std::string>());
+        CHECK_EQ(revisionInputs.at("inputs").at("closure").at(0).at("revision"), 2);
+        state = unchanged;
+        bound["revision"] = 1;
         bound["identity"] = sha256("new binding");
         state["entries"] = Json::array({bound});
         turn(scheduler, state, 5);
@@ -1485,7 +1572,9 @@ namespace {
             const auto& deletion = next.at("delete_snapshots");
             CHECK_EQ(std::ranges::find(deletion, Json(base + "older-head")) != deletion.end(), stage == "released");
             for (const auto* protectedName : {"pre-x", "published", "2", "3", "4"}) {
-                CHECK(std::ranges::find(deletion, Json(base + protectedName)) == deletion.end());
+                CHECK(std::ranges::none_of(deletion, [&](const Json& ref) {
+                    return ref.get_ref<const std::string&>() == base + protectedName;
+                }));
             }
         }
     }
@@ -1718,6 +1807,10 @@ int main(int argc, char** argv) {
         restoreExpiry();
     } else if (mode == "closure") {
         closure();
+    } else if (mode == "pending_parent_refresh") {
+        pendingParentRefresh();
+    } else if (mode == "bound_native_identity") {
+        boundNativeIdentity();
     } else if (mode == "identity") {
         identity();
     } else if (mode == "retry_identity") {
