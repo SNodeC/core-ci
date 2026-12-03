@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SNodeC/snode.c-idp
-          ref: 85a21618c47c82bd146d380c0de397f189a07a52
+          ref: c04c266addba715f788dedb6557bd14d96153dcd
           path: dependencies/snode.c-idp
       - name: Install build and disposable database dependencies
         run: |
