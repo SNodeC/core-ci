@@ -1,7 +1,7 @@
 # core-ci — state and publication specification
 
-Section 7 defines Contract X v2. IMPLEMENTATION-X.md defines its implementation,
-qualification, and rollout.
+Section 7 defines Contract Y and is authoritative. Sections that still describe
+Contract X v2 are superseded where they conflict with it.
 
 ## 0. Goal
 
@@ -217,312 +217,172 @@ and Pause. Public JSON and badges derive from the same committed state.
 
 ---
 
-## 7. Contract X v2 — scheduling and execution (authoritative)
+## 7. Contract Y — scheduling, execution, publication (authoritative)
 
-Contract X v2 replaces CONTRACT W v2 completely. Where §0–§6 or §8 still describe
-waves, chains, the one-shot migration or W-era routes, they are superseded and are
-rewritten to match this section during the X implementation (see IMPLEMENTATION-X.md).
+Contract Y replaces Contract X v2 completely. Where §0–§6 or §8 still describe feed
+reading, snapshots, receipts, staging feeds or restore evidence, they are superseded and
+are rewritten to match this section.
 
-X1 Roles.
- - Repositories (Packages ci/registry.json) own ci/packages.json and everything
-   project-specific: toolchain activation, build, test, OpenWrt staging
-   (Build/InstallDev), package metadata.
- - The catalog ci/targets.json owns the target environment: image (digest),
-   distribution repository setup (e.g. Rocky CRB/EPEL, Raspberry Pi archive),
-   host_packages, OpenWrt SDK (URL, digest, pinned feed revisions).
- - SNodeC/Packages owns the generic workflows build.yml, publish.yml and restore.yml.
- - core-ci owns admission, scheduling, binding, revisions, dispatch, retry, recovery.
- - Central code (Packages, core-ci) contains no project-specific knowledge.
+Principles:
+- MariaDB is the only authority of core-ci. core-ci never reads the feed (no branch
+  head, refs, ledger or feed file). The feed is output, written only by publish.yml and
+  restore.yml.
+- There is one feed: branch `feed` of SNodeC/Packages.
+- Central code (core-ci, Packages) contains no project-specific knowledge.
 
-X2 Admission and turns.
- - Release = (repository, stable tag vMAJOR.MINOR.PATCH, peeled commit). "Newest" =
-   numeric SemVer. Deduplicated by repository + tag; a retag (same tag, different
-   commit) is reported as a conflict and not admitted.
- - First discovery of a repository (bootstrap, registry addition) admits its highest
-   stable tag. Reconcile recovers missed newer tags. Historical tags only via
-   "Admit tag".
- - Every admitted release creates one item per declared target. A tag outside the
-   declaration's "releases" range → item condition unsupported, with reason.
- - Pass counter N. Every admission, declaration change, retry and committed outcome
-   gets eligibility N+1, regardless of how many arrive.
- - A scheduler turn (triggered by events, timers, startup, unpause) opens pass N+1 if
-   entries with eligibility N+1 exist, commits that cutoff, and fills ALL free
-   reservations; it considers only eligibility <= its pass. Arrivals after the cutoff
-   go to the next turn.
- - One queue per repository (admission order, tie-break SemVer). Fill order: the
-   oldest ready item across all queues; dependency order comes from readiness.
+Y1 Roles.
+ - Repositories (listed in Packages ci/registry.json, an allowlist) own ci/packages.json
+   and everything under ci/: hooks, toolchain activation, packaging recipes.
+ - The catalog Packages ci/targets.json owns target environments: images (digest),
+   distribution repository setup (with sha256), host packages, OpenWrt SDKs (digest,
+   pinned feed revisions), runners.
+ - Packages owns the workflows build.yml, publish.yml, restore.yml and smoke.yml.
+ - core-ci owns admission, selection, revisions, retention decisions, dispatch, recovery.
+
+Y2 Admission.
+ - Release = (repository, stable tag vMAJOR.MINOR.PATCH, peeled commit); ordering =
+   numeric SemVer; a retag is a conflict and is not admitted.
+ - Sources: tag webhooks, Reconcile, "Admit tag" (historical tags only this way). First
+   discovery admits the highest stable tag.
+ - Every admitted release yields one item per declared target. A tag outside the
+   declaration's "releases" range → item unsupported.
+ - Pass counter N: every admission, declaration change, retry and outcome gets
+   eligibility N+1. A scheduler turn opens pass N+1 if such entries exist, commits the
+   cutoff, and fills all free reservations considering only eligibility <= N.
+ - One queue per repository (admission order, tie-break SemVer); fill order = oldest
+   ready item across all queues.
  - A default-branch push with a changed ci/ tree hash re-reads the declaration.
 
-X3 Declaration, schema 2, read at the default-branch tip (ci_commit):
-   {"schema":2, "package", "title", "releases":range,
+Y3 Declaration, schema 2 (read at the default-branch tip = ci_commit):
+   {"schema":2,"package","title","releases":range,
     "depends_on":[{"package","version":range}],
     "build":{"deb"?,"rpm"?,"openwrt"?,"openwrt_register"?},
-    "build_dependencies":{"deb":[…]?,"rpm":[…]?,"openwrt":[…]?,
-                          "<family>@<distribution>-<release>":[…]?,
-                          "<family>@<distribution>-<release>-<arch>":[…]?},
+    "build_dependencies":{"<family>"?:[…],"<family>@<distribution>-<release>"?:[…],
+                          "<family>@<distribution>-<release>-<arch>"?:[…]},
     "targets":[catalog ids]}
- - Range ">=3.0,<4": comma = AND; operators >=, >, <=, <, ==; abbreviated endpoints
-   are normalized (3 → 3.0.0).
- - "build" gets the optional key "openwrt_register" (path under ci/). It is required
-   when any declared target has family ipk or apk. build.py uses that path instead
-   of the fixed ci/package/openwrt-register.sh. The current repositories declare
-   their existing path.
- - A declared target without its family hook is unsupported at planning, with
-   reason "no <family> hook declared". deb requires build.deb, rpm requires
-   build.rpm, and ipk and apk require build.openwrt and build.openwrt_register.
- - A missing build dependency family list means empty. Selector lists are added to
-   the family list for matching distribution and release, and architecture when
-   the selector supplies one. Present lists and keys are validated.
+ - Range ">=3.0,<4": comma = AND; >=, >, <=, <, ==; 3 → 3.0.0.
+ - Missing family lists = empty. A target whose family has no hook (ipk/apk need
+   build.openwrt and build.openwrt_register) → item unsupported "no <family> hook
+   declared".
 
-X4 Items, reservations, selection.
- - Item = release × target. States: enrolled, processing (an attempt exists whose
-   outcome is not finalized), built, published, failed. Conditions of enrolled items,
-   each with a reason: waiting; blocked (range unsatisfiable, target missing,
-   prerequisite failed, closure conflict, cycle); unsupported.
- - Every attempt (build or publication) has a run state, separate from the item
-   state: dispatched → claimed → completed (observed via the GitHub API, X10).
- - Required option "github_slots" in the coreci configuration section (default 20).
-   Reservations = attempts (builds and publications) whose run state is not
-   completed <= github_slots. A reservation is released when its run is observed
-   completed; core-ci observes every known run independently of callbacks (X10).
- - Superseding an ambiguous attempt (builds and publications): a dispatched attempt
-   whose run_id is unknown, for which a run-name lookup performed immediately before
-   the decision finds no run, and which has no claim past the queue deadline, is
-   superseded. In ONE transaction: its run state becomes superseded (counts as
-   completed for reservations; any later claim for it gets 409), the next attempt is
-   created, and the reservation passes directly to that next attempt. A run of the
-   superseded attempt that GitHub creates later is observed like any known run, holds
-   no reservation, and ends without work at its claim (409). An attempt whose run IS
-   found is a known run and is never superseded; past its deadline it is cancelled
-   and replaced only after its completion is observed (X10).
- - Outcome finalization of a build attempt: as soon as the run is observed completed
-   AND a valid finished report has arrived (in either order) → built or failed per the
-   report. Run completed without a report → callback grace (X10), then failed with
-   reason "conclusion <conclusion>, no report"; retry eligibility per X5.
- - Publication reservation: whenever publication work exists (built items not
-   assigned to a publication, or a due timed retirement, X6) and no publication is
-   unreconciled, the publication claims the next released reservation before any
-   build (on a build's release, on publication completion, on the retirement timer
-   and at startup). A publication is unreconciled until its receipts or its failure
-   are reconciled (X8), not merely until its run completes. The batching deadline (default 2 min after the claim) is persisted and
-   runs inside that reservation; no build can take it. It is released when GitHub
-   reports the publication run completed; at that moment the rule is evaluated again.
- - A pick is synchronous in memory. Pick, frozen request, attempt and pending
-   dispatch are then committed in ONE transaction; only then is the request
-   dispatched. If the outcome of a commit is uncertain: reload from the database
-   before the next decision.
- - An item belongs to its pick until published or failed.
- - Selection per depends_on, for the same target: if a newer eligible version in
-   range is in progress (enrolled, processing, built; not failed, blocked or
-   unsupported) → waiting, EVEN IF an older publication would be usable (deliberate:
-   no double build; covered by acceptance tests). Otherwise bind the highest retained,
-   published version in range with its highest published revision.
- - Closure: merge the frozen transitive bindings of every selected output; exactly one
-   output identity per package. A mismatch caused by a pending refresh → waiting;
-   otherwise → blocked "closure conflict".
- - For targets of family ipk or apk, an output is bindable only if its frozen declaration (at its ci_commit) declares build.openwrt_register. A non-bindable output is skipped by selection. If the producer has a newer revision or version in progress → waiting. Otherwise → blocked "dependency <pkg> lacks openwrt_register at <ci_commit>".
- - Bound output = (package, repository, version, revision, identity, source commit,
-   ci_commit, its frozen bindings, inventory).
- - Inventory = per split binary package: name, native version, architecture, sha256,
-   runtime dependencies (read from the package metadata by the publisher).
+Y4 Items, reservations, selection.
+ - Item states: enrolled → processing → built → published, or failed. Conditions of
+   enrolled items, with reason: waiting, blocked (range unsatisfiable, target missing,
+   prerequisite failed, closure conflict, cycle, dependency lacks openwrt_register),
+   unsupported.
+ - Every attempt (build, publication, restore) has a run state: dispatched → claimed →
+   completed | superseded. Reservations = attempts not completed/superseded
+   <= github_slots. A completing build hands its reservation to waiting publication
+   work first.
+ - Selection per depends_on, same target, from MariaDB only: if a newer eligible
+   version in range is in progress → waiting; otherwise bind the highest published
+   output in range (highest revision). For ipk/apk only outputs whose frozen
+   declaration declares openwrt_register are bindable. Closure: one output identity
+   per package; a mismatch due to a pending refresh → waiting, otherwise blocked.
+ - A pick is committed (pick, frozen request, attempt, pending dispatch) in one
+   transaction before the dispatch.
 
-X5 Identity, revisions, retry.
- - build identity = hash(source commit, ci tree hash, target environment digest
-   (catalog entry incl. image/SDK digest and pinned feed revisions), workflow contract
-   version, identities of the bound outputs).
- - The desired identity is kept separately from the frozen identity of an attempt; it
-   is recomputed after committed input changes; duplicates are coalesced.
- - Retry = next attempt of the same revision with byte-identical frozen inputs (X7
-   "inputs", including bindings and feed_commit); only the attempt envelope changes.
-   An item is retry-eligible while it is failed and its desired identity equals the
-   frozen one. Retry is offered only to retry-eligible items.
- - Differing desired identity → the next revision is enrolled, whether the previous
-   attempt failed or was published. A running attempt is never overwritten.
- - Refresh: the newest published version of each consumer per target is re-enrolled
-   only when its resolved binding vector changes.
- - Revision high-water mark per package×version×target is persisted independently of
-   retention. At cutover it is set above every revision ever allocated.
+Y5 Identity, revisions, retry.
+ - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
+   contract version, identities of the bound outputs).
+ - Changed identity → next revision; a running attempt is never overwritten.
+ - Retry = next attempt of the same revision with byte-identical frozen inputs; only
+   while the identity is unchanged.
+ - A revision that was ever published is never rebuilt; it may only be republished
+   from its original artifact.
+ - Revision high-water mark per package×version×target in MariaDB; at cutover set
+   above every revision in the old database backup.
+ - Refresh: a newly published producer output re-enrolls the newest published consumer
+   version per target only if its binding vector changes.
 
-X6 Namespace, snapshots, retention.
- - APT: apt/<distribution>/dists/<codename>/… with its own pool per distribution.
-   RPM: rpm/<distribution>/<release>/<arch>/. OpenWrt: openwrt/<release>/<arch>/.
- - Immutability is decided on the original artifact bytes (sha256 of each split
-   package as produced by the build, before signing). The ledger records this original
-   digest and, separately, the sha256 of the served file (after RPM signing).
-   Same native identity (name, version, architecture) in one namespace with the same
-   original digest → "already published"; with a different original digest →
-   immutable-conflict, rejected.
- - Snapshots: every publication commit additionally gets the ref
-   refs/snapshots/<feed_branch>/<publication_id>. A pick always pins the snapshot of
-   the current feed head as feed_commit. core-ci keeps a snapshot while an attempt
-   referencing it is active, or its item is built (until published or failed), or
-   its item is retry-eligible (X5).
- - Rollback points: the snapshots of the 3 most recent reconciled publications per
-   feed branch are protected and never deleted while they are among those 3; they
-   are the rollback targets besides pre-x.
- - A publication's deletion list never contains the snapshot of its own expected
-   head. A snapshot is listed for deletion only if, in the committed transition that
-   freezes the plan, it is not the current head and no attempt pins it. The deletion
-   happens in that publication's atomic push.
- - refs/snapshots/<feed_branch>/pre-x is protected: never deleted by publications.
- - A head older than the last accepted head is accepted only per X8b.
- - Legacy content (on the first X publication into a feed that has pre-X content):
-   - The legacy APT tree apt/dists/ and apt/pool/ is carried over byte-identical and
-     is never indexed, bound or changed by X. 30 days after the cutover a timer makes
-     "retire legacy APT" due; it is publication work (X4): it joins the next plan, and
-     if no items are built, a publication containing only this retirement is
-     dispatched. It removes both directories.
-   - Legacy RPM and OpenWrt packages stay in their namespaces. The first publication
-     that touches such a namespace imports them into the ledger as legacy entries:
-     served sha256 from the file, runtime dependencies read from the package
-     metadata, original digest "unknown". Indices are rebuilt over X entries and
-     legacy entries together. Legacy entries are never bound and are subject to the
-     normal retention (they disappear once newer X revisions are kept).
-   - Publication date of a legacy entry (for the 7-day rule): the timestamp from the
-     old database's publication records where one matches; otherwise the committer
-     time of refs/snapshots/<feed_branch>/pre-x (an upper bound of the true date). It
-     is recorded in the ledger entry at import.
- - Retention on the branch head keeps: the two highest version-revisions per
-   package×target; the transitive runtime closure of everything kept (over the
-   inventory's runtime dependencies); everything published within the last 7 days.
- - Retirements are decided in one committed scheduler transition and carried in the
-   publication plan. A pick never binds an output that is being retired.
- - by-hash: the previous 2 generations of index files stay, with their payloads.
+Y6 Retention (decided by core-ci from MariaDB, executed by the publisher).
+ - Kept per package×target: the two highest published version-revisions; the runtime
+   closure of everything kept (from the recorded inventories); everything bound by an
+   active or retry-eligible attempt; everything published within the last 7 days.
+ - Everything else is listed for retirement in the next publication plan.
 
-X7 build.yml — workflow_dispatch on main with return_run_details: true;
-   run-name "build <request>/<attempt>"; core-ci persists run_id.
-   Inputs: request_id, attempt, feed_branch. No URL is ever taken from an input:
-   every core-ci URL is derived from the repository Actions variable CORECI_ORIGIN
-   (trusted configuration, e.g. https://core.vchrist.at:8443); unset → fail closed.
- - Request JSON (GET <CORECI_ORIGIN>/api/v1/requests/{id}/attempts/{attempt},
-   public, immutable per attempt):
-   {"request","attempt",
-    "inputs":{"package","repo","commit","ci_commit","version","revision",
-              "target":<catalog entry>,"feed_commit",
-              "closure":[bound outputs in topological order, transitive ones included,
-                         each with repository, commit, ci_commit, bindings, inventory],
-              "contract":version}}
-   "inputs" is frozen at pick and byte-identical for every attempt of a revision.
- - One job: claim → catalog setup → resolved declaration list (dnf --allowerasing) →
-   install the exact inventory of the complete closure from snapshot feed_commit,
-   then verify every closure entry as installed at its exact version
-   (dpkg-query / rpm -q / opkg / apk) → check out the source
-   with submodules and ci/ at ci_commit → hook (env SOURCE_DIR, CI_DIR, OUTPUT_DIR,
-   SDK_DIR, TARGET_JSON, PACKAGE_VERSION, PACKAGE_RELEASE, DEPENDENCIES_JSON; no
-   callback secret, publication credentials or write tokens in the hook environment)
-   → upload artifact coreci-<request>-<attempt> (retention-days 90) with sha256
-   manifest and inventory → report finished (artifact id, digest, inventory).
- - On failure the job reports finished with status failed.
- - Outcome per X4 finalization. A run completed without a finished report becomes
-   failed after the callback grace, for every conclusion (success, failure, cancelled,
-   timed_out, startup_failure, action_required, stale, skipped, neutral), with reason
-   "conclusion <conclusion>, no report"; it is retry-eligible only per X5 (desired
-   identity equals the frozen one). An artifact of a run without report is never used.
- - A cancelled run that still delivers its finished report reports status failed with
-   reason "cancelled".
- - OpenWrt (normative path): SDK digest and feed revisions from the catalog; register
-   the closure's recipes (one per package, at their commit/ci_commit) before feed
-   resolution; build in topological order with the repositories' Build/InstallDev
-   staging; validate runtime dependencies of the split packages; upload only the
-   requested item.
- - build.yml holds no signing keys and never writes a feed.
+Y7 build.yml (workflow_dispatch; inputs request_id, attempt, feed_branch; run-name
+   "build <request>/<attempt>"; core-ci URLs only from the Actions variable
+   CORECI_ORIGIN).
+ - Request document (immutable per attempt): package, repository, commit, ci_commit,
+   version, revision, target (catalog entry), closure (each bound output: package,
+   repository, version, revision, identity, commit, ci_commit, inventory), contract.
+ - Job: claim → catalog setup → declared build dependencies → install the exact
+   closure inventory (name, version) from the feed and verify each file's sha256
+   before installing → check out source (submodules) and ci/ at ci_commit → hook
+   (SOURCE_DIR, CI_DIR, OUTPUT_DIR, SDK_DIR, TARGET_JSON, PACKAGE_VERSION,
+   PACKAGE_RELEASE, DEPENDENCIES_JSON; no secrets in the hook environment) → upload
+   artifact (90 days) with sha256 manifest and inventory → report finished.
+ - OpenWrt: closure recipes registered and built from their bound commit/ci_commit in
+   the same SDK (staging only); only the requested item is uploaded.
+ - No signing keys; never writes the feed.
 
-X8 publish.yml — ONE job; environment publish; the only holder of signing keys and
-   the only writer of feed branches and snapshot refs; run-name
-   "publish <publication>/<attempt>".
- - core-ci persists the immutable publication plan (items, artifact ids, digests,
-   retirements, snapshot refs to delete, acknowledged receipts, attempt, expected
-   branch head, deadline) and dispatches with return_run_details. Inputs:
-   publication_id, attempt, feed_branch, fault (X8 staging input). The plan is read
-   from <CORECI_ORIGIN>/api/v1/publications/{id}/attempts/{attempt}; no URL from an
-   input (as X7).
- - Publisher: claim (X9) → re-fetch plan → download artifacts directly from their
-   runs, verify identity, allowed contents, checksums → quarantine items with
-   immutable-conflict or malformed artifacts, publish the valid rest → read runtime
-   dependencies of each split package into the inventory → sign → rebuild touched
-   indices (by-hash per X6) → apply retirements → write receipts into the ledger
-   (publication, attempt, request, revision, identity, artifact digest, inventory) →
-   stream the old tree → ONE orphan-root commit → ONE atomic push: feed branch as a
-   leased non-fast-forward update against the expected head + new snapshot ref +
-   deletion of released snapshots → callbacks per item → finished.
- - Receipts stay in the ledger until a later plan lists them as acknowledged; core-ci
-   acknowledges a receipt once it has committed the outcome.
- - Recovery: missing callbacks are taken from the receipts at the feed head. Ambiguous
-   run (dispatch committed, run_id unknown) → look up the run by run-name via the
-   GitHub API; none found and no claim past the queue deadline → next attempt (the
-   old one gets 409). Deadline exceeded → establish the known run's terminal state,
-   compare receipts, only then a new attempt.
- - Transient failures (feed-push, signing, other): retry with backoff, at most 3 →
-   item failed, with Retry.
- - Confirmed artifact expiry of a built item that was never published: if its desired identity still equals
-   the frozen one → automatically the next attempt of the SAME revision with
-   byte-identical inputs (its snapshot is still pinned, see X6), dispatched under the
-   normal reservation rules; otherwise the next revision is enrolled per X5.
- - Staging fault input "fault" (none | after_push), honoured only when feed_branch is
-   feed-staging: after_push ends the job with failure directly after a successful
-   push, before any post-push report (the claim has already happened). core-ci sets it
-   only from the configuration option "qualification_fault" = "after_push:<token>"
-   (refused at startup unless feed_branch is feed-staging). Each token is used at most
-   once: its consumption is committed together with the publication plan that carries
-   it, so a restart never arms it again. Qualification only.
+Y8 publish.yml (one job; environment publish; sole holder of signing keys; writes the
+   feed; run-name "publish <publication>/<attempt>").
+ - Plan (immutable per publication, all attempts identical): items (request, attempt,
+   run, artifact id, artifact sha256), retirements.
+ - Job: claim → download and verify artifacts → for each item decide immutability from
+   the feed itself: same native identity with the same original bytes → already
+   published; different bytes → failed "immutable-conflict"; malformed → failed
+   "artifact-invalid" → place, sign, rebuild touched indices (by-hash: previous 2
+   generations kept), apply retirements → one commit, push with lease against the head
+   it read → keep refs/rollback/feed/<publication> for the 3 newest publications plus
+   refs/rollback/feed/pre-x → report per item (published | already published |
+   failed + reason, inventory with original and served sha256 and runtime
+   dependencies) and the resulting feed commit → finished.
+ - Lost confirmation (attempt completed without a final report): core-ci dispatches
+   the next attempt of the SAME plan; the publisher's immutability check makes it
+   idempotent.
+ - Artifact unavailable for an item never published → next attempt of the same
+   revision (identity unchanged) or next revision (identity changed).
+ - Legacy content of the pre-X feed is handled only by the publisher: carried over
+   byte-identical, indexed together with new packages, and removed 30 days after the
+   first X publication (date recorded by the publisher in the feed). core-ci knows
+   nothing about it.
+ - At most one publication at a time; it may contain only retirements.
 
-X8b restore.yml — environment publish; manual dispatch only, on the owner's explicit
-   instruction (staging: as part of qualification). Inputs feed_branch, snapshot_ref,
-   expected_head. Sets the feed branch to the commit of snapshot_ref as a leased
-   non-fast-forward update against expected_head. No signing, no other change.
-   restore.yml has run-name "restore <feed_branch> <snapshot_ref>". core-ci accepts a feed head that is older than its last accepted head (by the ledger's publication sequence) only with this evidence: a restore.yml run, observed via the GitHub API, completed with conclusion success; its run-name names exactly this feed branch and snapshot ref; the commit of that snapshot ref equals the observed head; and the run completed after core-ci's last accepted head change. Without this evidence, core-ci keeps its last accepted head and shows "feed head behind: <sha>". On acceptance, core-ci sets itself paused and records "restored to <snapshot_ref>"; only the owner unpauses. Items whose published output is missing from the restored ledger return to built while their artifact is available (the next publication republishes them); otherwise the next revision is enrolled with current inputs and a fresh snapshot pin. A revision that was ever published is never rebuilt; it is only republished from its original artifact.
+Y9 restore.yml (environment publish; dispatched only by core-ci on the owner's action
+   "restore to <rollback point>"; claim-protected like every attempt).
+ - Sets the feed to the rollback point's commit, push with lease; reports finished.
+ - On a successful report core-ci commits in one transition: publications after that
+   point are undone; their items → built (artifact available, republished) or next
+   revision (artifact expired); core-ci becomes paused. Only the owner unpauses.
 
-X9 Callbacks (existing HMAC wire format, secret CORECI_CALLBACK_SECRET), identical for
-   builds and publications; all URLs derived from CORECI_ORIGIN (X7):
- - Claim POST /api/v1/{requests|publications}/{id}/claim (run_id, run_attempt,
-   attempt): the same (id, attempt, run_id, run_attempt) gets 200 idempotently after
-   commit. Another owner, a stale attempt or run_attempt > 1 (manual rerun) gets 409;
-   the job then ends successfully without work.
- - Claim response authentication: core-ci signs the 200 response with the same HMAC
-   scheme (X-CoreCI-Timestamp, X-CoreCI-Signature-256 over "<timestamp>.<body>").
-   Body: {"id","attempt","run_id","run_attempt","granted":true,"document_sha256"},
-   where document_sha256 is the sha256 of the exact request JSON (builds) or plan
-   JSON (publications) bytes served for that attempt.
- - The workflow does work only if: the signature verifies, the timestamp is within
-   5 min, id/attempt/run_id/run_attempt equal its own, and the sha256 of the document
-   it fetched equals document_sha256. Any other outcome (unsigned 200, mismatch,
-   non-200 other than 409, transport error after retries) → fail closed without work.
-   The publisher re-fetches the plan before pushing and checks it against
-   document_sha256 again.
- - Report POST /api/v1/{requests|publications}/{id}/report: started | per item
-   (publications only) | finished. finished may arrive before started; duplicates are
-   idempotent; terminal states are monotonic; storage unavailable → 503 and the
-   workflow retries with backoff.
+Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
+ - POST /api/v1/{requests|publications|restores}/{id}/claim (run_id, run_attempt,
+   attempt): 200 signed {"id","attempt","run_id","run_attempt","document_sha256"} for
+   the owner, idempotently; 409 for another run, a stale attempt or run_attempt > 1.
+   The workflow works only on a valid signature (<= 5 min), matching ids and a
+   matching document hash.
+ - POST …/report: started | per item (publications) | finished. finished may arrive
+   before started; duplicates idempotent; terminal states monotonic; 503 when storage
+   is unavailable (workflow retries with backoff).
 
-X10 Recovery.
- - Persisted: releases (admission order, eligibility, disposition); pass counter;
-   items (state, condition, desired identity, attempts with frozen request,
-   run_id/run_attempt, deadlines, outcome, artifact id/digest/inventory/expiry);
-   revision high-water marks; snapshots in use; retirements; publications (plan,
-   attempt, owner, expected head, deadline, receipts, acknowledgements); pause.
- - On restart: resume committed but unsent dispatches; reconcile ambiguous dispatches
-   via run-name and claim.
- - Run observation: core-ci polls the GitHub API for every known run that is not yet
-   observed as completed (default every 5 min, and at every deadline), independently
-   of callbacks. Runs with unknown run_id are looked up by run-name.
- - Separate deadlines: queue (default 2 h from dispatch to claim), execution (claim +
-   6 h; upload and report must fit inside GitHub's 6 h job limit), callback grace
-   (default 15 min from the observed completion of the run).
- - Before replacing a known run: check its state; cancel it or wait for its
-   termination. Dispatch retries with bounded backoff.
- - Pause stops new builds and publications; reconciliation of existing work goes on.
+Y11 Recovery (all from MariaDB plus the GitHub Actions API for runs, never the feed).
+ - Runs are observed by polling (default 5 min) independently of callbacks; unknown
+   run ids are looked up by run-name.
+ - Deadlines: queue 2 h, execution claim + 6 h, callback grace 15 min after observed
+   completion. Completed without a final report → failed (builds) or next attempt of
+   the same plan (publications, restores).
+ - Dispatch failure: 4xx → bounded retries, then failed "dispatch rejected <status>";
+   5xx/transport error → re-dispatch the same attempt with backoff (the claim fences
+   duplicates). No run found and no claim past the queue deadline → superseded, the
+   reservation passes to the next attempt.
+ - Pause stops new builds and publications; observation and reconciliation continue.
 
-X11 Concurrency. Reservations <= github_slots; publication reservation per X4; at most
-   one publication per feed branch; publish.yml uses concurrency group
-   "publish-<feed_branch>" as a safeguard only.
+Y12 Versions and feed layout.
+ - deb <version>-<revision>~<codename>; rpm <version>-<revision>.<disttag>;
+   ipk/apk <version>-r<revision>.
+ - apt/<distribution>/dists/<codename>/… with its own pool; rpm/<distribution>/
+   <release>/<arch>/; openwrt/<release>/<arch>/; keys/. Release fields: Origin
+   SNodeC/Packages, Label SNode.C, Acquire-By-Hash, SHA256 only, InRelease +
+   Release.gpg. The ledger publications.json is written by the publisher for humans
+   and for its own immutability check.
 
-X12 Versions and feed. deb <version>-<revision>~<codename>;
-   rpm <version>-<revision>.<disttag>; ipk/apk <version>-r<revision>. Release fields:
-   Origin SNodeC/Packages, Label SNode.C, Suite = Codename = <codename>, Components
-   main, Acquire-By-Hash yes, SHA256 only, InRelease + Release.gpg. Ledger
-   publications.json with inventory (original and served digests) and receipts.
-   Immutability per X6: byte-equivalent → nothing placed, reported published with
-   reason "already published"; otherwise immutable-conflict.
+Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
+ - Input: family or target id, optional repositories and refs. Builds all selected
+   repositories in dependency order in one job with the same catalog, hooks and
+   build.py functions; uploads an artifact with packages and a summary.
 
 ---
 
