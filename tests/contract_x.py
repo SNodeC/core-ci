@@ -64,7 +64,8 @@ def check_dashboard(build):
             assert stream.readline().strip() == b"event: snapshot"
             snapshot = json.loads(stream.readline().removeprefix(b"data: "))
             assert snapshot["slots"] and snapshot["blockers"]
-            assert "attempts" not in snapshot and all("attempts" not in row for row in snapshot["items"])
+            assert "attempts" not in snapshot and "publications" not in snapshot
+            assert all("attempts" not in row for row in snapshot["items"])
 
         def capture(layout):
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),

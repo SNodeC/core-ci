@@ -203,6 +203,7 @@ namespace coreci::app {
                     if (stream->authorized && !stream->pending && (stream->snapshot || update)) {
                         if (model.is_null()) {
                             model = view(*state, queue.scheduler().options(), now());
+                            model.erase("publications");
                             model["load_error"] = loadError;
                         }
                         model["email"] = stream->email;
