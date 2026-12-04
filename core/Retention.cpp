@@ -1,46 +1,35 @@
 #include "Scheduler.h"
 
-#include <sstream>
-
 namespace coreci {
     namespace {
-        Text capability(Text term) {
-            term.erase(0, term.find_first_not_of(" \t"));
+        std::string_view capability(std::string_view term) {
+            const auto first = term.find_first_not_of(" \t");
+            term.remove_prefix(std::min(first, term.size()));
             return term.empty() || term.front() == '!' ? "" : term.substr(0, term.find_first_of(" \t<>=~"));
         }
         template <class F>
-        void requirements(const Json& list, F visit) {
-            for (const auto& value : list) {
-                std::istringstream input(value.get<Text>());
-                Text term;
-                while (std::getline(input, term, '|')) {
-                    auto name = capability(term);
+        void requirements(const Stored<Artifact>& split, F visit) {
+            for (auto alternatives : split.declaredDependencies) {
+                for (auto term : alternatives | std::views::split('|')) {
+                    auto name = capability(std::string_view(term.begin(), term.end()));
                     if (!name.empty()) {
                         visit(name);
                     }
                 }
             }
         }
-        const Item& owner(const State& s, Id out) {
-            return s.get<Item>(s.get<Request>(s.get<Output>(out).request_id).item_id);
-        }
     } // namespace
     void compileTerms(Stored<Artifact>& split) {
         for (const auto& value : split.runtime_dependencies) {
             split.declaredDependencies.push_back(value.get_ref<const Text&>());
         }
-        requirements(split.runtime_dependencies, [&](const Text& name) {
-            split.needs.push_back(name);
-        });
-        split.supplies.push_back(split.name);
         for (const auto& value : split.provides) {
             split.declaredProvides.push_back(value.get_ref<const Text&>());
-            split.supplies.push_back(capability(value.get<Text>()));
         }
     }
     void State::indexRuntime(const Stored<Inventory>& bin, bool add) {
-        const auto target = owner(*this, bin.output_id).target_id;
-        for (const auto& name : bin.split->needs) {
+        const auto target = rows<Output>().at(bin.output_id).request->node->item.target_id;
+        requirements(*bin.split, [&](std::string_view name) {
             auto key = std::pair{target, name};
             if (add) {
                 runtimeConsumers[key].insert(bin.output_id);
@@ -50,30 +39,27 @@ namespace coreci {
                     runtimeConsumers.erase(it);
                 }
             }
-        }
+        });
     }
-    void State::indexOutput(const Node& node, const Output& o, Id revision, bool add) {
-        auto& group = ranks[{node.package.id, node.item.target_id}];
-        auto rank = std::tuple{node.version, revision, o.id};
-        // Only a group's previous and new top two can gain or lose age eligibility.
-        auto top = [&](bool protectedNow) {
+    void State::indexOutput(Node& node, const Output& o, Id revision, bool add) {
+        auto top = [&](bool protect) {
             unsigned count = 0;
-            for (auto it = group.rbegin(); it != group.rend() && count < 2; ++it, ++count) {
-                auto id = std::get<2>(*it);
-                auto key = std::pair{get<Output>(id).published_at, id};
-                if (protectedNow) {
+            ranked(node, [&](const Node&, const Output& out) {
+                const auto key = std::pair{out.published_at, out.id};
+                if (protect) {
                     ages.erase(key);
                 } else {
                     ages.insert(key);
                 }
-            }
+                return ++count < 2;
+            });
         };
         top(false);
         if (add) {
-            group.insert(rank);
+            node.outputs.emplace(revision, &object<Output>(o.id));
             ages.emplace(o.published_at, o.id);
         } else {
-            group.erase(rank);
+            node.outputs.erase(revision);
             ages.erase({o.published_at, o.id});
         }
         top(true);
@@ -90,21 +76,22 @@ namespace coreci {
                 candidates.insert(it->second);
             }
         }
-        std::set<std::pair<Id, Text>> needed;
+        std::set<std::pair<Id, std::string_view>> needed;
         for (const auto* attempt : planned) {
-            const auto target = s.get<Item>(attempt->document->request->item_id).target_id;
+            const auto target = attempt->document->request->node->item.target_id;
             for (const auto* split : attempt->artifacts) {
-                for (const auto& name : split->needs) {
+                requirements(*split, [&](std::string_view name) {
                     needed.emplace(target, name);
-                }
+                });
             }
         }
         std::multimap<Id, Id> depends;
         std::vector<Id> keep;
         for (auto id : candidates) {
-            const auto& item = owner(state, id);
+            const auto& output = state.rows<Output>().at(id);
+            const auto& item = output.request->node->item;
             const auto& target = s.get<Target>(item.target_id);
-            auto supplied = [&](const Text& name) {
+            auto supplied = [&](std::string_view name) {
                 if (needed.contains({target.id, name})) {
                     keep.push_back(id);
                 }
@@ -118,9 +105,10 @@ namespace coreci {
                     }
                 }
             };
-            for (const auto* bin : state.rows<Output>().at(id).inventory) {
-                for (const auto& name : bin->split->supplies) {
-                    supplied(name);
+            for (const auto* bin : output.inventory) {
+                supplied(bin->split->name);
+                for (const auto name : bin->split->declaredProvides) {
+                    supplied(capability(name));
                 }
             }
         }

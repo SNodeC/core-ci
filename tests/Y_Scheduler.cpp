@@ -114,10 +114,10 @@ namespace {
                             frozen.emplace(b.position, b.output_id);
                         }
                     }
-                    CHECK(node->request());
-                    CHECK_EQ(node->request()->bound.size(), frozen.size());
+                    CHECK(node->current);
+                    CHECK_EQ(node->current->bound.size(), frozen.size());
                     for (const auto& [position, id] : frozen) {
-                        CHECK_EQ(node->request()->bound.at(position).output, &state.get<Output>(id));
+                        CHECK_EQ(node->current->bound.at(position).output, &state.get<Output>(id));
                     }
                 }
                 for (const auto* dependency : node->dependencies) {
@@ -319,6 +319,15 @@ namespace {
         s.add("a", {});
         s.add("b", {});
         s.load();
+        auto op = s.op(1).at("operation").get<Text>();
+        for (const Text& other :
+             {Text("old.epoch.1"), op + "0", op + "x", Text("18446744073709551616"), Text("b.epoch.18446744073709551616")}) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.claim(tx, "build", other, s.owner(1), s.now);
+                      }).code,
+                     409);
+            s.turn();
+        }
         s.build(1);
         s.build(2);
         s.publish(3, {}, {}, false);
@@ -573,6 +582,27 @@ namespace {
         CHECK_EQ(view(s.state, s.options).at("rollback_points").size(), 3U);
         CHECK_EQ(s.state.rows<Output>().size(), 5U);
         CHECK_EQ(s.state.rows<Member>().size(), 12U);
+        for (Id publication : {8, 6, 10}) {
+            const auto target = s.op(publication).at("operation");
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "restore", {{"target", target}});
+                      }).code,
+                     200);
+            s.turn();
+        }
+        Id attempt = 11;
+        for (Id publication : {8, 6, 10}) {
+            const auto plan = s.claim(attempt);
+            CHECK_EQ(plan.at("target"), s.op(publication).at("operation"));
+            s.report(attempt, {{"outcome", "restored"}, {"commit", plan.at("commit")}, {"target", plan.at("target")}});
+            s.complete(attempt++);
+        }
+        CHECK_EQ(s.state.rows<Attempt>().size(), 13U);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+                  }).code,
+                 200);
+        s.turn();
     }
     void rotationReservation(bool failWriter) {
         Scenario s(2, 0);

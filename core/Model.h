@@ -9,7 +9,9 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -120,84 +122,73 @@ namespace coreci {
         }
     }
     template <class R>
-    struct Links {};
-    template <class R>
-    struct Stored
-        : R
-        , Links<R> {
-        using Row = R;
-    };
+    struct Stored : R {};
     template <class R>
     using Rows = std::map<Key<R>, Stored<R>>;
     template <>
-    struct Links<Repository> {
+    struct Stored<Repository> : Repository {
+        Declaration parsed{std::nullopt};
         std::vector<Node*> nodes;
     };
     template <>
-    struct Links<Target> {
+    struct Stored<Target> : Target {
         std::vector<Node*> nodes;
     };
     template <>
-    struct Links<Document> {
+    struct Stored<Document> : Document {
         std::vector<const Stored<Attempt>*> attempts;
         const Stored<Request>* request{};
         const Stored<Publication>* publication{};
         const Restore* restore{};
     };
     template <>
-    struct Links<Publication> {
+    struct Stored<Publication> : Publication {
         std::vector<const Stored<Attempt>*> plan;
         std::vector<const Stored<Output>*> retirements;
         const Point* rotates{};
     };
     template <>
-    struct Links<Attempt> {
+    struct Stored<Attempt> : Attempt {
         std::vector<const Stored<Artifact>*> artifacts;
-        std::vector<const Timing*> timings;
         const Stored<Document>* document{};
     };
     template <>
-    struct Links<Request> {
+    struct Stored<Request> : Request {
         const Stored<Document>* document{};
         const Stored<Output>* output{};
         Node* node{};
         std::vector<Bound> bound;
     };
     template <>
-    struct Links<Output> {
+    struct Stored<Output> : Output {
         const Stored<Request>* request{};
         std::vector<const Stored<Inventory>*> inventory;
     };
     template <>
-    struct Links<Inventory> {
+    struct Stored<Inventory> : Inventory {
         const Stored<Artifact>* split{};
     };
     template <>
-    struct Links<Artifact> {
+    struct Stored<Artifact> : Artifact {
         std::vector<std::string_view> declaredProvides, declaredDependencies;
-        std::vector<Text> needs, supplies;
     };
     void compileTerms(Stored<Artifact>&);
     struct Node {
         const Item& item;
         const Output* newest{};
-        const Stored<Attempt>* current{};
-        const Stored<Request>* request() const {
-            return current ? current->document->request : nullptr;
-        }
+        const Stored<Request>* current{};
         std::vector<Node*> dependencies;
         bool waiting{};
         Id blocker{};
         const Package& package;
-        Version version;
+        const Version& version;
         std::vector<Node*> dependents;
         std::map<Id, const Stored<Output>*, std::greater<>> outputs;
-        std::vector<const Stored<Request>*> requests;
-        const Declaration* declaration{};
+        const Declaration& declaration;
         Pick support;
         bool openwrt{}, retryConfigMatches{};
-        Node(const Item& item, const Package& package, Version version);
-        void configure(const Declaration* decl, const Target& target);
+        Node(const Item& item, const Package& package, const Version& version, const Declaration& declaration);
+        void configure(const Target& target);
     };
     struct Reservations {
         std::size_t slots{};
@@ -221,10 +212,8 @@ namespace coreci {
         }
         std::vector<std::unique_ptr<Node>> nodes;
         std::unordered_map<Id, Node*> byId;
-        std::unordered_map<Text, const Stored<Document>*> documents;
-        std::unordered_map<Text, Id> points, itemsByName;
-        std::multimap<std::tuple<Text, Text, Text, Text>, Id> native;
-        std::map<Id, Declaration> declarations;
+        const Stored<Document>* document(const Text& operation) const;
+        std::multimap<std::tuple<std::string_view, std::string_view, std::string_view, std::string_view>, const Inventory*> native;
         template <class R>
         auto& object(const Key<R>& key) {
             return std::get<Rows<R>>(tables).at(key);
@@ -238,15 +227,46 @@ namespace coreci {
             void reserve(std::size_t count);
         };
         mutable Planning plan;
-        std::set<Id> open, writers, intents, retained, effective;
-        std::multiset<std::vector<const Stored<Output>*>> failedRetirements;
+        std::set<Id> open, writers;
+        std::vector<const Point*> retained;
+        std::multiset<std::span<const Stored<Output>* const>, decltype(std::ranges::lexicographical_compare)> failedRetirements;
         std::set<std::pair<Time, Id>> ages;
-        std::map<Pair, std::set<std::tuple<Version, Id, Id>>> ranks;
-        std::map<std::pair<Id, Text>, std::set<Id>> runtimeConsumers;
-        void indexOutput(const Node& node, const Output& o, Id revision, bool add);
+        std::map<std::pair<Id, std::string_view>, std::set<Id>> runtimeConsumers;
+        void ranked(const Node& node, auto visit) const {
+            const auto& releases = std::get<Unique<Release>>(catalog);
+            const auto& items = std::get<Unique<Item>>(catalog);
+            auto it = releases.lower_bound({node.package.id + 1, {}});
+            bool more = true;
+            while (more && it != releases.begin() && (--it)->first.first == node.package.id) {
+                const auto enrolled = items.find({it->second, node.item.target_id});
+                if (enrolled != items.end()) {
+                    const auto* owner = byId.at(enrolled->second);
+                    for (auto out = owner->outputs.begin(); more && out != owner->outputs.end(); ++out) {
+                        more = visit(*owner, *out->second);
+                    }
+                }
+            }
+        }
+        void eachEffective(auto visit) const {
+            for (const auto& node : nodes) {
+                for (const auto& [revision, output] : node->outputs) {
+                    visit(output->id);
+                }
+            }
+        }
+        void indexOutput(Node& node, const Output& o, Id revision, bool add);
         void indexRuntime(const Stored<Inventory>& bin, bool add);
-        Id lastWriter{}, lastEligible{};
-        std::optional<Text> predecessor;
+        Id lastEligible{};
+        const Stored<Attempt>* lastWriter{};
+        std::optional<Text> predecessor() const;
+        auto pendingRestores() const {
+            const auto& restores = rows<Restore>();
+            // A single writer serves admitted restores in id order. Only the suffix is open.
+            auto lastSettled = std::ranges::find_if(restores | std::views::reverse, [](const auto& entry) {
+                return entry.second.status == RestoreStatus::Restored || entry.second.status == RestoreStatus::Failed;
+            });
+            return std::ranges::subrange(lastSettled.base(), restores.end()) | std::views::values;
+        }
         bool recovered{};
         void index();
         void checkRetry(Node& node) const;
@@ -273,7 +293,7 @@ namespace coreci {
         std::map<Id, Declaration> declarations;
         const Declaration& declaration(Id id) const {
             auto staged = declarations.find(id);
-            return staged == declarations.end() ? base.declarations.at(id) : staged->second;
+            return staged == declarations.end() ? base.rows<Repository>().at(id).parsed : staged->second;
         }
         std::map<Pair, bool> links;
         std::map<Id, std::pair<bool, Id>> waits;

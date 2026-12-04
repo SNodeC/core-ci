@@ -1,5 +1,7 @@
 #include "Model.h"
 
+#include <charconv>
+
 namespace coreci {
     Declaration::Declaration(const std::optional<Json>& data)
         : releases(data ? data->at("releases").get_ref<const Text&>() : "") {
@@ -31,25 +33,25 @@ namespace coreci {
                                              "closure conflict"};
         return text[static_cast<unsigned>(cause)];
     }
-    Node::Node(const Item& i, const Package& p, Version v)
+    Node::Node(const Item& i, const Package& p, const Version& v, const Declaration& decl)
         : item(i)
         , package(p)
-        , version(std::move(v)) {
+        , version(v)
+        , declaration(decl) {
     }
-    void Node::configure(const Declaration* decl, const Target& target) {
-        declaration = decl;
+    void Node::configure(const Target& target) {
         support = {};
         const auto family = target.environment ? target.environment->at("family").get<std::string_view>() : std::string_view{};
         openwrt = family == "apk" || family == "ipk";
-        if (!decl || decl->package.empty() || !target.environment) {
+        if (declaration.package.empty() || !target.environment) {
             support = {Disposition::Blocked, Cause::Missing};
-        } else if (!decl->releases.contains(version)) {
+        } else if (!declaration.releases.contains(version)) {
             support = {Disposition::Unsupported, Cause::OutsideRange};
-        } else if (std::ranges::find(decl->targets, target.name) == decl->targets.end()) {
+        } else if (std::ranges::find(declaration.targets, target.name) == declaration.targets.end()) {
             support = {Disposition::Blocked, Cause::Missing};
-        } else if (!(family == "rpm"   ? decl->rpm
-                     : family == "deb" ? decl->deb
-                                       : openwrt && decl->openwrt && !decl->openwrtRegister.empty())) {
+        } else if (!(family == "rpm"   ? declaration.rpm
+                     : family == "deb" ? declaration.deb
+                                       : openwrt && declaration.openwrt && !declaration.openwrtRegister.empty())) {
             support = {Disposition::Unsupported,
                        family == "rpm"   ? Cause::NoRpm
                        : family == "deb" ? Cause::NoDeb
@@ -66,32 +68,21 @@ namespace coreci {
         }
     }
     namespace {
-        void configure(State& s, Node& n) {
-            auto decl = s.declarations.find(n.package.repository_id);
-            n.configure(decl == s.declarations.end() ? nullptr : &decl->second, s.get<Target>(n.item.target_id));
-        }
-        void index(State& s, const Item& r, bool add) {
-            if (add) {
-                s.lastEligible = std::max(s.lastEligible, r.eligible);
-                auto [it, inserted] = s.byId.try_emplace(r.id);
-                if (inserted) {
-                    const auto& release = s.get<Release>(r.release_id);
-                    const auto& package = s.get<Package>(release.package_id);
-                    s.itemsByName.emplace(package.name + "/" + release.version + "/" + s.get<Target>(r.target_id).name, r.id);
-                    auto node = std::make_unique<Node>(r, package, Version::parse(release.version).value());
-                    configure(s, *node);
-                    it->second = node.get();
-                    s.object<Target>(r.target_id).nodes.push_back(node.get());
-                    s.object<Repository>(package.repository_id).nodes.push_back(node.get());
-                    s.nodes.push_back(std::move(node));
-                    s.plan.reserve(s.nodes.size());
-                }
-                it->second->current = r.attempt_id ? &s.object<Attempt>(*r.attempt_id) : nullptr;
-            }
-        }
-        void index(State& s, const Document& r, bool add) {
-            if (add) {
-                s.documents.emplace(r.operation, &s.object<Document>(r.id));
+        void attach(State& s, const Item& r) {
+            s.lastEligible = std::max(s.lastEligible, r.eligible);
+            auto [it, inserted] = s.byId.try_emplace(r.id);
+            if (inserted) {
+                const auto& release = s.get<Release>(r.release_id);
+                const auto& package = s.get<Package>(release.package_id);
+                const auto version = std::get<Unique<Release>>(s.catalog).find(catalogKey(release));
+                auto& repository = s.object<Repository>(package.repository_id);
+                auto node = std::make_unique<Node>(r, package, version->first.second.value(), repository.parsed);
+                node->configure(s.get<Target>(r.target_id));
+                it->second = node.get();
+                s.object<Target>(r.target_id).nodes.push_back(node.get());
+                repository.nodes.push_back(node.get());
+                s.nodes.push_back(std::move(node));
+                s.plan.reserve(s.nodes.size());
             }
         }
         void index(State& s, const Attempt& a, bool add) {
@@ -114,12 +105,24 @@ namespace coreci {
             }
         }
         void index(State& s, const Publication& r, bool add) {
+            auto& publication = s.object<Publication>(r.id);
+            if (r.status == PublicationStatus::Failed && !publication.retirements.empty()) {
+                const auto& key = publication.retirements;
+                if (add) {
+                    s.failedRetirements.insert(key);
+                } else {
+                    auto [first, last] = s.failedRetirements.equal_range(key);
+                    s.failedRetirements.erase(std::find_if(first, last, [&](auto plan) {
+                        return plan.data() == key.data();
+                    }));
+                }
+            }
             if (add) {
                 auto& doc = s.object<Document>(r.document_id);
-                doc.publication = &s.object<Publication>(r.id);
-                if (r.status == PublicationStatus::Published && doc.attempts.back()->id > s.lastWriter) {
-                    s.lastWriter = doc.attempts.back()->id;
-                    s.predecessor = s.get<Document>(r.document_id).operation;
+                doc.publication = &publication;
+                publication.rotates = r.rotate_point ? &s.get<Point>(*r.rotate_point) : nullptr;
+                if (r.status == PublicationStatus::Published && (!s.lastWriter || doc.attempts.back()->id > s.lastWriter->id)) {
+                    s.lastWriter = doc.attempts.back();
                 }
                 if (r.status == PublicationStatus::Active || r.status == PublicationStatus::Retry) {
                     s.writers.insert(r.id);
@@ -127,35 +130,20 @@ namespace coreci {
             } else {
                 s.writers.erase(r.id);
             }
-            if (add) {
-                s.object<Publication>(r.id).rotates = r.rotate_point ? &s.get<Point>(*r.rotate_point) : nullptr;
+        }
+        void attach(State& s, const Restore& r) {
+            auto& doc = s.object<Document>(r.document_id);
+            doc.restore = &r;
+            if (r.status == RestoreStatus::Restored && (!s.lastWriter || doc.attempts.back()->id > s.lastWriter->id)) {
+                s.lastWriter = doc.attempts.back();
             }
         }
-        void index(State& s, const Restore& r, bool add) {
-            if (add) {
-                auto& doc = s.object<Document>(r.document_id);
-                doc.restore = &r;
-                if (r.status == RestoreStatus::Restored && doc.attempts.back()->id > s.lastWriter) {
-                    const auto& point = s.get<Point>(r.point_id);
-                    s.lastWriter = doc.attempts.back()->id;
-                    s.predecessor = point.publication_id ? std::optional{point.name} : std::nullopt;
-                }
-                if (r.status == RestoreStatus::Active || r.status == RestoreStatus::Waiting) {
-                    s.intents.insert(r.id);
-                }
-            } else {
-                s.intents.erase(r.id);
-            }
-        }
-        void index(State& s, const Request& r, bool add) {
-            if (add) {
-                auto& doc = s.object<Document>(r.document_id);
-                auto& request = s.object<Request>(r.document_id);
-                doc.request = &request;
-                request.document = &doc;
-                request.node = s.byId.at(r.item_id);
-                request.node->requests.push_back(&request);
-            }
+        void attach(State& s, const Request& r) {
+            auto& doc = s.object<Document>(r.document_id);
+            auto& request = s.object<Request>(r.document_id);
+            doc.request = &request;
+            request.document = &doc;
+            request.node = s.byId.at(r.item_id);
         }
         void newest(State& s, Node& node, Id unmark = 0) {
             auto at = std::ranges::find_if(node.outputs, [&](const auto& out) {
@@ -164,87 +152,66 @@ namespace coreci {
             node.newest = at == node.outputs.end() ? nullptr : at->second;
         }
         void index(State& s, const Mark& mark, bool add) {
-            const auto& req = s.get<Request>(s.get<Output>(mark.output_id).request_id);
-            newest(s, *s.byId.at(req.item_id), add ? 0 : mark.output_id);
+            const auto& output = s.rows<Output>().at(mark.output_id);
+            newest(s, *output.request->node, add ? 0 : mark.output_id);
         }
         void index(State& s, const Output& o, bool add) {
-            const auto& req = s.get<Request>(o.request_id);
-            auto& node = *s.byId.at(req.item_id);
+            auto& output = s.object<Output>(o.id);
             if (add) {
                 auto& request = s.object<Request>(o.request_id);
-                auto& output = s.object<Output>(o.id);
                 request.output = &output;
                 output.request = &request;
             }
             if (o.effective) {
-                s.indexOutput(node, o, req.revision, add);
-                if (add) {
-                    node.outputs.emplace(req.revision, &s.object<Output>(o.id));
-                    s.effective.insert(o.id);
-                } else {
-                    node.outputs.erase(req.revision);
-                    s.effective.erase(o.id);
-                }
+                auto& node = *output.request->node;
+                s.indexOutput(node, o, output.request->revision, add);
                 newest(s, node);
             }
         }
-        void index(State& s, const Binding& b, bool add) {
-            if (add) {
-                auto& closure = s.object<Request>(b.request_id).bound;
-                closure.resize(std::max(closure.size(), size_t(b.position) + 1));
-                const auto& out = s.object<Output>(b.output_id);
-                closure[b.position] = {&out, out.request->node};
-            }
+        void attach(State& s, const Binding& b) {
+            auto& closure = s.object<Request>(b.request_id).bound;
+            closure.resize(std::max(closure.size(), size_t(b.position) + 1));
+            const auto& out = s.object<Output>(b.output_id);
+            closure[b.position] = {&out, out.request->node};
         }
-        void index(State& s, const Timing& r, bool add) {
-            if (add) {
-                s.object<Attempt>(r.attempt_id).timings.push_back(&r);
-            }
+        void attach(State& s, const Artifact& r) {
+            auto& artifact = s.object<Artifact>(r.id);
+            s.object<Attempt>(r.attempt_id).artifacts.push_back(&artifact);
+            compileTerms(artifact);
         }
-        void index(State& s, const Artifact& r, bool add) {
-            if (add) {
-                auto& artifact = s.object<Artifact>(r.id);
-                s.object<Attempt>(r.attempt_id).artifacts.push_back(&artifact);
-                compileTerms(artifact);
+        void attach(State& s, const Inventory& r) {
+            auto& bin = s.object<Inventory>(r.id);
+            const auto& split = s.object<Artifact>(r.split_id);
+            bin.split = &split;
+            s.object<Output>(r.output_id).inventory.push_back(&bin);
+            if (s.get<Output>(r.output_id).effective) {
+                s.indexRuntime(bin, true);
             }
+            s.native.emplace(std::tie(split.name, split.version, split.arch, split.sha256), &bin);
         }
-        void index(State& s, const Inventory& r, bool add) {
-            if (add) {
-                auto& bin = s.object<Inventory>(r.id);
-                const auto& split = s.object<Artifact>(r.split_id);
-                bin.split = &split;
-                s.object<Output>(r.output_id).inventory.push_back(&bin);
-                if (s.get<Output>(r.output_id).effective) {
-                    s.indexRuntime(bin, true);
-                }
-                s.native.emplace(std::make_tuple(split.name, split.version, split.arch, split.sha256), r.id);
+        void attach(State& s, const PlanItem& r) {
+            auto& items = s.object<Publication>(r.publication_id).plan;
+            items.resize(std::max(items.size(), std::size_t(r.position) + 1));
+            items[r.position] = &s.object<Attempt>(r.attempt_id);
+        }
+        void attach(State& s, const Retirement& r) {
+            s.object<Publication>(r.publication_id).retirements.push_back(&s.object<Output>(r.output_id));
+        }
+        void attach(State& s, const Point& r) {
+            if (r.publication_id) {
+                std::erase(s.retained, s.object<Publication>(*r.publication_id).rotates);
             }
-        }
-        void index(State& s, const PlanItem& r, bool add) {
-            if (add) {
-                auto& items = s.object<Publication>(r.publication_id).plan;
-                items.resize(std::max(items.size(), std::size_t(r.position) + 1));
-                items[r.position] = &s.object<Attempt>(r.attempt_id);
-            }
-        }
-        void index(State& s, const Retirement& r, bool add) {
-            if (add) {
-                s.object<Publication>(r.publication_id).retirements.push_back(&s.object<Output>(r.output_id));
-            }
-        }
-        void index(State& s, const Point& r, bool add) {
-            if (add) {
-                s.points.emplace(r.name, r.id);
-                if (r.publication_id) {
-                    if (const auto* ref = s.object<Publication>(*r.publication_id).rotates) {
-                        s.retained.erase(ref->id);
-                    }
-                    s.retained.insert(r.id);
-                }
+            if (r.publication_id || r.name == "pre-x") {
+                s.retained.push_back(&r);
             }
         }
         template <class R>
-        void index(State&, const R&, bool) {
+        void index(State& state, const R& row, bool add) {
+            if constexpr (requires { attach(state, row); }) {
+                if (add) {
+                    attach(state, row);
+                }
+            }
         }
         template <class R>
         void applyRows(State& s, Edits<R>& edits) {
@@ -255,22 +222,12 @@ namespace coreci {
                     catalogInsert(s.catalog, *change.row);
                 }
                 if (old != rows.end()) {
-                    if constexpr (std::is_same_v<R, Publication>) {
-                        if (old->second.status == PublicationStatus::Failed) {
-                            s.failedRetirements.erase(s.failedRetirements.find(old->second.retirements));
-                        }
-                    }
                     index(s, static_cast<const R&>(old->second), false);
                 }
                 if (change.row) {
                     auto& object = rows.try_emplace(key).first->second;
                     static_cast<R&>(object) = std::move(*change.row);
                     index(s, static_cast<const R&>(object), true);
-                    if constexpr (std::is_same_v<R, Publication>) {
-                        if (object.status == PublicationStatus::Failed) {
-                            s.failedRetirements.insert(object.retirements);
-                        }
-                    }
                 } else {
                     rows.erase(old);
                 }
@@ -302,19 +259,18 @@ namespace coreci {
         }
     }
     void State::declare(Id repository, Declaration value) {
-        if (auto old = declarations.find(repository); old != declarations.end()) {
-            for (const auto& requirement : old->second.requirements) {
-                auto& consumers = consumerRepositories.at(requirement.package);
-                consumers.erase(repository);
-                if (consumers.empty()) {
-                    consumerRepositories.erase(requirement.package);
-                }
+        auto& old = object<Repository>(repository).parsed;
+        for (const auto& requirement : old.requirements) {
+            auto& consumers = consumerRepositories.at(requirement.package);
+            consumers.erase(repository);
+            if (consumers.empty()) {
+                consumerRepositories.erase(requirement.package);
             }
         }
         for (const auto& requirement : value.requirements) {
             consumerRepositories[requirement.package].insert(repository);
         }
-        declarations.insert_or_assign(repository, std::move(value));
+        old = std::move(value);
     }
     void State::index() {
         for (const auto& [id, r] : rows<Repository>()) {
@@ -333,7 +289,7 @@ namespace coreci {
             },
             tables);
         for (const auto& [id, pub] : rows<Publication>()) {
-            if (pub.status == PublicationStatus::Failed) {
+            if (pub.status == PublicationStatus::Failed && !pub.retirements.empty()) {
                 failedRetirements.insert(pub.retirements);
             }
         }
@@ -341,10 +297,38 @@ namespace coreci {
             checkRetry(*n);
         }
     }
+    std::optional<Text> State::predecessor() const {
+        std::optional<Text> head;
+        if (lastWriter) {
+            const auto& doc = *lastWriter->document;
+            if (doc.publication) {
+                head = doc.operation;
+            } else if (const auto& point = get<Point>(doc.restore->point_id); point.publication_id) {
+                head = point.name;
+            }
+        }
+        return head;
+    }
+    const Stored<Document>* State::document(const Text& operation) const {
+        const Stored<Document>* result{};
+        const auto start = operation.find_last_of('.');
+        if (start != Text::npos) {
+            Id id{};
+            const auto end = operation.data() + operation.size();
+            const auto parsed = std::from_chars(operation.data() + start + 1, end, id);
+            if (parsed.ec == std::errc{} && parsed.ptr == end) {
+                const auto found = rows<Document>().find(id);
+                if (found != rows<Document>().end() && found->second.operation == operation) {
+                    result = &found->second;
+                }
+            }
+        }
+        return result;
+    }
     const Stored<Attempt>* State::attempt(const Text& kind, const Text& op, Id serial) const {
         const Stored<Attempt>* result = nullptr;
-        if (auto d = documents.find(op); d != documents.end() && label(d->second->kind) == kind) {
-            const auto& attempts = d->second->attempts;
+        if (const auto* d = document(op); d && label(d->kind) == kind) {
+            const auto& attempts = d->attempts;
             if (serial && serial <= attempts.size()) {
                 result = attempts[serial - 1];
             }
@@ -352,18 +336,18 @@ namespace coreci {
         return result;
     }
     void Changes::apply(State& state) {
-        for (auto& [id, decl] : declarations) {
-            state.declare(id, std::move(decl));
-        }
         std::apply(
             [&](auto&... rows) {
                 (applyRows(state, rows), ...);
             },
             edits);
+        for (auto& [id, decl] : declarations) {
+            state.declare(id, std::move(decl));
+        }
         auto configureNodes = [&](const auto& changes, const auto& rows) {
             for (const auto& [id, edit] : changes) {
                 for (auto* node : rows.at(id).nodes) {
-                    configure(state, *node);
+                    node->configure(state.get<Target>(node->item.target_id));
                     if (!delta<Item>().contains(node->item.id)) {
                         state.checkRetry(*node);
                     }

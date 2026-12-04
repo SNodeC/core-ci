@@ -73,7 +73,7 @@ def generate(sql):
                 keys = ("std::pair" if len(primary) == 2 else "std::tuple") + "{" + keys + "}"
             row = ROWS[name]
             bindings = [f'        visit({i}, "{col}", &{row}::{col});' for i, col in enumerate(columns)]
-            result += [f"struct {row} {{", *fields, f'    static constexpr char table[] = "{name}";',
+            result += [f"struct {row} {{", f"    using Row = {row};", *fields, f'    static constexpr char table[] = "{name}";',
                        f"    static constexpr unsigned keySize = {len(primary)};", f"    auto key() const {{ return {keys}; }}",
                        f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]
     return "\n".join([*result, "}", ""])
