@@ -9,10 +9,14 @@ TYPES = r"BIGINT UNSIGNED|BIGINT|INT UNSIGNED|INT|BOOLEAN|TEXT|LONGTEXT|JSON|(?:
 ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
-ROWS = dict(zip("control repositories packages targets releases passes documents attempts attempt_timings artifact_splits revision_seeds items "
-                "requests publications rollback_points restores outputs frozen_bindings inventory publication_items publication_retirements retention_marks rollback_members".split(),
-                "Control Repository Package Target Release Pass Document Attempt Timing Artifact Seed Item Request Publication Point Restore Output "
-                "Binding Inventory PlanItem Retirement Mark Member".split(), strict=True))
+ROWS = {
+    "control": "Control", "repositories": "Repository", "packages": "Package", "targets": "Target",
+    "releases": "Release", "passes": "Pass", "documents": "Document", "attempts": "Attempt",
+    "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
+    "requests": "Request", "publications": "Publication", "rollback_points": "Point", "restores": "Restore",
+    "outputs": "Output", "frozen_bindings": "Binding", "inventory": "Inventory", "publication_items": "PlanItem",
+    "publication_retirements": "Retirement", "retention_marks": "Mark", "rollback_members": "Member",
+}
 ENUMS = {"state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
 CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
        "TEXT": "std::string", "LONGTEXT": "std::string", "BOOLEAN": "bool", "JSON": "nlohmann::json"}
