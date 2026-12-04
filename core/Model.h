@@ -251,15 +251,9 @@ namespace coreci {
             auto old = base.rows<R>().find(key);
             uint64_t mask{};
             R::bind([&]<typename Column>(unsigned n, const char*, Column R::* member) {
-                bool changed = old == base.rows<R>().end();
-                if (!changed) {
-                    if constexpr (std::is_same_v<Column, Json>) {
-                        changed = true;
-                    } else if constexpr (std::is_same_v<Column, std::optional<Json>>) {
-                        changed = (value.*member).has_value() || (!std::is_same_v<R, Attempt> && (old->second.*member).has_value());
-                    } else {
-                        changed = value.*member != old->second.*member;
-                    }
+                bool changed = old == base.rows<R>().end() || value.*member != old->second.*member;
+                if constexpr (std::is_same_v<R, Attempt> && std::is_same_v<Column, std::optional<Json>>) {
+                    changed &= (value.*member).has_value() || old == base.rows<R>().end();
                 }
                 if (changed) {
                     mask |= std::uint64_t{1} << n;
