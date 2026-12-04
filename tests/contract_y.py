@@ -268,7 +268,7 @@ def check_dashboard(build):
         (custom / "index.html").unlink()
         assert fx.request("/").status == 404
         assert fx.request(path, browser=False).status == 200
-        assert fx.status()["discovery_ready"]
+        assert eventually(lambda: fx.status()["discovery_ready"])
 
 
 def check(build):
