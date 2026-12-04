@@ -273,6 +273,10 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
    Contents: items (request, attempt, run, artifact id, artifact sha256, package,
    version, revision, target, identity, inventory), retirements (namespace paths).
    Attempt, claim, run and deadlines belong to the attempt envelope, not the plan.
+ - Owner amendment: Identify each retired output in the frozen plan by item and
+   revision together with its namespace paths. The publisher drops only that
+   output's membership. Reclaim a path only when no remaining output and no
+   retained by-hash generation references it.
  - Job: claim and verify the plan digest →
    REPLAY: if refs/rollback/feed/<publication> exists, read the result recorded in that
    commit and report it again (successful items as already published, same commit); no
