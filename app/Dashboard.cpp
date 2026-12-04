@@ -44,12 +44,14 @@ namespace coreci::app {
     } // namespace
     Dashboard::Dashboard(std::shared_ptr<snodec::auth::OAuthClient> client,
                          std::set<std::string> users,
+                         Time startedAt,
                          std::string assetDirectory,
                          persistence::StateSession& queue,
                          std::function<void(std::function<void(bool)>)> reload,
                          std::function<void(const Json&, persistence::StateSession::Reply)> admit)
         : client(std::move(client))
         , users(std::move(users))
+        , startedAt(startedAt)
         , assetDirectory(std::move(assetDirectory))
         , queue(queue)
         , reload(std::move(reload))
@@ -284,6 +286,8 @@ namespace coreci::app {
             Text frame;
             if (stream.snapshot) {
                 Json model{{"email", stream.user.email},
+                           {"daemon_version", CORECI_RELEASE_VERSION},
+                           {"daemon_started_at", startedAt},
                            {"load_error", loadError},
                            {"generated_at", now()},
                            {"version", version},

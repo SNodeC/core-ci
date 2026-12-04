@@ -13,6 +13,7 @@ namespace coreci::app {
         using Res = std::shared_ptr<express::Response>;
         Dashboard(std::shared_ptr<snodec::auth::OAuthClient> client,
                   std::set<std::string> users,
+                  Time startedAt,
                   std::string assetDirectory,
                   persistence::StateSession& queue,
                   std::function<void(std::function<void(bool)>)> reload,
@@ -47,6 +48,7 @@ namespace coreci::app {
         static void armExpiry(const std::shared_ptr<Stream>& stream);
         std::shared_ptr<snodec::auth::OAuthClient> client;
         std::set<std::string> users;
+        const Time startedAt;
         std::string assetDirectory;
         persistence::StateSession& queue;
         std::function<void(std::function<void(bool)>)> reload;

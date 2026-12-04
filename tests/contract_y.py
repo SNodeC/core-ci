@@ -63,11 +63,16 @@ def check_sse_coalescing(fx, cli):
     try:
         with sse_clock(fx) as (freeze, wall):
             freeze()
+            started = []
             for _ in range(2):
                 start = time.monotonic()
                 streams.append(Stream(fx))
-                assert streams[-1].next()[1] == "snapshot"
+                _, kind, model = streams[-1].next()
+                assert kind == "snapshot" and model["daemon_version"] == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
+                assert 0 < model["daemon_started_at"] <= model["generated_at"]
+                started.append(model["daemon_started_at"])
                 assert time.monotonic() - start < .750
+            assert started[0] == started[1]
             paused = fx.status()["paused"]
             for _ in range(100):
                 paused = not paused
@@ -80,6 +85,7 @@ def check_sse_coalescing(fx, cli):
             for stream in streams:
                 _, kind, model = stream.next()
                 assert kind == "patch" and model["paused"] == paused
+                assert {"daemon_version", "daemon_started_at"}.isdisjoint(model)
                 assert not {"items", "publications", "attempts", "packages", "rollback_points"} & model.keys()
             freeze(wall + 1_000_000_000)
             assert all(stream.messages.empty() for stream in streams)

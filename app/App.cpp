@@ -43,6 +43,7 @@ namespace coreci::app {
                 , config(static_cast<net::config::ConfigInstance&>(*server.getConfig())) {
             }
             int start(int argc, char** argv) {
+                const auto startedAt = now();
                 core::SNodeC::init(argc, argv);
                 // HTTP diagnostics can render Authorization headers; never enable them for this daemon.
                 logger::LogManager::setComponentLevel("web.http.client", logger::LogLevel::Warn);
@@ -181,6 +182,7 @@ namespace coreci::app {
                     dashboard = std::make_unique<Dashboard>(
                         auth,
                         users,
+                        startedAt,
                         config.get("dashboard-assets"),
                         *queue,
                         [this](auto done) {

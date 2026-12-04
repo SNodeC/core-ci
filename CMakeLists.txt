@@ -114,6 +114,9 @@ if(CORECI_WITH_SNODEC)
         coreci_app persistence/StateSession.cpp app/App.cpp app/Config.cpp
                    app/ApiRouter.cpp app/WebhookRouter.cpp app/Dashboard.cpp
     )
+    target_compile_definitions(
+        coreci_app PRIVATE CORECI_RELEASE_VERSION="${PROJECT_VERSION}"
+    )
     target_include_directories(
         coreci_app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
     )
