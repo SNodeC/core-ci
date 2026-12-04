@@ -184,7 +184,6 @@ namespace coreci::app {
                         admit(body, std::move(reply));
                     } else {
                         queue.enqueue(
-                            operation,
                             [this, operation, body](auto& state) {
                                 return queue.scheduler().action(state, operation, body);
                             },

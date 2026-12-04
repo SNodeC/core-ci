@@ -14,12 +14,11 @@ function link(url, label) {
     return element;
 }
 
-function itemLink(item, rev = item.revision, number, snapshot, label = item.id) {
+function itemLink(item, rev = item.revision, number, historical, label = item.id) {
     const params = new URLSearchParams({
-        repository: item.repository || item.repo, package: item.package, version: item.version, revision: rev, target: item.target
+        repository: item.repository || item.repo, package: item.package, version: item.version, revision: rev, target: item.target.id || item.target
     });
-    if (snapshot) {
-        params.set("feed_commit", snapshot);
+    if (historical) {
         params.set("ci_commit", item.ci_commit || "");
         params.set("identity", item.identity || "");
     }
@@ -113,7 +112,7 @@ function attemptCard(id, entry) {
     const timing = Object.entries(entry.timings).map(([key, value]) => title(key) + " " + (key.endsWith("_at") ? stamp(value) : value + "s"));
     const card = details("Revision " + entry.revision + " · attempt " + entry.attempt + " · " + (entry.outcome || entry.run_state),
         node("p", entry.reason), node("p", timing.join(" · ")),
-        list(entry.bindings.map(binding => [itemLink(binding, binding.revision, null, entry.feed_commit,
+        list(entry.bindings.map(binding => [itemLink(binding, binding.revision, null, true,
             binding.package + " " + binding.version + "-" + binding.revision)]), "No bound outputs."));
     if (entry.run) {
         card.append(link(github(state.workflow_repository, "actions/runs/" + entry.run), "GitHub run " + entry.run));
@@ -144,11 +143,10 @@ async function loadHistory(id, host, filterRevision = 0) {
                 focused.open = true;
             } else {
                 const entry = data.entries.find(entry => entry.revision === filterRevision);
-                focused = panel(entry ? "Retained ledger output" : "Historical output, no longer retained",
+                focused = panel(entry ? "Published output" : "Historical output, no longer retained",
                     node("p", id + " · " + query.get("version") + "-" + filterRevision),
                     node("p", "Identity · " + (entry?.identity || query.get("identity") || "unavailable")),
-                    node("p", commit(repo, entry?.ci_commit || query.get("ci_commit"), "CI commit"), " · ",
-                        commit(state.workflow_repository, query.get("feed_commit"), "Consumer snapshot", "tree/")));
+                    node("p", commit(repo, entry?.ci_commit || query.get("ci_commit"), "CI commit")));
                 host.append(focused);
             }
         } else if (!cards.length) {
@@ -217,6 +215,10 @@ function update(event) {
     items = new Map(state.items.map(item => [item.id, item]));
     byId("connection").textContent = state.load_error || (state.discovery_ready ? "Live" : "Recovering state");
     byId("session").textContent = state.email || "";
+    const points = byId("point"), previous = points.value;
+    points.replaceChildren(...state.rollback_points.map(id => new Option(id, id)));
+    if (state.rollback_points.includes(previous)) { points.value = previous; }
+    byId("restore").disabled = !points.value;
     byId("pause").disabled = byId("reconcile").disabled = false;
     byId("pause").textContent = state.paused ? "Resume" : "Pause";
     const repositories = [...new Set(state.items.map(item => item.repo))].sort();
@@ -275,3 +277,5 @@ byId("admit").onsubmit = event => {
     event.preventDefault();
     action("admit-tag", Object.fromEntries(new FormData(event.currentTarget)));
 };
+
+byId("restore").onclick = () => action("restore", {target: byId("point").value});

@@ -44,7 +44,8 @@ namespace coreci::app {
                                                   strcasecmp(push.repo.c_str(), registryName.c_str()) == 0;
                         bool sourcePush = false;
                         if (facts) {
-                            for (const auto& [name, declaration] : facts->at("declarations").items()) {
+                            for (const auto& declaration : facts->rows.at("repositories")) {
+                                const auto name = declaration.at("name").get<std::string>();
                                 sourcePush =
                                     sourcePush || (strcasecmp(name.c_str(), push.repo.c_str()) == 0 &&
                                                    (push.branch.empty() || push.branch == declaration.at("branch").get<std::string>()));

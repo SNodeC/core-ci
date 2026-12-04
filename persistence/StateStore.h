@@ -12,12 +12,8 @@ namespace coreci::persistence {
     class StateStore {
     public:
         virtual ~StateStore() = default;
-        virtual void open(std::function<void()> ready, std::function<void(const StoreError&)> error) = 0;
-        virtual void load(std::function<void(Json)> done, std::function<void(const StoreError&)> error) = 0;
-        virtual void commit(const Json& before,
-                            const Json& after,
-                            const std::string& description,
-                            std::function<void()> done,
-                            std::function<void(const StoreError&)> error) = 0;
+        virtual void open(std::function<void(Json)> done, std::function<void(const StoreError&)> error) = 0;
+        virtual void
+        commit(const Json& before, const Json& after, std::function<void()> done, std::function<void(const StoreError&)> error) = 0;
     };
 } // namespace coreci::persistence

@@ -4,8 +4,12 @@
 #include <vector>
 
 namespace coreci::persistence {
+    struct Table {
+        std::string name;
+        std::vector<std::string> key;
+        void read(Json& rows, const std::string& data) const;
+    };
+    const std::vector<Table>& tables();
     std::string sqlText(const std::string& bytes);
-    void readRecord(Json& state, const std::string& section, const std::string& key, const std::string& data);
-    void finishRecords(Json& state);
-    std::vector<std::string> stateSql(const Json& before, const Json& after, const std::string& description);
+    std::vector<std::string> stateSql(const Json& before, const Json& after);
 } // namespace coreci::persistence

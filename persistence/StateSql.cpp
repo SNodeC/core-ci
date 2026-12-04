@@ -1,72 +1,28 @@
 #include "StateSql.h"
 
-#include <charconv>
-#include <stdexcept>
-
 namespace coreci::persistence {
-    namespace {
-        std::string unhex(const std::string& text) {
-            std::string result;
-            if (text.size() % 2 != 0) {
-                throw std::runtime_error("invalid hexadecimal data in state");
-            }
-            for (std::size_t offset = 0; offset < text.size(); offset += 2) {
-                unsigned char value = 0;
-                const auto end = text.data() + offset + 2;
-                const auto parsed = std::from_chars(text.data() + offset, end, value, 16);
-                if (parsed.ec != std::errc{} || parsed.ptr != end) {
-                    throw std::runtime_error("invalid hexadecimal data in state");
-                }
-                result += static_cast<char>(value);
-            }
-            return result;
-        }
-        Json recordParts(const Json& record) {
-            constexpr std::size_t charsPerPart = 262144;
-            Json parts = Json::array();
-            if (!record.is_null()) {
-                const auto bytes = record.dump();
-                std::size_t start = 0;
-                std::size_t chars = 0;
-                for (std::size_t offset = 0; offset < bytes.size(); ++offset) {
-                    if ((static_cast<unsigned char>(bytes[offset]) & 0xc0) != 0x80) {
-                        if (chars == charsPerPart) {
-                            parts.push_back(bytes.substr(start, offset - start));
-                            start = offset;
-                            chars = 0;
-                        }
-                        ++chars;
-                    }
-                }
-                parts.push_back(bytes.substr(start));
-            }
-            return parts;
-        }
-
-        void appendPart(Json& parts, const std::string& index, const Json& record) {
-            if (parts.is_null()) {
-                parts = Json::array();
-            }
-            if (index != std::to_string(parts.size()) || !record.is_string()) {
-                throw std::runtime_error("invalid state record part");
-            }
-            parts.push_back(record);
-        }
-
-        void finishParts(Json& parts, Json::value_t expected) {
-            if (!parts.empty()) {
-                std::string bytes;
-                for (const auto& part : parts) {
-                    bytes += part.get_ref<const std::string&>();
-                }
-                auto decoded = Json::parse(bytes);
-                if (decoded.type() != expected) {
-                    throw std::runtime_error("invalid joined state record");
-                }
-                parts = std::move(decoded);
-            }
-        }
-    } // namespace
+    const std::vector<Table>& tables() {
+        static const std::vector<Table> model{{"coreci_schema", {"version"}},
+                                              {"repositories", {"id"}},
+                                              {"packages", {"id"}},
+                                              {"targets", {"id"}},
+                                              {"releases", {"id"}},
+                                              {"passes", {"id"}},
+                                              {"documents", {"id"}},
+                                              {"attempts", {"id"}},
+                                              {"items", {"id"}},
+                                              {"requests", {"document_id"}},
+                                              {"publications", {"id"}},
+                                              {"rollback_points", {"id"}},
+                                              {"restores", {"id"}},
+                                              {"outputs", {"id"}},
+                                              {"edges", {"consumer_id", "producer_id"}},
+                                              {"frozen_bindings", {"request_id", "output_id"}},
+                                              {"inventory", {"id"}},
+                                              {"retention_marks", {"output_id"}},
+                                              {"rollback_members", {"point_id", "output_id"}}};
+        return model;
+    }
 
     std::string sqlText(const std::string& bytes) {
         static constexpr char digits[] = "0123456789ABCDEF";
@@ -79,94 +35,72 @@ namespace coreci::persistence {
         return result;
     }
 
-    void readRecord(Json& state, const std::string& section, const std::string& key, const std::string& data) {
-        const auto name = unhex(section);
-        const auto item = unhex(key);
-        const auto record = Json::parse(unhex(data));
-        if (!state.contains(name) || item.find('\0') != std::string::npos) {
-            throw std::runtime_error("unknown state record");
+    namespace {
+        std::string value(const Json& field) {
+            std::string result;
+            if (field.is_string()) {
+                result = sqlText(field.get_ref<const std::string&>());
+            } else if (field.is_number_integer() || field.is_boolean() || field.is_null()) {
+                result = field.dump();
+            } else {
+                throw std::invalid_argument("invalid relational column value");
+            }
+            return result;
         }
-        if (name == "entries") {
-            appendPart(state.at(name), item, record);
-        } else if (name == "attempts") {
-            const auto slash = item.rfind('/');
-            if (slash == std::string::npos || item.find('/') == slash) {
-                throw std::runtime_error("missing attempt part key");
+
+        std::string predicate(const Table& table, const Json& row) {
+            std::string result;
+            for (const auto& field : table.key) {
+                if (!result.empty()) {
+                    result += " AND ";
+                }
+                result += "`" + field + "`=" + value(row.at(field));
             }
-            appendPart(state.at(name)[item.substr(0, slash)], item.substr(slash + 1), record);
-        } else if (state.at(name).is_object()) {
-            if (item.empty()) {
-                throw std::runtime_error("missing record key");
-            }
-            state[name][item] = record;
-        } else if (item.empty() &&
-                   (state.at(name).type() == record.type() || (state.at(name).is_number_integer() && record.is_number_integer()))) {
-            state[name] = record;
-        } else {
-            throw std::runtime_error("unexpected state record type");
+            return result;
+        }
+    } // namespace
+
+    void Table::read(Json& rows, const std::string& data) const {
+        auto row = Json::parse(data);
+        Json identity = Json::array();
+        for (const auto& column : key) {
+            identity.push_back(row.at(column));
+        }
+        const auto token = key.size() == 1 ? identity.front().dump() : identity.dump();
+        if (!rows.emplace(token, std::move(row)).second) {
+            throw std::runtime_error("duplicate " + name + " key");
         }
     }
 
-    void finishRecords(Json& state) {
-        finishParts(state.at("entries"), Json::value_t::array);
-        for (auto& attempt : state.at("attempts")) {
-            finishParts(attempt, Json::value_t::object);
-        }
-    }
-
-    std::vector<std::string> stateSql(const Json& before, const Json& after, const std::string& description) {
-        std::vector<std::string> statements;
-        const auto write = [&statements](const auto& section, const auto& key, const Json& value) {
-            statements.push_back("INSERT INTO coreci_records (section,record_key,payload) VALUES (" + sqlText(section) + "," +
-                                 sqlText(key) + "," + sqlText(value.dump()) + ") ON DUPLICATE KEY UPDATE payload=VALUES(payload)");
-        };
-        const auto erase = [&statements](const auto& section, const auto& key) {
-            statements.push_back("DELETE FROM coreci_records WHERE section=" + sqlText(section) + " AND record_key=" + sqlText(key));
-        };
-        const auto writeParts = [&](const auto& section, const std::string& prefix, const Json& beforeRecord, const Json& afterRecord) {
-            const auto previous = recordParts(beforeRecord);
-            const auto next = recordParts(afterRecord);
-            for (std::size_t i = 0; i < next.size(); ++i) {
-                if (i >= previous.size() || previous[i] != next[i]) {
-                    write(section, prefix + std::to_string(i), next[i]);
-                }
-            }
-            for (std::size_t i = next.size(); i < previous.size(); ++i) {
-                erase(section, prefix + std::to_string(i));
-            }
-        };
-        for (const auto& [section, entries] : after.items()) {
-            const auto& prior = before.at(section);
-            if (section == "entries") {
-                if (prior != entries) {
-                    writeParts(section, "", prior.empty() ? Json() : prior, entries.empty() ? Json() : entries);
-                }
-            } else if (entries.is_object()) {
-                for (const auto& [key, entry] : entries.items()) {
-                    if (!prior.contains(key) || prior.at(key) != entry) {
-                        if (section == "attempts") {
-                            writeParts(section, key + "/", prior.value(key, Json()), entry);
-                        } else {
-                            write(section, key, entry);
+    std::vector<std::string> stateSql(const Json& before, const Json& after) {
+        std::vector<std::string> writes, removals;
+        for (const auto& table : tables()) {
+            const auto& prior = before.at(table.name);
+            const auto& next = after.at(table.name);
+            for (const auto& [id, row] : next.items()) {
+                const auto old = prior.find(id);
+                const bool insert = old == prior.end();
+                if (insert || *old != row) {
+                    std::string assignments;
+                    for (const auto& [column, field] : row.items()) {
+                        if (insert || old->at(column) != field) {
+                            if (!assignments.empty()) {
+                                assignments += ",";
+                            }
+                            assignments += "`" + column + "`=" + value(field);
                         }
                     }
+                    writes.push_back((insert ? "INSERT INTO " : "UPDATE ") + table.name + " SET " + assignments +
+                                     (insert ? "" : " WHERE " + predicate(table, row)));
                 }
-                for (const auto& [key, entry] : prior.items()) {
-                    if (!entries.contains(key)) {
-                        if (section == "attempts") {
-                            writeParts(section, key + "/", entry, Json());
-                        } else {
-                            erase(section, key);
-                        }
-                    }
+            }
+            for (const auto& [id, row] : prior.items()) {
+                if (!next.contains(id)) {
+                    removals.push_back("DELETE FROM " + table.name + " WHERE " + predicate(table, row));
                 }
-            } else if (prior != entries) {
-                write(section, "", entries);
             }
         }
-        if (!description.empty() && !statements.empty()) {
-            statements.push_back("INSERT INTO coreci_log (description) VALUES (" + sqlText(description) + ")");
-        }
-        return statements;
+        writes.insert(writes.end(), removals.rbegin(), removals.rend());
+        return writes;
     }
 } // namespace coreci::persistence

@@ -1,4 +1,4 @@
-"""Rehearse the Contract X cutover floor with a verified schema-7 dump and ledger."""
+"""Extract next-revision floors from a checked Contract X database backup."""
 
 import argparse
 import hashlib
@@ -9,68 +9,33 @@ import subprocess
 from database import database
 
 
-def revision_floors(dump, ledger):
-    with database() as (_, cli, _, _):
-        with dump.open("rb") as source:
-            subprocess.run([*cli, "probe"], stdin=source, check=True)
+def revision_floors(dump, digest):
+    with dump.open("rb") as source, database() as (_, cli, _, _):
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            raise ValueError("backup hash mismatch")
+        source.seek(0)
+        subprocess.run([*cli, "probe"], stdin=source, check=True)
         version = subprocess.check_output([*cli, "probe", "-e", "SELECT version FROM coreci_schema"], text=True).strip()
-        if version != "7":
-            raise ValueError(f"expected schema 7, found {version}")
-        statements = [
-            f"SELECT package, version, target, revision FROM {table}"
-            for table in ("coreci_revisions", "coreci_plan", "coreci_published", "coreci_failures")
-        ]
-        statements.append("SELECT prerequisite, version, target, revision FROM coreci_inputs")
-        raw = subprocess.check_output([*cli, "probe", "-e", " UNION ALL ".join(statements)], text=True)
-
-    database_rows = [line.split("\t") for line in raw.splitlines()]
-    ledger_rows = [
-        [entry["unit"]["package"], entry["unit"]["version"], entry["target"]["id"], entry["unit"]["revision"]]
-        for entry in ledger
-    ]
-    maxima = []
-    for rows in (database_rows, ledger_rows):
-        largest = {}
-        for package, version, target, raw_revision in rows:
-            if raw_revision != "NULL":
-                key = package, version, target
-                revision = int(raw_revision)
-                if any(not part or part == "NULL" or "/" in part for part in key) or revision < 1:
-                    raise ValueError(f"invalid historical revision record {key!r}")
-                largest[key] = max(largest.get(key, 0), revision)
-        maxima.append(largest)
-
-    old, feed = maxima
-    floors = {key: max(old.get(key, 0), feed.get(key, 0)) + 1 for key in sorted(old.keys() | feed.keys())}
-    for rows in (database_rows, ledger_rows):
-        for package, version, target, raw_revision in rows:
-            if raw_revision != "NULL" and floors[package, version, target] <= int(raw_revision):
-                raise ValueError(f"floor does not exceed recorded revision for {(package, version, target)!r}")
-    return [
-        dict(package=key[0], version=key[1], target=key[2], database_max=old.get(key, 0), ledger_max=feed.get(key, 0), floor=floor)
-        for key, floor in floors.items()
-    ]
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dump", type=Path, required=True)
-    parser.add_argument("--dump-sha256", required=True)
-    parser.add_argument("--ledger", type=Path, required=True)
-    parser.add_argument("--ledger-sha256", required=True)
-    parser.add_argument("--snapshot", required=True)
-    options = parser.parse_args()
-    with options.dump.open("rb") as backup:
-        digest = hashlib.file_digest(backup, "sha256").hexdigest()
-    if digest != options.dump_sha256:
-        raise SystemExit("backup hash mismatch")
-    ledger = options.ledger.read_bytes()
-    if hashlib.sha256(ledger).hexdigest() != options.ledger_sha256:
-        raise SystemExit("ledger hash mismatch")
-    floors = revision_floors(options.dump, json.loads(ledger))
-    print(json.dumps(dict(snapshot=options.snapshot, dump_sha256=options.dump_sha256,
-                          ledger_sha256=options.ledger_sha256, revision_floors=floors), indent=2))
+        if version != "11":
+            raise ValueError(f"expected schema 11, found {version}")
+        # X advanced the high-water mark in the transaction allocating each revision.
+        query = "SELECT HEX(record_key),payload FROM coreci_records WHERE section='revisions' ORDER BY record_key"
+        raw = subprocess.check_output([*cli, "probe", "-e", query], text=True)
+    floors = []
+    for line in raw.splitlines():
+        encoded, payload = line.split("\t")
+        key = bytes.fromhex(encoded).decode().split("/")
+        floor = json.loads(payload)
+        if len(key) != 3 or not all(key) or type(floor) is not int or floor < 1:
+            raise ValueError("invalid historical revision floor")
+        floors.append(dict(package=key[0], version=key[1], target=key[2], next_revision=floor))
+    return floors
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dump", type=Path, required=True)
+    parser.add_argument("--dump-sha256", required=True)
+    options = parser.parse_args()
+    print(json.dumps(dict(dump_sha256=options.dump_sha256,
+                          revision_floors=revision_floors(options.dump, options.dump_sha256)), indent=2))

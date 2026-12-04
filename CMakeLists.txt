@@ -30,43 +30,9 @@ add_library(
 )
 target_link_libraries(coreci_persistence PUBLIC coreci_core)
 
-add_executable(X_Scheduler tests/X_Scheduler.cpp)
-target_link_libraries(X_Scheduler PRIVATE coreci_persistence)
-foreach(
-    mode
-    turns
-    projection
-    registry_arrivals
-    active_arrivals
-    admission_stress
-    active_arrival_stress
-    dependency_stress
-    admissions
-    binding
-    openwrt_registration_binding
-    targets_and_receipts
-    attempts
-    closure
-    pending_parent_refresh
-    bound_native_identity
-    identity
-    retry_identity
-    revision_floor
-    observation
-    handoff
-    publications
-    publication_retry_capacity
-    retention
-    retiring_binding
-    expiry
-    expiry_before_turn
-    restore_expiry
-    snapshots
-    backoff
-    persistence
-)
-    add_test(NAME X_${mode} COMMAND X_Scheduler ${mode})
-endforeach()
+add_executable(Y_Scheduler tests/Y_Scheduler.cpp)
+target_link_libraries(Y_Scheduler PRIVATE coreci_persistence)
+add_test(NAME Y_Scheduler COMMAND Y_Scheduler)
 if(CORECI_WITH_SNODEC)
     add_library(coreci-test-clock SHARED tests/dashboard/Clock.cpp)
     target_link_libraries(coreci-test-clock PRIVATE ${CMAKE_DL_LIBS})
@@ -150,6 +116,7 @@ if(CORECI_WITH_SNODEC)
     set(http_cases
         Http
         Http_Dashboard
+        Http_Auth
         Http_SseCoalescing
         Http_SseExpiry
         Http_SseRevocation
@@ -165,27 +132,25 @@ if(CORECI_WITH_SNODEC)
         Http_Pagination
         Http_Rerun
         Http_Report_Size
-        Http_Large_Ledger
+        Http_Atomic_Publication
         Http_Publish_Pending
         Http_Repository_Policy
         Http_Restore
     )
     foreach(mode IN LISTS http_cases)
         add_test(
-            NAME X_${mode}
+            NAME Y_${mode}
             COMMAND
                 ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract_x.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract_y.py
                 ${CMAKE_BINARY_DIR} ${mode}
         )
     endforeach()
-    list(TRANSFORM http_cases PREPEND X_)
+    list(TRANSFORM http_cases PREPEND Y_)
     set_tests_properties(
         ${http_cases}
         PROPERTIES LABELS
                    "integration;mariadb"
-                   RUN_SERIAL
-                   TRUE
                    TIMEOUT
                    150
                    ENVIRONMENT

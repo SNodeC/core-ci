@@ -1,16 +1,153 @@
 CREATE TABLE IF NOT EXISTS coreci_schema (
-    version INT UNSIGNED NOT NULL PRIMARY KEY
+    version INT PRIMARY KEY,
+    epoch CHAR(36) NOT NULL UNIQUE DEFAULT (UUID()),
+    paused BOOLEAN NOT NULL DEFAULT FALSE
 ) ENGINE=InnoDB;
 
-CREATE TABLE IF NOT EXISTS coreci_records (
-    section VARCHAR(32) NOT NULL,
-    record_key VARCHAR(512) NOT NULL,
-    payload LONGTEXT NOT NULL CHECK (JSON_VALID(payload)),
-    PRIMARY KEY (section, record_key)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE TABLE IF NOT EXISTS repositories (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(160) NOT NULL UNIQUE,
+    branch VARCHAR(255) NOT NULL,
+    ci_commit CHAR(40) NOT NULL,
+    ci_tree CHAR(40) NOT NULL,
+    declaration JSON
+) ENGINE=InnoDB;
 
-CREATE TABLE IF NOT EXISTS coreci_log (
-    sequence BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    logged_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    description TEXT NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS packages (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    repository_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS targets (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    environment JSON
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS releases (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    package_id BIGINT UNSIGNED NOT NULL REFERENCES packages(id),
+    version VARCHAR(100) NOT NULL,
+    source_commit CHAR(40) NOT NULL,
+    UNIQUE (package_id,version)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS passes (
+    id BIGINT UNSIGNED PRIMARY KEY,
+    opened_at BIGINT NOT NULL, scanned BOOLEAN NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS documents (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    operation VARCHAR(100) NOT NULL UNIQUE,
+    kind ENUM('build','publish','restore') NOT NULL,
+    body JSON NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS attempts (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    document_id BIGINT UNSIGNED NOT NULL REFERENCES documents(id),
+    number INT UNSIGNED NOT NULL,
+    run_state ENUM('dispatched','claimed','completed','superseded') NOT NULL,
+    dispatch_state ENUM('pending','sent') NOT NULL,
+    run_id BIGINT UNSIGNED,
+    claimed_at BIGINT, started_at BIGINT, completed_at BIGINT, queue_seconds BIGINT,
+    dispatched_at BIGINT NOT NULL, poll_at BIGINT NOT NULL, retry_at BIGINT,
+    dispatch_failures INT UNSIGNED NOT NULL DEFAULT 0,
+    uncertain BOOLEAN NOT NULL DEFAULT FALSE,
+    cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
+    cancel_sent BOOLEAN NOT NULL DEFAULT FALSE,
+    settled BOOLEAN NOT NULL DEFAULT FALSE,
+    conclusion VARCHAR(40), report JSON,
+    UNIQUE (document_id,number), INDEX (run_state,poll_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS items (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    release_id BIGINT UNSIGNED NOT NULL REFERENCES releases(id),
+    target_id BIGINT UNSIGNED NOT NULL REFERENCES targets(id),
+    state ENUM('enrolled','processing','built','published','failed') NOT NULL,
+    disposition VARCHAR(32) NOT NULL DEFAULT '',
+    reason TEXT NOT NULL,
+    eligible BIGINT UNSIGNED NOT NULL,
+    selected_revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    next_revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
+    identity CHAR(64),
+    attempt_id BIGINT UNSIGNED REFERENCES attempts(id),
+    UNIQUE (release_id,target_id), INDEX (state,eligible)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS requests (
+    document_id BIGINT UNSIGNED PRIMARY KEY REFERENCES documents(id),
+    item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    revision BIGINT UNSIGNED NOT NULL,
+    identity CHAR(64) NOT NULL,
+    UNIQUE (item_id,revision)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS publications (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    document_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES documents(id),
+    resulting_commit CHAR(40), settled_at BIGINT,
+    status VARCHAR(32) NOT NULL, reason TEXT NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS rollback_points (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    publication_id BIGINT UNSIGNED REFERENCES publications(id),
+    target_commit CHAR(40) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS restores (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    document_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES documents(id),
+    point_id BIGINT UNSIGNED NOT NULL REFERENCES rollback_points(id),
+    status VARCHAR(32) NOT NULL, reason TEXT NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS outputs (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    request_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES requests(document_id),
+    artifact_attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    published_at BIGINT NOT NULL,
+    effective BOOLEAN NOT NULL,
+    INDEX (effective,published_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS edges (
+    consumer_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    producer_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    allowed_range VARCHAR(255) NOT NULL,
+    bound_output_id BIGINT UNSIGNED REFERENCES outputs(id),
+    PRIMARY KEY (consumer_id,producer_id), INDEX (producer_id,consumer_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS frozen_bindings (
+    request_id BIGINT UNSIGNED NOT NULL REFERENCES requests(document_id),
+    output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
+    position INT UNSIGNED NOT NULL, UNIQUE (request_id,position),
+    PRIMARY KEY (request_id,output_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS inventory (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
+    path VARCHAR(512) NOT NULL,
+    name VARCHAR(240) NOT NULL, version VARCHAR(255) NOT NULL,
+    arch VARCHAR(100) NOT NULL, sha256 CHAR(64) NOT NULL, served_sha256 CHAR(64) NOT NULL,
+    runtime_dependencies JSON NOT NULL, provides JSON NOT NULL,
+    UNIQUE (output_id,path), INDEX (name)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS retention_marks (
+    output_id BIGINT UNSIGNED PRIMARY KEY REFERENCES outputs(id),
+    publication_id BIGINT UNSIGNED NOT NULL REFERENCES publications(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS rollback_members (
+    point_id BIGINT UNSIGNED NOT NULL REFERENCES rollback_points(id),
+    output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
+    PRIMARY KEY (point_id,output_id)
+) ENGINE=InnoDB;

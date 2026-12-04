@@ -85,13 +85,13 @@ jobs:
         run: |
           cmake -S . -B "${{ runner.temp }}/core-ci/integration" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCORECI_WITH_SNODEC=ON -DCMAKE_PREFIX_PATH="${{ runner.temp }}/core-ci/dependencies" -DPython3_EXECUTABLE=/usr/bin/python3
           cmake --build "${{ runner.temp }}/core-ci/integration" --parallel 2
-          /usr/bin/python3 tests/database.py "${{ runner.temp }}/core-ci/integration"
-          /usr/bin/python3 tests/database.py "${{ runner.temp }}/core-ci/integration"
+          ctest --output-on-failure --test-dir "${{ runner.temp }}/core-ci/integration"
+          ctest --output-on-failure --test-dir "${{ runner.temp }}/core-ci/integration"
       - name: Check the dashboard in Chrome
         env:
           CORECI_DASHBOARD_SCREENSHOTS: "${{ runner.temp }}/core-ci/integration/dashboard-screenshots"
           LD_LIBRARY_PATH: "${{ runner.temp }}/core-ci/dependencies/lib:${{ runner.temp }}/core-ci/dependencies/lib/snode.c/web/http"
-        run: /usr/bin/python3 tests/database.py "${{ runner.temp }}/core-ci/integration" -R '^X_Http_Dashboard$'
+        run: ctest --output-on-failure --test-dir "${{ runner.temp }}/core-ci/integration" -R '^Y_Http_Dashboard$'
       - uses: actions/upload-artifact@v4
         with:
           name: dashboard-screenshots

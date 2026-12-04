@@ -1,5 +1,6 @@
 #include "StateSession.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace coreci::persistence {
@@ -26,31 +27,16 @@ namespace coreci::persistence {
                 }
             };
             store.open(
-                [this, value, problem] {
+                [this, value](auto loaded) {
                     if (live(value)) {
-                        store.load(
-                            [this, value](auto loaded) {
-                                if (live(value)) {
-                                    current = std::make_unique<Json>(std::move(loaded));
-                                    if (current->at("initialized") == false) {
-                                        enqueue(
-                                            "startup pause",
-                                            [this](auto& state) {
-                                                state["initialized"] = true;
-                                                return driver.action(
-                                                    state, "dispatch-paused", {{"paused", driver.options().paused.value_or(false)}});
-                                            },
-                                            [this](auto result) {
-                                                if (result.code == 200) {
-                                                    ready();
-                                                }
-                                            });
-                                    } else {
-                                        ready();
-                                    }
-                                }
-                            },
-                            problem);
+                        try {
+                            current = std::make_unique<State>(std::move(loaded));
+                        } catch (const std::exception& e) {
+                            failed({StoreError::Kind::Corrupt, e.what()});
+                        }
+                        if (current) {
+                            ready();
+                        }
                     }
                 },
                 problem);
@@ -80,7 +66,7 @@ namespace coreci::persistence {
         }
     }
 
-    const Json* StateSession::state() const {
+    const State* StateSession::state() const {
         return live(epoch) ? current.get() : nullptr;
     }
 
@@ -88,9 +74,9 @@ namespace coreci::persistence {
         return driver;
     }
 
-    void StateSession::enqueue(std::string description, Transition apply, Reply reply) {
+    void StateSession::enqueue(Transition apply, Reply reply) {
         if (state()) {
-            pending.push_back({std::move(description), std::move(apply), std::move(reply)});
+            pending.push_back({std::move(apply), std::move(reply)});
             pump();
         } else if (reply) {
             reply({503, "unavailable"});
@@ -103,15 +89,22 @@ namespace coreci::persistence {
             while (state() && !writing && !pending.empty()) {
                 auto item = std::move(pending.front());
                 pending.pop_front();
-                auto candidate = std::make_shared<Json>(*current);
+                auto candidate = std::make_shared<State>(*current);
                 Result result;
                 try {
                     result = item.apply(*candidate);
                 } catch (const std::exception&) {
                     result = {400, "invalid transition details"};
-                    *candidate = *current;
                 }
-                if (*candidate == *current) {
+                if (result.code >= 400 || candidate->rows == current->rows) {
+                    if (result.code < 400) {
+                        const bool updated = candidate->recovered != current->recovered ||
+                                             !std::ranges::equal(candidate->nodes, current->nodes, {}, &Node::waiting, &Node::waiting);
+                        current = std::make_unique<State>(std::move(*candidate));
+                        if (updated) {
+                            changed();
+                        }
+                    }
                     if (item.reply) {
                         item.reply(result);
                     }
@@ -120,12 +113,11 @@ namespace coreci::persistence {
                     active = std::move(item.reply);
                     const auto value = epoch;
                     store.commit(
-                        *current,
-                        *candidate,
-                        item.description,
+                        current->rows,
+                        candidate->rows,
                         [this, candidate, value, result] {
                             if (live(value)) {
-                                current = std::make_unique<Json>(std::move(*candidate));
+                                current = std::make_unique<State>(std::move(*candidate));
                                 auto reply = std::exchange(active, {});
                                 writing = false;
                                 changed();

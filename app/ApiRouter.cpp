@@ -16,7 +16,7 @@ namespace coreci::app {
             return value;
         }
 
-        Json report(const github::Form& fields, bool claim, bool publication) {
+        Json report(const github::Form& fields, bool claim, const std::string& kind) {
             Json result{{"attempt", positive(fields.at("attempt"), std::numeric_limits<unsigned>::max())},
                         {"run_id", positive(fields.at("run_id"))},
                         {"run_attempt", positive(fields.at("run_attempt"))}};
@@ -24,7 +24,7 @@ namespace coreci::app {
                 const auto& status = fields.at("status");
                 if (status == "finished") {
                     const auto& outcome = fields.at("outcome");
-                    if (outcome != "failed" && outcome != (publication ? "published" : "built")) {
+                    if (outcome != "failed" && outcome != (kind == "publish" ? "published" : kind == "restore" ? "restored" : "built")) {
                         throw std::invalid_argument("invalid outcome");
                     }
                     result["outcome"] = outcome;
@@ -45,8 +45,16 @@ namespace coreci::app {
                     if (fields.contains("timings")) {
                         result["timings"] = Json::parse(fields.at("timings"));
                     }
-                } else if (publication && status == "item") {
-                    result["receipt"] = Json::parse(fields.at("receipt"));
+                    if (outcome == "published" || outcome == "restored") {
+                        result["commit"] = fields.at("commit");
+                        if (outcome == "published") {
+                            result["result"] = Json::parse(fields.at("result"));
+                        } else {
+                            result["target"] = fields.at("target");
+                        }
+                    } else if (fields.contains("failure")) {
+                        result["failure"] = fields.at("failure");
+                    }
                 } else if (status != "started") {
                     throw std::invalid_argument("invalid report status");
                 }
@@ -58,11 +66,15 @@ namespace coreci::app {
 
     express::Router apiRouter(persistence::StateSession& state, const std::string& secret) {
         express::Router router;
-        for (const bool publication : {false, true}) {
-            const auto route = std::string("/api/v1/") + (publication ? "publications/" : "requests/") + ":id";
+        for (const std::string kind : {"build", "publish", "restore"}) {
+            const auto route = std::string("/api/v1/") +
+                               (kind == "build"     ? "requests/"
+                                : kind == "publish" ? "publications/"
+                                                    : "restores/") +
+                               ":id";
             for (const bool claim : {false, true}) {
                 const auto endpoint = route + (claim ? "/claim" : "/report");
-                router.post(endpoint, [&state, secret, publication, claim](const Req& req, const Res& res) {
+                router.post(endpoint, [&state, secret, kind, claim](const Req& req, const Res& res) {
                     const std::string body(req->body.begin(), req->body.end());
                     const auto timestamp = req->get("X-CoreCI-Timestamp");
                     if (!github::verifyCallback(secret, body, timestamp, req->get("X-CoreCI-Signature-256"), now())) {
@@ -73,14 +85,13 @@ namespace coreci::app {
                             if (!contentType(req, "application/x-www-form-urlencoded") || std::holds_alternative<github::Error>(form)) {
                                 throw std::invalid_argument("invalid form");
                             }
-                            const auto input = report(std::get<github::Form>(form), claim, publication);
+                            const auto input = report(std::get<github::Form>(form), claim, kind);
                             const auto id = req->param("id");
                             state.enqueue(
-                                claim ? "claim " + id : "report " + id,
-                                [&, input, id, claim, publication](auto& facts) {
+                                [&, input, id, claim, kind](auto& facts) {
                                     const auto& scheduler = state.scheduler();
-                                    return claim ? scheduler.claim(facts, publication, id, input, now())
-                                                 : scheduler.report(facts, publication, id, input, now());
+                                    return claim ? scheduler.claim(facts, kind, id, input, now())
+                                                 : scheduler.report(facts, kind, id, input, now());
                                 },
                                 [res, secret, claim](const auto& result) {
                                     if (claim && result.code == 200) {
@@ -103,18 +114,21 @@ namespace coreci::app {
             }
             const auto document = route + "/attempts/:attempt";
             router.head(document, method);
-            router.get(document, [&state, publication](const Req& req, const Res& res) {
+            router.get(document, [&state, kind](const Req& req, const Res& res) {
                 const auto* facts = state.state();
-                const auto key = req->param("id") + "/" + req->param("attempt");
                 if (!facts) {
                     answer(res, 503, "unavailable");
                 } else {
-                    const auto& attempts = facts->at("attempts");
-                    if (attempts.contains(key) && attempts.at(key).at("publication") == publication &&
-                        attempts.at(key).at("document") != "") {
+                    Id serial = 0;
+                    const auto text = req->param("attempt");
+                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), serial);
+                    const auto* attempt = parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()
+                                              ? facts->attempt(kind, req->param("id"), serial)
+                                              : nullptr;
+                    if (attempt) {
                         res->set("Content-Type", "application/json")
                             .set("Cache-Control", "no-store")
-                            .send(attempts.at(key).at("document").get<std::string>());
+                            .send(facts->row("documents", attempt->at("document_id").get<Id>()).at("body").get<std::string>());
                     } else {
                         answer(res, 404, "not found");
                     }
@@ -159,7 +173,8 @@ namespace coreci::app {
             if (const auto* facts = state.state()) {
                 message = "unknown";
                 unsigned order = 0;
-                for (const auto& item : facts->at("items")) {
+                const auto model = view(*facts, state.scheduler().options());
+                for (const auto& item : model.at("items")) {
                     if (item.at("package") == package && item.at("target") == target && item.at("order").get<unsigned>() >= order) {
                         order = item.at("order").get<unsigned>();
                         message = item.at("state").get<std::string>();

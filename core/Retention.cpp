@@ -18,31 +18,13 @@ namespace coreci {
             return result;
         }
 
-        Text exactVersion(const Text& relation) {
-            Text result;
-            const auto sign = relation.find_first_of("<>=~");
-            if (sign != Text::npos && relation[sign] == '=') {
-                const auto start = relation.find_first_not_of(" =\t", sign);
-                if (start != Text::npos) {
-                    result = relation.substr(start, relation.find_first_of(" \t)", start) - start);
-                }
-            }
-            return result;
+        bool supplies(const Json& output, const Text& name) {
+            return std::ranges::any_of(output.at("inventory"), [&](const Json& split) {
+                return split.at("name") == name || std::ranges::any_of(split.at("provides"), [&](const Json& provided) {
+                           return capability(provided.get<Text>()) == name;
+                       });
+            });
         }
-
-        bool supplies(const Json& output, const Text& name, const Text& requiredVersion) {
-            bool result = false;
-            for (const auto& bin : output.at("inventory")) {
-                result = result || (bin.at("name") == name && (requiredVersion.empty() || bin.value("version", "") == requiredVersion));
-                for (const auto& property : bin.value("provides", Json::array())) {
-                    const auto relation = property.get<Text>();
-                    result =
-                        result || (capability(relation) == name && (requiredVersion.empty() || exactVersion(relation) == requiredVersion));
-                }
-            }
-            return result;
-        }
-
         bool needs(const Json& consumer, const Json& provider) {
             bool result = false;
             if (consumer.at("target").at("id") == provider.at("target").at("id")) {
@@ -57,7 +39,7 @@ namespace coreci {
                                 const auto alternative = raw.substr(start, end - start);
                                 const auto name = capability(alternative);
                                 if (!name.empty()) {
-                                    result = supplies(provider, name, exactVersion(alternative));
+                                    result = supplies(provider, name);
                                 }
                             }
                             position = end == Text::npos ? raw.size() : end + 1;
@@ -76,7 +58,8 @@ namespace coreci {
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& output = entries[i];
             groups[{output.at("package").get<Text>(), output.at("target").at("id").get<Text>()}].push_back(i);
-            if (output.at("published_at").get<Time>() >= now - 7 * 86400 || std::ranges::any_of(planned, [&](const auto& consumer) {
+            if (output.value("protected", false) || output.at("published_at").get<Time>() >= now - 7 * 86400 ||
+                std::ranges::any_of(planned, [&](const auto& consumer) {
                     return needs(consumer, output);
                 })) {
                 keep.insert(i);
@@ -108,7 +91,11 @@ namespace coreci {
         for (std::size_t i = 0; i < entries.size(); ++i) {
             if (!keep.contains(i)) {
                 const auto& out = entries[i];
-                result.push_back({out.at("package"), out.at("version"), out.at("revision"), out.at("target").at("id")});
+                Json paths = Json::array();
+                for (const auto& split : out.at("inventory")) {
+                    paths.push_back(split.at("path"));
+                }
+                result.push_back({{"item", out.at("item")}, {"revision", out.at("revision")}, {"paths", paths}});
             }
         }
         return result;
