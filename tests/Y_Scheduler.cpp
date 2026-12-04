@@ -48,7 +48,8 @@ namespace {
         void verifyGraph() const {
             const auto& rows = state.rows;
             std::map<Id, std::vector<std::vector<Id>>> alternatives;
-            std::set<Id> effective, active, expected;
+            std::set<Id> effective, active, expected, supported;
+            std::set<std::pair<Id, Id>> declaredEdges, forward, reverse;
             const auto present = [&](Id oid) {
                 return state.row("outputs", oid).at("effective") == 1 && !rows.at("retention_marks").contains(std::to_string(oid));
             };
@@ -67,19 +68,39 @@ namespace {
                 if (item.at("state") == "processing" || item.at("state") == "built" || item.at("disposition") == "queued") {
                     active.insert(id);
                 }
+                const auto family = target.at("family").get<std::string>();
+                const bool openwrt = family == "apk" || family == "ipk";
+                const auto& hooks = declaration.at("build");
+                const bool hasHook = openwrt ? hooks.contains("openwrt") && hooks.contains("openwrt_register") : hooks.contains(family);
+                if (Version::parse(rel.at("version").get<std::string>())->satisfies(declaration.at("releases")) && hasHook) {
+                    supported.insert(id);
+                }
                 CHECK(item.at("disposition") != "waiting");
                 for (const auto& dependency : declaration.at("depends_on")) {
                     auto& choices = alternatives[id].emplace_back();
                     for (const auto& other : rows.at("items")) {
                         const auto& release = state.row("releases", other.at("release_id"));
                         if (state.row("packages", release.at("package_id")).at("name") == dependency.at("package") &&
-                            item.at("target_id") == other.at("target_id") && other.at("eligible") <= state.pass() &&
+                            item.at("target_id") == other.at("target_id") &&
                             Version::parse(release.at("version").get<std::string>())->satisfies(dependency.at("version"))) {
-                            choices.push_back(other.at("id"));
+                            declaredEdges.emplace(id, other.at("id").get<Id>());
+                            if (other.at("eligible") <= state.pass()) {
+                                choices.push_back(other.at("id"));
+                            }
                         }
                     }
                 }
             }
+            for (const auto& node : state.nodes) {
+                for (const auto* dependency : node->dependencies) {
+                    forward.emplace(node->id, dependency->id);
+                }
+                for (const auto* dependent : node->dependents) {
+                    reverse.emplace(dependent->id, node->id);
+                }
+            }
+            CHECK_EQ(declaredEdges, forward);
+            CHECK_EQ(declaredEdges, reverse);
             auto highest = [&](const auto& choices, const auto& includes) {
                 std::optional<Version> best;
                 for (Id child : choices) {
@@ -96,7 +117,7 @@ namespace {
                 for (const auto& item : rows.at("items")) {
                     const Id id = item.at("id");
                     if (item.at("state") == "enrolled" && !active.contains(id) && item.at("eligible") <= state.pass() &&
-                        item.at("reason") != "cycle" && item.at("disposition") != "unsupported") {
+                        item.at("reason") != "cycle" && supported.contains(id)) {
                         for (const auto& choices : alternatives[id]) {
                             const auto published = highest(choices, [&](Id child) {
                                 return effective.contains(child);
@@ -113,7 +134,7 @@ namespace {
             CHECK_EQ(expected, waiting());
             for (const auto& item : rows.at("items")) {
                 const Id id = item.at("id");
-                if (item.at("state") == "enrolled" && !expected.contains(id) && item.at("disposition") != "unsupported" &&
+                if (item.at("state") == "enrolled" && !expected.contains(id) && supported.contains(id) &&
                     item.at("eligible") <= state.pass() && std::ranges::all_of(alternatives[id], [&](const auto& choices) {
                         return std::ranges::any_of(choices, [&](Id child) {
                             return effective.contains(child);

@@ -625,7 +625,7 @@ def publication_fields(fx, values, run, outcome="published"):
         items.append(dict(request=item["request"], outcome=outcome, inventory=splits))
     return dict(owner, status="finished", outcome="published", commit=hashlib.sha1(values["publication_id"].encode()).hexdigest(),
                 result=json.dumps(dict(publication=values["publication_id"], items=items, retirements=plan["retirements"])))
-    
+
 
 def finish_build(fx, run, values):
     facts = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
