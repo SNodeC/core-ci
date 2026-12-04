@@ -384,6 +384,47 @@ namespace {
         CHECK_EQ(s.state.rows.at("outputs").size(), 5U);
         CHECK_EQ(s.state.rows.at("rollback_members").size(), 12U);
     }
+    void rotationReservation(bool failWriter) {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        s.load();
+        for (Id version = 1; version <= 4; ++version) {
+            if (version > 1) {
+                CHECK_EQ(s.scheduler.admit(s.state, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'a')).code, 200);
+                s.turn();
+            }
+            s.build(2 * version - 1);
+            if (version < 4) {
+                s.publish(2 * version);
+            }
+        }
+        const auto plan = s.claim(8);
+        const auto first = s.op(2).at("operation");
+        const auto second = s.op(4).at("operation");
+        CHECK_EQ(plan.at("rotate").at("name"), first);
+        auto denied = s.scheduler.action(s.state, "restore", {{"target", first}});
+        CHECK_EQ(denied.code, 409);
+        CHECK_EQ(denied.text, "rotation in progress");
+        s.turn();
+        if (failWriter) {
+            for (Id aid = 8; aid <= 11; ++aid) {
+                if (aid > 8) {
+                    CHECK_EQ(s.claim(aid), plan);
+                }
+                s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+                s.complete(aid);
+                s.now += 60 * (aid - 7);
+                s.turn();
+            }
+            CHECK_EQ(s.scheduler.action(s.state, "restore", {{"target", first}}).code, 200);
+        } else {
+            CHECK_EQ(s.scheduler.action(s.state, "restore", {{"target", second}}).code, 200);
+            s.turn();
+            s.publish(8);
+            CHECK_EQ(s.claim(9).at("target"), second);
+        }
+        s.turn();
+    }
     void retirementRetry() {
         Scenario s(2, 0);
         s.add("client", {"sdk"});
@@ -502,6 +543,8 @@ int main() {
     retirementClosure();
     republication();
     rollbackMembership();
+    rotationReservation(false);
+    rotationReservation(true);
     retirementRetry();
     artifactFailures();
     return checkResult();

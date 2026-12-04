@@ -335,6 +335,17 @@ Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
    picks, waits until the current writer is settled and no build is processing, then
    dispatches restore.yml with an immutable restore document (target point and its
    commit). Pause never blocks settling the previous writer or executing the restore.
+ - Owner amendment (Y8/Y9): An admitted restore pins its target rollback ref in
+   the keep set, like pre-x and first-y, until the restore settles. At plan freeze
+   the writer reserves the single rollback ref it will rotate, if any, excluding
+   all pinned refs. Its immutable plan names that ref and expected commit. The
+   publisher rotates only that ref in its leased atomic push. Restore admission
+   to the reserved point returns 409 with reason "rotation in progress" until
+   the writer settles. If it settles without removing the ref, the reservation
+   is released and the point is admissible again. All other retained points
+   remain admissible and are pinned immediately. Retrying a failed plan rechecks
+   and reacquires its rotation reservation. Recovery uses the frozen plan and
+   the stored restore intent.
  - Job: claim and verify → if the feed head already equals the target commit, report
    success (idempotent) → otherwise move `feed` to the target commit with lease → one
    final report (target, resulting commit).
@@ -410,6 +421,12 @@ Y14 (owner amendment): a single vector scan after committed changes.
    with a self-edge, as blocked with reason "cycle". The local rule blocks their
    dependents. Recompute on a later change and release nodes whose cycle broke.
    Component detection does not reorder the vector.
+ - Owner amendment: Model relational facts as typed C++ objects with integer
+   identities, typed states and indexed relations. Each transition records its
+   inserts, updates and deletions. MariaDB commits exactly those changes before
+   they are applied to the objects. Transition preparation, persistence and
+   application do not copy the state or compare full JSON trees. JSON is used
+   for the six structured columns and wire documents.
  - Scheduling is one mechanism: after every committed state change (publication,
    failure, take-on, admission, declaration or target change, retry, restart
    reconciliation) one pass scans the vector, at most one at a time, coalesced.

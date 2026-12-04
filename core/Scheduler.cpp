@@ -773,6 +773,39 @@ namespace coreci {
             }
             return deadline <= now;
         }
+        std::set<Id> retained(const State& s) {
+            std::set<Id> recent;
+            for (const auto& point : s.rows.at("rollback_points")) {
+                if (!point.at("publication_id").is_null()) {
+                    recent.insert(number(point, "id"));
+                    if (recent.size() > 3) {
+                        recent.erase(recent.begin());
+                    }
+                }
+            }
+            if (const auto pre = find(s.rows.at("rollback_points"), "name", "pre-x")) {
+                recent.insert(pre);
+            }
+            return recent;
+        }
+        Json rotation(const State& s) {
+            auto keep = retained(s);
+            const auto pre = find(s.rows.at("rollback_points"), "name", "pre-x");
+            keep.erase(pre);
+            Json chosen;
+            if (keep.size() >= 3) {
+                for (const auto& restore : s.rows.at("restores")) {
+                    if (restore.at("status") == "waiting" || restore.at("status") == "active") {
+                        keep.erase(number(restore, "point_id"));
+                    }
+                }
+                if (!keep.empty()) {
+                    const auto& point = s.row("rollback_points", *keep.begin());
+                    chosen = {{"name", point.at("name")}, {"commit", point.at("target_commit")}};
+                }
+            }
+            return chosen;
+        }
         void publish(State& s, Time now, const Options& options, Result& pass) {
             Json plan{{"publication", "p." + epoch(s) + "." + std::to_string(maxId(s.rows.at("documents")) + 1)},
                       {"items", Json::array()},
@@ -810,6 +843,7 @@ namespace coreci {
                 plan.at("retirements").clear();
             }
             if (!plan.at("items").empty() || !plan.at("retirements").empty()) {
+                plan["rotate"] = rotation(s);
                 const auto doc = makeDocument(s, "publish", "p", plan);
                 const auto pub = s.insert(
                     "publications",
@@ -944,21 +978,6 @@ namespace coreci {
                     s.insert("inventory", std::move(native));
                 }
             }
-        }
-        std::set<Id> retained(const State& s) {
-            std::set<Id> recent;
-            for (const auto& point : s.rows.at("rollback_points")) {
-                if (!point.at("publication_id").is_null()) {
-                    recent.insert(number(point, "id"));
-                    if (recent.size() > 3) {
-                        recent.erase(recent.begin());
-                    }
-                }
-            }
-            if (const auto pre = find(s.rows.at("rollback_points"), "name", "pre-x")) {
-                recent.insert(pre);
-            }
-            return recent;
         }
         void finishPublication(State& s, Json& attempt, const Json& report, Time now) {
             const auto& doc = document(s, attempt);
@@ -1197,7 +1216,15 @@ namespace coreci {
             result = {};
         } else if (name == "restore") {
             const auto point = find(s.rows.at("rollback_points"), "name", body.at("target"));
-            if (point && !restoring && retained(s).contains(point)) {
+            const bool reserved = std::ranges::any_of(s.rows.at("publications"), [&](const Json& pub) {
+                const bool live = pub.at("status") == "active" || pub.at("status") == "retry";
+                const auto ref =
+                    live ? Json::parse(str(s.row("documents", number(pub, "document_id")), "body")).value("rotate", Json()) : Json();
+                return !ref.is_null() && ref.at("name") == body.at("target");
+            });
+            if (reserved) {
+                result = {409, "rotation in progress"};
+            } else if (point && !restoring && retained(s).contains(point)) {
                 const auto& row = s.row("rollback_points", point);
                 const auto doc = makeDocument(s, "restore", "r", {{"target", row.at("name")}, {"commit", row.at("target_commit")}});
                 s.insert("restores", {{"document_id", doc}, {"point_id", point}, {"status", "waiting"}, {"reason", ""}});
@@ -1212,9 +1239,10 @@ namespace coreci {
             if (id && s.row("publications", id).at("status") == "failed") {
                 const auto plan = Json::parse(str(s.row("documents", doc), "body"));
                 const auto allowed = retiring(s, std::time(nullptr), plan.at("items"));
-                const bool eligible = std::ranges::all_of(plan.at("retirements"), [&](const Json& row) {
-                    return std::ranges::find(allowed, row) != allowed.end();
-                });
+                const bool eligible =
+                    plan.value("rotate", Json()) == rotation(s) && std::ranges::all_of(plan.at("retirements"), [&](const Json& row) {
+                        return std::ranges::find(allowed, row) != allowed.end();
+                    });
                 for (const auto& row : plan.at("items")) {
                     s.row("items", number(row, "item"))["disposition"] = "";
                 }
