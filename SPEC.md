@@ -219,6 +219,11 @@ Y5 Identity, revisions, retry.
    of its inventory). Fresh selection, retry and refresh use this same rule.
    Republication of an ever-published revision from its original artifact must keep
    its served sha256 unchanged; if it cannot, that is a new revision.
+ - Owner amendment (Y5/Y8): For republication the plan carries the prior served
+   sha256 per path. Compare all served bytes before pushing the item. On mismatch,
+   report served-digest-changed for that item, omit it from the push and continue
+   its siblings. This is nonterminal: core-ci allocates the next revision and
+   consumers follow the Y5 binding rule.
  - Changed identity → next revision; a running attempt is never overwritten.
  - Retry = next attempt of the same revision with byte-identical frozen inputs; allowed
    only while the identity is unchanged, its complete frozen closure is available, and
