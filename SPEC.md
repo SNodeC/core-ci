@@ -375,6 +375,15 @@ Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
    idempotent; terminal states monotonic; 503 when storage is unavailable (workflow
    retries with backoff).
 
+Owner amendment to the Contract Y dashboard. On connect, send one committed
+overview snapshot and load repository details on demand. After commit, project
+the changed rows (nodes, attempts, publications, restores, slots and writer)
+into patches. Merge patches within 250 ms and send event: patch to each stream.
+Number events per stream. On a gap the browser requests a fresh snapshot.
+Apply patches locally and render the affected parts. Preserve session
+revalidation, expiry and idle keep-alives. At Gate 1 compare one-tab CPU under
+load, SSE bytes per minute and the ten hottest functions in GitHubSim.
+
 Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
  - Owner amendment: Load items and edges into the vector, reconcile non-terminal
    nodes against the Actions API (never the feed), commit corrections, run one pass.

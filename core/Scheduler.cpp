@@ -423,6 +423,18 @@ namespace coreci {
             }
             return changed;
         }
+        void condition(Changes& s, const Node& n, bool waiting, Disposition disposition) {
+            Id blocker{};
+            if (waiting || disposition == Disposition::Blocked) {
+                const auto cause = std::ranges::find_if(n.dependencies, [&](auto* c) {
+                    return std::ranges::none_of(c->outputs, [&](const auto& output) {
+                        return bindable(s, output.second);
+                    });
+                });
+                blocker = cause == n.dependencies.end() ? n.item.id : (*cause)->item.id;
+            }
+            s.wait(n, waiting, blocker);
+        }
         void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh) {
             const auto& prior = s.item(n);
             bool waiting = false;
@@ -446,7 +458,7 @@ namespace coreci {
                     s.put(i);
                 }
             }
-            s.wait(n, waiting);
+            condition(s, n, waiting, s.item(n).disposition);
         }
         Text operation(const Changes& s, const Text& prefix) {
             return prefix + "." + s.get<Schema>(12).epoch + "." + std::to_string(s.next<Document>());
@@ -470,7 +482,7 @@ namespace coreci {
             auto i = s.item(n);
             const auto pick = select(s, i, s.pass());
             if (pick.disposition != Disposition::Queued) {
-                s.wait(n, (pick.cause == Cause::Waiting));
+                condition(s, n, pick.cause == Cause::Waiting, pick.disposition);
                 i.disposition = pick.disposition;
                 i.reason = pick.reason();
             } else {
@@ -1191,40 +1203,29 @@ namespace coreci {
         }
         return result;
     }
-    Json view(const State& state, const Options& options, Time now) {
-        Changes s(state);
-        Json items = Json::array(), ready = Json::array(), slots = Json::array(), pubs = Json::array(), points = Json::array(), waiting,
-             restores = Json::object();
-        Json reservations{{"slots", options.slots}, {"publication", 0}, {"running", 0}, {"queued", 0}};
-        bool built = false;
-        for (const auto& n : state.nodes) {
-            const auto& i = s.item(*n);
+    namespace {
+        Json itemView(const Changes& s, const Node* n, bool full = true) {
+            const auto& i = n->item;
             auto condition = n->waiting ? "waiting" : label(i.disposition);
-            built |= i.state == ItemState::Built;
-            Json detail{{"id", key(s, i)},
-                        {"package", package(s, i).name},
-                        {"repo", repository(s, i).name},
-                        {"version", release(s, i).version},
-                        {"target", s.get<Target>(i.target_id).name},
-                        {"revision", i.selected_revision},
-                        {"state", label(i.state)},
-                        {"identity", wire(i.identity)},
-                        {"reason", i.reason},
-                        {"order", i.release_id},
-                        {"eligible", i.eligible},
-                        {"condition", condition},
-                        {"stage", condition.empty() ? label(i.state) : condition},
-                        {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}};
-            if (n->waiting || i.disposition == Disposition::Blocked) {
-                auto cause = std::ranges::find_if(n->dependencies, [&](auto* c) {
-                    return std::ranges::none_of(c->outputs, [&](const auto& output) {
-                        return bindable(s, output.second);
-                    });
-                });
-                detail["blocker"] = cause == n->dependencies.end() ? detail.at("id") : Json(key(s, s.item(**cause)));
+            Json detail{{"id", key(s, i)}, {"revision", i.selected_revision}, {"stage", condition.empty() ? label(i.state) : condition}};
+            if (full) {
+                detail.update({{"package", n->package.name},
+                               {"repo", repository(s, i).name},
+                               {"version", release(s, i).version},
+                               {"target", s.get<Target>(i.target_id).name},
+                               {"identity", wire(i.identity)},
+                               {"order", i.release_id},
+                               {"eligible", i.eligible},
+                               {"condition", condition}});
             }
-            if (i.disposition == Disposition::Queued && !n->waiting) {
-                ready.push_back(detail.at("id"));
+            if (full || i.state == ItemState::Failed || i.state == ItemState::Built) {
+                detail.update(
+                    {{"state", label(i.state)},
+                     {"reason", i.reason},
+                     {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}});
+            }
+            if (n->blocker) {
+                detail["blocker"] = key(s, s.get<Item>(n->blocker));
             }
             if (i.attempt_id) {
                 const auto& a = s.get<Attempt>(*i.attempt_id);
@@ -1234,59 +1235,177 @@ namespace coreci {
                                       : a.claimed_at                     ? "build_running"
                                                                          : "queued_on_github";
                 }
-                detail.update(
-                    {{"request", document(s, a).operation}, {"run", wire(a.run_id)}, {"finished_at", a.completed_at.value_or(0)}});
+                if (full || i.state == ItemState::Failed) {
+                    detail.update(
+                        {{"request", document(s, a).operation}, {"run", wire(a.run_id)}, {"finished_at", a.completed_at.value_or(0)}});
+                }
             }
-            items.push_back(std::move(detail));
+            return detail;
+        }
+        Json slotView(const Changes& s, const Attempt& a) {
+            const auto& d = document(s, a);
+            Json slot{{"kind", d.kind == Kind::Publish ? "publication" : label(d.kind)},
+                      {"item", d.operation},
+                      {"revision", nullptr},
+                      {"attempt", a.number},
+                      {"run", wire(a.run_id)},
+                      {"since", a.claimed_at.value_or(a.dispatched_at)},
+                      {"stage", reserved(a) ? (a.claimed_at ? "running" : "queued_on_github") : "awaiting_report"}};
+            if (d.kind == Kind::Build) {
+                const auto& i = s.get<Item>(requestItem(s, a));
+                slot["item"] = key(s, i);
+                slot["revision"] = i.selected_revision;
+            }
+            if (d.kind == Kind::Publish) {
+                slot["item_count"] = d.body.at("items").size();
+            }
+            return slot;
+        }
+        Json publicationView(const Changes& s, const Publication& p) {
+            return {{"id", s.get<Document>(p.document_id).operation},
+                    {"reconciled", p.status != PublicationStatus::Active},
+                    {"status", label(p.status)},
+                    {"reason", p.reason}};
+        }
+        Json restoreView(const Changes& s, const Restore& r) {
+            return {{"id", r.id},
+                    {"document_id", r.document_id},
+                    {"point_id", r.point_id},
+                    {"reason", r.reason},
+                    {"status", label(r.status)},
+                    {"target", s.get<Point>(r.point_id).name}};
+        }
+        Json rollbackPoints(const State& state) {
+            Json points = Json::array();
+            auto retained = state.retained;
+            if (auto pre = lookup(state.points, Text("pre-x"))) {
+                retained.insert(pre);
+            }
+            for (auto id : retained) {
+                points.push_back(state.get<Point>(id).name);
+            }
+            return points;
+        }
+    } // namespace
+    Json repositoryPage(const State& state, const Text& name) {
+        Changes s(state);
+        Json rows = Json::array();
+        for (const auto& node : state.nodes) {
+            if (repository(s, node->item).name == name) {
+                rows.push_back(itemView(s, node.get()));
+            }
+        }
+        return rows;
+    }
+    void dashboardRows(Json& patch, const State& state, const Changes* changes) {
+        Changes s(state);
+        auto visit = [&]<class R>(auto project) {
+            if (changes) {
+                for (const auto& [id, edit] : changes->delta<R>()) {
+                    project(state.get<R>(id));
+                }
+            } else {
+                for (const auto& [id, row] : state.rows<R>()) {
+                    project(row);
+                }
+            }
+        };
+        auto node = [&](Id id) {
+            const auto* n = state.byId.at(id);
+            if (changes || n->waiting || n->item.disposition == Disposition::Blocked || n->item.disposition == Disposition::Queued ||
+                n->item.state == ItemState::Failed || n->item.state == ItemState::Built || n->item.state == ItemState::Processing) {
+                patch["items"][std::to_string(id)] = itemView(s, n, changes != nullptr);
+            }
+        };
+        visit.template operator()<Item>([&](const Item& i) {
+            node(i.id);
+        });
+        auto attempt = [&](const Attempt& a) {
+            const auto kind = document(s, a).kind;
+            patch["attempts"][std::to_string(a.id)] = reserved(a) || (!a.settled && kind != Kind::Build) ? slotView(s, a) : Json();
+            if (changes && kind == Kind::Build) {
+                node(requestItem(s, a));
+            }
+        };
+        if (changes) {
+            static const auto polling = [] {
+                uint64_t mask{};
+                Attempt::bind([&](unsigned index, std::string_view column, auto) {
+                    if (column == "poll_at") {
+                        mask = uint64_t{1} << index;
+                    }
+                });
+                return mask;
+            }();
+            for (const auto& [id, edit] : changes->delta<Attempt>()) {
+                if (edit.columns != polling) {
+                    attempt(state.get<Attempt>(id));
+                }
+            }
+            for (const auto& [id, condition] : changes->waits) {
+                node(id);
+            }
+        } else {
+            for (Id id : state.open) {
+                attempt(state.get<Attempt>(id));
+            }
+        }
+        visit.template operator()<Package>([&](const Package& p) {
+            patch["packages"][p.name] = state.get<Repository>(p.repository_id).name;
+        });
+        visit.template operator()<Publication>([&](const Publication& p) {
+            if (changes || p.status == PublicationStatus::Failed) {
+                patch["publications"][std::to_string(p.id)] = p.status == PublicationStatus::Failed ? publicationView(s, p) : Json();
+            }
+        });
+        visit.template operator()<Restore>([&](const Restore& r) {
+            patch["restores"][std::to_string(r.id)] = restoreView(s, r);
+        });
+        if (!changes || !changes->delta<Point>().empty()) {
+            patch["rollback_points"] = rollbackPoints(state);
+        }
+        if (!changes || !changes->delta<Attempt>().empty() || !changes->delta<Restore>().empty() ||
+            !changes->delta<Publication>().empty()) {
+            patch["writer"] = writer(s);
+        }
+        if (!changes || !changes->delta<Pass>().empty()) {
+            patch["pass"] = state.pass();
+        }
+        if (!changes || !changes->delta<Schema>().empty()) {
+            patch["paused"] = state.paused();
+        }
+        if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {
+            patch["discovery_ready"] = state.recovered && !state.rows<Repository>().empty();
+        }
+    }
+    Json view(const State& state, const Options& options, Time now) {
+        Changes s(state);
+        Json items = Json::array(), ready = Json::array(), slots = Json::array(), pubs = Json::array(), waiting, restores = Json::object();
+        Json reservations{{"slots", options.slots}, {"publication", 0}, {"running", 0}, {"queued", 0}};
+        bool built = false;
+        for (const auto& n : state.nodes) {
+            auto row = itemView(s, n.get());
+            if (n->item.disposition == Disposition::Queued && !n->waiting) {
+                ready.push_back(row.at("id"));
+            }
+            built |= n->item.state == ItemState::Built;
+            items.push_back(std::move(row));
         }
         for (auto id : state.open) {
-            const auto& a = s.get<Attempt>(id);
-            const auto& d = document(s, a);
-            if (reserved(a) || (!a.settled && d.kind != Kind::Build)) {
-                const auto* bucket = d.kind == Kind::Build ? (a.claimed_at ? "running" : "queued") : "publication";
-                Json slot{{"kind", d.kind == Kind::Publish ? "publication" : label(d.kind)},
-                          {"item", d.operation},
-                          {"revision", nullptr},
-                          {"attempt", a.number},
-                          {"run", wire(a.run_id)},
-                          {"since", a.claimed_at.value_or(a.dispatched_at)},
-                          {"stage", reserved(a) ? (a.claimed_at ? "running" : "queued_on_github") : "awaiting_report"}};
-                if (d.kind == Kind::Build) {
-                    const auto& i = s.get<Item>(requestItem(s, a));
-                    slot["item"] = key(s, i);
-                    slot["revision"] = i.selected_revision;
-                }
-                if (d.kind == Kind::Publish) {
-                    slot["item_count"] = d.body.at("items").size();
-                }
-                if (reserved(a)) {
-                    reservations[bucket] = reservations.at(bucket).get<Id>() + 1;
-                    slots.push_back(std::move(slot));
-                } else {
-                    waiting = std::move(slot);
-                }
+            const auto& a = state.get<Attempt>(id);
+            if (reserved(a)) {
+                auto bucket = document(s, a).kind != Kind::Build ? "publication" : a.claimed_at ? "running" : "queued";
+                reservations[bucket] = reservations.at(bucket).get<Id>() + 1;
+                slots.push_back(slotView(s, a));
+            } else if (document(s, a).kind != Kind::Build) {
+                waiting = slotView(s, a);
             }
         }
         for (const auto& [id, p] : state.rows<Publication>()) {
-            pubs.push_back({{"id", s.get<Document>(p.document_id).operation},
-                            {"reconciled", p.status != PublicationStatus::Active},
-                            {"status", label(p.status)},
-                            {"reason", p.reason}});
-        }
-        auto retained = state.retained;
-        if (auto pre = lookup(state.points, Text("pre-x"))) {
-            retained.insert(pre);
-        }
-        for (auto id : retained) {
-            points.push_back(s.get<Point>(id).name);
+            pubs.push_back(publicationView(s, p));
         }
         for (const auto& [id, r] : state.rows<Restore>()) {
-            restores[std::to_string(id)] = {{"id", id},
-                                            {"document_id", r.document_id},
-                                            {"point_id", r.point_id},
-                                            {"reason", r.reason},
-                                            {"status", label(r.status)},
-                                            {"target", s.get<Point>(r.point_id).name}};
+            restores[std::to_string(id)] = restoreView(s, r);
         }
         return {{"pass", s.pass()},
                 {"paused", s.paused()},
@@ -1297,7 +1416,7 @@ namespace coreci {
                 {"slots", slots},
                 {"reservations", reservations},
                 {"publications", pubs},
-                {"rollback_points", points},
+                {"rollback_points", rollbackPoints(state)},
                 {"restores", restores},
                 {"workflow_repository", options.workflowRepository},
                 {"publication_awaiting_report", waiting},

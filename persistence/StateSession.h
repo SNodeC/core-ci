@@ -10,7 +10,10 @@ namespace coreci::persistence {
     public:
         using Reply = std::function<void(Result)>;
         using Transition = std::function<Result(Changes&)>;
-        StateSession(mariadb::MariaDBStateStore& store, Options options, std::function<void()> changed, std::function<bool()> operational);
+        StateSession(mariadb::MariaDBStateStore& store,
+                     Options options,
+                     std::function<void(const Changes&)> changed,
+                     std::function<bool()> operational);
         void start(std::function<void()> ready, std::function<void(const StoreError&)> error);
         void enqueue(Transition apply, Reply reply = {});
         std::shared_ptr<const State> state() const;
@@ -30,7 +33,7 @@ namespace coreci::persistence {
         void failed(const StoreError& error);
         mariadb::MariaDBStateStore& store;
         Scheduler driver;
-        std::function<void()> changed;
+        std::function<void(const Changes&)> changed;
         std::function<bool()> operational;
         std::function<void(const StoreError&)> error;
         std::shared_ptr<State> current;

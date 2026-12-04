@@ -128,9 +128,14 @@ try {
     await waitFor(`Boolean(${completed})`);
     assert(await evaluate(`!${completed}.open`));
     const original = await evaluate(`${failed}.querySelector("h3 a").href`);
+    await evaluate(`window.preserved = ${targetRow}.querySelector("details");`);
     await evaluate(`${failed}.querySelector("button").click()`);
     await waitFor(`${rowAfter} && !${rowAfter}.querySelector("button")`);
     assert(await evaluate(`${rowAfter}.querySelector("h3 a").href`) === original);
+
+    assert(await evaluate(`${targetRow}.querySelector("details") === window.preserved && window.preserved.open`));
+    await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
+    await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${targetRow}) && document.querySelector("#connection").textContent === "Live"`);
 
     const item = id.split("/");
     for (const [key, value] of Object.entries({package: item[0], version: item[1], target: item[2], revision: "1"})) {

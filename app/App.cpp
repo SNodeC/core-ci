@@ -165,8 +165,8 @@ namespace coreci::app {
                     queue = std::make_unique<ps::StateSession>(
                         *store,
                         scheduling,
-                        [this] {
-                            dashboard->changed();
+                        [this](const Changes& changes) {
+                            dashboard->changed(&changes);
                             wake(now());
                         },
                         [] {

@@ -79,7 +79,8 @@ def check_sse_coalescing(fx, cli):
             freeze(wall + 251_000_000)
             for stream in streams:
                 _, kind, model = stream.next()
-                assert kind == "update" and model["paused"] == paused
+                assert kind == "patch" and model["paused"] == paused
+                assert not {"items", "publications", "attempts", "packages", "rollback_points"} & model.keys()
             freeze(wall + 1_000_000_000)
             assert all(stream.messages.empty() for stream in streams)
     finally:
@@ -188,10 +189,13 @@ def check_dashboard(build):
         with fx.request("/events") as stream:
             assert stream.readline().strip() == b"event: snapshot"
             snapshot = json.loads(stream.readline().removeprefix(b"data: "))
-            assert snapshot["slots"] and any(item.get("blocker") for item in snapshot["items"])
-            assert snapshot["publications"] == []
-            assert "attempts" not in snapshot
-            assert all("attempts" not in row for row in snapshot["items"])
+            assert snapshot["attempts"] and any(item.get("blocker") for item in snapshot["items"].values())
+            assert not snapshot.get("publications")
+            assert all("identity" not in row and "attempts" not in row for row in snapshot["items"].values())
+            page = json.loads(fx.request("/api/dashboard/repository/owner%2Fa").read())
+            expected = [r for r in fx.status()["items"] if r["repo"] == "owner/a"]
+            assert {r["id"] for r in page["items"]} == {r["id"] for r in expected}
+            assert all(r["repo"] == "owner/a" and "identity" in r for r in page["items"])
 
         if screenshots:
             assert fx.webhook("owner/c") == 200
@@ -306,7 +310,7 @@ def check(build):
             assert stream.readline().strip() == b"event: snapshot"
             payload = stream.readline()
             model = json.loads(payload.removeprefix(b"data: "))
-            assert any(item["request"] == request and item["state"] == "processing" for item in model["items"])
+            assert any(slot and slot["run"] == run and slot["stage"] == "running" for slot in model["attempts"].values())
         assert fx.callback(values, "report", **facts, status="finished", outcome="built", artifact_id=5,
                            artifact_digest="a" * 64, inventory=native_inventory(fx, values)).status == 200
         assert fx.callback(values, "report", **dict(facts, run_id=run + 1000), status="finished", outcome="failed").status == 409

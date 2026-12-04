@@ -319,7 +319,8 @@ namespace coreci {
             state.link(ids, add);
         }
         for (auto [id, value] : waits) {
-            state.byId.at(id)->waiting = value;
+            auto& n = *state.byId.at(id);
+            std::tie(n.waiting, n.blocker) = value;
         }
         state.recovered = recovered;
     }

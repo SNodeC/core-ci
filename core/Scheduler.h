@@ -19,6 +19,8 @@ namespace coreci {
     std::string sha256(const std::string& bytes);
     bool stableTag(const std::string& tag);
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
+    void dashboardRows(Json& patch, const State& state, const Changes* changes);
+    Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id);
     constexpr Time retentionWindow = 7 * 86400;
     Json retirements(const Changes&, Time, const Json& planned, const std::set<Id>& protectedOutputs);

@@ -7,7 +7,7 @@ extern "C" void __wrap__ZN6coreci7Changes5applyERNS_5StateE(coreci::Changes& cha
     static bool injected = false;
     if (!injected && !changes.delta<coreci::Output>().empty()) {
         injected = true;
-        changes.waits.emplace(0, true);
+        changes.waits[0] = {true, 0};
     }
     __real__ZN6coreci7Changes5applyERNS_5StateE(changes, state);
 }

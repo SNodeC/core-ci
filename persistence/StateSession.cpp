@@ -6,7 +6,7 @@
 namespace coreci::persistence {
     StateSession::StateSession(mariadb::MariaDBStateStore& store,
                                Options options,
-                               std::function<void()> changed,
+                               std::function<void(const Changes&)> changed,
                                std::function<bool()> operational)
         : store(store)
         , driver(std::move(options))
@@ -104,7 +104,7 @@ namespace coreci::persistence {
                 if (result.code >= 400 || !changes->durable()) {
                     if (result.code < 400 && changes->changed()) {
                         if (install(*changes)) {
-                            changed();
+                            changed(*changes);
                         } else {
                             result = {503, "rebuilding committed state"};
                         }
@@ -120,7 +120,7 @@ namespace coreci::persistence {
                         if (live(value) && install(*changes)) {
                             auto reply = std::exchange(active, {});
                             writing = false;
-                            changed();
+                            changed(*changes);
                             if (reply) {
                                 reply(result);
                             }

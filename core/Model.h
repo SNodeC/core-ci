@@ -114,6 +114,7 @@ namespace coreci {
         const Frozen* frozen{};
         std::vector<Node*> dependencies;
         bool waiting{};
+        Id blocker{};
         const Package& package;
         Version version;
         std::vector<Node*> dependents;
@@ -197,7 +198,7 @@ namespace coreci {
             return staged == declarations.end() ? base.declarations.at(id) : staged->second;
         }
         std::map<Pair, bool> links;
-        std::map<Id, bool> waits;
+        std::map<Id, std::pair<bool, Id>> waits;
         bool recovered, graphChanged = false;
         template <class R>
         auto& delta() {
@@ -312,11 +313,11 @@ namespace coreci {
             return update == delta<Item>().end() ? n.item : update->second.row.value();
         }
         bool waiting(const Node& n) const {
-            return waits.contains(n.item.id) ? waits.at(n.item.id) : n.waiting;
+            return waits.contains(n.item.id) ? waits.at(n.item.id).first : n.waiting;
         }
-        void wait(const Node& n, bool value) {
-            if (n.waiting != value) {
-                waits[n.item.id] = value;
+        void wait(const Node& n, bool value, Id blocker) {
+            if (n.waiting != value || n.blocker != blocker) {
+                waits[n.item.id] = {value, blocker};
             } else {
                 waits.erase(n.item.id);
             }
