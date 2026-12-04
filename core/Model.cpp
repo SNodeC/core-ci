@@ -277,9 +277,24 @@ namespace coreci {
             std::erase(p->dependents, c);
         }
     }
+    void State::declare(Id repository, Declaration value) {
+        if (auto old = declarations.find(repository); old != declarations.end()) {
+            for (const auto& requirement : old->second.requirements) {
+                auto& consumers = consumerRepositories.at(requirement.package);
+                consumers.erase(repository);
+                if (consumers.empty()) {
+                    consumerRepositories.erase(requirement.package);
+                }
+            }
+        }
+        for (const auto& requirement : value.requirements) {
+            consumerRepositories[requirement.package].insert(repository);
+        }
+        declarations.insert_or_assign(repository, std::move(value));
+    }
     void State::index() {
         for (const auto& [id, r] : rows<Repository>()) {
-            declarations.try_emplace(id, r.declaration);
+            declare(id, Declaration(r.declaration));
         }
         std::apply(
             [&](const auto&... tables) {
@@ -309,7 +324,7 @@ namespace coreci {
     }
     void Changes::apply(State& state) {
         for (auto& [id, decl] : declarations) {
-            state.declarations.insert_or_assign(id, std::move(decl));
+            state.declare(id, std::move(decl));
         }
         std::apply(
             [&](auto&... rows) {
@@ -341,40 +356,64 @@ namespace coreci {
         state.recovered = recovered;
     }
     void Changes::graph() {
-        std::map<std::pair<Id, Text>, std::vector<Id>> producers;
-        each<Item>([&](const Item& i) {
-            const auto& r = get<Release>(i.release_id);
-            producers[{i.target_id, get<Package>(r.package_id).name}].push_back(i.id);
-        });
-        each<Item>([&](const Item& c) {
+        auto connect = [&](const Item& consumer, Id producer) {
+            links[{consumer.id, producer}] = true;
+            if (consumer.disposition == Disposition::Blocked) {
+                auto item = consumer;
+                item.disposition = Disposition::None;
+                item.reason.clear();
+                item.eligible = pass() + 1;
+                put(item);
+            }
+        };
+        auto dependencies = [&](const Item& consumer, const Declaration& decl) {
             std::set<Id> desired;
-            const auto& package = get<Package>(get<Release>(c.release_id).package_id);
-            for (const auto& dep : declaration(package.repository_id).requirements) {
-                for (auto id : producers[{c.target_id, dep.package}]) {
-                    const auto& release = get<Release>(get<Item>(id).release_id);
-                    if (dep.range.contains(Version::parse(release.version).value())) {
+            for (const auto& requirement : decl.requirements) {
+                group<Release>(lookup<Package>(requirement.package), [&](const Release& release) {
+                    const auto id = lookup<Item>({release.id, consumer.target_id});
+                    if (id && requirement.range.contains(Version::parse(release.version).value())) {
                         desired.insert(id);
                     }
-                }
+                });
             }
-            if (auto node = base.byId.find(c.id); node != base.byId.end()) {
+            if (auto node = base.byId.find(consumer.id); node != base.byId.end()) {
                 for (const auto* dep : node->second->dependencies) {
                     if (!desired.erase(dep->item.id)) {
-                        links[{c.id, dep->item.id}] = false;
+                        links[{consumer.id, dep->item.id}] = false;
                     }
                 }
             }
-            for (auto id : desired) {
-                links[{c.id, id}] = true;
+            for (auto producer : desired) {
+                connect(consumer, producer);
             }
-            if (!desired.empty() && c.disposition == Disposition::Blocked) {
-                auto i = c;
-                i.disposition = Disposition::None;
-                i.reason.clear();
-                i.eligible = pass() + 1;
-                put(i);
+        };
+        for (const auto& [id, decl] : declarations) {
+            if (auto repo = base.rows<Repository>().find(id); repo != base.rows<Repository>().end()) {
+                for (const auto* node : repo->second.nodes) {
+                    dependencies(item(*node), decl);
+                }
             }
-        });
+        }
+        for (const auto& [key, id] : std::get<Unique<Item>>(catalog)) {
+            const auto& enrolled = get<Item>(id);
+            const auto& release = get<Release>(enrolled.release_id);
+            const auto& package = get<Package>(release.package_id);
+            dependencies(enrolled, declaration(package.repository_id));
+            if (auto users = base.consumerRepositories.find(package.name); users != base.consumerRepositories.end()) {
+                const auto version = Version::parse(release.version).value();
+                for (auto repo : users->second) {
+                    if (!declarations.contains(repo) && std::ranges::any_of(declaration(repo).requirements, [&](const auto& dep) {
+                            return dep.package == package.name && dep.range.contains(version);
+                        })) {
+                        for (const auto* node : base.rows<Repository>().at(repo).nodes) {
+                            if (node->item.target_id == enrolled.target_id) {
+                                connect(item(*node), id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         cycles();
         graphChanged = false;
     }

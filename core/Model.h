@@ -214,6 +214,8 @@ namespace coreci {
         auto& object(const Key<R>& key) {
             return std::get<Rows<R>>(tables).at(key);
         }
+        std::map<Text, std::set<Id>> consumerRepositories;
+        void declare(Id repository, Declaration value);
         struct Planning {
             std::vector<Bound> bound;
             std::vector<const Node*> ready;
