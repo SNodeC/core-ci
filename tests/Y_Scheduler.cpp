@@ -114,10 +114,10 @@ namespace {
                             frozen.emplace(b.position, b.output_id);
                         }
                     }
-                    CHECK(node->frozen);
-                    CHECK_EQ(node->frozen->bound.size(), frozen.size());
+                    CHECK(node->request());
+                    CHECK_EQ(node->request()->bound.size(), frozen.size());
                     for (const auto& [position, id] : frozen) {
-                        CHECK_EQ(node->frozen->bound.at(position).output, &state.get<Output>(id));
+                        CHECK_EQ(node->request()->bound.at(position).output, &state.get<Output>(id));
                     }
                 }
                 for (const auto* dependency : node->dependencies) {
@@ -464,6 +464,8 @@ namespace {
             for (Id rev = 1; rev <= 3; ++rev) {
                 ++id;
                 const auto name = Text(package) + std::to_string(rev);
+                initial.put(Document{id, name, Kind::Build, Json::object()});
+                initial.put(Attempt{.id = id, .document_id = id, .number = 1, .run_state = RunState::Completed, .settled = true});
                 initial.put(Request{id, item, rev, ""});
                 initial.put(Output{id, id, id, 1, true});
                 initial.put(Inventory{id,

@@ -43,8 +43,6 @@ namespace coreci {
     template <class R>
     using Key = decltype(R{}.key());
     template <class R>
-    using Rows = std::map<Key<R>, R>;
-    template <class R>
     struct Edit {
         std::optional<R> row;
         uint64_t columns{};
@@ -105,14 +103,46 @@ namespace coreci {
         const Node* producer;
         bool operator==(const Bound&) const = default;
     };
-    struct Frozen {
+    template <class R>
+    struct Links {};
+    template <class R>
+    struct Stored
+        : R
+        , Links<R> {
+        using Row = R;
+    };
+    template <class R>
+    using Rows = std::map<Key<R>, Stored<R>>;
+    template <>
+    struct Links<Document> {
+        std::vector<const Stored<Attempt>*> attempts;
+        const Stored<Request>* request{};
+        const Stored<Publication>* publication{};
+        const Restore* restore{};
+    };
+    template <>
+    struct Links<Attempt> {
+        const Stored<Document>* document{};
+    };
+    template <>
+    struct Links<Request> {
+        const Stored<Document>* document{};
+        const Stored<Output>* output{};
         std::vector<Bound> bound;
         bool registered{};
+    };
+    template <>
+    struct Links<Output> {
+        const Stored<Request>* request{};
+        std::vector<const Inventory*> inventory;
     };
     struct Node {
         const Item& item;
         const Output* newest{};
-        const Frozen* frozen{};
+        const Stored<Attempt>* current{};
+        const Stored<Request>* request() const {
+            return current ? current->document->request : nullptr;
+        }
         std::vector<Node*> dependencies;
         bool waiting{};
         Id blocker{};
@@ -120,7 +150,7 @@ namespace coreci {
         Version version;
         std::vector<Node*> dependents;
         std::map<Id, Id, std::greater<>> outputs;
-        std::vector<Id> requests;
+        std::vector<const Stored<Request>*> requests;
         const Declaration* declaration{};
         Pick support;
         bool openwrt{}, retryConfigMatches{};
@@ -150,11 +180,11 @@ namespace coreci {
         std::unordered_map<Id, Node*> byId;
         std::unordered_map<Text, Id> documents, points, itemsByName;
         std::multimap<std::tuple<Text, Text, Text, Text>, Id> native;
-        std::map<Pair, Id> attemptNumbers;
-        std::map<Id, Id> latest, publicationByDoc, restoreByDoc, outputByRequest;
-        std::map<Id, std::vector<Id>> inventories;
         std::map<Id, Declaration> declarations;
-        std::map<Id, Frozen> frozen;
+        template <class R>
+        auto& object(const Key<R>& key) {
+            return std::get<Rows<R>>(tables).at(key);
+        }
         struct Planning {
             std::vector<Bound> bound;
             std::vector<const Node*> ready;

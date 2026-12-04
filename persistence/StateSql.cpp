@@ -47,7 +47,7 @@ namespace coreci::persistence {
                             decode(r.*member, fields[n]);
                         });
                         auto key = r.key();
-                        if (!std::get<Rows<R>>(state.tables).emplace(key, std::move(r)).second) {
+                        if (!std::get<Rows<R>>(state.tables).emplace(key, Stored<R>{std::move(r), {}}).second) {
                             throw std::runtime_error("duplicate row");
                         }
                     }};

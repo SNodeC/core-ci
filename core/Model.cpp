@@ -84,9 +84,7 @@ namespace coreci {
                     s.nodes.push_back(std::move(node));
                     s.plan.reserve(s.nodes.size());
                 }
-                if (r.attempt_id) {
-                    it->second->frozen = &s.frozen[s.get<Attempt>(*r.attempt_id).document_id];
-                }
+                it->second->current = r.attempt_id ? &s.object<Attempt>(*r.attempt_id) : nullptr;
             }
         }
         void index(State& s, const Document& r, bool add) {
@@ -96,9 +94,13 @@ namespace coreci {
         }
         void index(State& s, const Attempt& a, bool add) {
             if (add) {
-                s.attemptNumbers[{a.document_id, a.number}] = a.id;
-                auto& latest = s.latest[a.document_id];
-                latest = std::max(latest, a.id);
+                auto& doc = s.object<Document>(a.document_id);
+                auto& attempt = s.object<Attempt>(a.id);
+                attempt.document = &doc;
+                if (doc.attempts.size() < a.number) {
+                    doc.attempts.resize(a.number);
+                }
+                doc.attempts.at(a.number - 1) = &attempt;
                 if (reserved(a) || !a.settled) {
                     s.open.insert(a.id);
                 }
@@ -111,9 +113,10 @@ namespace coreci {
         }
         void index(State& s, const Publication& r, bool add) {
             if (add) {
-                s.publicationByDoc[r.document_id] = r.id;
-                if (r.status == PublicationStatus::Published && s.latest.at(r.document_id) > s.lastWriter) {
-                    s.lastWriter = s.latest.at(r.document_id);
+                auto& doc = s.object<Document>(r.document_id);
+                doc.publication = &s.object<Publication>(r.id);
+                if (r.status == PublicationStatus::Published && doc.attempts.back()->id > s.lastWriter) {
+                    s.lastWriter = doc.attempts.back()->id;
                     s.predecessor = s.get<Document>(r.document_id).operation;
                 }
                 if (r.status == PublicationStatus::Active || r.status == PublicationStatus::Retry) {
@@ -133,10 +136,11 @@ namespace coreci {
         }
         void index(State& s, const Restore& r, bool add) {
             if (add) {
-                s.restoreByDoc[r.document_id] = r.id;
-                if (r.status == RestoreStatus::Restored && s.latest.at(r.document_id) > s.lastWriter) {
+                auto& doc = s.object<Document>(r.document_id);
+                doc.restore = &r;
+                if (r.status == RestoreStatus::Restored && doc.attempts.back()->id > s.lastWriter) {
                     const auto& point = s.get<Point>(r.point_id);
-                    s.lastWriter = s.latest.at(r.document_id);
+                    s.lastWriter = doc.attempts.back()->id;
                     s.predecessor = point.publication_id ? std::optional{point.name} : std::nullopt;
                 }
                 if (r.status == RestoreStatus::Active || r.status == RestoreStatus::Waiting) {
@@ -148,10 +152,12 @@ namespace coreci {
         }
         void index(State& s, const Request& r, bool add) {
             if (add) {
-                s.byId.at(r.item_id)->requests.push_back(r.document_id);
-                const auto doc = s.rows<Document>().find(r.document_id);
-                s.frozen[r.document_id].registered =
-                    doc != s.rows<Document>().end() && !doc->second.body.value("openwrt_register", "").empty();
+                auto& doc = s.object<Document>(r.document_id);
+                auto& request = s.object<Request>(r.document_id);
+                doc.request = &request;
+                request.document = &doc;
+                request.registered = !doc.body.value("openwrt_register", "").empty();
+                s.byId.at(r.item_id)->requests.push_back(&request);
             }
         }
         void newest(State& s, Node& node, Id unmark = 0) {
@@ -168,7 +174,10 @@ namespace coreci {
             const auto& req = s.get<Request>(o.request_id);
             auto& node = *s.byId.at(req.item_id);
             if (add) {
-                s.outputByRequest[o.request_id] = o.id;
+                auto& request = s.object<Request>(o.request_id);
+                auto& output = s.object<Output>(o.id);
+                request.output = &output;
+                output.request = &request;
             }
             if (o.effective) {
                 s.indexOutput(node, o, req.revision, add);
@@ -184,7 +193,7 @@ namespace coreci {
         }
         void index(State& s, const Binding& b, bool add) {
             if (add) {
-                auto& closure = s.frozen.at(b.request_id).bound;
+                auto& closure = s.object<Request>(b.request_id).bound;
                 closure.resize(std::max(closure.size(), size_t(b.position) + 1));
                 const auto& out = s.get<Output>(b.output_id);
                 closure[b.position] = {&out, s.byId.at(s.get<Request>(out.request_id).item_id)};
@@ -192,7 +201,7 @@ namespace coreci {
         }
         void index(State& s, const Inventory& r, bool add) {
             if (add) {
-                s.inventories[r.output_id].push_back(r.id);
+                s.object<Output>(r.output_id).inventory.push_back(&r);
                 if (s.get<Output>(r.output_id).effective) {
                     s.indexRuntime(r, true);
                 }
@@ -222,7 +231,7 @@ namespace coreci {
             for (auto& [key, change] : edits) {
                 auto old = rows.find(key);
                 if (old != rows.end()) {
-                    index(s, old->second, false);
+                    index(s, static_cast<const R&>(old->second), false);
                 }
                 if (change.row) {
                     if constexpr (std::is_same_v<R, Attempt>) {
@@ -230,8 +239,9 @@ namespace coreci {
                             change.row->report = std::move(old->second.report);
                         }
                     }
-                    auto it = rows.insert_or_assign(key, std::move(*change.row)).first;
-                    index(s, it->second, true);
+                    auto& object = rows.try_emplace(key).first->second;
+                    static_cast<R&>(object) = std::move(*change.row);
+                    index(s, static_cast<const R&>(object), true);
                 } else {
                     rows.erase(old);
                 }
@@ -270,7 +280,7 @@ namespace coreci {
             [&](const auto&... tables) {
                 auto load = [&](const auto& rows) {
                     for (const auto& [key, row] : rows) {
-                        coreci::index(*this, row, true);
+                        coreci::index(*this, static_cast<const typename std::decay_t<decltype(row)>::Row&>(row), true);
                     }
                 };
                 (load(tables), ...);
@@ -283,8 +293,9 @@ namespace coreci {
     const Attempt* State::attempt(const Text& kind, const Text& op, Id serial) const {
         const Attempt* result = nullptr;
         if (auto d = documents.find(op); d != documents.end() && label(get<Document>(d->second).kind) == kind) {
-            if (auto a = attemptNumbers.find({d->second, serial}); a != attemptNumbers.end()) {
-                result = &get<Attempt>(a->second);
+            const auto& attempts = rows<Document>().at(d->second).attempts;
+            if (serial && serial <= attempts.size()) {
+                result = attempts[serial - 1];
             }
         }
         return result;

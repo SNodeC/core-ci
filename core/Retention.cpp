@@ -64,10 +64,8 @@ namespace coreci {
             ages.erase({o.published_at, o.id});
         }
         top(true);
-        if (auto found = inventories.find(o.id); found != inventories.end()) {
-            for (auto bin : found->second) {
-                indexRuntime(get<Inventory>(bin), add);
-            }
+        for (const auto* bin : rows<Output>().at(o.id).inventory) {
+            indexRuntime(*bin, add);
         }
     }
     Json retirements(const Changes& s, Time now, const Json& planned, const std::set<Id>& protect) {
@@ -106,10 +104,9 @@ namespace coreci {
                     }
                 }
             };
-            for (auto sid : state.inventories.at(id)) {
-                const auto& bin = s.get<Inventory>(sid);
-                supplied(bin.name);
-                for (const auto& value : bin.provides) {
+            for (const auto* bin : state.rows<Output>().at(id).inventory) {
+                supplied(bin->name);
+                for (const auto& value : bin->provides) {
                     supplied(capability(value.get<Text>()));
                 }
             }
@@ -128,8 +125,8 @@ namespace coreci {
         for (auto id : candidates) {
             const auto& req = s.get<Request>(s.get<Output>(id).request_id);
             auto paths = Json::array();
-            for (auto bid : state.inventories.at(id)) {
-                paths.push_back(s.get<Inventory>(bid).path);
+            for (const auto* bin : state.rows<Output>().at(id).inventory) {
+                paths.push_back(bin->path);
             }
             result.push_back({{"item", req.item_id}, {"revision", req.revision}, {"paths", paths}});
         }

@@ -102,7 +102,7 @@ namespace {
         std::apply(
             [&](const auto&... tables) {
                 auto insert = [&]<class Table>(const Table& rows) {
-                    using R = typename Table::mapped_type;
+                    using R = typename Table::mapped_type::Row;
                     for (const auto& [key, row] : rows) {
                         Changes change(empty);
                         change.delta<R>().emplace(key, Edit<R>{row, ~std::uint64_t{}});
