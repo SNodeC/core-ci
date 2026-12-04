@@ -432,7 +432,9 @@ Y14 (owner amendment): bidirectional resumable traversal over the C++ object gra
    upward claim cone; transient failure follows Y8 retry rules. Before dispatching
    a dependent, its inputs and Y2 cutoff are rechecked.
  - An in-memory idle set holds all nodes not published, active, claimed, blocked
-   or failed. Blocked and failed nodes become idle again on retry, declaration
+   or failed, excluding unsupported items. An unsupported item becomes idle
+   again only on a declaration or target change that can make it supported.
+   Blocked and failed nodes become idle again on retry, declaration
    change, or when an admission or committed publication can satisfy their blocking
    reason. A new root pass starts only when the idle set is non-empty. At most one
    root pass at a time, coalesced. No round-wide visited set; cycle detection on
