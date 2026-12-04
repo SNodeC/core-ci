@@ -41,7 +41,7 @@ Record published outputs and their inventories, effective membership, rollback
 point membership, pending retirements, pause, restore intent and the unsettled
 writer. Build availability and retention decisions from those committed facts.
 
-Run Y14 over the committed topological node vector. Derive waiting during the pass.
+Run Y14 over the committed node vector. Derive waiting during the pass.
 Queue selection and slot reservation recheck the inputs and pass cutoff.
 Observe execution completion independently of callback delivery and writer settlement.
 
@@ -398,12 +398,11 @@ Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
    repositories in dependency order in one job with the same catalog, hooks and
    build.py functions; uploads an artifact with packages and a summary.
 
-Y14 (owner amendment): a single topologically ordered scan after committed changes.
- - All nodes are owned by one vector in topological order (dependencies before
-   dependents; new nodes inserted accordingly), as std::vector<std::unique_ptr<Node>>
-   or dense indices — never pointers into a reallocating vector. Each node holds
-   its dependencies and dependents. Entry-point lookups (callbacks, reports,
-   admissions) use std::unordered_map<item id, Node*>.
+Y14 (owner amendment): a single vector scan after committed changes.
+ - All nodes are owned by one vector in any order (std::vector<std::unique_ptr<Node>>
+   or dense indices — never pointers into a reallocating vector); new nodes are
+   appended. Each node holds its dependencies and dependents. Entry-point lookups
+   (callbacks, reports, admissions) use std::unordered_map<item id, Node*>.
  - Scheduling is one mechanism: after every committed state change (publication,
    failure, take-on, admission, declaration or target change, retry, restart
    reconciliation) one pass scans the vector, at most one at a time, coalesced.
