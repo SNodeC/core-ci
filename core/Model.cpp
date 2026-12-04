@@ -1,7 +1,5 @@
 #include "Model.h"
 
-#include "Version.h"
-
 namespace coreci {
     Declaration::Declaration(const std::optional<Json>& data)
         : releases(data ? data->at("releases").get_ref<const Text&>() : "") {
@@ -75,19 +73,20 @@ namespace coreci {
         void index(State& s, const Item& r, bool add) {
             if (add) {
                 s.lastEligible = std::max(s.lastEligible, r.eligible);
-            }
-            if (add && !s.byId.contains(r.id)) {
-                const auto& release = s.get<Release>(r.release_id);
-                s.itemsByName.emplace(
-                    s.get<Package>(release.package_id).name + "/" + release.version + "/" + s.get<Target>(r.target_id).name, r.id);
-                auto n = std::make_unique<Node>(r, s.get<Package>(release.package_id), Version::parse(release.version).value());
-                configure(s, *n);
-                s.byId.emplace(r.id, n.get());
-                s.nodes.push_back(std::move(n));
-                s.plan.reserve(s.nodes.size());
-            }
-            if (add && r.attempt_id) {
-                s.byId.at(r.id)->frozen = &s.frozen[s.get<Attempt>(*r.attempt_id).document_id];
+                auto [it, inserted] = s.byId.try_emplace(r.id);
+                if (inserted) {
+                    const auto& release = s.get<Release>(r.release_id);
+                    const auto& package = s.get<Package>(release.package_id);
+                    s.itemsByName.emplace(package.name + "/" + release.version + "/" + s.get<Target>(r.target_id).name, r.id);
+                    auto node = std::make_unique<Node>(r, package, Version::parse(release.version).value());
+                    configure(s, *node);
+                    it->second = node.get();
+                    s.nodes.push_back(std::move(node));
+                    s.plan.reserve(s.nodes.size());
+                }
+                if (r.attempt_id) {
+                    it->second->frozen = &s.frozen[s.get<Attempt>(*r.attempt_id).document_id];
+                }
             }
         }
         void index(State& s, const Document& r, bool add) {
@@ -167,20 +166,20 @@ namespace coreci {
         }
         void index(State& s, const Output& o, bool add) {
             const auto& req = s.get<Request>(o.request_id);
-            auto& available = s.byId.at(req.item_id)->outputs;
+            auto& node = *s.byId.at(req.item_id);
             if (add) {
                 s.outputByRequest[o.request_id] = o.id;
             }
             if (o.effective) {
-                s.indexOutput(o, add);
+                s.indexOutput(node, o, req.revision, add);
                 if (add) {
-                    available.emplace(req.revision, o.id);
+                    node.outputs.emplace(req.revision, o.id);
                     s.effective.insert(o.id);
                 } else {
-                    available.erase(req.revision);
+                    node.outputs.erase(req.revision);
                     s.effective.erase(o.id);
                 }
-                newest(s, *s.byId.at(req.item_id));
+                newest(s, node);
             }
         }
         void index(State& s, const Binding& b, bool add) {
@@ -291,15 +290,12 @@ namespace coreci {
         return result;
     }
     void Changes::apply(State& state) {
-        const bool reconfigure = std::ranges::any_of(declarations,
-                                                     [&](const auto& row) {
-                                                         return state.declarations.contains(row.first);
-                                                     }) ||
-                                 std::ranges::any_of(delta<Target>(), [&](const auto& row) {
-                                     return state.rows<Target>().contains(row.first);
-                                 });
+        bool reconfigure = std::ranges::any_of(delta<Target>(), [&](const auto& row) {
+            return state.rows<Target>().contains(row.first);
+        });
         for (auto& [id, decl] : declarations) {
-            state.declarations.insert_or_assign(id, std::move(decl));
+            const bool inserted = state.declarations.insert_or_assign(id, std::move(decl)).second;
+            reconfigure |= !inserted;
         }
         std::apply(
             [&](auto&... rows) {
@@ -335,13 +331,12 @@ namespace coreci {
         });
         each<Item>([&](const Item& c) {
             std::set<Id> desired;
-            const auto& repo = get<Repository>(get<Package>(get<Release>(c.release_id).package_id).repository_id);
-            if (repo.declaration) {
-                for (const auto& dep : declaration(repo.id).requirements) {
-                    for (auto id : producers[{c.target_id, dep.package}]) {
-                        if (dep.range.contains(Version::parse(get<Release>(get<Item>(id).release_id).version).value())) {
-                            desired.insert(id);
-                        }
+            const auto& package = get<Package>(get<Release>(c.release_id).package_id);
+            for (const auto& dep : declaration(package.repository_id).requirements) {
+                for (auto id : producers[{c.target_id, dep.package}]) {
+                    const auto& release = get<Release>(get<Item>(id).release_id);
+                    if (dep.range.contains(Version::parse(release.version).value())) {
+                        desired.insert(id);
                     }
                 }
             }

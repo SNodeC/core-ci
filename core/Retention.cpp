@@ -39,12 +39,9 @@ namespace coreci {
             }
         });
     }
-    void State::indexOutput(const Output& o, bool add) {
-        const auto& req = get<Request>(o.request_id);
-        const auto& i = get<Item>(req.item_id);
-        const auto& release = get<Release>(i.release_id);
-        auto& group = ranks[{release.package_id, i.target_id}];
-        auto rank = std::tuple{Version::parse(release.version).value(), req.revision, o.id};
+    void State::indexOutput(const Node& node, const Output& o, Id revision, bool add) {
+        auto& group = ranks[{node.package.id, node.item.target_id}];
+        auto rank = std::tuple{node.version, revision, o.id};
         // Only a group's previous and new top two can gain or lose age eligibility.
         auto top = [&](bool protectedNow) {
             unsigned count = 0;

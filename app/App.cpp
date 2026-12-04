@@ -111,6 +111,7 @@ namespace coreci::app {
                     config.get("dispatch-paused") != "false") {
                     Config::invalid("dispatch-paused", valid);
                 }
+                Options scheduling;
                 scheduling.slots = static_cast<unsigned>(config.number("github_slots", 1, 1000, valid));
                 scheduling.batch = config.number("batch-delay", 0, 86400, valid);
                 scheduling.queue = config.number("queue-deadline", 1, 86400, valid);
@@ -160,7 +161,7 @@ namespace coreci::app {
                     details.password = databasePassword;
                     store = std::make_unique<mariadb::MariaDBStateStore>(details, config.get("dispatch-paused") == "true");
                     scheduling.workflowRepository = config.get("workflow-repository");
-                    remote = base->path + "/repos/" + config.get("workflow-repository");
+                    remote = base->path + "/repos/" + scheduling.workflowRepository;
                     queue = std::make_unique<ps::StateSession>(
                         *store,
                         scheduling,
@@ -321,6 +322,7 @@ namespace coreci::app {
                                     wake(deadline);
                                 } else {
                                     const auto& doc = snapshot->get<Document>(record.document_id);
+                                    busy.insert(key);
                                     if (dispatch) {
                                         send(key, record, doc);
                                     } else {
@@ -349,7 +351,6 @@ namespace coreci::app {
             }
 
             void send(Id key, const Attempt& record, const Document& doc) {
-                busy.insert(key);
                 queue->enqueue(
                     [key](auto& state) {
                         auto current = attemptFields(state.template get<Attempt>(key));
@@ -392,8 +393,8 @@ namespace coreci::app {
             }
 
             void applyObservation(Id key, Json run) {
-                if ((run.value("status", "") == "in_progress" || run.value("status", "") == "completed") && run.contains("created_at") &&
-                    run.contains("run_started_at")) {
+                const auto status = run.value("status", "");
+                if ((status == "in_progress" || status == "completed") && run.contains("created_at") && run.contains("run_started_at")) {
                     try {
                         run["queue_seconds"] = std::max<Time>(0,
                                                               gh::isoTime(run.at("run_started_at").get<std::string>()) -
@@ -402,11 +403,12 @@ namespace coreci::app {
                         // An absent timing does not prevent observing completion.
                     }
                 }
+                const bool confirmed = !run.empty();
                 queue->enqueue(
-                    [this, key, run](auto& state) {
+                    [this, key, run = std::move(run)](auto& state) {
                         return queue->scheduler().observed(state, key, run, now());
                     },
-                    [this, key, confirmed = !run.empty()](const auto& r) {
+                    [this, key, confirmed](const auto& r) {
                         if (r.code == 200 && confirmed && recovering.erase(key)) {
                             wake(now());
                         }
@@ -449,43 +451,42 @@ namespace coreci::app {
                             terminal.reset();
                         }
                     }
-                    const auto next = gh::nextLink(link, *base);
-                    if (terminal.value_or(false) && std::holds_alternative<std::optional<std::string>>(next)) {
-                        const auto uri = std::get<std::optional<std::string>>(next);
-                        if (!uri) {
-                            busy.erase(key);
-                            applyObservation(key, {{"no_live_match", true}});
-                        } else {
-                            const auto path = gh::httpsUrl(*uri).value().path;
-                            if (visited.contains(path)) {
-                                busy.erase(key);
-                                applyObservation(key, Json::object());
+                    Json observation = Json::object();
+                    std::optional<std::string> nextPage;
+                    if (terminal == true) {
+                        const auto next = gh::nextLink(link, *base);
+                        if (const auto* uri = std::get_if<std::optional<std::string>>(&next)) {
+                            if (uri->has_value()) {
+                                nextPage = gh::httpsUrl(uri->value()).value().path;
                             } else {
-                                lookup(key, path, title, since, visited);
+                                observation["no_live_match"] = true;
                             }
                         }
+                    } else if (terminal == false) {
+                        observation["no_live_match"] = false;
+                    }
+                    if (nextPage && !visited.contains(*nextPage)) {
+                        lookup(key, *nextPage, title, since, visited);
                     } else {
                         busy.erase(key);
-                        applyObservation(key, terminal == false ? Json{{"no_live_match", false}} : Json::object());
+                        applyObservation(key, std::move(observation));
                     }
                 });
             }
 
             void observe(Id key, const Attempt& record, const Document& doc) {
-                busy.insert(key);
-                if (recovering.contains(key)) {
-                    recovering.at(key) = now() + scheduling.poll;
+                if (auto it = recovering.find(key); it != recovering.end()) {
+                    it->second = now() + queue->scheduler().options().poll;
                 }
                 if (record.run_id) {
                     runRequest(remote + "/actions/runs/" + std::to_string(*record.run_id) + "/attempts/1",
                                [this, key](int status, std::string body, const auto&) {
                                    busy.erase(key);
-                                   const auto result = Json::parse(body, nullptr, false);
-                                   if (status == 200 && result.is_object() && result.value("run_attempt", 0U) == 1) {
-                                       applyObservation(key, result);
-                                   } else {
-                                       applyObservation(key, Json::object());
+                                   auto run = Json::parse(body, nullptr, false);
+                                   if (status != 200 || !run.is_object() || run.value("run_attempt", 0U) != 1) {
+                                       run = Json::object();
                                    }
+                                   applyObservation(key, std::move(run));
                                });
                 } else {
                     lookup(key,
@@ -517,7 +518,8 @@ namespace coreci::app {
                     answer(res, 404, "not found");
                 });
             }
-            void finishLoad(bool success) {
+            void finishLoad(bool success, const std::string& reason) {
+                dashboard->failed(success ? "" : reason);
                 loading = false;
                 if (reloadPending) {
                     reloadPending = false;
@@ -546,8 +548,7 @@ namespace coreci::app {
                         [this](auto result) {
                             if (const auto* problem = std::get_if<gh::Error>(&result)) {
                                 std::cerr << problem->reason << '\n';
-                                dashboard->failed(problem->reason);
-                                finishLoad(false);
+                                finishLoad(false, problem->reason);
                             } else {
                                 auto loaded = std::get<gh::LoadedDeclarations>(std::move(result));
                                 discovered = loaded.releases;
@@ -556,8 +557,7 @@ namespace coreci::app {
                                         return queue->scheduler().declarations(state, loaded.catalog, loaded.declarations, loaded.releases);
                                     },
                                     [this](const auto& outcome) {
-                                        dashboard->failed(outcome.code == 200 ? "" : outcome.text);
-                                        finishLoad(outcome.code == 200);
+                                        finishLoad(outcome.code == 200, outcome.text);
                                     });
                             }
                         });
@@ -605,7 +605,6 @@ namespace coreci::app {
             std::optional<core::timer::Timer> ticks;
             Time scheduled = std::numeric_limits<Time>::max();
             bool passPending = false;
-            Options scheduling;
             std::int64_t interval = 0;
             double recoveryDelay = 1;
             bool listening = false, fatal = false;

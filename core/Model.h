@@ -165,7 +165,7 @@ namespace coreci {
         std::set<std::pair<Time, Id>> ages;
         std::map<Pair, std::set<std::tuple<Version, Id, Id>>> ranks;
         std::map<std::pair<Id, Text>, std::set<Id>> runtimeConsumers;
-        void indexOutput(const Output& o, bool add);
+        void indexOutput(const Node& node, const Output& o, Id revision, bool add);
         void indexRuntime(const Inventory& bin, bool add);
         Id lastWriter{}, lastEligible{};
         std::optional<Text> predecessor;
