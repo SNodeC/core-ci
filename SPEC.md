@@ -41,13 +41,9 @@ Record published outputs and their inventories, effective membership, rollback
 point membership, pending retirements, pause, restore intent and the unsettled
 writer. Build availability and retention decisions from those committed facts.
 
-Traverse the in-memory projection at startup and on qualifying changes under
-Y14. The traversal that triggers a prerequisite parks its own continuation.
-A later traversal reaching that prerequisite receives `in progress` immediately
-and continues other work. Only the triggering traversal resumes on the committed
-publication result. Terminal failure releases it and a transient failure follows Y8.
-Reserve via the same queues after checking the cutoff. Observe execution
-completion independently of callback delivery and writer settlement.
+Run Y14 over the committed in-memory node vector. Store waiting on the item.
+Queue selection and slot reservation recheck the inputs and pass cutoff.
+Observe execution completion independently of callback delivery and writer settlement.
 
 ## 5. Transactional persistence
 
@@ -110,7 +106,7 @@ SameSite=Lax sessions. Send an immediate committed SSE snapshot, revalidate at
 60 seconds, enforce expiry, coalesce changes within a second and keep idle
 streams alive every 30 seconds. Preserve the 64-stream limit and SPA navigation.
 
-Project passes, per-repository queues, parked items, reservations, the writer,
+Project passes, per-repository queues, waiting items, reservations, the writer,
 restore status, reasons, versions, revisions, bindings, run links and measured
 timings. Public status and badges use the same committed facts.
 
@@ -365,15 +361,10 @@ Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
    retries with backoff).
 
 Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
- - Owner amendment: On restart load items, stored node states and prerequisite
-   edges into the C++ object graph. Reconcile processing and built items and pending
-   publications against their associated Actions runs under the Y11 ownership,
-   lookup and deadline rules. Commit corrections before resuming scheduling.
-   After reconciliation against the Actions API, every taken-on node (active, or
-   waiting in the queue for a slot) recreates its parked traverser and its upward
-   claim cone from the stored graph. Then rebuild the idle set.
-   At Gate 1 exercise restart with builds and a publication in flight and report
-   the recovered graph, node states and Actions observations.
+ - Owner amendment: Load items with stored states including waiting, and edges,
+   into the vector. Reconcile non-terminal nodes against the Actions API, never
+   the feed. Commit corrections and recompute the idle counter. Nothing else
+   is recreated. At Gate 1 exercise restart with builds and a publication in flight.
  - Runs are observed by polling (default 5 min) independently of callbacks; unknown run
    ids are looked up by run-name among runs created after the attempt was dispatched,
    and adopted only if the claim owner matches. Runs of an earlier database are never
@@ -408,43 +399,40 @@ Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
    repositories in dependency order in one job with the same catalog, hooks and
    build.py functions; uploads an artifact with packages and a summary.
 
-Y14 (owner amendment): bidirectional resumable traversal over the C++ object graph.
- - Each node holds a vector of dependencies and a vector of dependents (pointers),
-   loaded from the stored edges (indexed in both directions). Commits update the
-   objects after the transaction succeeds. Traversal decisions read only this graph,
-   never one query per call.
- - On visit, a traverser first resolves all dependencies recursively (post-order).
-   Published and compatible (Y4/Y5) → returns immediately. Already triggered or
-   claimed by another traverser → returns "in progress" immediately: the traverser
-   does not wait, leaves the current node and continues on another path; the owner
-   of that dependency reaches the node through its dependents after publication.
-   Needs a build → taken on. A traverser waits only on the node it triggered itself.
- - A node becomes active when its attempt is really triggered on GitHub (committed
-   reservation, frozen request, attempt, pending dispatch; the queue alone selects
-   under Y2/Y4 and reserves the slot).
- - The traverser waits on its own node until the publisher's validated final report
-   for the selected revision is committed (published or already published). Then it
-   proceeds with the same recursive build on all dependents of that node except
-   the calling one (this also performs Y5 refresh).
- - Claims are set when a node is taken on (including while queued for a slot) and
-   travel up recursively to all dependents. A traverser arriving from elsewhere at
-   a claimed node skips it. A traverser arriving from below (from a dependency it
-   built that is now published) always enters the node: all dependencies published
-   → builds it; any still in progress → leaves, because that dependency's owner
-   arrives later. The last arriving owner builds the node; the single-threaded
-   event loop guarantees exactly one finds all dependencies published.
- - Terminal failure releases the parked traverser with the reason and its whole
-   upward claim cone; transient failure follows Y8 retry rules. Before dispatching
-   a dependent, its inputs and Y2 cutoff are rechecked.
- - An in-memory idle set holds all nodes not published, active, claimed, blocked
-   or failed, excluding unsupported items. An unsupported item becomes idle
-   again only on a declaration or target change that can make it supported.
-   Blocked and failed nodes become idle again on retry, declaration
-   change, or when an admission or committed publication can satisfy their blocking
-   reason. A new root pass starts only when the idle set is non-empty. At most one
-   root pass at a time, coalesced. No round-wide visited set; cycle detection on
-   the active path. With an empty idle set the scheduler sleeps until the next
-   committed event or Y11 deadline.
+Y14 (owner amendment): event-driven scheduling on the bidirectional node vector.
+ - All nodes are owned by one vector (std::vector<std::unique_ptr<Node>> or
+   dense indices; never pointers into a reallocating vector). Each node holds
+   its dependencies and dependents (pointers or indices into the vector).
+   Keep the vector in topological order where cheap; correctness must not depend on it.
+ - There are no traverser objects, continuations, claim owners or recursion.
+   All scheduling state is node state, stored in items like every other node
+   state, and mirrored in the object graph.
+ - Root pass = one linear scan of the vector. For each idle node: all dependencies
+   published and compatible (Y4/Y5) → take it on (the queue alone selects under
+   Y2/Y4, reserves the slot and commits reservation, frozen request, attempt and
+   pending dispatch); any dependency active or waiting → the node becomes
+   waiting; any dependency still idle → skip it (the scan reaches that dependency,
+   and taking it on sets the skipped node waiting).
+ - Waiting replaces claims: a node is waiting while any dependency is active or
+   waiting. Taking on a node sets waiting upward through its dependents. On commit
+   of B's published/already-published final report for its selected revision, a
+   handler walks B's dependents: each dependent whose dependencies are now all
+   published is taken on immediately (this also performs Y5 refresh); waiting is
+   cleared upward where no active or waiting dependency remains. The last
+   publication event therefore triggers a shared dependent exactly once.
+ - Terminal failure turns waiting into blocked upward with the reason; transient
+   failure follows Y8 retry rules. Before dispatching, inputs and Y2 cutoff are rechecked.
+ - Idle counter instead of idle set: idle = not published, active, waiting,
+   blocked, failed or unsupported. Blocked, failed and unsupported nodes become
+   idle again only on retry, declaration or target change, or when an admission
+   or committed publication can satisfy their reason. Unsupported items are
+   outside the idle count until a relevant declaration or target change.
+   A root pass runs only when the counter is > 0; at most one at a time,
+   coalesced; otherwise the scheduler sleeps until the next committed event or
+   Y11 deadline.
+ - Restart: load items (with stored states including waiting) and edges into
+   the vector, reconcile non-terminal nodes against the Actions API (never the
+   feed), commit corrections, recompute the idle counter; nothing else to recreate.
  - Version selection, pass cutoffs, slot limits, retry rules, publication priority,
    retirement, frozen build inputs and the GitHub interfaces keep their meaning.
 
@@ -458,10 +446,11 @@ transactional and traversal invariants.
 1. Admit stable and historical tags, reject retags, change declarations, add a
    missing prerequisite and admit during an open pass. Verify the cutoff,
    repository queue order, range and hook conditions, cycles and shared closures.
-2. Trigger a shared prerequisite once under slot contention. Observe one parked
-   continuation, no resume on build completion, and resume after its committed
-   publication result. Verify writer priority, terminal failure, transient retry,
-   restart with a parked call, coalescing and bounded empty rounds while idle.
+2. Verify that the last of two dependency publications triggers the shared
+   dependent exactly once, and that no root pass runs with an idle count of zero.
+   Restart with builds and a publication in flight. Exercise all three in GitHubSim
+   at Gate 1. After every scenario step in tests, independently scan the full
+   graph to verify no buildable node is missed and stored waiting matches the graph.
 3. Compare frozen requests across retries. Change a producer revision or served
    split digest and check consumer identity and refresh. Check monotonic
    per-key allocation through restart, rollback and artifact expiry.
