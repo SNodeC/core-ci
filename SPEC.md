@@ -403,6 +403,13 @@ Y14 (owner amendment): a single vector scan after committed changes.
    or dense indices — never pointers into a reallocating vector); new nodes are
    appended. Each node holds its dependencies and dependents. Entry-point lookups
    (callbacks, reports, admissions) use std::unordered_map<item id, Node*>.
+ - Owner amendment: Retain cyclic declarations. On graph changes (admission,
+   declaration or target change, and restart load), run Tarjan's O(V+E)
+   strongly connected component algorithm over the stored edges. Store and
+   report every member of a component with more than one node, and each node
+   with a self-edge, as blocked with reason "cycle". The local rule blocks their
+   dependents. Recompute on a later change and release nodes whose cycle broke.
+   Component detection does not reorder the vector.
  - Scheduling is one mechanism: after every committed state change (publication,
    failure, take-on, admission, declaration or target change, retry, restart
    reconciliation) one pass scans the vector, at most one at a time, coalesced.
