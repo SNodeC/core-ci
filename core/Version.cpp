@@ -53,10 +53,10 @@ namespace coreci {
             R"((>=|>|<=|<|==)(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,2}(,(>=|>|<=|<|==)(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,2})*)");
         return range.size() <= 255 && std::regex_match(range, pattern);
     }
-    bool Version::satisfies(const std::string& range) const {
-        bool result = validRange(range);
+    VersionRange::VersionRange(const std::string& range) {
+        const bool valid = Version::validRange(range);
         std::size_t start = 0;
-        while (result && start < range.size()) {
+        while (valid && start < range.size()) {
             const auto end = range.find(',', start);
             const auto clause = range.substr(start, end == std::string::npos ? end : end - start);
             const auto at = clause.find_first_of("0123456789");
@@ -66,13 +66,27 @@ namespace coreci {
             }
             Version version;
             version.numbers = split(bound);
-            const auto order = *this <=> version;
+
             const auto op = clause.substr(0, at);
-            result = (op == ">=" && order >= 0) || (op == ">" && order > 0) || (op == "<=" && order <= 0) || (op == "<" && order < 0) ||
-                     (op == "==" && order == 0);
+            bounds.emplace_back(op == ">="   ? Op::GE
+                                : op == ">"  ? Op::GT
+                                : op == "<=" ? Op::LE
+                                : op == "<"  ? Op::LT
+                                             : Op::EQ,
+                                std::move(version));
             start = end == std::string::npos ? range.size() : end + 1;
         }
-        return result;
+    }
+    bool VersionRange::contains(const Version& version) const {
+        return !bounds.empty() && std::ranges::all_of(bounds, [&](const auto& bound) {
+            const auto order = version <=> bound.second;
+            const auto op = bound.first;
+            return (op == Op::GE && order >= 0) || (op == Op::GT && order > 0) || (op == Op::LE && order <= 0) ||
+                   (op == Op::LT && order < 0) || (op == Op::EQ && order == 0);
+        });
+    }
+    bool Version::satisfies(const std::string& range) const {
+        return VersionRange(range).contains(*this);
     }
     const std::string& Version::text() const {
         return value;

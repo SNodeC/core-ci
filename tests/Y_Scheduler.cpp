@@ -1,0 +1,837 @@
+#include "Check.h"
+#include "core/Scheduler.h"
+#include "core/Version.h"
+#include "persistence/StateSql.h"
+
+#include <algorithm>
+#include <ranges>
+#include <set>
+#include <stdexcept>
+
+using namespace coreci;
+
+namespace {
+    struct Scenario {
+        Options options;
+        Scheduler scheduler;
+        State state;
+        Time now = 123456;
+        Json declarations = Json::object(), tags = Json::array();
+        Json target{{"id", "native"},
+                    {"distribution", "fixture"},
+                    {"release", "1"},
+                    {"codename", "stable"},
+                    {"arch", "amd64"},
+                    {"runner", "host"},
+                    {"family", "deb"},
+                    {"runner_prefix", "b"}};
+        Scenario(unsigned slots, Time batch)
+            : options()
+            , scheduler([&] {
+                options.slots = slots;
+                options.batch = batch;
+                return options;
+            }()) {
+            Changes initial(state);
+            initial.put(Control{controlName, 13, "fixture", false});
+            initial.recovered = true;
+            initial.apply(state);
+        }
+
+        template <class F>
+        Result apply(F action) {
+            Changes change(state);
+            auto result = action(change);
+            if (result.code < 400) {
+                if (change.graphChanged) {
+                    change.graph();
+                }
+                change.apply(state);
+            }
+            return result;
+        }
+        // Recompute prerequisites independently from the declarations and item rows.
+        // Only the system under test consumes the stored edge and adjacency indexes.
+        void verifyGraph() const {
+            std::map<Id, std::vector<std::vector<Id>>> alternatives;
+            std::set<Id> effective, active, expected, supported;
+            std::set<std::pair<Id, Id>> declaredEdges, forward, reverse;
+            const auto present = [&](Id oid) {
+                return state.get<Output>(oid).effective == 1 && !state.rows<Mark>().contains(oid);
+            };
+            for (const auto& output : (state.rows<Output>() | std::views::values)) {
+                if (present(output.id) && std::ranges::all_of((state.rows<Binding>() | std::views::values), [&](const Binding& binding) {
+                        return binding.request_id != output.request_id || present(binding.output_id);
+                    })) {
+                    effective.insert(state.get<Request>(output.request_id).item_id);
+                }
+            }
+            for (const auto& item : (state.rows<Item>() | std::views::values)) {
+                const auto& rel = state.get<Release>(item.release_id);
+                const auto& pkg = state.get<Package>(rel.package_id);
+                const auto& declaration = declarations.at(state.get<Repository>(pkg.repository_id).name);
+                const Id id = item.id;
+                if (item.state == ItemState::Processing || item.state == ItemState::Built || item.disposition == Disposition::Queued) {
+                    active.insert(id);
+                }
+                const auto family = target.at("family").get<std::string>();
+                const bool openwrt = family == "apk" || family == "ipk";
+                const auto& hooks = declaration.at("build");
+                const bool hasHook = openwrt ? hooks.contains("openwrt") && hooks.contains("openwrt_register") : hooks.contains(family);
+                if (Version::parse(rel.version)->satisfies(declaration.at("releases")) && hasHook) {
+                    supported.insert(id);
+                }
+                CHECK(label(item.disposition) != "waiting");
+                for (const auto& dependency : declaration.at("depends_on")) {
+                    auto& choices = alternatives[id].emplace_back();
+                    for (const auto& other : (state.rows<Item>() | std::views::values)) {
+                        const auto& release = state.get<Release>(other.release_id);
+                        if (state.get<Package>(release.package_id).name == dependency.at("package").get<Text>() &&
+                            item.target_id == other.target_id && Version::parse(release.version)->satisfies(dependency.at("version"))) {
+                            declaredEdges.emplace(id, other.id);
+                            if (other.eligible <= state.pass()) {
+                                choices.push_back(other.id);
+                            }
+                        }
+                    }
+                }
+            }
+            for (const auto& node : state.nodes) {
+                Id newest{}, revision{};
+                for (const auto& [id, output] : state.rows<Output>()) {
+                    const auto& request = state.get<Request>(output.request_id);
+                    if (present(id) && request.item_id == node->item.id && request.revision > revision) {
+                        newest = id;
+                        revision = request.revision;
+                    }
+                }
+                CHECK_EQ(node->newest ? node->newest->id : 0, newest);
+                if (node->item.attempt_id) {
+                    const auto doc = state.get<Attempt>(*node->item.attempt_id).document_id;
+                    std::map<unsigned, Id> frozen;
+                    for (const auto& [key, b] : state.rows<Binding>()) {
+                        if (b.request_id == doc) {
+                            frozen.emplace(b.position, b.output_id);
+                        }
+                    }
+                    CHECK(node->current);
+                    CHECK_EQ(node->current->bound.size(), frozen.size());
+                    for (const auto& [position, id] : frozen) {
+                        CHECK_EQ(node->current->bound.at(position).output, &state.get<Output>(id));
+                    }
+                }
+                for (const auto* dependency : node->dependencies) {
+                    forward.emplace(node->item.id, dependency->item.id);
+                }
+                for (const auto* dependent : node->dependents) {
+                    reverse.emplace(dependent->item.id, node->item.id);
+                }
+            }
+            CHECK_EQ(declaredEdges, forward);
+            CHECK_EQ(declaredEdges, reverse);
+            auto highest = [&](const auto& choices, const auto& includes) {
+                std::optional<Version> best;
+                for (Id child : choices) {
+                    if (includes(child)) {
+                        const auto release = state.get<Item>(child).release_id;
+                        best = std::max(best, Version::parse(state.get<Release>(release).version));
+                    }
+                }
+                return best;
+            };
+            std::size_t previous;
+            do {
+                previous = expected.size();
+                for (const auto& item : (state.rows<Item>() | std::views::values)) {
+                    const Id id = item.id;
+                    if (item.state == ItemState::Enrolled && !active.contains(id) && item.eligible <= state.pass() &&
+                        item.reason != "cycle" && supported.contains(id)) {
+                        for (const auto& choices : alternatives[id]) {
+                            const auto published = highest(choices, [&](Id child) {
+                                return effective.contains(child);
+                            });
+                            if (highest(choices, [&](Id child) {
+                                    return active.contains(child) || expected.contains(child);
+                                }) > published) {
+                                expected.insert(id);
+                            }
+                        }
+                    }
+                }
+            } while (expected.size() != previous);
+            CHECK_EQ(expected, waiting());
+            for (const auto& item : (state.rows<Item>() | std::views::values)) {
+                const Id id = item.id;
+                if (item.state == ItemState::Enrolled && !expected.contains(id) && supported.contains(id) &&
+                    item.eligible <= state.pass() && std::ranges::all_of(alternatives[id], [&](const auto& choices) {
+                        return std::ranges::any_of(choices, [&](Id child) {
+                            return effective.contains(child);
+                        });
+                    })) {
+                    CHECK_EQ(item.disposition, Disposition::Queued);
+                    CHECK(state.paused() || std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved) == options.slots);
+                }
+            }
+        }
+        std::set<Id> waiting() const {
+            std::set<Id> result;
+            for (const auto& node : state.nodes) {
+                if (node->waiting) {
+                    result.insert(node->item.id);
+                }
+            }
+            return result;
+        }
+        void turn() {
+            bool changed = true;
+            unsigned scans = 0;
+            while (changed && scans++ < state.nodes.size() + 10) {
+                Changes change(state);
+                CHECK_EQ(scheduler.turn(change, now).code, 200);
+                changed = change.changed();
+                change.apply(state);
+                const auto occupied = std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved);
+                CHECK_EQ(state.slots, static_cast<std::size_t>(occupied));
+                CHECK(state.slots <= options.slots);
+                CHECK(std::ranges::count_if(state.rows<Attempt>() | std::views::values, [&](const auto& a) {
+                          return reserved(a) && state.get<Document>(a.document_id).kind != Kind::Build;
+                      }) <= 1);
+            }
+            CHECK(!changed);
+            Changes idle(state);
+            CHECK_EQ(scheduler.turn(idle, now).code, 200);
+            CHECK(!idle.changed());
+            CHECK(persistence::statements(idle).empty());
+            verifyGraph();
+        }
+        void add(const std::string& name, const std::vector<std::string>& deps) {
+            Json requiresPackages = Json::array();
+            for (const auto& dep : deps) {
+                requiresPackages.push_back({{"package", dep}, {"version", ">=1"}});
+            }
+            const auto repo = "example/" + name;
+            declarations[repo] = {{"package", name},
+                                  {"branch", "main"},
+                                  {"ci_commit", std::string(40, 'a')},
+                                  {"tree", std::string(40, 'b')},
+                                  {"releases", ">=1"},
+                                  {"targets", {"native"}},
+                                  {"depends_on", requiresPackages},
+                                  {"build", {{"deb", "ci/build.sh"}}}};
+            tags.push_back({{"repo", repo}, {"tag", "v1.0.0"}, {"commit", std::string(40, 'a')}});
+        }
+        void load() {
+            CHECK_EQ(apply([&](Changes& tx) {
+                         return scheduler.declarations(tx, {{"native", target}}, declarations, tags);
+                     }).code,
+                     200);
+            turn();
+            Changes reload(state);
+            CHECK_EQ(scheduler.declarations(reload, {{"native", target}}, declarations, tags).code, 200);
+            CHECK(!reload.changed());
+            CHECK(!reload.graphChanged);
+        }
+        Json op(Id aid) const {
+            const auto& d = state.get<Document>(state.get<Attempt>(aid).document_id);
+            return {{"id", d.id}, {"operation", d.operation}, {"kind", label(d.kind)}, {"body", d.body}};
+        }
+        Json owner(Id aid) const {
+            return {{"attempt", state.get<Attempt>(aid).number}, {"run_id", aid + 100}, {"run_attempt", 1}};
+        }
+        Json claim(Id aid) {
+            const auto doc = op(aid);
+            auto result = apply([&](Changes& tx) {
+                return scheduler.claim(tx, doc.at("kind"), doc.at("operation"), owner(aid), now++);
+            });
+            CHECK_EQ(result.code, 200);
+            const auto grant = Json::parse(result.text);
+            CHECK_EQ(grant.at("document"), doc.at("body"));
+            CHECK_EQ(grant.at("document_sha256"), sha256(grant.at("document")));
+            turn();
+            return Json::parse(grant.at("document").get<std::string>());
+        }
+        void report(Id aid, Json fields) {
+            fields.update(owner(aid));
+            fields["status"] = "finished";
+            const auto doc = op(aid);
+            CHECK_EQ(apply([&](Changes& tx) {
+                         return scheduler.report(tx, doc.at("kind"), doc.at("operation"), Report(fields), now++);
+                     }).code,
+                     200);
+            turn();
+            CHECK_EQ(apply([&](Changes& tx) {
+                         return scheduler.report(tx, doc.at("kind"), doc.at("operation"), Report(fields), now++);
+                     }).code,
+                     200);
+            turn();
+        }
+        void complete(Id aid) {
+            apply([&](Changes& tx) {
+                return scheduler.observed(tx, aid, {{"id", aid + 100}, {"status", "completed"}, {"conclusion", "success"}}, now++);
+            });
+            turn();
+        }
+        void build(Id aid) {
+            const auto input = claim(aid);
+            const auto name = input.at("package").get<std::string>();
+            const Json split{{"name", name},
+                             {"file", name + "_" + input.at("revision").dump() + ".deb"},
+                             {"arch", "amd64"},
+                             {"version", input.at("version").get<std::string>() + "-" + input.at("revision").dump() + "~stable"},
+                             {"sha256", std::string(64, 'a')},
+                             {"runtime_dependencies", Json::array()},
+                             {"provides", Json::array()}};
+            report(aid,
+                   {{"outcome", "built"},
+                    {"artifact_id", aid},
+                    {"artifact_digest", std::string(64, 'a')},
+                    {"inventory", Json::array({split})}});
+            complete(aid);
+        }
+        void publish(Id aid, const std::string& package = {}, const std::string& failure = {}, bool completeRun = true) {
+            const auto plan = claim(aid);
+            Json results = Json::array();
+            for (const auto& item : plan.at("items")) {
+                auto split = item.at("inventory").front();
+                split["path"] =
+                    "apt/fixture/pool/main/" + item.at("package").get<std::string>() + "/native/" + split.at("file").get<std::string>();
+                split.erase("file");
+                split["served_sha256"] = split.at("sha256");
+                if (item.at("package") == package) {
+                    results.push_back({{"request", item.at("request")},
+                                       {"outcome", "failed"},
+                                       {"failure", failure},
+                                       {"reason", failure},
+                                       {"inventory", Json::array()}});
+                } else {
+                    results.push_back({{"request", item.at("request")}, {"outcome", "published"}, {"inventory", Json::array({split})}});
+                }
+            }
+            report(aid,
+                   {{"outcome", "published"},
+                    {"commit", std::string(40, 'c')},
+                    {"result", {{"publication", plan.at("publication")}, {"items", results}, {"retirements", plan.at("retirements")}}}});
+            if (completeRun) {
+                complete(aid);
+            }
+        }
+    };
+    void writerFence() {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.add("b", {});
+        s.load();
+        auto op = s.op(1).at("operation").get<Text>();
+        for (const Text& other :
+             {Text("old.epoch.1"), op + "0", op + "x", Text("18446744073709551616"), Text("b.epoch.18446744073709551616")}) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.claim(tx, "build", other, s.owner(1), s.now);
+                      }).code,
+                     409);
+            s.turn();
+        }
+        s.build(1);
+        s.build(2);
+        s.publish(3, {}, {}, false);
+        CHECK_EQ(s.state.rows<Publication>().size(), 1U);
+        CHECK_EQ(s.state.writerRun, 3U);
+        s.complete(3);
+        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+        CHECK_EQ(s.claim(4).at("predecessor"), s.op(3).at("operation"));
+    }
+    void unavailableMembership(bool pending) {
+        Scenario s(2, 0);
+        s.add("base", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        Changes change(s.state);
+        if (pending) {
+            change.put(Mark{1, 1});
+        } else {
+            auto old = s.state.get<Output>(1);
+            old.effective = false;
+            change.put(old);
+        }
+        change.apply(s.state);
+        CHECK_EQ(s.state.get<Item>(1).state, ItemState::Published);
+        s.add("consumer", {"base"});
+        s.load();
+        CHECK_EQ(s.state.rows<Request>().size(), 1U);
+        CHECK_EQ(s.state.get<Item>(2).disposition, Disposition::Blocked);
+        Changes restore(s.state);
+        if (pending) {
+            restore.erase<Mark>(1);
+        } else {
+            auto out = s.state.get<Output>(1);
+            out.effective = true;
+            restore.put(out);
+        }
+        restore.apply(s.state);
+        s.turn();
+        CHECK_EQ(s.claim(3).at("closure").at(0).at("revision"), 1);
+    }
+    void refreshAvailableConsumer() {
+        Scenario s(2, 0);
+        s.add("client", {"sdk"});
+        s.add("sdk", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        s.build(3);
+        s.publish(4);
+        auto admit = [&](const Text& name) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, "example/" + name, "v2.0.0", std::string(40, 'b'));
+                      }).code,
+                     200);
+            s.turn();
+        };
+        admit("client");
+        s.build(5);
+        s.publish(6);
+        Changes retired(s.state);
+        auto o = s.state.get<Output>(3);
+        o.effective = false;
+        retired.put(o);
+        retired.apply(s.state);
+        s.turn();
+        admit("sdk");
+        s.build(7);
+        s.publish(8);
+        const auto refreshed = s.claim(9);
+        CHECK_EQ(refreshed.at("version"), "1.0.0");
+        CHECK_EQ(refreshed.at("revision"), 2);
+        CHECK_EQ(refreshed.at("closure").at(0).at("version"), "2.0.0");
+        const auto history = itemHistory(s.state, "client/1.0.0/native");
+        CHECK_EQ(history.at("attempts").size(), 2U);
+        CHECK_EQ(history.at("entries").size(), 1U);
+    }
+    void seededEnrollment() {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        const SeedKey token{"sdk", "0.8.0", "native"};
+        s.apply([&](Changes& c) {
+            c.put(Seed{"sdk", "0.8.0", "native", 9});
+            return Result{};
+        });
+        s.load();
+        CHECK(s.state.rows<Seed>().contains(token));
+        CHECK_EQ(s.state.rows<Release>().size(), 1U);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/sdk", "v0.8.0", std::string(40, 'a'));
+                  }).code,
+                 200);
+        s.turn();
+        CHECK(s.state.rows<Seed>().empty());
+        const auto& historical = s.state.get<Item>(2);
+        CHECK_EQ(historical.next_revision, 9U);
+        CHECK_EQ(historical.disposition, Disposition::Unsupported);
+        s.declarations["example/sdk"]["releases"] = ">=0";
+        s.declarations["example/sdk"]["tree"] = std::string(40, 'c');
+        s.load();
+        CHECK_EQ(Json::parse(s.op(2).at("body").get<std::string>()).at("revision"), 9);
+        CHECK_EQ(s.state.get<Item>(2).next_revision, 10U);
+    }
+    void admissionCutoff() {
+        Scenario s(2, 0);
+        s.add("pkg", {});
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.declarations(tx, {{"native", s.target}}, s.declarations, s.tags);
+                  }).code,
+                 200);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.turn(tx, s.now);
+                  }).code,
+                 200);
+        const auto opened = s.state.pass();
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/pkg", "v2.0.0", std::string(40, 'c'));
+                  }).code,
+                 200);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.turn(tx, s.now);
+                  }).code,
+                 200);
+        CHECK_EQ(s.state.pass(), opened);
+        CHECK_EQ(s.state.rows<Request>().size(), 1U);
+        CHECK_EQ(Json::parse(s.op(1).at("body").get<std::string>()).at("version"), "1.0.0");
+        s.turn();
+        CHECK_EQ(s.state.rows<Request>().size(), 2U);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/pkg", "v2.0.0", std::string(40, 'd'));
+                  }).code,
+                 409);
+        s.turn();
+        CHECK_EQ(s.state.rows<Release>().size(), 2U);
+    }
+    void retirementClosure() {
+        const Time now = retentionWindow * 2;
+        State state;
+        Changes initial(state);
+        initial.put(Repository{1, "fixture", "main", "", "", {}});
+        initial.put(Target{1, "native", {}});
+        Id item = 0, id = 0;
+        for (const auto* package : {"base", "alternate", "runtime", "unused"}) {
+            ++item;
+            initial.put(Package{item, package, 1});
+            initial.put(Release{item, item, "1.0.0", ""});
+            initial.put(Item{.id = item, .release_id = item, .target_id = 1});
+            for (Id rev = 1; rev <= 3; ++rev) {
+                ++id;
+                const auto name = Text(package) + std::to_string(rev);
+                initial.put(Document{id, name, Kind::Build, "{}"});
+                initial.put(Attempt{.id = id, .document_id = id, .number = 1, .run_state = RunState::Completed, .settled = true});
+                initial.put(Request{id, item, rev, ""});
+                initial.put(Output{id, id, id, 1, true});
+                initial.put(Artifact{id,
+                                     id,
+                                     name,
+                                     name,
+                                     "1",
+                                     "any",
+                                     "",
+                                     name == "base1" ? Json::array({"runtime1 (>= 1)"}) : Json::array(),
+                                     name == "alternate1" ? Json::array({"virtual = 1"}) : Json::array()});
+                initial.put(Inventory{id, id, name, id, ""});
+            }
+        }
+        initial.put(Document{13, "consumer", Kind::Build, "{}"});
+        initial.put(Request{13, 1, 4, ""});
+        initial.put(Attempt{.id = 13, .document_id = 13, .number = 1, .run_state = RunState::Completed, .settled = true});
+        initial.put(Artifact{13, 13, "consumer", "consumer", "1", "any", "", Json::array({"base1 | virtual"}), Json::array()});
+        initial.apply(state);
+        const Plan planned{&state.rows<Attempt>().at(13)};
+        const auto& retired = state.rows<Output>().at(10);
+        CHECK_EQ(retired.request->item_id, 4U);
+        CHECK_EQ(retired.request->revision, 1U);
+        CHECK_EQ(retired.inventory.at(0)->path, "unused1");
+        const Retirements unused{&retired};
+        CHECK_EQ(retirements(Changes(state), now, planned, {}), unused);
+        CHECK(retirements(Changes(state), now, planned, {10}).empty());
+        Changes update(state);
+        auto output = state.get<Output>(10);
+        output.published_at = now - retentionWindow;
+        update.put(output);
+        update.apply(state);
+        CHECK(retirements(Changes(state), now, planned, {}).empty());
+        CHECK_EQ(retirements(Changes(state), now + 1, planned, {}), unused);
+    }
+    void republication() {
+        Scenario s(2, 0);
+        s.apply([&](Changes& c) {
+            c.put(Point{1, "pre-x", {}, std::string(40, 'f')});
+            return Result{};
+        });
+        s.add("client", {"sdk"});
+        s.add("sdk", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        s.build(3);
+        s.publish(4);
+        const auto old = Json::parse(s.op(3).at("body").get<std::string>()).at("closure");
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "restore", {{"target", "pre-x"}});
+                  }).code,
+                 200);
+        s.turn();
+        const auto point = s.claim(5);
+        CHECK(s.apply([&](Changes& tx) {
+                   return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+               }).code >= 400);
+        s.turn();
+        s.report(5, {{"outcome", "restored"}, {"commit", point.at("commit")}, {"target", "pre-x"}});
+        s.complete(5);
+        CHECK(s.state.paused());
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+                  }).code,
+                 200);
+        s.turn();
+        const auto plan = Json::parse(s.op(6).at("body").get<std::string>());
+        CHECK_EQ(plan.at("items").size(), 2U);
+        for (const auto& item : plan.at("items")) {
+            CHECK_EQ(item.at("prior_served").size(), 1U);
+        }
+        s.publish(6, "sdk", "served-digest-changed");
+        s.build(7);
+        s.publish(8);
+        const auto refreshed = s.claim(9);
+        CHECK_EQ(refreshed.at("revision"), 2);
+        CHECK_EQ(old.at(0).at("revision"), 1);
+        CHECK_EQ(refreshed.at("closure").at(0).at("revision"), 2);
+        CHECK_EQ(s.state.rows<Request>().size(), 4U);
+    }
+    void rollbackMembership() {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        s.load();
+        for (Id version = 1; version <= 5; ++version) {
+            if (version > 1) {
+                CHECK_EQ(s.apply([&](Changes& tx) {
+                              return s.scheduler.admit(tx, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'a'));
+                          }).code,
+                         200);
+                s.turn();
+            }
+            s.build(2 * version - 1);
+            s.publish(2 * version);
+            for (const auto& member : s.state.rows<Member>() | std::views::values) {
+                CHECK(member.point_id + 3 > version);
+            }
+        }
+        CHECK_EQ(view(s.state, s.options).at("rollback_points").size(), 3U);
+        CHECK_EQ(s.state.rows<Output>().size(), 5U);
+        CHECK_EQ(s.state.rows<Member>().size(), 12U);
+        for (Id publication : {8, 6, 10}) {
+            const auto target = s.op(publication).at("operation");
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "restore", {{"target", target}});
+                      }).code,
+                     200);
+            s.turn();
+        }
+        Id attempt = 11;
+        for (Id publication : {8, 6, 10}) {
+            const auto plan = s.claim(attempt);
+            CHECK_EQ(plan.at("target"), s.op(publication).at("operation"));
+            s.report(attempt, {{"outcome", "restored"}, {"commit", plan.at("commit")}, {"target", plan.at("target")}});
+            s.complete(attempt++);
+        }
+        CHECK_EQ(s.state.rows<Attempt>().size(), 13U);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+                  }).code,
+                 200);
+        s.turn();
+    }
+    void rotationReservation(bool failWriter) {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        s.load();
+        for (Id version = 1; version <= 4; ++version) {
+            if (version > 1) {
+                CHECK_EQ(s.apply([&](Changes& tx) {
+                              return s.scheduler.admit(tx, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'a'));
+                          }).code,
+                         200);
+                s.turn();
+            }
+            s.build(2 * version - 1);
+            if (version < 4) {
+                s.publish(2 * version);
+            }
+        }
+        const auto plan = s.claim(8);
+        const auto first = s.op(2).at("operation");
+        const auto second = s.op(4).at("operation");
+        CHECK_EQ(plan.at("rotate").at("name"), first);
+        auto denied = s.apply([&](Changes& tx) {
+            return s.scheduler.action(tx, "restore", {{"target", first}});
+        });
+        CHECK_EQ(denied.code, 409);
+        CHECK_EQ(denied.text, "rotation in progress");
+        s.turn();
+        if (failWriter) {
+            for (Id aid = 8; aid <= 11; ++aid) {
+                if (aid > 8) {
+                    CHECK_EQ(s.claim(aid), plan);
+                }
+                s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+                s.complete(aid);
+                s.now += 60 * (aid - 7);
+                s.turn();
+            }
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "restore", {{"target", first}});
+                      }).code,
+                     200);
+        } else {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "restore", {{"target", second}});
+                      }).code,
+                     200);
+            s.turn();
+            s.publish(8);
+            CHECK_EQ(s.claim(9).at("target"), second);
+        }
+        s.turn();
+    }
+    void retirementAndPickInOnePass() {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        s.load();
+        for (Id version = 1; version <= 3; ++version) {
+            if (version > 1) {
+                CHECK_EQ(s.apply([&](Changes& tx) {
+                              return s.scheduler.admit(tx, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'b'));
+                          }).code,
+                         200);
+                s.turn();
+            }
+            s.build(2 * version - 1);
+            s.publish(2 * version);
+        }
+        auto pause = [&](bool paused) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "dispatch-paused", {{"paused", paused}});
+                      }).code,
+                     200);
+        };
+        pause(true);
+        s.turn();
+        s.add("consumer", {"sdk"});
+        s.declarations["example/consumer"]["depends_on"][0]["version"] = "==1.0.0";
+        s.load();
+        CHECK_EQ(s.state.get<Item>(4).disposition, Disposition::Queued);
+        s.now += retentionWindow + 1;
+        pause(false);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      const auto result = s.scheduler.turn(tx, s.now);
+                      CHECK_EQ(tx.delta<Mark>().size(), 1U);
+                      CHECK_EQ(tx.delta<Publication>().size(), 1U);
+                      CHECK_EQ(tx.delta<Attempt>().size(), 1U);
+                      CHECK(tx.delta<Request>().empty());
+                      return result;
+                  }).code,
+                 200);
+        s.turn();
+        CHECK_EQ(s.state.get<Item>(4).disposition, Disposition::Blocked);
+        CHECK_EQ(s.state.slots, 1U);
+    }
+    void retirementRetry() {
+        Scenario s(2, 0);
+        s.add("client", {"sdk"});
+        s.add("sdk", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        s.claim(3);
+        s.report(3, {{"outcome", "failed"}, {"reason", "compile error"}});
+        s.complete(3);
+        const auto old = s.state.rows<Output>().begin()->first;
+        for (int version = 2; version <= 3; ++version) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'c'));
+                      }).code,
+                     200);
+            s.turn();
+            s.build(2 * version);
+            s.publish(2 * version + 1);
+        }
+        s.now += retentionWindow + 1;
+        s.turn();
+        const auto plan = s.claim(8);
+        CHECK(plan.at("items").empty());
+        CHECK_EQ(plan.at("retirements").size(), 1U);
+        for (Id attempt = 8; attempt < 12; ++attempt) {
+            if (attempt != 8) {
+                CHECK_EQ(s.claim(attempt), plan);
+            }
+            s.report(attempt, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.complete(attempt);
+            s.now += 60 * (attempt - 7);
+            s.turn();
+        }
+        CHECK(s.state.rows<Mark>().empty());
+        CHECK_EQ(s.state.rows<Attempt>().size(), 11U);
+        CHECK_EQ(s.state.get<Output>(old).effective, 1);
+        s.add("keep", {"sdk"});
+        s.declarations["example/keep"]["depends_on"][0]["version"] = "==1.0.0";
+        s.load();
+        CHECK_EQ(s.state.rows<Attempt>().size(), 12U);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "retry", {{"publication", plan.at("publication")}});
+                  }).code,
+                 200);
+        s.turn();
+        CHECK(s.state.rows<Mark>().empty());
+        CHECK_EQ(s.state.rows<Attempt>().size(), 12U);
+    }
+    void artifactFailures() {
+        Scenario s(1, 0);
+        s.add("pkg", {});
+        s.load();
+        s.build(1);
+        s.publish(2, "pkg", "artifact-expired");
+        CHECK_EQ(s.op(3), s.op(1));
+        s.build(3);
+        s.publish(4, "pkg", "artifact-unavailable");
+        CHECK_EQ(s.state.rows<Attempt>().size(), 4U);
+        s.now = *s.state.get<Attempt>(3).retry_at;
+        s.turn();
+        s.publish(5, "pkg", "artifact-invalid");
+        CHECK_EQ(s.state.rows<Item>().begin()->second.state, ItemState::Failed);
+        CHECK_EQ(s.state.rows<Request>().size(), 1U);
+    }
+} // namespace
+
+int main() {
+    Scenario graph(2, 0);
+    graph.add("consumer", {"left", "right"});
+    graph.add("left", {});
+    graph.add("right", {});
+    graph.load();
+    CHECK_EQ(graph.state.rows<Request>().size(), 2U);
+    graph.build(1);
+    graph.publish(3);
+    CHECK_EQ(graph.state.rows<Request>().size(), 2U);
+    graph.build(2);
+    graph.publish(4);
+    CHECK_EQ(graph.state.rows<Request>().size(), 3U);
+    graph.build(5);
+    graph.publish(6);
+    const auto committed = graph.state.tables;
+    graph.turn();
+    graph.turn();
+    CHECK_EQ(graph.state.tables, committed);
+    Scenario chain(1, 0);
+    chain.add("a", {"b"});
+    chain.add("b", {"c"});
+    chain.add("c", {"d"});
+    chain.add("d", {});
+    chain.load();
+    CHECK_EQ(chain.waiting().size(), 3U);
+    std::ranges::reverse(chain.state.nodes);
+    chain.turn();
+    CHECK_EQ(chain.waiting().size(), 3U);
+
+    Scenario cycles(2, 0);
+    cycles.add("consumer", {"left"});
+    cycles.add("left", {"right"});
+    cycles.add("right", {"left"});
+    cycles.add("self", {"self"});
+    cycles.load();
+    CHECK_EQ(cycles.state.rows<Request>().size(), 0U);
+    CHECK_EQ(std::ranges::count_if(cycles.state.rows<Item>() | std::views::values,
+                                   [](const Item& item) {
+                                       return item.reason == "cycle";
+                                   }),
+             3);
+    CHECK_EQ(std::ranges::count_if(cycles.state.rows<Item>() | std::views::values,
+                                   [](const Item& item) {
+                                       return item.disposition == Disposition::Blocked;
+                                   }),
+             4);
+    cycles.declarations["example/right"]["tree"] = std::string(40, 'c');
+    cycles.declarations["example/right"]["depends_on"] = Json::array();
+    cycles.load();
+    CHECK_EQ(cycles.state.rows<Request>().size(), 1U);
+    CHECK_EQ(cycles.waiting().size(), 2U);
+    writerFence();
+    unavailableMembership(true);
+    unavailableMembership(false);
+    refreshAvailableConsumer();
+    seededEnrollment();
+    admissionCutoff();
+    retirementClosure();
+    republication();
+    rollbackMembership();
+    rotationReservation(false);
+    rotationReservation(true);
+    retirementAndPickInOnePass();
+    retirementRetry();
+    artifactFailures();
+    return checkResult();
+}

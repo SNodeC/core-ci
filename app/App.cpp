@@ -19,10 +19,12 @@
 #include <express/tls/in/WebApp.h>
 #include <filesystem>
 #include <iostream>
-#include <log/SemanticLogger.h>
+#include <log/LogScopeOwner.h>
+#include <log/Logger.h>
 #include <set>
 #include <sstream>
 #include <tuple>
+#include <utility>
 #include <utils/Config.h>
 #include <web/http/ConfigHttpParser.h>
 namespace coreci::app {
@@ -59,19 +61,7 @@ namespace coreci::app {
                         Config::invalid(name, valid);
                     }
                 }
-                for (const auto& key : {"github-app-id",
-                                        "github-installation-id",
-                                        "github-app-key-file",
-                                        "target-catalog",
-                                        "workflow-repository",
-                                        "callback-base-url",
-                                        "db-user",
-                                        "db-name",
-                                        "webhook-secret-file",
-                                        "callback-secret-file",
-                                        "idp-client-id",
-                                        "idp-public-key-path",
-                                        "dashboard-users"}) {
+                for (const auto& key : {"github-app-key-file", "db-user", "db-name", "idp-client-id", "dashboard-users"}) {
                     if (config.get(key).empty()) {
                         Config::invalid(key, valid);
                     }
@@ -121,24 +111,13 @@ namespace coreci::app {
                     config.get("dispatch-paused") != "false") {
                     Config::invalid("dispatch-paused", valid);
                 }
+                Options scheduling;
                 scheduling.slots = static_cast<unsigned>(config.number("github_slots", 1, 1000, valid));
                 scheduling.batch = config.number("batch-delay", 0, 86400, valid);
                 scheduling.queue = config.number("queue-deadline", 1, 86400, valid);
                 scheduling.execution = config.number("execution-deadline", 1, 21600, valid);
                 scheduling.grace = config.number("callback-grace", 1, 86400, valid);
                 scheduling.poll = config.number("run-poll", 1, 86400, valid);
-                scheduling.branch = config.get("feed-branch");
-                const auto fault = config.get("qualification_fault");
-                if (!fault.empty()) {
-                    if (scheduling.branch == "feed-staging" && fault.starts_with("after_push:") && fault.size() > 11) {
-                        scheduling.fault = fault.substr(11);
-                    } else {
-                        Config::invalid("qualification_fault", valid);
-                    }
-                }
-                if (config.get("feed-branch") != "feed" && config.get("feed-branch") != "feed-staging") {
-                    Config::invalid("feed-branch", valid);
-                }
                 interval = config.number("reconcile-interval", 60, 86400, valid);
                 const auto dbPort = config.number("db-port", 0, 65535, valid);
                 std::shared_ptr<snodec::auth::OAuthClient> auth;
@@ -180,23 +159,19 @@ namespace coreci::app {
                     details.username = config.get("db-user");
                     details.database = config.get("db-name");
                     details.password = databasePassword;
-                    store = std::make_unique<mariadb::MariaDBStateStore>(details);
+                    store = std::make_unique<mariadb::MariaDBStateStore>(details, config.get("dispatch-paused") == "true");
                     scheduling.workflowRepository = config.get("workflow-repository");
-                    remote = base->path + "/repos/" + config.get("workflow-repository");
-                    scheduling.paused =
-                        config.get("dispatch-paused").empty() ? std::nullopt : std::optional<bool>{config.get("dispatch-paused") == "true"};
+                    remote = base->path + "/repos/" + scheduling.workflowRepository;
                     queue = std::make_unique<ps::StateSession>(
                         *store,
                         scheduling,
-                        [this] {
-                            dashboard->changed();
+                        [this](const Changes& changes) {
+                            dashboard->changed(&changes);
+                            wake(now());
                         },
                         [] {
                             return core::SNodeC::state() != core::State::STOPPING;
                         });
-                    store->setConnectionLost([this](const auto& reason) {
-                        queue->recover(reason);
-                    });
                     std::set<std::string> users;
                     std::istringstream names(config.get("dashboard-users"));
                     std::string name;
@@ -240,8 +215,18 @@ namespace coreci::app {
                 queue->start(
                     [this] {
                         recoveryDelay = 1;
-                        nextFeed = 0;
                         dashboard->changed();
+                        recovering.clear();
+                        busy.clear();
+                        const auto state = queue->state();
+                        for (auto id : state->open) {
+                            recovering.emplace(id, 0);
+                        }
+                        for (const auto& [id, item] : state->rows<Item>()) {
+                            if (item.state == ItemState::Built) {
+                                recovering.emplace(*item.attempt_id, 0);
+                            }
+                        }
                         tick();
                         if (listening) {
                             reload();
@@ -254,11 +239,6 @@ namespace coreci::app {
                             server.listen([this](const auto&, const auto& state) {
                                 if (state == core::socket::State::OK) {
                                     reload();
-                                    ticks = std::make_unique<core::timer::Timer>(core::timer::Timer::intervalTimer(
-                                        [this] {
-                                            tick();
-                                        },
-                                        1));
                                     reconcileTimer = std::make_unique<core::timer::Timer>(core::timer::Timer::intervalTimer(
                                         [this] {
                                             reload();
@@ -287,91 +267,124 @@ namespace coreci::app {
                         }
                     });
             }
+            void wake(Time when) {
+                if (when < scheduled) {
+                    if (ticks) {
+                        ticks->cancel();
+                    }
+                    scheduled = when;
+                    ticks.emplace(core::timer::Timer::singleshotTimer(
+                        [this] {
+                            scheduled = std::numeric_limits<Time>::max();
+                            tick();
+                        },
+                        static_cast<double>(std::max<Time>(0, when - now()))));
+                }
+            }
+
             void tick() {
-                if (const auto* state = queue->state()) {
-                    const auto at = now();
-                    const auto& records = state->at("attempts");
-                    const bool changingHead = std::ranges::any_of(records, [&](const Json& record) {
-                        return record.at("publication") == true && reserved(record) && record.at("dispatch") == "sent";
-                    });
-                    const bool ready = std::ranges::any_of(state->at("items"), [](const Json& item) {
-                        return item.at("state") == "enrolled" && item.value("condition", "") == "";
-                    });
-                    const bool pick = changingHead && ready && state->at("paused") == false &&
-                                      std::ranges::count_if(records, reserved) < scheduling.slots;
-                    if (at >= nextFeed || pick) {
-                        refreshFeed(pick);
+                if (const auto state = queue->state()) {
+                    if (!state->recovered && recovering.empty()) {
+                        queue->enqueue([](Changes& state) {
+                            state.cycles();
+                            state.recovered = true;
+                            return Result{};
+                        });
+                    } else if (state->recovered && !passPending) {
+                        passPending = true;
+                        queue->enqueue(
+                            [this](Changes& state) {
+                                static const auto log = logger::LogScopeOwner(logger::LogOrigin::Application,
+                                                                              logger::LogBoundary::Application,
+                                                                              "coreci.scheduler")
+                                                            .logger(logger::Logger::semanticSink());
+                                log.debug() << "Scheduling pass over " << state.base.nodes.size() << " items";
+                                return queue->scheduler().turn(state, now());
+                            },
+                            [this](const Result& pass) {
+                                passPending = false;
+                                wake(pass.deadline);
+                            });
                     }
-                    if (!pick) {
-                        turn();
-                    }
-                    state = queue->state();
-                    if (state) {
-                        const bool paused = state->at("paused").get<bool>();
-                        const auto attempts = state->at("attempts");
-                        for (const auto& [key, record] : attempts.items()) {
-                            const auto phase = record.at("run_state");
-                            const auto dispatch = record.at("dispatch");
-                            if (!busy.contains(key) && dispatch == "pending" && !paused && record.value("retry_at", Time{0}) <= at) {
-                                send(key, record);
-                            } else if (!busy.contains(key) && dispatch == "sent" && phase != "completed" &&
-                                       !record.value("superseded_completed", false) &&
-                                       (at >= record.at("poll_at").get<Time>() ||
-                                        (phase != "superseded" && !record.value("cancel_sent", false) &&
-                                         at >= record.value("execute_at", record.at("queue_at").get<Time>())))) {
-                                observe(key, record);
+                    if (const auto snapshot = queue->state()) {
+                        auto open = snapshot->open;
+                        for (const auto& [id, deadline] : recovering) {
+                            open.insert(id);
+                        }
+                        for (auto key : open) {
+                            const auto& record = snapshot->get<Attempt>(key);
+                            if (!busy.contains(key) && (recovering.contains(key) || (snapshot->recovered && reserved(record)))) {
+                                const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
+                                const auto deadline = recovering.contains(key) ? recovering.at(key)
+                                                      : dispatch               ? record.retry_at.value_or(0)
+                                                                               : record.poll_at;
+                                if (deadline > now()) {
+                                    wake(deadline);
+                                } else {
+                                    const auto& doc = snapshot->get<Document>(record.document_id);
+                                    busy.insert(key);
+                                    if (dispatch) {
+                                        send(key, record, doc);
+                                    } else {
+                                        observe(key, record, doc);
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            void turn() {
-                queue->enqueue("", [this](auto& facts) {
-                    return queue->scheduler().turn(facts, now());
-                });
+            std::string workflow(const Document& record) const {
+                return remote + "/actions/workflows/" + Text(label(record.kind)) + ".yml";
             }
 
-            std::string workflow(const Json& record) const {
-                return remote + "/actions/workflows/" + (record.at("publication") == true ? "publish.yml" : "build.yml");
+            void runRequest(std::string path, gh::Completion done, std::optional<std::string> body = {}) {
+                github->request(
+                    std::move(path),
+                    [this, generation = queue->generation(), done = std::move(done)](int status, auto data, auto link) {
+                        if (generation == queue->generation()) {
+                            done(status, std::move(data), std::move(link));
+                        }
+                    },
+                    std::move(body));
             }
 
-            void send(const std::string& key, const Json& record) {
-                busy.insert(key);
+            void send(Id key, const Attempt& record, const Document& doc) {
                 queue->enqueue(
-                    "",
                     [key](auto& state) {
-                        auto& current = state.at("attempts").at(key);
-                        const bool pending = current.at("dispatch") == "pending" && current.at("run") == 0 && state.at("paused") == false;
+                        auto current = state.template get<Attempt>(key);
+                        const bool pending = current.dispatch_state == Dispatch::Pending && !current.run_id && reserved(current);
                         if (pending) {
-                            current["dispatch"] = "sent";
+                            current.dispatch_state = Dispatch::Sent;
+                            state.put(current);
                         }
                         return pending ? Result{} : Result{409, "dispatch no longer pending"};
                     },
-                    [this, key, record](const auto& result) {
+                    [this, key, number = record.number, kind = Text(label(doc.kind)), operation = doc.operation, endpoint = workflow(doc)](
+                        const auto& result) {
                         if (result.code != 200) {
                             busy.erase(key);
                         } else {
-                            const bool publication = record.at("publication").get<bool>();
-                            Json inputs{{publication ? "publication_id" : "request_id", record.at("id")},
-                                        {"attempt", std::to_string(record.at("attempt").get<unsigned>())},
-                                        {"feed_branch", scheduling.branch}};
-                            if (publication) {
-                                const auto plan = Json::parse(record.at("document").get<std::string>());
-                                inputs["fault"] = plan.at("fault");
-                            }
+                            Json inputs{{kind == "build"     ? "request_id"
+                                         : kind == "publish" ? "publication_id"
+                                                             : "restore_id",
+                                         operation},
+                                        {"attempt", std::to_string(number)}};
                             const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
-                            github->request(
-                                workflow(record) + "/dispatches",
+                            runRequest(
+                                endpoint + "/dispatches",
                                 [this, key](int status, std::string body, const auto&) {
                                     busy.erase(key);
                                     const auto run = Json::parse(body, nullptr, false);
                                     if (status >= 200 && status < 300 && run.is_object() && run.contains("workflow_run_id")) {
                                         applyObservation(key, Json{{"id", run.at("workflow_run_id")}, {"status", "queued"}});
                                     } else if (status == 0 || status >= 400) {
-                                        queue->enqueue("", [this, key, status](auto& state) {
+                                        queue->enqueue([this, key, status](auto& state) {
                                             return queue->scheduler().dispatchFailed(state, key, status, now());
                                         });
+                                    } else {
+                                        wake(now());
                                     }
                                 },
                                 request.dump());
@@ -379,9 +392,9 @@ namespace coreci::app {
                     });
             }
 
-            void applyObservation(const std::string& key, Json run) {
-                if ((run.value("status", "") == "in_progress" || run.value("status", "") == "completed") && run.contains("created_at") &&
-                    run.contains("run_started_at")) {
+            void applyObservation(Id key, Json run) {
+                const auto status = run.value("status", "");
+                if ((status == "in_progress" || status == "completed") && run.contains("created_at") && run.contains("run_started_at")) {
                     try {
                         run["queue_seconds"] = std::max<Time>(0,
                                                               gh::isoTime(run.at("run_started_at").get<std::string>()) -
@@ -390,28 +403,29 @@ namespace coreci::app {
                         // An absent timing does not prevent observing completion.
                     }
                 }
+                const bool confirmed = !run.empty();
                 queue->enqueue(
-                    "",
-                    [this, key, run](auto& state) {
+                    [this, key, run = std::move(run)](auto& state) {
                         return queue->scheduler().observed(state, key, run, now());
                     },
-                    [this, key](const auto&) {
-                        if (const auto* state = queue->state(); state && state->at("attempts").contains(key)) {
-                            const auto& record = state->at("attempts").at(key);
-                            if (record.at("publication") == true && record.at("run_state") == "completed") {
-                                nextFeed = 0;
-                                refreshFeed();
-                            }
-                            if (record.value("cancel_requested", false) && !record.value("cancel_sent", false) &&
-                                record.at("run_state") != "completed" && !busy.contains(key)) {
+                    [this, key, confirmed](const auto& r) {
+                        if (r.code == 200 && confirmed && recovering.erase(key)) {
+                            wake(now());
+                        }
+                        if (const auto state = queue->state(); state && state->rows<Attempt>().contains(key)) {
+                            const auto& record = state->get<Attempt>(key);
+                            if (record.cancel_requested && !record.cancel_sent && record.run_state != RunState::Completed &&
+                                !busy.contains(key)) {
                                 busy.insert(key);
-                                github->request(
-                                    remote + "/actions/runs/" + std::to_string(record.at("run").get<std::uint64_t>()) + "/cancel",
+                                runRequest(
+                                    remote + "/actions/runs/" + std::to_string(*record.run_id) + "/cancel",
                                     [this, key](int status, const auto&, const auto&) {
                                         busy.erase(key);
                                         if (status == 202 || status == 409) {
-                                            queue->enqueue("", [key](auto& state) {
-                                                state["attempts"][key]["cancel_sent"] = true;
+                                            queue->enqueue([key](auto& state) {
+                                                auto a = state.template get<Attempt>(key);
+                                                a.cancel_sent = true;
+                                                state.put(a);
                                                 return Result{};
                                             });
                                         }
@@ -422,216 +436,72 @@ namespace coreci::app {
                     });
             }
 
-            using RunResult = std::function<void(std::optional<Json>)>;
-            using VerifyRun = std::function<void(const Json&, RunResult)>;
-
-            void matchingRun(Json runs, const std::function<bool(const Json&)>& match, const VerifyRun& verify, const RunResult& done) {
-                const auto found = std::ranges::find_if(runs, match);
-                if (found == runs.end()) {
-                    done(std::nullopt);
-                } else if (!verify) {
-                    done(*found);
-                } else {
-                    auto run = *found;
-                    runs.erase(runs.begin(), std::next(found));
-                    verify(run, [this, runs = std::move(runs), match, verify, done](auto result) mutable {
-                        if (result) {
-                            done(std::move(result));
-                        } else {
-                            matchingRun(std::move(runs), match, verify, done);
-                        }
-                    });
-                }
-            }
-
-            void findRun(const std::string& page,
-                         std::function<bool(const Json&)> match,
-                         RunResult done,
-                         VerifyRun verify = {},
-                         std::set<std::string> visited = {}) {
+            void lookup(Id key, const std::string& page, const std::string& title, Time since, std::set<std::string> visited = {}) {
                 visited.insert(page);
-                github->request(
-                    page, [this, match, done, verify, visited = std::move(visited)](int status, std::string body, std::string link) {
-                        const auto result = Json::parse(body, nullptr, false);
-                        if (status == 200 && result.is_object() && result.contains("workflow_runs") &&
-                            result.at("workflow_runs").is_array()) {
-                            matchingRun(result.at("workflow_runs"), match, verify, [this, match, done, verify, visited, link](auto found) {
-                                if (found) {
-                                    done(std::move(found));
-                                } else if (const auto next = gh::nextLink(link, *base);
-                                           std::holds_alternative<std::optional<std::string>>(next)) {
-                                    const auto uri = std::get<std::optional<std::string>>(next);
-                                    if (uri && !visited.contains(gh::httpsUrl(*uri).value().path)) {
-                                        findRun(gh::httpsUrl(*uri).value().path, match, done, verify, visited);
-                                    } else {
-                                        done(uri ? std::nullopt : std::optional{Json::object()});
-                                    }
-                                } else {
-                                    done(std::nullopt);
-                                }
+                runRequest(page, [this, key, title, since, visited = std::move(visited)](int status, std::string body, std::string link) {
+                    const auto data = Json::parse(body, nullptr, false);
+                    std::optional<bool> terminal;
+                    if (status == 200 && data.is_object() && data.contains("workflow_runs") && data.at("workflow_runs").is_array()) {
+                        try {
+                            terminal = std::ranges::none_of(data.at("workflow_runs"), [&](const Json& run) {
+                                return run.at("display_title") == title && gh::isoTime(run.at("created_at").get<std::string>()) >= since &&
+                                       run.at("status") != "completed";
                             });
-                        } else {
-                            done(std::nullopt);
+                        } catch (const std::exception&) {
+                            terminal.reset();
                         }
-                    });
-            }
-
-            void observeOriginal(const std::string& key, std::uint64_t run) {
-                github->request(remote + "/actions/runs/" + std::to_string(run) + "/attempts/1",
-                                [this, key](int status, std::string body, const auto&) {
-                                    busy.erase(key);
-                                    const auto result = Json::parse(body, nullptr, false);
-                                    if (status == 200 && result.is_object() && result.value("run_attempt", 0U) == 1) {
-                                        applyObservation(key, result);
-                                    }
-                                });
-            }
-
-            void observe(const std::string& key, const Json& record) {
-                busy.insert(key);
-                if (record.at("run") != 0) {
-                    observeOriginal(key, record.at("run").get<std::uint64_t>());
-                } else {
-                    const auto title = std::string(record.at("publication") == true ? "publish " : "build ") + key;
-                    findRun(
-                        workflow(record) + "/runs?branch=main&event=workflow_dispatch&per_page=100",
-                        [title](const Json& run) {
-                            return run.value("display_title", "") == title && run.value("run_attempt", 0U) >= 1;
-                        },
-                        [this, key](const std::optional<Json>& run) {
-                            if (run && !run->empty() && run->value("run_attempt", 0U) > 1) {
-                                observeOriginal(key, run->at("id").get<std::uint64_t>());
+                    }
+                    Json observation = Json::object();
+                    std::optional<std::string> nextPage;
+                    if (terminal == true) {
+                        const auto next = gh::nextLink(link, *base);
+                        if (const auto* uri = std::get_if<std::optional<std::string>>(&next)) {
+                            if (uri->has_value()) {
+                                nextPage = gh::httpsUrl(uri->value()).value().path;
                             } else {
-                                busy.erase(key);
-                                if (run) {
-                                    applyObservation(key, run->empty() ? Json{{"not_found", true}} : *run);
-                                }
+                                observation["no_live_match"] = true;
                             }
-                        });
+                        }
+                    } else if (terminal == false) {
+                        observation["no_live_match"] = false;
+                    }
+                    if (nextPage && !visited.contains(*nextPage)) {
+                        lookup(key, *nextPage, title, since, visited);
+                    } else {
+                        busy.erase(key);
+                        applyObservation(key, std::move(observation));
+                    }
+                });
+            }
+
+            void observe(Id key, const Attempt& record, const Document& doc) {
+                if (auto it = recovering.find(key); it != recovering.end()) {
+                    it->second = now() + queue->scheduler().options().poll;
                 }
-            }
-
-            void findRestore(const std::string& head, Time after, std::function<void(std::optional<RestoreProof>)> done) {
-                github->request(
-                    remote + "/git/matching-refs/snapshots/", [this, head, after, done](int code, std::string body, const auto&) {
-                        const auto refs = Json::parse(body, nullptr, false);
-                        std::set<std::string> names;
-                        const auto prefix = "restore " + scheduling.branch + " ";
-                        if (code == 200 && refs.is_array()) {
-                            for (const auto& ref : refs) {
-                                if (ref.at("object").at("sha").get_ref<const std::string&>() == head) {
-                                    names.insert(prefix + ref.at("ref").get<std::string>());
-                                }
-                            }
-                        }
-                        if (names.empty()) {
-                            done(std::nullopt);
-                        } else {
-                            findRun(
-                                remote + "/actions/workflows/restore.yml/runs?branch=main&event=workflow_dispatch&per_page=100",
-                                [names](const Json& run) {
-                                    return run.value("status", "") == "completed" && run.value("conclusion", "") == "success" &&
-                                           names.contains(run.value("display_title", ""));
-                                },
-                                [prefix, done](const std::optional<Json>& run) {
-                                    std::optional<RestoreProof> proof;
-                                    if (run && !run->empty()) {
-                                        proof = RestoreProof{run->at("display_title").get<std::string>().substr(prefix.size()),
-                                                             run->at("restore_completed").get<Time>()};
-                                    }
-                                    done(proof);
-                                },
-                                [this, after](const Json& run, RunResult checked) {
-                                    const auto jobs = remote + "/actions/runs/" + run.at("id").dump() + "/attempts/" +
-                                                      run.at("run_attempt").dump() + "/jobs";
-                                    github->request(jobs, [run, after, checked](int status, std::string body, const auto&) {
-                                        std::optional<Json> proof;
-                                        try {
-                                            if (status == 200) {
-                                                const auto job = Json::parse(body).at("jobs").at(0);
-                                                const auto completed = gh::isoTime(job.at("completed_at").get<std::string>());
-                                                if (job.at("name") == "restore" && job.at("conclusion") == "success" && completed > after) {
-                                                    proof = run;
-                                                    (*proof)["restore_completed"] = completed;
-                                                }
-                                            }
-                                        } catch (const std::exception&) {
-                                        }
-                                        checked(std::move(proof));
-                                    });
-                                });
-                        }
-                    });
-            }
-
-            void acceptFeed(const std::string& head, const Json& snapshots, const Json& ledger, bool pick) {
-                const auto commit = [this, head, snapshots, ledger, pick](const std::optional<RestoreProof>& proof) {
-                    queue->enqueue(
-                        "",
-                        [this, head, snapshots, ledger, proof](auto& state) {
-                            return queue->scheduler().feed(state, head, snapshots, ledger, now(), proof);
-                        },
-                        [this, pick](const auto& result) {
-                            readingFeed = false;
-                            if (pick && result.code == 200) {
-                                turn();
-                            }
-                        });
-                };
-                const auto* state = queue->state();
-                const auto sequence = feedSequence(ledger);
-                if (state && sequence && state->at("head") != "" && state->at("head").get_ref<const std::string&>() != head &&
-                    (state->at("paused") == true || *sequence < state->at("observed_sequence").get<unsigned>())) {
-                    findRestore(head, state->at("head_changed_at").get<Time>(), commit);
+                if (record.run_id) {
+                    runRequest(remote + "/actions/runs/" + std::to_string(*record.run_id) + "/attempts/1",
+                               [this, key](int status, std::string body, const auto&) {
+                                   busy.erase(key);
+                                   auto run = Json::parse(body, nullptr, false);
+                                   if (status != 200 || !run.is_object() || run.value("run_attempt", 0U) != 1) {
+                                       run = Json::object();
+                                   }
+                                   applyObservation(key, std::move(run));
+                               });
                 } else {
-                    commit(std::nullopt);
+                    lookup(key,
+                           workflow(doc) + "/runs?branch=main&event=workflow_dispatch&per_page=100",
+                           Text(label(doc.kind)) + " " + doc.operation + "/" + std::to_string(record.number),
+                           record.dispatched_at);
                 }
             }
 
-            void refreshFeed(bool pick = false) {
-                if (!readingFeed && queue->state()) {
-                    readingFeed = true;
-                    nextFeed = now() + scheduling.poll;
-                    github->request(
-                        remote + "/git/ref/heads/" + scheduling.branch, [this, pick](int status, std::string body, const auto&) {
-                            const auto ref = Json::parse(body, nullptr, false);
-                            if (status == 200 && ref.is_object() && ref.contains("object") && ref["object"].contains("sha")) {
-                                const auto head = ref["object"]["sha"].get<std::string>();
-                                github->request(remote + "/git/matching-refs/snapshots/" + scheduling.branch + "/",
-                                                [this, head, pick](int code, std::string body, const auto&) {
-                                                    const auto refs = Json::parse(body, nullptr, false);
-                                                    if (code == 200 && refs.is_array()) {
-                                                        Json snapshots = Json::object();
-                                                        for (const auto& ref : refs) {
-                                                            snapshots[ref.at("ref").get<std::string>()] = ref.at("object").at("sha");
-                                                        }
-                                                        github->request(
-                                                            remote + "/contents/publications.json?ref=" + head,
-                                                            [this, head, snapshots, pick](int code, std::string body, const auto&) {
-                                                                const auto ledger = Json::parse(body, nullptr, false);
-                                                                if (code == 200 && (ledger.is_array() || ledger.is_object())) {
-                                                                    acceptFeed(head, snapshots, ledger, pick);
-                                                                } else {
-                                                                    readingFeed = false;
-                                                                }
-                                                            },
-                                                            {},
-                                                            true);
-                                                    } else {
-                                                        readingFeed = false;
-                                                    }
-                                                });
-                            } else {
-                                readingFeed = false;
-                            }
-                        });
-                }
-            }
             void routes() {
                 server.setStrictRouting().setCaseInsensitiveRouting(false);
                 server.use([](const Req& req, const Res& res, express::Next& next) {
                     const bool report = req->method == "POST" && req->path.ends_with("/report") && !req->path.ends_with("//report") &&
-                                        (req->path.starts_with("/api/v1/requests/") || req->path.starts_with("/api/v1/publications/")) &&
+                                        (req->path.starts_with("/api/v1/requests/") || req->path.starts_with("/api/v1/publications/") ||
+                                         req->path.starts_with("/api/v1/restores/")) &&
                                         std::ranges::count(req->path, '/') == 5;
                     if (req->path != "/api/v1/github/webhook" && req->body.size() > (report ? 1024U : 64U) * 1024U) {
                         answer(res, 413, "body too large");
@@ -648,15 +518,14 @@ namespace coreci::app {
                     answer(res, 404, "not found");
                 });
             }
-            void finishLoad(bool success) {
+            void finishLoad(bool success, const std::string& reason) {
+                dashboard->failed(success ? "" : reason);
                 loading = false;
                 if (reloadPending) {
                     reloadPending = false;
                     reload();
                 } else {
-                    auto replies = std::move(loadReplies);
-                    loadReplies.clear();
-                    for (const auto& reply : replies) {
+                    for (const auto& reply : std::exchange(loadReplies, {})) {
                         reply(success);
                     }
                 }
@@ -679,21 +548,16 @@ namespace coreci::app {
                         [this](auto result) {
                             if (const auto* problem = std::get_if<gh::Error>(&result)) {
                                 std::cerr << problem->reason << '\n';
-                                dashboard->failed(problem->reason);
-                                finishLoad(false);
+                                finishLoad(false, problem->reason);
                             } else {
                                 auto loaded = std::get<gh::LoadedDeclarations>(std::move(result));
                                 discovered = loaded.releases;
                                 queue->enqueue(
-                                    "declarations reconciled",
                                     [this, loaded = std::move(loaded)](auto& state) {
                                         return queue->scheduler().declarations(state, loaded.catalog, loaded.declarations, loaded.releases);
                                     },
                                     [this](const auto& outcome) {
-                                        dashboard->failed(outcome.code == 200 ? "" : outcome.text);
-                                        nextFeed = 0;
-                                        refreshFeed();
-                                        finishLoad(outcome.code == 200);
+                                        finishLoad(outcome.code == 200, outcome.text);
                                     });
                             }
                         });
@@ -712,7 +576,6 @@ namespace coreci::app {
                     } else {
                         const auto commit = release->at("commit").get<std::string>();
                         queue->enqueue(
-                            "admit " + repo + ":" + tag,
                             [this, repo, tag, commit](auto& state) {
                                 return queue->scheduler().admit(state, repo, tag, commit);
                             },
@@ -734,13 +597,14 @@ namespace coreci::app {
             std::unique_ptr<gh::HttpClient> http;
             std::unique_ptr<mariadb::MariaDBStateStore> store;
             std::unique_ptr<ps::StateSession> queue;
-            std::set<std::string> busy;
+            std::set<Id> busy;
+            std::map<Id, Time> recovering;
             std::string remote;
             Json discovered = Json::array();
-            Time nextFeed = 0;
-            bool readingFeed = false;
-            std::unique_ptr<core::timer::Timer> retry, ticks, reconcileTimer;
-            Options scheduling;
+            std::unique_ptr<core::timer::Timer> retry, reconcileTimer;
+            std::optional<core::timer::Timer> ticks;
+            Time scheduled = std::numeric_limits<Time>::max();
+            bool passPending = false;
             std::int64_t interval = 0;
             double recoveryDelay = 1;
             bool listening = false, fatal = false;

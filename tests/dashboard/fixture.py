@@ -82,26 +82,6 @@ class Provider(BaseHTTPRequestHandler):
             code = str(len(state.codes) + 1)
             state.codes[code] = dict(values, subject=state.subject)
             self.respond(302, headers={'Location': values['redirect_uri'] + '?' + urllib.parse.urlencode(dict(code=code, state=values['state']))})
-        elif '/git/ref/heads/' in path:
-            assert path.endswith('/git/ref/heads/' + state.feed_branch)
-            assert state.feed_response.wait(20), 'feed response fixture not released'
-            self.respond(200, dict(object=dict(sha=state.head)))
-        elif '/git/matching-refs/snapshots/' in path:
-            prefix = 'refs/snapshots/'
-            if not path.endswith('/git/matching-refs/snapshots/'):
-                assert path.endswith('/git/matching-refs/snapshots/' + state.feed_branch + '/')
-                prefix += state.feed_branch + '/'
-            self.respond(200, [dict(ref=ref, object=dict(sha=sha)) for ref, sha in state.snapshots.items() if ref.startswith(prefix)])
-        elif '/git/ref/snapshots/' in path:
-            ref = 'refs/' + path.split('/git/ref/', 1)[1]
-            commit = state.snapshots.get(ref)
-            self.respond(200 if commit else 404, dict(ref=ref, object=dict(sha=commit)) if commit else None)
-        elif path.endswith('/contents/publications.json'):
-            ref, = urllib.parse.parse_qs(query.query)['ref']
-            assert len(ref) == 40
-            assert ref in state.ledgers, f'unexpected publication ledger ref {ref}'
-            state.ledger_reads.append(ref)
-            self.respond(200, state.ledgers[ref])
         elif '/contents/' in path:
             if path.endswith('registry.json'):
                 state.requested.set()
@@ -125,7 +105,10 @@ class Provider(BaseHTTPRequestHandler):
         elif path.endswith('/tags'):
             repo = path.removeprefix('/repos/').removesuffix('/tags')
             records = [dict(name=tag, commit=dict(sha=sha)) for tag, sha in state.tags.get(repo, {}).items()]
-            self.page(path, urllib.parse.parse_qs(query.query), records)
+            if repo in state.tag_responses:
+                self.respond(200, state.tag_responses[repo])
+            else:
+                self.page(path, urllib.parse.parse_qs(query.query), records)
         elif '/actions/runs/' in path:
             parts = path.split('/actions/runs/', 1)[1].split('/')
             identity = int(parts[0])
@@ -205,13 +188,12 @@ class Provider(BaseHTTPRequestHandler):
                 self.respond(200, dict(active=active, sub=claims['sub'], sid=claims['sid'], mfa_verified=True) if active else dict(active=False))
         elif self.path.endswith('/dispatches'):
             values = json.loads(raw)['inputs']
-            publication = self.path.endswith('/actions/workflows/publish.yml/dispatches')
-            assert publication or self.path.endswith('/actions/workflows/build.yml/dispatches')
+            kind = self.path.split('/actions/workflows/', 1)[1].split('.yml/')[0]
+            identity = {'build': 'request_id', 'publish': 'publication_id', 'restore': 'restore_id'}[kind]
+            publication = kind == 'publish'
             assert json.loads(raw)['ref'] == 'main' and json.loads(raw)['return_run_details'] is True
-            identity = 'publication_id' if publication else 'request_id'
-            assert set(values) == {identity, 'attempt', 'feed_branch'} | ({'fault'} if publication else set())
+            assert set(values) == {identity, 'attempt'}
             assert all(isinstance(value, str) for value in values.values())
-            assert values['feed_branch'] == state.feed_branch
             with state.run_lock:
                 state.dispatch_posts.append((values, time.monotonic()))
                 status = state.dispatch_responses.popleft() if state.dispatch_responses else state.dispatch_status
@@ -229,8 +211,8 @@ class Provider(BaseHTTPRequestHandler):
                 state.dropped.put(values)
                 self.respond(204)
             else:
-                title = ('publish ' if publication else 'build ') + values[identity] + '/' + values['attempt']
-                rid = state.create_run(title, group="publish-" + values["feed_branch"] if publication else None)
+                title = f"{kind} {values[identity]}/{values['attempt']}"
+                rid = state.create_run(title)
                 state.dispatches.put((rid, values))
                 assert state.dispatch_response.wait(20), 'dispatch response fixture not released'
                 if (publication and state.ambiguous_publication) or (not publication and state.ambiguous_build):
@@ -251,18 +233,13 @@ class Fixture:
     ci_commit = 'a' * 40
     ci_tree = 'd' * 40
     def __init__(self, build, work, small=False, wrong_host=False, parser=(), virtual_clock=False, wave_deadline=120,
-                 coreci_options=None):
+                 coreci_options=None, executable="core-ci", provider=Provider):
         self.build, self.work = Path(build), Path(work)
         self.codes, self.tokens = {}, {}
         self.refresh_tokens, self.renewals = {}, []
         self.refresh_sequence = 0
         self.offset = 0
         self.next_run = 100
-        self.feed_branch = (coreci_options or {}).get("feed-branch", "feed")
-        self.head = 'f' * 40
-        self.snapshots = {f'refs/snapshots/{self.feed_branch}/pre-x': self.head}
-        self.ledgers = {self.head: []}
-        self.ledger_reads = []
         self.runs = {}
         self.run_attempts = {}
         self.run_jobs = {}
@@ -280,6 +257,7 @@ class Fixture:
         self.run_list_response = threading.Event()
         self.run_list_response.set()
         self.revisions = {}
+        self.tag_responses = {}
         self.tags, self.contents, self.api_requests, self.mints = {}, [], [], 0
         self.subject, self.revoked = 'owner', set()
         self.unavailable = False
@@ -289,8 +267,6 @@ class Fixture:
         self.drop_build = False
         self.cancellations = []
         self.hold_cancellation = False
-        self.feed_response = threading.Event()
-        self.feed_response.set()
         self.dispatch_response = threading.Event()
         self.dispatch_response.set()
         self.requested, self.release = threading.Event(), threading.Event()
@@ -332,9 +308,13 @@ class Fixture:
         if virtual_clock:
             self.clock_path = self.work / 'clock-offset'
             self.clock_path.write_text('0')
-            self.env.update(LD_PRELOAD=str(self.build / 'libcoreci-test-clock.so'), CORECI_TEST_CLOCK_FILE=str(self.clock_path))
+            linked = subprocess.check_output(['ldd', self.build / executable], text=True)
+            preload = [line.split()[2] for line in linked.splitlines() if 'libasan.so' in line and '=>' in line]
+            preload.append(str(self.build / 'libcoreci-test-clock.so'))
+            self.env.update(LD_PRELOAD=':'.join(preload), CORECI_TEST_CLOCK_FILE=str(self.clock_path))
         self.context = ssl.create_default_context(cafile=str(self.cert))
-        self.server = ThreadingHTTPServer(('127.0.0.1', self.api_port), Provider)
+        self.server = ThreadingHTTPServer(('127.0.0.1', self.api_port), provider)
+        self.server.exchanges = []
         self.server.state = self
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(self.cert, self.key_path)
@@ -362,7 +342,7 @@ class Fixture:
             'coreci-redirect.local': dict(host='127.0.0.1', port=self.redirect_port)}
         self.settings['coreci'].update(coreci_options or {})
         self.write_config()
-        self.command = [str(self.build / 'core-ci'), '--config-file', str(self.config_path), 'coreci', 'local', 'tls', 'socket', 'http', 'parser', 'coreci-redirect', 'local', 'coreci']
+        self.command = [str(self.build / executable), '--config-file', str(self.config_path), 'coreci', 'local', 'tls', 'socket', 'http', 'parser', 'coreci-redirect', 'local', 'coreci']
         if parser:
             index = self.command.index('parser') + 1
             self.command[index:index] = parser
@@ -379,27 +359,14 @@ class Fixture:
         self.config_path.write_text('\n'.join('[' + section + ']\n' + '\n'.join(
             key + '=' + json.dumps(value) for key, value in values.items()) for section, values in self.settings.items()) + '\n')
 
-    @property
-    def ledger(self):
-        return self.ledgers[self.head]
-
-    @ledger.setter
-    def ledger(self, value):
-        self.ledgers[self.head] = value
-
-    def restore_run(self, branch, ref, conclusion, completed=None):
-        run = self.create_run(f"restore {branch} {ref}", status="completed", conclusion=conclusion)
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now() if completed is None else completed))
-        self.run_jobs[run, 1] = [dict(name="restore", status="completed", conclusion=conclusion, completed_at=stamp)]
-        return run
-
     def create_run(self, title, status='queued', conclusion=None, group=None):
         with self.run_lock:
             if title not in self.allowed_duplicate_titles and any(run['display_title'] == title for run in self.runs.values()):
                 self.duplicate_titles.append(title)
             identity = self.next_run
             self.next_run += 1
-            self.runs[identity] = dict(id=identity, status=status, conclusion=conclusion, display_title=title, run_attempt=1)
+            self.runs[identity] = dict(id=identity, status=status, conclusion=conclusion, display_title=title, run_attempt=1,
+                                       created_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self.now())))
             if group:
                 previous = self.pending_groups.get(group)
                 if previous and self.runs[previous]["status"] in ("queued", "pending"):
@@ -457,12 +424,18 @@ class Fixture:
 
     def workflow_path(self, values):
         return ('/api/v1/publications/' + values['publication_id'] if 'publication_id' in values
-                else '/api/v1/requests/' + values['request_id'])
+                else '/api/v1/restores/' + values['restore_id'] if 'restore_id' in values else '/api/v1/requests/' + values['request_id'])
 
     def plan_bytes(self, values):
-        response = self.request(self.workflow_path(values) + '/attempts/' + values['attempt'], browser=False)
-        assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
-        return response.read()
+        # Inspect the frozen bytes without claiming or otherwise changing an attempt.
+        key = self.workflow_path(values).rsplit('/', 1)[1].encode().hex()
+        number = int(values['attempt'])
+        query = (f"SELECT HEX(d.body) FROM documents d JOIN attempts a ON a.document_id=d.id "
+                 f"WHERE d.operation=UNHEX('{key}') AND a.number={number}")
+        result = subprocess.check_output(['mariadb', '--no-defaults', '--socket=' + self.env['CORECI_TEST_DB_SOCKET'],
+            '-u', self.env['CORECI_TEST_DB_USER'], '-NB', self.env['CORECI_TEST_DB_NAME'], '-e', query], text=True)
+        assert result.strip()
+        return bytes.fromhex(result.strip())
 
     def plan(self, values):
         return json.loads(self.plan_bytes(values))
@@ -488,7 +461,6 @@ class Fixture:
     def close(self):
         self.release.set()
         self.dispatch_response.set()
-        self.feed_response.set()
         self.run_list_response.set()
         self.process.terminate()
         self.process.wait(timeout=10)
@@ -497,6 +469,8 @@ class Fixture:
         self.server.server_close()
         self.thread.join(timeout=5)
         log = (self.work / 'daemon.log').read_text(errors='replace')
+        diagnostics = [line for line in log.splitlines() if any(marker in line for marker in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:'))]
+        assert not diagnostics, diagnostics[:3]
         assert not any(token in log for token in self.tokens), 'credential appeared in fixture log'
         assert not any(cookie.value in log for cookie in getattr(self, 'jar', ()) if cookie.value), 'browser credential appeared in fixture log'
         assert not any(secret in log for secret in ('fixture-installation', 'fixture-webhook', 'fixture-callback')), 'credential appeared in fixture log'

@@ -14,71 +14,74 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/generated)
+set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS adapters/mariadb/Schema.sql
+             adapters/mariadb/rows.py
+)
+file(READ adapters/mariadb/Schema.sql CORECI_SCHEMA)
+configure_file(adapters/mariadb/Schema.h.in generated/Schema.h @ONLY)
+execute_process(
+    COMMAND
+        ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/adapters/mariadb/rows.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/adapters/mariadb/Schema.sql
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/Rows.h COMMAND_ERROR_IS_FATAL ANY
+)
 enable_testing()
 
 add_library(
-    coreci_core core/Version.cpp core/Scheduler.cpp core/Retention.cpp
-                core/Badge.cpp
+    coreci_core core/Model.cpp core/Version.cpp core/Scheduler.cpp
+                core/Retention.cpp core/Badge.cpp
 )
-target_include_directories(coreci_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(
+    coreci_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+                       ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
 target_compile_options(coreci_core PUBLIC -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(
     coreci_core PUBLIC nlohmann_json::nlohmann_json OpenSSL::Crypto
 )
-add_library(
-    coreci_persistence persistence/StateSession.cpp persistence/StateSql.cpp
-)
+add_library(coreci_persistence persistence/StateSql.cpp)
 target_link_libraries(coreci_persistence PUBLIC coreci_core)
 
-add_executable(X_Scheduler tests/X_Scheduler.cpp)
-target_link_libraries(X_Scheduler PRIVATE coreci_persistence)
-foreach(
-    mode
-    turns
-    projection
-    registry_arrivals
-    active_arrivals
-    admission_stress
-    active_arrival_stress
-    dependency_stress
-    admissions
-    binding
-    openwrt_registration_binding
-    targets_and_receipts
-    attempts
-    closure
-    pending_parent_refresh
-    bound_native_identity
-    identity
-    retry_identity
-    revision_floor
-    observation
-    handoff
-    publications
-    publication_retry_capacity
-    retention
-    retiring_binding
-    expiry
-    expiry_before_turn
-    restore_expiry
-    snapshots
-    backoff
-    persistence
+add_executable(Y_Scheduler tests/Y_Scheduler.cpp)
+target_link_libraries(Y_Scheduler PRIVATE coreci_persistence)
+add_test(NAME Y_Scheduler COMMAND Y_Scheduler)
+add_test(NAME Y_SchemaRows
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_rows.py
 )
-    add_test(NAME X_${mode} COMMAND X_Scheduler ${mode})
-endforeach()
 if(CORECI_WITH_SNODEC)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(BENCH_MARIADB REQUIRED IMPORTED_TARGET libmariadb)
+    add_executable(
+        transition_bench EXCLUDE_FROM_ALL tests/transition_bench.cpp
+                                          tests/bench_alloc.cpp
+    )
+    target_link_libraries(
+        transition_bench PRIVATE coreci_persistence PkgConfig::BENCH_MARIADB
+    )
     add_library(coreci-test-clock SHARED tests/dashboard/Clock.cpp)
-    target_link_libraries(coreci-test-clock PRIVATE ${CMAKE_DL_LIBS})
+    # The loader calls the clock interposer before the sanitizer runtime
+    # initializes.
+    target_compile_options(coreci-test-clock PRIVATE -fno-sanitize=all)
     find_package(
         snodec REQUIRED COMPONENTS db-mariadb http-client net-in-stream-tls
                                    http-server-express-tls-in
     )
     find_package(snodec-auth REQUIRED)
-    if(snodec-auth_VERSION VERSION_LESS 2.0 OR NOT snodec-auth_VERSION VERSION_LESS 2.2)
-        message(FATAL_ERROR "core-ci requires snodec-auth >=2.0,<2.2 (found ${snodec-auth_VERSION})")
+    if(snodec-auth_VERSION VERSION_LESS 2.0 OR NOT snodec-auth_VERSION
+                                               VERSION_LESS 2.2
+    )
+        message(
+            FATAL_ERROR
+                "core-ci requires snodec-auth >=2.0,<2.2 (found ${snodec-auth_VERSION})"
+        )
     endif()
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_library(
         coreci_github
         adapters/github/Protocol.cpp adapters/github/HttpClient.cpp
@@ -92,12 +95,9 @@ if(CORECI_WITH_SNODEC)
     set_property(
         DIRECTORY
         APPEND
-        PROPERTY CMAKE_CONFIGURE_DEPENDS adapters/mariadb/Schema.sql
-                 app/dashboard/index.html app/dashboard/style.css
-                 app/dashboard/app.js
+        PROPERTY CMAKE_CONFIGURE_DEPENDS app/dashboard/index.html
+                 app/dashboard/style.css app/dashboard/app.js
     )
-    file(READ adapters/mariadb/Schema.sql CORECI_SCHEMA)
-    configure_file(adapters/mariadb/Schema.h.in generated/Schema.h @ONLY)
     file(READ app/dashboard/index.html DASHBOARD_HTML)
     file(READ app/dashboard/style.css DASHBOARD_CSS)
     file(READ app/dashboard/app.js DASHBOARD_JS)
@@ -111,8 +111,8 @@ if(CORECI_WITH_SNODEC)
         coreci_mariadb PUBLIC coreci_persistence snodec::db-mariadb
     )
     add_library(
-        coreci_app app/App.cpp app/Config.cpp app/ApiRouter.cpp
-                   app/WebhookRouter.cpp app/Dashboard.cpp
+        coreci_app persistence/StateSession.cpp app/App.cpp app/Config.cpp
+                   app/ApiRouter.cpp app/WebhookRouter.cpp app/Dashboard.cpp
     )
     target_include_directories(
         coreci_app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -121,6 +121,14 @@ if(CORECI_WITH_SNODEC)
         coreci_app
         PUBLIC coreci_github coreci_mariadb snodec::http-server-express-tls-in
                snodec-auth::auth-client
+    )
+    add_executable(
+        coreci-test-apply-failure app/main.cpp tests/apply_failure.cpp
+    )
+    target_link_libraries(coreci-test-apply-failure PRIVATE coreci_app)
+    target_link_options(
+        coreci-test-apply-failure PRIVATE
+        "LINKER:--wrap=_ZN6coreci7Changes5applyERNS_5StateE"
     )
     add_executable(core-ci app/main.cpp)
     target_link_libraries(core-ci PRIVATE coreci_app)
@@ -147,9 +155,14 @@ if(CORECI_WITH_SNODEC)
             $<TARGET_FILE:core-ci>
     )
     set_tests_properties(A_SlimSource PROPERTIES LABELS adapters)
+    add_test(NAME Y_RevisionFloors
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/revision_floor.py --test
+    )
     set(http_cases
         Http
         Http_Dashboard
+        Http_Auth
         Http_SseCoalescing
         Http_SseExpiry
         Http_SseRevocation
@@ -165,30 +178,25 @@ if(CORECI_WITH_SNODEC)
         Http_Pagination
         Http_Rerun
         Http_Report_Size
-        Http_Large_Ledger
+        Http_Apply_Recovery
+        Http_Atomic_Publication
         Http_Publish_Pending
         Http_Repository_Policy
         Http_Restore
     )
     foreach(mode IN LISTS http_cases)
         add_test(
-            NAME X_${mode}
+            NAME Y_${mode}
             COMMAND
                 ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract_x.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract_y.py
                 ${CMAKE_BINARY_DIR} ${mode}
         )
     endforeach()
-    list(TRANSFORM http_cases PREPEND X_)
+    list(TRANSFORM http_cases PREPEND Y_)
     set_tests_properties(
-        ${http_cases}
-        PROPERTIES LABELS
-                   "integration;mariadb"
-                   RUN_SERIAL
-                   TRUE
-                   TIMEOUT
-                   150
-                   ENVIRONMENT
+        Y_RevisionFloors ${http_cases}
+        PROPERTIES LABELS "integration;mariadb" TIMEOUT 150 ENVIRONMENT
                    "PYTHONDONTWRITEBYTECODE=1"
     )
 endif()

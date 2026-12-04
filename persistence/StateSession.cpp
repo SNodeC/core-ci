@@ -1,9 +1,13 @@
 #include "StateSession.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace coreci::persistence {
-    StateSession::StateSession(StateStore& store, Options options, std::function<void()> changed, std::function<bool()> operational)
+    StateSession::StateSession(mariadb::MariaDBStateStore& store,
+                               Options options,
+                               std::function<void(const Changes&)> changed,
+                               std::function<bool()> operational)
         : store(store)
         , driver(std::move(options))
         , changed(std::move(changed))
@@ -16,7 +20,6 @@ namespace coreci::persistence {
 
     void StateSession::start(std::function<void()> onReady, std::function<void(const StoreError&)> onError) {
         if (live(epoch)) {
-            ready = std::move(onReady);
             error = std::move(onError);
             current.reset();
             const auto value = ++epoch;
@@ -26,31 +29,12 @@ namespace coreci::persistence {
                 }
             };
             store.open(
-                [this, value, problem] {
+                [this, value, ready = std::move(onReady)](auto loaded) {
                     if (live(value)) {
-                        store.load(
-                            [this, value](auto loaded) {
-                                if (live(value)) {
-                                    current = std::make_unique<Json>(std::move(loaded));
-                                    if (current->at("initialized") == false) {
-                                        enqueue(
-                                            "startup pause",
-                                            [this](auto& state) {
-                                                state["initialized"] = true;
-                                                return driver.action(
-                                                    state, "dispatch-paused", {{"paused", driver.options().paused.value_or(false)}});
-                                            },
-                                            [this](auto result) {
-                                                if (result.code == 200) {
-                                                    ready();
-                                                }
-                                            });
-                                    } else {
-                                        ready();
-                                    }
-                                }
-                            },
-                            problem);
+                        current = std::move(loaded);
+                        if (current) {
+                            ready();
+                        }
                     }
                 },
                 problem);
@@ -74,44 +58,57 @@ namespace coreci::persistence {
         error(failure);
     }
 
-    void StateSession::recover(const std::string& reason) {
-        if (live(epoch)) {
-            failed({StoreError::Kind::Unavailable, reason});
-        }
-    }
-
-    const Json* StateSession::state() const {
-        return live(epoch) ? current.get() : nullptr;
+    std::shared_ptr<const State> StateSession::state() const {
+        return live(epoch) ? current : nullptr;
     }
 
     const Scheduler& StateSession::scheduler() const {
         return driver;
     }
 
-    void StateSession::enqueue(std::string description, Transition apply, Reply reply) {
+    void StateSession::enqueue(Transition apply, Reply reply) {
         if (state()) {
-            pending.push_back({std::move(description), std::move(apply), std::move(reply)});
+            pending.push_back({std::move(apply), std::move(reply)});
             pump();
         } else if (reply) {
             reply({503, "unavailable"});
         }
     }
 
+    bool StateSession::install(Changes& changes) {
+        bool installed = false;
+        try {
+            changes.apply(*current);
+            installed = true;
+        } catch (const std::exception& e) {
+            store.fail({StoreError::Kind::Unavailable, "cannot apply committed state: " + std::string(e.what())});
+        }
+        return installed;
+    }
     void StateSession::pump() {
         if (!draining) {
             draining = true;
             while (state() && !writing && !pending.empty()) {
                 auto item = std::move(pending.front());
                 pending.pop_front();
-                auto candidate = std::make_shared<Json>(*current);
+                auto changes = std::make_shared<Changes>(*current);
                 Result result;
                 try {
-                    result = item.apply(*candidate);
+                    result = item.apply(*changes);
+                    if (result.code < 400 && changes->graphChanged) {
+                        changes->graph();
+                    }
                 } catch (const std::exception&) {
                     result = {400, "invalid transition details"};
-                    *candidate = *current;
                 }
-                if (*candidate == *current) {
+                if (result.code >= 400 || !changes->durable()) {
+                    if (result.code < 400 && changes->changed()) {
+                        if (install(*changes)) {
+                            changed(*changes);
+                        } else {
+                            result = {503, "rebuilding committed state"};
+                        }
+                    }
                     if (item.reply) {
                         item.reply(result);
                     }
@@ -119,27 +116,17 @@ namespace coreci::persistence {
                     writing = true;
                     active = std::move(item.reply);
                     const auto value = epoch;
-                    store.commit(
-                        *current,
-                        *candidate,
-                        item.description,
-                        [this, candidate, value, result] {
-                            if (live(value)) {
-                                current = std::make_unique<Json>(std::move(*candidate));
-                                auto reply = std::exchange(active, {});
-                                writing = false;
-                                changed();
-                                if (reply) {
-                                    reply(result);
-                                }
-                                pump();
+                    store.commit(*changes, [this, changes, value, result] {
+                        if (live(value) && install(*changes)) {
+                            auto reply = std::exchange(active, {});
+                            writing = false;
+                            changed(*changes);
+                            if (reply) {
+                                reply(result);
                             }
-                        },
-                        [this, value](const auto& failure) {
-                            if (live(value)) {
-                                failed(failure);
-                            }
-                        });
+                            pump();
+                        }
+                    });
                 }
             }
             draining = false;

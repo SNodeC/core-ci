@@ -3,7 +3,6 @@
 registry=SNodeC/Packages:ci/registry.json
 target-catalog=ci/targets.json
 workflow-repository=SNodeC/Packages
-feed-branch=feed
 # Applied once when the fresh database starts. The dashboard persists later changes.
 dispatch-paused=true
 github_slots=20

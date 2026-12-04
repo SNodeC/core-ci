@@ -19,7 +19,7 @@ namespace coreci::app {
                   std::function<void(const Json&, persistence::StateSession::Reply)> admit);
         ~Dashboard();
         void routes(const express::Router& router);
-        void changed();
+        void changed(const Changes* changes = nullptr);
         void failed(const std::string& message);
 
     private:
@@ -35,12 +35,14 @@ namespace coreci::app {
             std::chrono::steady_clock::time_point checked;
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
             bool snapshot = true;
+            Id sequence{}, through{};
             bool open() const;
             void close();
         };
         void keepAlive();
         void revalidate();
-        void sendState(Stream& stream, Json& model) const;
+        void sendState(Stream& stream, const Text& patch = {}) const;
+        void schedule();
         void removeClosedStreams();
         static void armExpiry(const std::shared_ptr<Stream>& stream);
         std::shared_ptr<snodec::auth::OAuthClient> client;
@@ -53,5 +55,7 @@ namespace coreci::app {
         core::timer::Timer heartbeat, authentication;
         std::optional<core::timer::Timer> update;
         std::string loadError;
+        Json pending;
+        Id version{};
     };
 } // namespace coreci::app

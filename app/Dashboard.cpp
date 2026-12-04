@@ -68,18 +68,35 @@ namespace coreci::app {
         }
     }
     void Dashboard::failed(const std::string& message) {
-        loadError = message;
-        changed();
+        if (loadError != message) {
+            loadError = message;
+            pending["load_error"] = message;
+            schedule();
+        }
     }
-    void Dashboard::changed() {
+    void Dashboard::changed(const Changes* changes) {
+        removeClosedStreams();
+        if (!streams.empty() && changes) {
+            dashboardRows(pending, changes->base, changes);
+        } else if (!changes) {
+            for (const auto& stream : streams) {
+                stream->snapshot = true;
+            }
+        }
+        schedule();
+    }
+    void Dashboard::schedule() {
+        ++version;
         if (!update && !streams.empty()) {
             update.emplace(Timer::singleshotTimer(
                 [this] {
                     update.reset();
                     removeClosedStreams();
-                    Json model;
+                    pending["version"] = version;
+                    pending["generated_at"] = now();
+                    const auto patch = std::exchange(pending, Json()).dump();
                     for (const auto& stream : streams) {
-                        sendState(*stream, model);
+                        sendState(*stream, patch);
                     }
                 },
                 0.25));
@@ -117,9 +134,6 @@ namespace coreci::app {
                 });
             }
         };
-        const auto unsupported = [](const Req&, const Res& res) {
-            res->status(405).send("Method not allowed");
-        };
         router.get("/auth/callback", snodec::auth::callback::OAuth2CallbackHandler(client));
         for (const auto& [path, type, bytes] : assets) {
             router.get(path, auth, [this, path, type, bytes](const auto&, const Res& res) {
@@ -129,7 +143,7 @@ namespace coreci::app {
                     asset(res, assetDirectory, path == "/" ? "index.html" : path.substr(1), type);
                 }
             });
-            router.all(path, auth, unsupported);
+            router.all(path, auth, method);
         }
         const auto assetPath = "/dashboard-assets/:file";
         router.get(assetPath, auth, [this](const Req& req, const Res& res) {
@@ -138,6 +152,14 @@ namespace coreci::app {
         });
         router.all(assetPath, auth, method);
 
+        router.get("/api/dashboard/repository/:name", auth, [this](const Req& req, const Res& res) {
+            if (const auto state = queue.state()) {
+                const auto repo = github::decodePath(req->param("name"));
+                res->set("Cache-Control", "no-store").json({{"version", version}, {"items", repositoryPage(*state, repo.value_or(""))}});
+            } else {
+                answer(res, 503, "unavailable");
+            }
+        });
         router.get("/events", auth, [this](const Req& req, const Res& res) {
             removeClosedStreams();
             if (streams.size() >= 64) {
@@ -161,11 +183,10 @@ namespace coreci::app {
                     .set("Transfer-Encoding", "chunked")
                     .sendHeader();
                 armExpiry(stream);
-                Json model;
-                sendState(*stream, model);
+                sendState(*stream);
             }
         });
-        router.all("/events", auth, unsupported);
+        router.all("/events", auth, method);
         router.post("/api/:operation", auth, [this](const auto& req, const Res& res) {
             const auto operation = req->param("operation");
             if (!contentType(req, "application/json")) {
@@ -184,7 +205,6 @@ namespace coreci::app {
                         admit(body, std::move(reply));
                     } else {
                         queue.enqueue(
-                            operation,
                             [this, operation, body](auto& state) {
                                 return queue.scheduler().action(state, operation, body);
                             },
@@ -195,7 +215,7 @@ namespace coreci::app {
                 }
             }
         });
-        router.all("/api/:operation", auth, unsupported);
+        router.all("/api/:operation", auth, method);
     }
     void Dashboard::removeClosedStreams() {
         std::erase_if(streams, std::not_fn(&Stream::open));
@@ -246,8 +266,7 @@ namespace coreci::app {
                                 armExpiry(current);
                             }
                             if (current->snapshot) {
-                                Json model;
-                                sendState(*current, model);
+                                sendState(*current);
                             }
                         }
                     }
@@ -255,20 +274,28 @@ namespace coreci::app {
             }
         }
     }
-    void Dashboard::sendState(Stream& stream, Json& model) const {
+    void Dashboard::sendState(Stream& stream, const Text& patch) const {
         if (stream.user.expiresAt <= WallClock::now()) {
             stream.close();
         } else if (stream.authorization != Auth::Accepted) {
             stream.snapshot = true;
-        } else if (const auto* state = queue.state()) {
-            if (model.is_null()) {
-                model = view(*state, queue.scheduler().options(), now());
-                model.erase("publications");
-                model["load_error"] = loadError;
+        } else if (const auto state = queue.state(); state && (stream.snapshot || stream.through != version)) {
+            const auto& opts = queue.scheduler().options();
+            Text frame;
+            if (stream.snapshot) {
+                Json model{{"email", stream.user.email},
+                           {"load_error", loadError},
+                           {"generated_at", now()},
+                           {"version", version},
+                           {"workflow_repository", opts.workflowRepository},
+                           {"capacity", opts.slots}};
+                dashboardRows(model, *state, nullptr);
+                frame = "event: snapshot\ndata: " + model.dump();
+            } else {
+                frame = "event: patch\ndata: " + patch;
             }
-            model["email"] = stream.user.email;
-            stream.res->sendFragment(std::string("event: ") + (stream.snapshot ? "snapshot" : "update") + "\ndata: " + model.dump() +
-                                     "\n\n");
+            stream.res->sendFragment(frame + "\nid: " + std::to_string(++stream.sequence) + "\n\n");
+            stream.through = version;
             stream.snapshot = false;
         }
     }

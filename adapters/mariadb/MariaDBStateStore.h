@@ -5,30 +5,31 @@
 #include <memory>
 
 namespace coreci::mariadb {
-    class MariaDBStateStore : public persistence::StateStore {
+    struct StoreError {
+        enum class Kind { Unavailable, Corrupt } kind;
+        std::string message;
+    };
+    class MariaDBStateStore {
     public:
-        using StoreError = persistence::StoreError;
-        explicit MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details);
-        ~MariaDBStateStore() override;
-        void setConnectionLost(std::function<void(const std::string&)> callback);
-        void open(std::function<void()> ready, std::function<void(const StoreError&)> error) override;
-        void load(std::function<void(Json)> done, std::function<void(const StoreError&)> error) override;
-        void commit(const Json& before,
-                    const Json& after,
-                    const std::string& description,
-                    std::function<void()> done,
-                    std::function<void(const StoreError&)> error) override;
+        explicit MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details, bool initiallyPaused);
+        ~MariaDBStateStore();
+        void open(std::function<void(std::shared_ptr<State>)> done, std::function<void(const StoreError&)> error);
+        void commit(const Changes& changes, std::function<void()> done);
+
+        void fail(const StoreError& error);
 
     private:
-        void fail(const StoreError& error);
         void execute(const std::string& sql, std::function<void()> done);
         void createSchema(std::size_t index, std::function<void()> done);
         void lockWriter(std::function<void()> done);
-        void checkSchema(std::function<void()> done);
-        void write(std::shared_ptr<std::vector<std::string>> statements, std::size_t index, std::function<void()> done);
+        void load(std::function<void(std::shared_ptr<State>)> done);
+        void read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done);
+        std::set<std::string> present;
+        const bool initiallyPaused;
+        const std::function<void(const std::string&, unsigned)> unavailable = [this](const auto& message, unsigned) {
+            fail({StoreError::Kind::Unavailable, message});
+        };
         database::mariadb::MariaDBClient client;
         std::function<void(const StoreError&)> onFailure;
-        std::function<void(const std::string&)> onLost;
-        bool ready = false;
     };
 } // namespace coreci::mariadb

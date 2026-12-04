@@ -16,8 +16,18 @@ namespace coreci {
         bool operator==(const Version& other) const;
 
     private:
+        friend class VersionRange;
         std::string value;
         std::vector<std::string> numbers;
         std::vector<std::string> pre;
+    };
+    class VersionRange {
+    public:
+        explicit VersionRange(const std::string& range);
+        bool contains(const Version& version) const;
+
+    private:
+        enum class Op { GE, GT, LE, LT, EQ };
+        std::vector<std::pair<Op, Version>> bounds;
     };
 } // namespace coreci

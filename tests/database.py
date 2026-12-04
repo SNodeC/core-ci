@@ -7,7 +7,6 @@ import select
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -89,13 +88,6 @@ class Proxy:
                             cut = matched and ((source is client and boundary == 'before') or
                                 (source is upstream and (boundary == 'read' or
                                  (boundary == 'after' and packet[4:5] == b'\x00'))))
-                            if matched and source is client and boundary == 'slow':
-                                query = query.replace('FROM coreci_targets ORDER BY',
-                                    'FROM coreci_targets JOIN (SELECT SLEEP(3)) AS load_delay ORDER BY')
-                                payload = b'\x03' + query.encode()
-                                packet = len(payload).to_bytes(3, 'little') + packet[3:4] + payload
-                                self.rule = None
-                                self.fired.set()
                             if cut:
                                 self.rule = None
                                 self.fired.set()
@@ -144,7 +136,7 @@ def database():
                 stderr=subprocess.DEVNULL).returncode == 0), 'disposable MariaDB did not start'
             subprocess.run(cli + ['-e', "CREATE DATABASE probe; CREATE USER 'coreci_test'@'localhost'; GRANT ALL ON probe.* TO 'coreci_test'@'localhost'"], check=True)
             proxy = Proxy(endpoint)
-            environment = dict(os.environ, CORECI_TEST_DB_HOST='127.0.0.1', CORECI_TEST_DB_PORT=str(proxy.port),
+            environment = dict(os.environ, CORECI_TEST_DB_SOCKET=str(endpoint), CORECI_TEST_DB_HOST='127.0.0.1', CORECI_TEST_DB_PORT=str(proxy.port),
                 CORECI_TEST_DB_USER='coreci_test', CORECI_TEST_DB_NAME='probe', CORECI_TEST_DB_PASSWORD='',
                 PYTHONDONTWRITEBYTECODE='1')
             yield proxy, cli, environment, work
@@ -154,15 +146,3 @@ def database():
             if server is not None:
                 server.terminate()
                 server.wait(timeout=15)
-
-
-def main():
-    build = Path(sys.argv[1]).resolve()
-    with database() as (_, _, environment, _):
-        result = subprocess.run(['ctest', '--test-dir', str(build), '--output-on-failure', *sys.argv[2:]],
-                                env=environment).returncode
-    return result
-
-
-if __name__ == '__main__':
-    sys.exit(main())

@@ -2,8 +2,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <dlfcn.h>
 #include <fcntl.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -32,8 +32,7 @@ namespace {
 } // namespace
 
 extern "C" int clock_gettime(clockid_t id, timespec* value) noexcept {
-    static const auto original = reinterpret_cast<int (*)(clockid_t, timespec*)>(dlsym(RTLD_NEXT, "clock_gettime"));
-    const int result = original(id, value);
+    const int result = static_cast<int>(syscall(SYS_clock_gettime, id, value));
     const int saved = errno;
     if (result == 0 && (id == CLOCK_REALTIME || id == CLOCK_MONOTONIC || id == CLOCK_REALTIME_COARSE || id == CLOCK_MONOTONIC_COARSE)) {
         *value = adjusted(id, *value);

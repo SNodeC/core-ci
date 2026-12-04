@@ -89,7 +89,7 @@ try {
         row => [row.textContent, row.querySelectorAll("a").length])`);
     assert.equal(blockerRows.length, 11);
     assert.deepEqual(blockerRows.at(-1), ["2 more", 0]);
-    assert.deepEqual(blockerRows.slice(0, 10).map(([, links]) => links), [3, 3, 3, 3, 3, 3, 2, 2, 2, 2]);
+    assert.deepEqual(blockerRows.slice(0, 10).map(([, links]) => links), Array(10).fill(3));
     assert(blockerRows.some(([row]) => row === "a/1.0.0/t1 · build running → b/1.0.0/t1, c/1.0.0/t1"));
     await shot("overview");
 
@@ -128,9 +128,14 @@ try {
     await waitFor(`Boolean(${completed})`);
     assert(await evaluate(`!${completed}.open`));
     const original = await evaluate(`${failed}.querySelector("h3 a").href`);
+    await evaluate(`window.preserved = ${targetRow}.querySelector("details");`);
     await evaluate(`${failed}.querySelector("button").click()`);
     await waitFor(`${rowAfter} && !${rowAfter}.querySelector("button")`);
     assert(await evaluate(`${rowAfter}.querySelector("h3 a").href`) === original);
+
+    assert(await evaluate(`${targetRow}.querySelector("details") === window.preserved && window.preserved.open`));
+    await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
+    await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${targetRow}) && document.querySelector("#connection").textContent === "Live"`);
 
     const item = id.split("/");
     for (const [key, value] of Object.entries({package: item[0], version: item[1], target: item[2], revision: "1"})) {
@@ -140,14 +145,12 @@ try {
     await waitFor(`document.getElementById(${JSON.stringify(id + "/1#attempt-1")})?.open === true`);
     params.set("revision", "99");
     params.set("ci_commit", "a".repeat(40));
-    params.set("feed_commit", "b".repeat(40));
     params.set("identity", "c".repeat(64));
     await command("Page.navigate", {url: origin + "/?" + params});
     await waitFor('document.querySelector("#work h2")?.textContent === "Historical output, no longer retained"');
     const card = 'document.querySelector("#work > div section")';
     assert(await evaluate(`${card}.innerText.includes("1.0.0-99") && ${card}.innerText.includes("${"c".repeat(64)}")`));
     assert(await evaluate(`${card}.querySelector('a[href$="/commit/${"a".repeat(40)}"]') !== null`));
-    assert(await evaluate(`${card}.querySelector('a[href$="/tree/${"b".repeat(40)}"]') !== null`));
     console.log("Dashboard overview, publication run link, elapsed time, repository and historical fallback passed");
 } finally {
     const exited = once(chrome, "exit");

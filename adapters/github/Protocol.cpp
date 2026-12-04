@@ -1,5 +1,7 @@
 #include "Protocol.h"
 
+#include "core/Scheduler.h"
+
 #include <charconv>
 #include <ctime>
 #include <iomanip>
@@ -188,13 +190,7 @@ namespace coreci::github {
              body.size(),
              digest,
              &len);
-        std::string result = "sha256=";
-        const char* hex = "0123456789abcdef";
-        for (unsigned i = 0; i < len; ++i) {
-            result += hex[digest[i] >> 4];
-            result += hex[digest[i] & 15];
-        }
-        return result;
+        return "sha256=" + hex(digest, len);
     }
     bool verify(const std::string& secret, const std::string& body, const std::string& signature) {
         const auto expected = hmac(secret, body);
@@ -252,21 +248,5 @@ namespace coreci::github {
             output = Error{"malformed webhook"};
         }
         return output;
-    }
-    std::variant<std::vector<Tag>, Error> tags(const std::string& body) {
-        std::variant<std::vector<Tag>, Error> result = Error{"malformed tag page"};
-        try {
-            const auto j = nlohmann::json::parse(body);
-            if (j.is_array()) {
-                std::vector<Tag> parsed;
-                for (const auto& tag : j) {
-                    parsed.push_back({tag.at("name").get<std::string>(), tag.at("commit").at("sha").get<std::string>()});
-                }
-                result = parsed;
-            }
-        } catch (const nlohmann::json::exception&) {
-            result = Error{"malformed tag page"};
-        }
-        return result;
     }
 } // namespace coreci::github

@@ -6,6 +6,7 @@
 #include <express/Response.h>
 #include <memory>
 #include <string>
+#include <strings.h>
 namespace coreci::app {
     using Req = std::shared_ptr<express::Request>;
     using Res = std::shared_ptr<express::Response>;
@@ -21,14 +22,7 @@ namespace coreci::app {
     inline bool contentType(const std::shared_ptr<express::Request>& req, const std::string& expected) {
         auto value = req->get("Content-Type");
         value = value.substr(0, value.find(';'));
-        while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
-            value.pop_back();
-        }
-        for (char& c : value) {
-            if (c >= 'A' && c <= 'Z') {
-                c = static_cast<char>(c - 'A' + 'a');
-            }
-        }
-        return value == expected;
+        value.erase(value.find_last_not_of(" \t") + 1);
+        return value.size() == expected.size() && strncasecmp(value.data(), expected.data(), value.size()) == 0;
     }
 } // namespace coreci::app

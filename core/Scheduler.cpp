@@ -2,1292 +2,1475 @@
 
 #include "Version.h"
 
-#include <algorithm>
-#include <charconv>
-#include <map>
 #include <openssl/sha.h>
 #include <ranges>
-#include <set>
-#include <tuple>
 
 namespace coreci {
-    namespace {
-        using Text = std::string;
-
-        Text keyFor(const Json& item) {
-            const auto& target = item.at("target");
-            return item.at("package").get<Text>() + "/" + item.at("version").get<Text>() + "/" +
-                   (target.is_string() ? target : target.at("id")).get<Text>();
-        }
-
-        bool sameOutput(const Json& left, const Json& right) {
-            return keyFor(left) == keyFor(right) && left.at("revision") == right.at("revision") &&
-                   left.value("identity", "") == right.value("identity", "");
-        }
-
-        unsigned eligibility(const Json& state) {
-            return state.at("pass").get<unsigned>() + 1;
-        }
-
-        bool eligible(const Json& state, const Json& item) {
-            return item.at("eligible") <= state.at("pass");
-        }
-
-        template <class State>
-        auto readyItems(State& state) {
-            std::vector<decltype(&state.at("items").front())> ready;
-            for (auto& item : state.at("items")) {
-                if (eligible(state, item) && item.at("state") == "enrolled" && item.value("condition", "").empty() &&
-                    item.contains("desired")) {
-                    ready.push_back(&item);
-                }
-            }
-            std::stable_sort(ready.begin(), ready.end(), [](const auto* a, const auto* b) {
-                return a->at("order") < b->at("order");
-            });
-            return ready;
-        }
-
-        bool wasPublished(const Json& item) {
-            return item.value("published_revision", 0U) == item.at("revision") && item.at("revision") != 0;
-        }
-
-        bool eligibleOutput(const Json& state, const Json& output) {
-            const auto& items = state.at("items");
-            const auto current = items.find(keyFor(output));
-            return current == items.end() || current->at("revision") != output.at("revision") ||
-                   current->value("output_eligible", 0U) <= state.at("pass").get<unsigned>();
-        }
-
-        Version version(const Json& item) {
-            return Version::parse(item.at("version").get<Text>()).value();
-        }
-
-        bool newer(const Json& candidate, const Json& incumbent) {
-            return version(candidate) > version(incumbent) ||
-                   (version(candidate) == version(incumbent) && candidate.at("revision") > incumbent.at("revision"));
-        }
-
-        bool currentPublication(const Json& attempt) {
-            return attempt.at("publication") == true && (reserved(attempt) || !attempt.value("reconciled", false));
-        }
-
-        void finalizeBuild(Json& state, Json& record, Time now, const Options& options);
-        void replaceAttempt(Json& state, Json& old, Time now, const Options& options);
-
-        Json attempt(const Text& id, unsigned number, bool publication, const Text& document, Time now, const Options& options) {
-            return {{"id", id},
-                    {"attempt", number},
-                    {"publication", publication},
-                    {"document", document},
-                    {"run_state", "dispatched"},
-                    {"dispatch", "pending"},
-                    {"run", 0},
-                    {"poll_at", now},
-                    {"queue_at", now + options.queue},
-                    {"reconciled", false}};
-        }
-
-        void enroll(Json& state, const Json& release) {
-            const auto& declaration = state.at("declarations").at(release.at("repo").get<Text>());
-            for (const auto& target : declaration.at("targets")) {
-                Json item = release;
-                item.update({{"package", declaration.at("package")},
-                             {"target", target},
-                             {"revision", 0},
-                             {"state", "enrolled"},
-                             {"eligible", eligibility(state)}});
-                state["items"].emplace(keyFor(item), std::move(item));
-            }
-        }
-
-        struct Selection {
-            Text condition, reason, blocker = "";
-            Json direct = Json::array(), closure = Json::array();
-        };
-
-        bool retired(const Json& state, const Json& output) {
-            const auto& target = output.at("target");
-            const auto key = output.at("package").get<Text>() + "/" + output.at("version").get<Text>() + "/" +
-                             std::to_string(output.at("revision").get<unsigned>()) + "/" +
-                             (target.is_string() ? target : target.at("id")).get<Text>();
-            return std::ranges::any_of(state.at("attempts"), [&](const auto& publication) {
-                return currentPublication(publication) && publication.contains("retiring") && publication.at("retiring").contains(key);
-            });
-        }
-
-        bool inProgress(const Json& item) {
-            return item.at("state") == "processing" || item.at("state") == "built" ||
-                   (item.at("state") == "enrolled" && item.value("condition", "") != "blocked" &&
-                    item.value("condition", "") != "unsupported");
-        }
-
-        void mergeBinding(Selection& selection, const Json& output, const Json& state, const Json& producer) {
-            const auto found = std::ranges::find_if(selection.closure, [&](const auto& bound) {
-                return bound.at("package") == output.at("package");
-            });
-            if (found == selection.closure.end()) {
-                selection.closure.push_back(output);
-            } else if (!sameOutput(*found, output)) {
-                const auto& items = state.at("items");
-                const auto pending = std::ranges::find_if(items, [&](const auto& item) {
-                    return eligible(state, item) &&
-                           (item.at("package") == output.at("package") || item.at("package") == producer.at("package")) &&
-                           item.at("target") == output.at("target") && inProgress(item);
-                });
-                const bool waiting = pending != items.end();
-                selection.condition = waiting ? "waiting" : "blocked";
-                selection.reason = waiting ? "checking dependency refresh" : "closure conflict";
-                const auto& target = output.at("target");
-                selection.blocker =
-                    waiting ? keyFor(*pending)
-                            : output.at("package").get<Text>() + "/" + (target.is_string() ? target : target.at("id")).get<Text>();
-            }
-        }
-
-        Selection resolve(const Json& state, const Json& item) {
-            Selection result;
-            const auto repository = item.at("repo").get<Text>();
-            const auto target = item.at("target").get<Text>();
-            if (!state.at("declarations").contains(repository) || !state.at("catalog").contains(target) ||
-                !state.at("catalog").at(target).contains("runner_prefix")) {
-                result = {"blocked", "target missing"};
-            } else {
-                const auto& declaration = state.at("declarations").at(repository);
-                const auto family = state.at("catalog").at(target).at("family").get<Text>();
-                const bool openwrt = family == "ipk" || family == "apk";
-                const auto& hooks = declaration.at("build");
-                if (!version(item).satisfies(declaration.at("releases").get<Text>())) {
-                    result = {"unsupported", "release outside declaration range"};
-                } else if (std::ranges::find(declaration.at("targets"), Json(target)) == declaration.at("targets").end()) {
-                    result = {"blocked", "target missing"};
-                } else if (!hooks.contains(openwrt ? "openwrt" : family) || (openwrt && !hooks.contains("openwrt_register"))) {
-                    result = {"unsupported", "no " + family + " hook declared"};
-                }
-                for (const auto& dependency : declaration.at("depends_on")) {
-                    if (result.condition.empty()) {
-                        const auto& package = dependency.at("package");
-                        const auto range = dependency.at("version").get<Text>();
-                        const Json* best = nullptr;
-                        const Json* unregistered = nullptr;
-                        const Json* pending = nullptr;
-                        const Json* failed = nullptr;
-                        const Json* targetItem = nullptr;
-                        bool hasTarget = false;
-                        for (const auto& output : state.at("entries")) {
-                            if (!output.value("legacy", false) && output.at("package") == package &&
-                                output.at("target").at("id") == target) {
-                                hasTarget = true;
-                                if (eligibleOutput(state, output) && version(output).satisfies(range) && !retired(state, output) &&
-                                    std::ranges::none_of(output.at("closure"), [&](const auto& bound) {
-                                        return retired(state, bound);
-                                    })) {
-                                    auto& selected = openwrt && output.value("openwrt_register", "").empty() ? unregistered : best;
-                                    if (!selected || newer(output, *selected)) {
-                                        selected = &output;
-                                    }
-                                }
-                            }
-                        }
-                        const auto* baseline = best ? best : unregistered;
-                        for (const auto& candidate : state.at("items")) {
-                            if (candidate.at("package") == package && candidate.at("target") == target) {
-                                targetItem = &candidate;
-                                const bool allowed = eligible(state, candidate);
-                                hasTarget = hasTarget || allowed;
-                                if (allowed && version(candidate).satisfies(range)) {
-                                    const bool refresh =
-                                        unregistered && (!best || newer(*unregistered, *best)) &&
-                                        version(candidate) == version(*unregistered) &&
-                                        (candidate.at("revision") > unregistered->at("revision") ||
-                                         (candidate.at("state") == "enrolled" &&
-                                          state.at("revisions").value(keyFor(candidate), 1U) > unregistered->at("revision")));
-                                    if (!pending && (!baseline || version(candidate) > version(*baseline) || refresh) &&
-                                        inProgress(candidate)) {
-                                        pending = &candidate;
-                                    }
-                                    if (!failed && (candidate.at("state") == "failed" || candidate.value("condition", "") == "blocked")) {
-                                        failed = &candidate;
-                                    }
-                                }
-                            }
-                        }
-                        if (pending || !best) {
-                            result.condition = pending ? "waiting" : "blocked";
-                            const Text blocked =
-                                unregistered ? "dependency " + package.get<Text>() + " lacks openwrt_register at " +
-                                                   unregistered->at("ci_commit").get<Text>()
-                                             : (failed ? "prerequisite failed" : (hasTarget ? "range unsatisfiable" : "target missing"));
-                            result.reason = pending ? "newer prerequisite in progress" : blocked;
-                            const auto* cause = pending ? pending : (unregistered ? unregistered : (failed ? failed : targetItem));
-                            result.blocker = keyFor(cause ? *cause : item);
-                        } else {
-                            for (const auto& bound : best->at("closure")) {
-                                mergeBinding(result, bound, state, *best);
-                            }
-                            auto output = *best;
-                            output["target"] = target;
-                            output["repository"] = output.at("repo");
-                            output.erase("closure");
-                            output.erase("repo");
-                            mergeBinding(result, output, state, *best);
-                            result.direct.push_back({{"package", best->at("package")}, {"identity", best->at("identity")}});
-                        }
-                    }
-                }
-            }
-            if (!result.condition.empty() && result.blocker.empty()) {
-                result.blocker = keyFor(item);
-            }
-            return result;
-        }
-
-        bool reaches(const Json& state, const Json& item, const Json& root, std::set<Text>& visited) {
-            const auto id = keyFor(item);
-            bool found = false;
-            if (visited.insert(id).second && state.at("declarations").contains(item.at("repo").get<Text>())) {
-                const auto& declaration = state.at("declarations").at(item.at("repo").get<Text>());
-                for (const auto& dependency : declaration.at("depends_on")) {
-                    found = found || std::ranges::any_of(state.at("items"), [&](const auto& related) {
-                                return eligible(state, related) && related.at("package") == dependency.at("package") &&
-                                       related.at("target") == item.at("target") &&
-                                       version(related).satisfies(dependency.at("version").get<Text>()) &&
-                                       related.at("state") == "enrolled" && related.value("condition", "") != "unsupported" &&
-                                       (keyFor(related) == keyFor(root) || reaches(state, related, root, visited));
-                            });
-                }
-            }
-            return found;
-        }
-
-        Json targetEnvironment(const Json& state, const Json& item) {
-            auto target = state.at("catalog").at(item.at("target").get<Text>());
-            target.erase("runner_prefix");
-            return target;
-        }
-
-        Json frozen(const Json& state, const Json& item, const Selection& selection) {
-            const auto& declaration = state.at("declarations").at(item.at("repo").get<Text>());
-            return {{"package", item.at("package")},
-                    {"repo", item.at("repo")},
-                    {"commit", item.at("commit")},
-                    {"ci_commit", declaration.at("ci_commit")},
-                    {"version", item.at("version")},
-                    {"revision", item.at("revision")},
-                    {"target", targetEnvironment(state, item)},
-                    {"feed_commit", state.at("head")},
-                    {"closure", selection.closure},
-                    {"contract", "Xv2"}};
-        }
-
-        Text buildIdentity(const Json& state, const Json& item, const Selection& selection) {
-            const auto& declaration = state.at("declarations").at(item.at("repo").get<Text>());
-            Json identities = Json::array();
-            for (const auto& binding : selection.closure) {
-                identities.push_back(Json::array({keyFor(binding), binding.at("revision"), binding.at("identity")}));
-            }
-            return sha256(
-                Json::array({item.at("commit"), declaration.at("tree"), targetEnvironment(state, item), "Xv2", identities}).dump());
-        }
-
-        void updateDesired(Json& state) {
-            for (auto& item : state["items"]) {
-                if (eligible(state, item)) {
-                    const auto selection = resolve(state, item);
-                    if (item.at("state") == "enrolled") {
-                        item["condition"] = selection.condition;
-                        item["reason"] = selection.reason;
-                    }
-                    if (selection.condition.empty()) {
-                        const auto identity = buildIdentity(state, item, selection);
-                        item["desired"] = identity;
-                        if ((item.at("state") == "published" || item.at("state") == "failed") && item.value("identity", "") != identity) {
-                            const auto declaration = state.at("declarations").at(item.at("repo").get<Text>());
-                            const bool declarationChanged = declaration.at("tree") != item.value("tree", "");
-                            const bool newest = !std::ranges::any_of(state.at("entries"), [&](const auto& output) {
-                                return !output.value("legacy", false) && output.at("package") == item.at("package") &&
-                                       eligibleOutput(state, output) && output.at("target").at("id") == item.at("target") &&
-                                       version(output) > version(item);
-                            });
-                            if (declarationChanged || newest || item.at("state") == "failed") {
-                                item["state"] = "enrolled";
-                            }
-                        }
-                    } else {
-                        item.erase("desired");
-                    }
-                }
-            }
-            for (auto& item : state["items"]) {
-                if (eligible(state, item) && item.at("state") == "enrolled" && item.value("condition", "") == "waiting") {
-                    std::set<Text> visited;
-                    if (reaches(state, item, item, visited)) {
-                        item["condition"] = "blocked";
-                        item["reason"] = "cycle";
-                    }
-                }
-            }
-        }
-
-        void makeBuild(Json& state, Json& item, const Selection& selection, Time now, const Options& options) {
-            const auto id = keyFor(item);
-            unsigned number = 1;
-            Text request, registration;
-            Json inputs, bindings = selection.direct;
-            if (item.value("retry", false) && !wasPublished(item) && item.at("desired") == item.at("identity")) {
-                request = item.at("request").get<Text>();
-                number = item.at("attempt").get<unsigned>() + 1;
-                auto& previous = state["attempts"][attemptKey(request, number - 1)];
-                inputs = Json::parse(previous.at("document").get<Text>()).at("inputs");
-                bindings = previous.at("bindings");
-                registration = previous.value("openwrt_register", "");
-                previous["fenced"] = true;
-            } else {
-                const auto revision = state.at("revisions").value(id, 1U);
-                state["revisions"][id] = revision + 1;
-                item["revision"] = revision;
-                inputs = frozen(state, item, selection);
-                state["next"] = state.at("next").get<unsigned>() + 1;
-                const auto& route = state.at("catalog").at(item.at("target").get<Text>()).at("runner_prefix");
-                request = route.get<Text>() + "." + std::to_string(state.at("next").get<unsigned>());
-                const auto& declaration = state.at("declarations").at(item.at("repo").get<Text>());
-                item["tree"] = declaration.at("tree");
-                registration = declaration.at("build").value("openwrt_register", "");
-                item["identity"] = item.at("desired");
-            }
-            const Json document{{"request", request}, {"attempt", number}, {"inputs", inputs}};
-            auto record = attempt(request, number, false, document.dump(), now, options);
-            record.update({{"item", id}, {"pin", inputs.at("feed_commit")}, {"bindings", bindings}, {"openwrt_register", registration}});
-            item.update({{"request", request}, {"attempt", number}, {"state", "processing"}});
-            item.erase("condition");
-            item.erase("retry");
-            state["attempts"][attemptKey(request, number)] = std::move(record);
-        }
-
-        bool publicationWork(const Json& state, Time now) {
-            const bool retirement = state.value("retirement_at", Time{0}) > 0 && state.value("retirement_at", Time{0}) <= now &&
-                                    !state.value("legacy_retired", false);
-            return retirement || state.value("retention", "") == "pending" ||
-                   std::ranges::any_of(state.at("items"),
-                                       [&](const auto& item) {
-                                           return item.at("state") == "built" && eligible(state, item) && !item.contains("publication");
-                                       }) ||
-                   std::ranges::any_of(state.at("attempts"), [](const auto& source) {
-                       return source.contains("restore_identity");
-                   });
-        }
-
-        void reservePublication(Json& state, Time now, const Options& options) {
-            const auto serial = state.at("next").get<unsigned>() + 1;
-            const auto id = "p." + std::to_string(serial);
-            state["next"] = serial;
-            auto record = attempt(id, 1, true, "", now, options);
-            record["dispatch"] = "batching";
-            record["batch_at"] = now + options.batch;
-            state["attempts"][attemptKey(id, 1)] = std::move(record);
-        }
-
-        void publicationPlan(Json& state, Json& record, const Json& items, Time now, Time queueStart, const Options& options) {
-            Json deletion = Json::array();
-            const auto number = record.at("attempt").get<unsigned>();
-            const auto id = record.at("id").get<Text>();
-            const auto retire = retirements(state.at("entries"), now, items);
-            record["retiring"] = Json::object();
-            for (const auto& item : retire) {
-                const Text key = item[0].get<Text>() + "/" + item[1].get<Text>() + "/" + std::to_string(item[2].get<unsigned>()) + "/" +
-                                 item[3].get<Text>();
-                record["retiring"][key] = true;
-            }
-            std::set<Text> pins{state.at("head").get<Text>()};
-            for (const auto& candidate : state.at("attempts")) {
-                if (candidate.contains("pin")) {
-                    const auto& item = state.at("items").at(candidate.at("item").get<Text>());
-                    if (reserved(candidate) ||
-                        (item.at("request") == candidate.at("id") &&
-                         (item.at("state") == "built" || item.value("retry", false) ||
-                          (item.at("state") == "failed" && item.value("identity", "") == item.value("desired", ""))))) {
-                        pins.insert(candidate.at("pin").get<Text>());
-                    }
-                }
-            }
-            for (const auto& [ref, commit] : state.at("snapshots").items()) {
-                if (!ref.ends_with("/pre-x") && !pins.contains(commit.get<Text>()) &&
-                    std::ranges::find(state.at("rollback"), Json(ref)) == state.at("rollback").end()) {
-                    deletion.push_back(ref);
-                }
-            }
-            const bool fault = number == 1 && !options.fault.empty() && state["faults"].emplace(options.fault, true).second;
-            const bool legacy = state.value("retirement_at", Time{0}) > 0 && state.value("retirement_at", Time{0}) <= now &&
-                                !state.value("legacy_retired", false);
-            const Json plan{{"publication", id},
-                            {"attempt", number},
-                            {"feed_branch", options.branch},
-                            {"expected_head", state.at("head")},
-                            {"items", items},
-                            {"retirements", retire},
-                            {"retire_legacy_apt", legacy},
-                            {"delete_snapshots", deletion},
-                            {"deadline", queueStart + options.queue + options.execution},
-                            {"acknowledged_receipts", state.at("acks")},
-                            {"legacy_dates", state.at("legacy_dates")},
-                            {"fault", fault ? "after_push" : "none"}};
-            record["document"] = plan.dump();
-            record["dispatch"] = "pending";
-            record["queue_at"] = queueStart + options.queue;
-            if (items.empty() && retire.empty() && !legacy) {
-                record["run_state"] = "completed";
-                record["reconciled"] = true;
-                record["dispatch"] = "sent";
-            }
-        }
-
-        Json publicationItem(const Json& source, const Json& identity) {
-            const auto frozen = Json::parse(source.at("document").get<Text>()).at("inputs");
-            Json entry = source.at("report");
-            for (const auto* key : {"package", "version", "revision", "target", "repo", "commit", "ci_commit", "closure"}) {
-                entry[key] = frozen.at(key);
-            }
-            entry.update({{"bindings", source.at("bindings")},
-                          {"request", source.at("id")},
-                          {"attempt", source.at("attempt")},
-                          {"run_id", source.at("run")},
-                          {"identity", identity},
-                          {"openwrt_register", source.value("openwrt_register", "")}});
-            return entry;
-        }
-
-        Json frozenPublication(const Json& state, const Json& record) {
-            const auto number = record.at("attempt").get<unsigned>();
-            const auto& source = record.at("document") == "" && number > 1
-                                     ? state.at("attempts").at(attemptKey(record.at("id").get<Text>(), number - 1))
-                                     : record;
-            return Json::parse(source.at("document").get<Text>());
-        }
-
-        void freezePublication(Json& state, Json& record, Time now, const Options& options) {
-            Json items = Json::array();
-            if (record.at("attempt") > 1) {
-                items = frozenPublication(state, record).at("items");
-            } else {
-                for (auto& item : state["items"]) {
-                    if (item.at("state") == "built" && eligible(state, item) && !item.contains("publication")) {
-                        const auto& source =
-                            state.at("attempts").at(attemptKey(item.at("request").get<Text>(), item.at("attempt").get<unsigned>()));
-                        items.push_back(publicationItem(source, item.at("identity")));
-                        item["publication"] = record.at("id");
-                    }
-                }
-                for (const auto& source : state.at("attempts")) {
-                    if (source.contains("restore_identity")) {
-                        items.push_back(publicationItem(source, source.at("restore_identity")));
-                    }
-                }
-            }
-            publicationPlan(state, record, items, now, now, options);
-        }
-    } // namespace
-
-    Json initialState() {
-        Json state = {{"pass", 0},
-                      {"next", 0},
-                      {"paused", false},
-                      {"initialized", false},
-                      {"discovery_ready", false},
-                      {"head", ""},
-                      {"head_changed_at", 0},
-                      {"observed_sequence", 0},
-                      {"feed_status", ""},
-                      {"legacy_retired", false},
-                      {"retention", ""},
-                      {"retirement_at", 0},
-                      {"cutoff_open", false}};
-        for (const auto* name :
-             {"catalog", "declarations", "releases", "items", "attempts", "revisions", "snapshots", "faults", "legacy_dates"}) {
-            state[name] = Json::object();
-        }
-        for (const auto* name : {"entries", "rollback", "acks"}) {
-            state[name] = Json::array();
-        }
-        return state;
-    }
-
-    std::string sha256(const std::string& bytes) {
+    std::string hex(const unsigned char* bytes, std::size_t length) {
         static constexpr char digits[] = "0123456789abcdef";
-        unsigned char hash[SHA256_DIGEST_LENGTH];
-        SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), hash);
-        std::string result;
-        for (const auto byte : hash) {
-            result += digits[byte >> 4];
-            result += digits[byte & 15];
+        Text value;
+        value.reserve(2 * length);
+        for (std::size_t i = 0; i < length; ++i) {
+            value += digits[bytes[i] >> 4];
+            value += digits[bytes[i] & 15];
         }
-        return result;
+        return value;
     }
-
-    std::string attemptKey(const std::string& id, unsigned number) {
-        return id + "/" + std::to_string(number);
+    std::string sha256(const std::string& bytes) {
+        unsigned char digest[SHA256_DIGEST_LENGTH];
+        SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), digest);
+        return hex(digest, sizeof(digest));
     }
-
-    bool stableTag(const std::string& tag) {
-        const auto parsed = Version::parse(tag);
-        return parsed && tag.starts_with('v') && tag.find_first_of("-+") == std::string::npos;
+    bool stableTag(const Text& tag) {
+        const auto ver = Version::parse(tag);
+        return tag.starts_with('v') && ver && !ver->prerelease() && tag.find('+') == Text::npos;
     }
-
-    bool reserved(const Json& attempt) {
-        return attempt.at("run_state") != "completed" && attempt.at("run_state") != "superseded";
-    }
-
-    static std::optional<unsigned> publicationSequence(const Text& id) {
-        std::optional<unsigned> sequence;
-        if (id.starts_with("p.")) {
-            unsigned number = 0;
-            const auto parsed = std::from_chars(id.data() + 2, id.data() + id.size(), number);
-            if (parsed.ec == std::errc{} && parsed.ptr == id.data() + id.size() && number > 0) {
-                sequence = number;
-            }
-        }
-        return sequence;
-    }
-
-    std::optional<unsigned> feedSequence(const Json& ledger) {
-        std::optional<unsigned> sequence = ledger.is_array() ? std::optional{0U} : std::nullopt;
-        if (ledger.contains("publication") && ledger.at("publication").is_string()) {
-            sequence = publicationSequence(ledger.at("publication").get_ref<const Text&>());
-        }
-        return sequence;
-    }
-
     Scheduler::Scheduler(Options options)
         : config(std::move(options)) {
     }
-
     const Options& Scheduler::options() const {
         return config;
     }
-
-    Result Scheduler::admit(Json& state, const std::string& repo, const std::string& tag, const std::string& commit) const {
-        Result result;
-        const auto key = repo + ":" + tag;
-        if (!stableTag(tag) || !state.at("declarations").contains(repo)) {
-            result = {400, "invalid release or repository"};
-        } else if (state.at("releases").contains(key)) {
-            if (state.at("releases").at(key).at("commit") != commit) {
-                result = {409, "retag conflict"};
+    namespace {
+        void require(bool test, const Text& reason) {
+            if (!test) {
+                throw std::invalid_argument(reason);
             }
+        }
+        bool digest(const Text& value, std::size_t length) {
+            return value.size() == length && value.find_first_not_of("0123456789abcdef") == Text::npos;
+        }
+        const Text& str(const Json& j, const char* key) {
+            return j.at(key).get_ref<const Text&>();
+        }
+        Id namedItem(const Changes& s, const Text& name) {
+            Id result{};
+            const auto first = name.find('/'), last = name.rfind('/');
+            if (first < last) {
+                const auto version = name.substr(first + 1, last - first - 1);
+                const auto release = s.lookup<Release>({s.lookup<Package>(name.substr(0, first)), Version::parse(version)});
+                if (release && s.get<Release>(release).version == version) {
+                    result = s.lookup<Item>({release, s.lookup<Target>(name.substr(last + 1))});
+                }
+            }
+            return result;
+        }
+        template <class T>
+        Json wire(const std::optional<T>& v) {
+            return v ? Json(*v) : Json(nullptr);
+        }
+        const Release& release(const Changes& s, const Item& i) {
+            return s.get<Release>(i.release_id);
+        }
+        const Package& package(const Changes& s, const Item& i) {
+            return s.get<Package>(release(s, i).package_id);
+        }
+        const Repository& repository(const Changes& s, const Item& i) {
+            return s.get<Repository>(package(s, i).repository_id);
+        }
+        Text key(const Changes& s, const Item& i) {
+            return package(s, i).name + "/" + release(s, i).version + "/" + s.get<Target>(i.target_id).name;
+        }
+        bool taken(const Item& i) {
+            return i.disposition == Disposition::Queued || i.state == ItemState::Processing || i.state == ItemState::Built;
+        }
+        void enroll(Changes& s, Id rid, const Declaration& decl) {
+            for (const auto& name : decl.targets) {
+                const auto target = s.lookup<Target>(name);
+                if (target && !s.lookup<Item>({rid, target})) {
+                    SeedKey key{decl.package, s.get<Release>(rid).version, name};
+                    auto* seed = s.find<Seed>(key);
+                    Item item{.id = s.next<Item>(),
+                              .release_id = rid,
+                              .target_id = target,
+                              .eligible = s.pass() + 1,
+                              .next_revision = seed ? seed->next_revision : 1};
+                    s.put(item);
+                    if (seed) {
+                        s.erase<Seed>(key);
+                    }
+                    s.graphChanged = true;
+                }
+            }
+        }
+        void reset(Item& item, Id eligible) {
+            item.state = ItemState::Enrolled;
+            item.disposition = Disposition::None;
+            item.reason.clear();
+            item.eligible = eligible;
+        }
+    } // namespace
+    Result Scheduler::admit(Changes& s, const Text& repo, const Text& tag, const Text& commit) const {
+        Result r;
+        auto id = s.lookup<Repository>(repo);
+        if (!id || !stableTag(tag) || !s.get<Repository>(id).declaration) {
+            r = {400, "invalid release or repository"};
         } else {
-            const auto order = state.at("next").get<unsigned>() + 1;
-            state["next"] = order;
-            const Json release{{"repo", repo},
-                               {"tag", tag},
-                               {"version", tag.substr(1)},
-                               {"commit", commit},
-                               {"order", order},
-                               {"eligible", eligibility(state)}};
-            state["releases"][key] = release;
-            enroll(state, release);
+            const auto& decl = s.declaration(id);
+            auto pkg = s.lookup<Package>(decl.package);
+            auto version = tag.substr(1);
+            auto prior = s.lookup<Release>({pkg, Version::parse(version)});
+            if (!prior) {
+                auto rid = s.next<Release>();
+                s.put(Release{rid, pkg, version, commit});
+                enroll(s, rid, decl);
+            } else if (s.get<Release>(prior).source_commit != commit) {
+                r = {409, "retag conflict"};
+            }
         }
-        return result;
+        return r;
     }
-
-    Result Scheduler::declarations(Json& state, const Json& catalog, const Json& declarations, const Json& releases) const {
-        state["discovery_ready"] = true;
-        Json effective = declarations;
-        for (auto& [repo, declaration] : effective.items()) {
-            const auto& published = state.at("declarations");
-            if (published.contains(repo) && published.at(repo).at("tree") == declaration.at("tree")) {
-                declaration["ci_commit"] = published.at(repo).at("ci_commit");
-            }
-        }
-        if (state.at("catalog") != catalog || state.at("declarations") != effective) {
-            for (auto& item : state["items"]) {
-                const auto repo = item.at("repo").get<Text>();
-                const auto target = item.at("target").get<Text>();
-                if (state.at("declarations").value(repo, Json{}) != effective.value(repo, Json{}) ||
-                    state.at("catalog").value(target, Json{}) != catalog.value(target, Json{})) {
-                    item["eligible"] = eligibility(state);
-                }
-            }
-            state["catalog"] = catalog;
-            state["declarations"] = effective;
-            for (const auto& release : state.at("releases")) {
-                if (declarations.contains(release.at("repo").get<Text>())) {
-                    enroll(state, release);
-                }
-            }
-        }
+    Result Scheduler::declarations(Changes& s, const Json& catalog, const Json& decls, const Json& releases) const {
         Result result;
-        for (const auto& [repo, _] : effective.items()) {
-            std::optional<Version> previous;
-            for (const auto& existing : state.at("releases")) {
-                if (existing.at("repo") == repo && (!previous || version(existing) > *previous)) {
-                    previous = version(existing);
+        std::set<Id> targets, repos;
+        for (const auto& [name, env] : catalog.items()) {
+            auto id = s.lookup<Target>(name);
+            if (!id || !s.get<Target>(id).environment || *s.get<Target>(id).environment != env) {
+                if (!id) {
+                    id = s.next<Target>();
+                }
+                s.put(Target{id, name, std::optional{env}});
+                targets.insert(id);
+            }
+        }
+        for (const auto& [name, id] : std::get<Unique<Target>>(s.base.catalog)) {
+            if (!catalog.contains(name) && s.get<Target>(id).environment) {
+                auto target = s.get<Target>(id);
+                target.environment.reset();
+                s.put(target);
+                targets.insert(id);
+            }
+        }
+        for (const auto& [name, id] : std::get<Unique<Repository>>(s.base.catalog)) {
+            if (!decls.contains(name) && s.get<Repository>(id).declaration) {
+                auto repo = s.get<Repository>(id);
+                repo.declaration.reset();
+                s.put(repo);
+                repos.insert(id);
+            }
+        }
+        for (const auto& [name, data] : decls.items()) {
+            auto id = s.lookup<Repository>(name);
+            if (!id || !s.get<Repository>(id).declaration || s.get<Repository>(id).ci_tree != str(data, "tree")) {
+                if (!id) {
+                    id = s.next<Repository>();
+                }
+                repos.insert(id);
+                s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}});
+            }
+            auto pkg = s.lookup<Package>(data.at("package"));
+            if (!pkg) {
+                pkg = s.next<Package>();
+                s.put(Package{pkg, data.at("package"), id});
+            } else if (s.get<Package>(pkg).repository_id != id) {
+                result = {409, "package already owned"};
+            }
+            const auto highest = s.highestRelease(pkg);
+            const auto& decl = s.declaration(id);
+            if (repos.contains(id) || std::ranges::any_of(decl.targets, [&](const Text& t) {
+                    return targets.contains(s.lookup<Target>(t));
+                })) {
+                s.group<Release>(pkg, [&](const Release& release) {
+                    enroll(s, release.id, decl);
+                });
+            }
+            std::vector<const Json*> tags;
+            for (const auto& tag : releases) {
+                if (tag.at("repo") == name && stableTag(str(tag, "tag"))) {
+                    tags.push_back(&tag);
                 }
             }
-            std::vector<const Json*> candidates;
-            for (const auto& release : releases) {
-                const auto tag = release.at("tag").get<Text>();
-                if (release.at("repo") == repo &&
-                    (state.at("releases").contains(repo + ":" + tag) || !previous || Version::parse(tag).value() > *previous)) {
-                    candidates.push_back(&release);
-                }
-            }
-            std::sort(candidates.begin(), candidates.end(), [](const Json* a, const Json* b) {
-                return Version::parse(a->at("tag").get<Text>()).value() < Version::parse(b->at("tag").get<Text>()).value();
+            std::ranges::sort(tags, {}, [](const auto* tag) {
+                return Version::parse(str(*tag, "tag"));
             });
-            for (const auto* release : candidates) {
-                if (previous || release == candidates.back()) {
-                    const auto admitted = admit(state, repo, release->at("tag").get<Text>(), release->at("commit").get<Text>());
+            for (auto* tag : tags) {
+                if ((!highest && tag == tags.back()) || (highest && Version::parse(str(*tag, "tag")) >= highest)) {
+                    auto admitted = admit(s, name, str(*tag, "tag"), str(*tag, "commit"));
                     if (admitted.code != 200) {
                         result = admitted;
                     }
                 }
             }
         }
-        return result;
-    }
-
-    Result Scheduler::action(Json& state, const std::string& name, const Json& body) const {
-        Result result;
-        if (name == "dispatch-paused" && body.contains("paused") && body.at("paused").is_boolean()) {
-            state["paused"] = body.at("paused");
-            if (state.at("paused") == false && state.at("feed_status").get<Text>().starts_with("restored to ")) {
-                state["feed_status"] = "";
-            }
-        } else if (name == "retry" && body.contains("item") && body.at("item").is_string() &&
-                   state.at("items").contains(body.at("item").get<Text>())) {
-            auto& item = state["items"][body.at("item").get<Text>()];
-            const auto selection = resolve(state, item);
-            if (item.at("state") == "failed" && selection.condition.empty() &&
-                buildIdentity(state, item, selection) == item.at("identity").get<Text>()) {
-                item["state"] = wasPublished(item) ? "built" : "enrolled";
-                item["retry"] = !wasPublished(item);
-                item["eligible"] = eligibility(state);
-            } else {
-                result = {409, "item is not eligible for retry"};
-            }
-        } else {
-            result = {400, "invalid dashboard action"};
-        }
-        return result;
-    }
-
-    Result Scheduler::turn(Json& state, Time now) const {
-        for (auto& record : state["attempts"]) {
-            if (record.at("publication") == false && record.at("run_state") == "completed") {
-                finalizeBuild(state, record, now, config);
-            }
-        }
-        if (!state.value("cutoff_open", false) && std::ranges::any_of(state.at("items"), [&](const auto& item) {
-                return !eligible(state, item);
-            })) {
-            state["pass"] = eligibility(state);
-            state["cutoff_open"] = true;
-        } else {
-            updateDesired(state);
-            if (state.at("paused") == false && state.at("feed_status") == "" &&
-                std::ranges::any_of(state.at("snapshots"), [&](const Json& commit) {
-                    return commit == state.at("head");
-                })) {
-                auto& attempts = state["attempts"];
-                auto used = static_cast<unsigned>(std::ranges::count_if(attempts, reserved));
-                const auto publication = std::ranges::find_if(attempts, currentPublication);
-                if (used < config.slots && publication == attempts.end() && publicationWork(state, now)) {
-                    reservePublication(state, now, config);
-                    ++used;
-                } else if (used < config.slots && publication != attempts.end() && !reserved(*publication) &&
-                           publication->contains("retry_at")) {
-                    replaceAttempt(state, *publication, now, config);
-                    ++used;
-                }
-                for (auto& record : state["attempts"]) {
-                    if (record.at("dispatch") == "batching" && !record.at("reconciled").get<bool>() &&
-                        record.at("batch_at").get<Time>() <= now) {
-                        freezePublication(state, record, now, config);
-                        if (!reserved(record)) {
-                            --used;
-                        }
-                        if (!record.at("retiring").empty()) {
-                            updateDesired(state);
+        if (!targets.empty() || !repos.empty()) {
+            auto resetNodes = [&](const auto& ids, const auto& rows) {
+                for (auto id : ids) {
+                    if (auto row = rows.find(id); row != rows.end()) {
+                        for (const auto* node : row->second.nodes) {
+                            auto item = s.item(*node);
+                            if (!taken(item)) {
+                                reset(item, s.pass() + 1);
+                                s.put(item);
+                            }
                         }
                     }
                 }
-                const auto ready = readyItems(state);
-                for (std::size_t i = 0; i < ready.size() && used < config.slots; ++i, ++used) {
-                    makeBuild(state, *ready[i], resolve(state, *ready[i]), now, config);
-                }
-            }
-            state["cutoff_open"] = false;
+            };
+            resetNodes(targets, s.base.rows<Target>());
+            resetNodes(repos, s.base.rows<Repository>());
+            s.graphChanged = true;
         }
-        return {};
+        return result;
     }
-
     namespace {
-        void failPublication(Json& state, Json& record, const Text& reason) {
-            for (auto& item : state["items"]) {
-                if (item.contains("publication") && item.at("publication") == record.at("id")) {
-                    item["state"] = "failed";
-                    item["reason"] = reason;
-                    item["eligible"] = eligibility(state);
-                    item.erase("publication");
-                }
-            }
-            if (!record.value("retiring", Json::object()).empty()) {
-                state["retention"] = "failed";
-            }
-            const auto plan = Json::parse(record.at("document").get<Text>());
-            for (const auto& planned : plan.at("items")) {
-                state["attempts"]
-                    .at(attemptKey(planned.at("request").get<Text>(), planned.at("attempt").get<unsigned>()))
-                    .erase("restore_identity");
-            }
-            record["reconciled"] = true;
+        bool available(const Changes& s, Id id) {
+            return s.get<Output>(id).effective && !s.find<Mark>(id);
         }
-
-        void finalizeBuild(Json& state, Json& record, Time now, const Options& options) {
-            if (!record.value("reconciled", false) && record.at("run_state") == "completed") {
-                if (!record.contains("report") && !record.contains("grace_at")) {
-                    record["grace_at"] = record.at("completed_at").get<Time>() + options.grace;
+        bool bindable(const Changes& s, const Stored<Output>& output) {
+            return available(s, output.id) && std::ranges::all_of(output.request->bound, [&](Bound b) {
+                       return available(s, b.output->id);
+                   });
+        }
+        Json splitWire(const Artifact& r) {
+            return {{"name", r.name},
+                    {"version", r.version},
+                    {"arch", r.arch},
+                    {"sha256", r.sha256},
+                    {"provides", r.provides},
+                    {"runtime_dependencies", r.runtime_dependencies}};
+        }
+        Json inventory(const Changes& s, Id output) {
+            auto result = Json::array();
+            for (const auto* r : s.base.rows<Output>().at(output).inventory) {
+                auto split = splitWire(*r->split);
+                split.update({{"path", r->path}, {"served_sha256", r->served_sha256}});
+                result.push_back(std::move(split));
+            }
+            return result;
+        }
+        Json binding(const Changes& s, Id out) {
+            auto req = s.get<Output>(out).request_id;
+            auto b = Json::parse(s.get<Document>(req).body);
+            b.erase("closure");
+            b.erase("contract");
+            b["identity"] = s.get<Request>(req).identity;
+            b["inventory"] = inventory(s, out);
+            return b;
+        }
+        bool later(const Version* a, const Version* b) {
+            return a && (!b || *a > *b);
+        }
+        Pick prerequisite(const Changes& s, const Node& n, const Text& package, Id cutoff, Bound& best) {
+            Pick pick;
+            Id revision{};
+            const Version *published = nullptr, *pending = nullptr, *idle = nullptr;
+            bool failed = false, unregistered = false;
+            for (const auto* child : n.dependencies) {
+                const auto& c = s.item(*child);
+                const auto* v = &child->version;
+                if (c.eligible <= cutoff && child->package.name == package) {
+                    if ((taken(c) || s.waiting(*child)) && later(v, pending)) {
+                        pending = v;
+                    } else if (c.state == ItemState::Enrolled && c.disposition == Disposition::None && later(v, idle)) {
+                        idle = v;
+                    }
+                    failed |= c.state == ItemState::Failed || c.disposition == Disposition::Blocked;
+                    auto out = child->outputs.begin();
+                    bool chosen = false;
+                    while (c.reason != "cycle" && !chosen && out != child->outputs.end() &&
+                           (later(v, published) || (*v == *published && out->first > revision))) {
+                        const auto& output = *out->second;
+                        if (bindable(s, output)) {
+                            if (n.openwrt && !output.request->registered) {
+                                unregistered = true;
+                            } else {
+                                published = v;
+                                revision = out->first;
+                                best = {&output, child};
+                                chosen = true;
+                            }
+                        }
+                        ++out;
+                    }
                 }
-                if (record.contains("report") || record.at("grace_at").get<Time>() <= now) {
-                    auto& item = state["items"][record.at("item").get<Text>()];
-                    item["eligible"] = eligibility(state);
-                    const auto report = record.value("report", Json::object());
-                    item["state"] = report.value("outcome", "failed");
-                    item["reason"] =
-                        report.empty() ? "conclusion " + record.at("conclusion").get<Text>() + ", no report" : report.value("reason", "");
-                    record["reconciled"] = true;
+            }
+            if (later(pending, published)) {
+                pick = {Disposition::None, Cause::Waiting};
+            } else if (later(idle, published)) {
+                pick = {Disposition::None};
+            } else if (!best.output) {
+                pick = {Disposition::Blocked, failed ? Cause::Failed : unregistered ? Cause::Unregistered : Cause::Range};
+            }
+            return pick;
+        }
+        Pick select(const Changes& s, const Item& enrollment, Id cutoff) {
+            if (enrollment.state != ItemState::Enrolled) {
+                throw std::logic_error("selection requires enrollment");
+            }
+            const auto& n = *s.base.byId.at(enrollment.id);
+            auto& bound = s.base.plan.bound;
+            bound.clear();
+            auto pick = enrollment.eligible <= cutoff ? n.support : Pick{Disposition::None};
+            if (pick.disposition == Disposition::Queued) {
+                for (const auto& dep : n.declaration.requirements) {
+                    if (pick.cause != Cause::Waiting) {
+                        Bound best{};
+                        auto part = prerequisite(s, n, dep.package, cutoff, best);
+                        if (part.disposition != Disposition::Queued) {
+                            if (part.cause != Cause::None || pick.disposition == Disposition::Queued) {
+                                pick = part;
+                            }
+                        } else {
+                            auto include = [&](Bound b) {
+                                auto at = std::ranges::find_if(bound, [&](Bound other) {
+                                    return b.producer->package.id == other.producer->package.id;
+                                });
+                                if (at == bound.end()) {
+                                    bound.push_back(b);
+                                } else if (at->output != b.output) {
+                                    pick = {Disposition::Blocked, Cause::Conflict};
+                                }
+                            };
+                            for (auto b : best.output->request->bound) {
+                                include(b);
+                            }
+                            include(best);
+                        }
+                    }
                 }
+            }
+            if (pick.cause == Cause::Conflict && std::ranges::any_of(n.dependencies, [&](auto* c) {
+                    return taken(s.item(*c)) || s.waiting(*c);
+                })) {
+                pick = {Disposition::None, Cause::Waiting};
+            }
+            return pick;
+        }
+        // Frozen wire identity uses package-name order, independent of post-order binding positions.
+        Json environment(const State& state, const Node& n) {
+            auto env = *state.get<Target>(n.item.target_id).environment;
+            env.erase("runner_prefix");
+            return env;
+        }
+        Text identity(const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings) {
+            Json identities = Json::array();
+            std::map<Text, Json> byPackage;
+            for (auto [out, producer] : bindings) {
+                const auto& r = *out->request;
+                std::map<Text, Text> bytes;
+                for (const auto* split : out->inventory) {
+                    bytes.emplace(split->path, split->served_sha256);
+                }
+                byPackage.emplace(producer->package.name, Json::array({r.identity, r.revision, bytes}));
+            }
+            for (auto& [name, value] : byPackage) {
+                identities.push_back(std::move(value));
+            }
+            return sha256(Json::array({state.get<Release>(n.item.release_id).source_commit,
+                                       state.get<Repository>(n.package.repository_id).ci_tree,
+                                       env,
+                                       "Y",
+                                       identities})
+                              .dump());
+        }
+        std::pair<Text, Json> freeze(const Changes& s, const Node& n) {
+            const auto& repo = repository(s, n.item);
+            const auto& tag = release(s, n.item);
+            const auto env = environment(s.base, n);
+            Json closure = Json::array();
+            for (auto b : s.base.plan.bound) {
+                closure.push_back(binding(s, b.output->id));
+            }
+            Json inputs{{"package", n.package.name},
+                        {"repository", repo.name},
+                        {"commit", tag.source_commit},
+                        {"ci_commit", repo.ci_commit},
+                        {"version", tag.version},
+                        {"target", env},
+                        {"closure", std::move(closure)},
+                        {"contract", "Y"}};
+            if (n.openwrt) {
+                inputs["openwrt_register"] = n.declaration.openwrtRegister;
+            }
+            return {identity(s.base, n, env, s.base.plan.bound), std::move(inputs)};
+        }
+        bool newestAvailable(const Changes& s, const Node& n) {
+            bool newest = false;
+            s.base.ranked(n, [&](const Node& owner, const Output& output) {
+                const bool found = available(s, output.id);
+                newest = found && &owner == &n;
+                return !found;
+            });
+            return newest;
+        }
+        bool changedBindings(const Changes& s, const Node& n, Id cutoff) {
+            bool changed = false;
+            if (!n.dependencies.empty() && n.current) {
+                const auto& bound = n.current->bound;
+                if (bound.size() == 1 && n.dependencies.size() == 1) {
+                    changed = n.dependencies.front()->newest != bound.front().output;
+                } else {
+                    changed = std::ranges::any_of(n.dependencies, [&](const Node* dep) {
+                        auto old = std::ranges::find_if(bound, [&](Bound b) {
+                            return b.producer->package.id == dep->package.id;
+                        });
+                        return old != bound.end() && old->producer == dep
+                                   ? old->output != dep->newest
+                                   : dep->newest && dep->item.eligible <= cutoff &&
+                                         (old == bound.end() || dep->version > old->producer->version);
+                    });
+                    // An unavailable transitive input can invalidate the direct output that froze it.
+                    if (!changed) {
+                        changed = std::ranges::any_of(bound, [&](Bound b) {
+                            return b.producer->newest != b.output && !available(s, b.output->id);
+                        });
+                    }
+                }
+            }
+            return changed;
+        }
+        void condition(Changes& s, const Node& n, bool waiting, Disposition disposition) {
+            Id blocker{};
+            if (waiting || disposition == Disposition::Blocked) {
+                const auto cause = std::ranges::find_if(n.dependencies, [&](auto* c) {
+                    return std::ranges::none_of(c->outputs, [&](const auto& output) {
+                        return bindable(s, *output.second);
+                    });
+                });
+                blocker = cause == n.dependencies.end() ? n.item.id : (*cause)->item.id;
+            }
+            s.wait(n, waiting, blocker);
+        }
+        void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh) {
+            const auto& prior = s.item(n);
+            bool waiting = false;
+            if ((refresh || prior.state == ItemState::Enrolled) && prior.reason != "cycle" &&
+                prior.disposition != Disposition::Unsupported && prior.eligible <= cutoff) {
+                // Y5 proposes enrollment locally. Persist it only if Y4 can bind a different closure.
+                const Item proposal{.id = prior.id, .state = ItemState::Enrolled, .eligible = prior.eligible};
+                const auto pick = select(s, refresh ? proposal : prior, cutoff);
+                waiting = !refresh && (pick.cause == Cause::Waiting);
+                if (refresh) {
+                    if (pick.disposition == Disposition::Queued && s.base.plan.bound != n.current->bound) {
+                        auto i = prior;
+                        reset(i, prior.eligible);
+                        i.disposition = Disposition::Queued;
+                        s.put(i);
+                    }
+                } else if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
+                    auto i = prior;
+                    i.disposition = pick.disposition;
+                    i.reason = pick.reason();
+                    s.put(i);
+                }
+            }
+            condition(s, n, waiting, s.item(n).disposition);
+        }
+        Text operation(const Changes& s, const Text& prefix) {
+            return prefix + "." + s.get<Control>(controlName).epoch + "." + std::to_string(s.next<Document>());
+        }
+        Id makeDocument(Changes& s, Kind kind, const Text& prefix, const Json& input) {
+            auto id = s.next<Document>();
+            s.put(Document{id, operation(s, prefix), kind, input.dump()});
+            return id;
+        }
+        Id newAttempt(Changes& s, Id doc, Time now) {
+            const auto previous = s.base.rows<Document>().find(doc);
+            auto id = s.next<Attempt>();
+            s.put(Attempt{.id = id,
+                          .document_id = doc,
+                          .number = previous == s.base.rows<Document>().end() ? 1U : unsigned(previous->second.attempts.size() + 1),
+                          .dispatched_at = now,
+                          .poll_at = now});
+            return id;
+        }
+        Text space(const Json& item) {
+            const auto& t = item.at("target");
+            const auto family = str(t, "family");
+            return family == "deb"   ? "apt/" + str(t, "distribution") + "/pool/main/" + str(item, "package") + "/" + str(t, "id") + "/"
+                   : family == "rpm" ? "rpm/" + str(t, "distribution") + "/" + str(t, "release") + "/" + str(t, "arch") + "/"
+                                     : "openwrt/" + str(t, "release") + "/" + str(t, "arch") + "/";
+        }
+        void build(Changes& s, const Node& n, Time now) {
+            auto i = s.item(n);
+            const auto pick = select(s, i, s.pass());
+            if (pick.disposition != Disposition::Queued) {
+                condition(s, n, pick.cause == Cause::Waiting, pick.disposition);
+                i.disposition = pick.disposition;
+                i.reason = pick.reason();
+            } else {
+                auto [identity, inputs] = freeze(s, n);
+                Id doc = n.current ? n.current->document_id : 0;
+                if (!doc || i.identity != identity || n.current->output) {
+                    inputs["revision"] = i.next_revision;
+                    const auto& env = *s.get<Target>(i.target_id).environment;
+                    doc = makeDocument(s, Kind::Build, str(env, "runner_prefix"), inputs);
+                    i.selected_revision = i.next_revision++;
+                    i.identity = identity;
+                    s.put(Request{doc, i.id, i.selected_revision, identity, space(inputs), str(env, "family"), n.openwrt});
+                    for (std::uint32_t pos = 0; pos < s.base.plan.bound.size(); ++pos) {
+                        s.put(Binding{doc, s.base.plan.bound[pos].output->id, pos});
+                    }
+                }
+                i.state = ItemState::Processing;
+                i.disposition = Disposition::None;
+                i.reason.clear();
+                i.attempt_id = newAttempt(s, doc, now);
+            }
+            s.put(i);
+        }
+        Json plannedItem(const Stored<Attempt>& a) {
+            const auto& req = *a.document->request;
+            const auto wire = Json::parse(a.document->body);
+            Json entry{{"item", req.item_id},
+                       {"request", a.document->operation},
+                       {"attempt", a.number},
+                       {"run_id", *a.run_id},
+                       {"identity", req.identity},
+                       {"revision", req.revision},
+                       {"package", wire.at("package")},
+                       {"version", wire.at("version")},
+                       {"target", wire.at("target")},
+                       {"artifact_id", *a.artifact_id},
+                       {"artifact_digest", *a.artifact_digest},
+                       {"inventory", Json::array()}};
+            for (const auto* split : a.artifacts) {
+                auto row = splitWire(*split);
+                row["file"] = split->file;
+                entry["inventory"].push_back(std::move(row));
+            }
+            if (req.output) {
+                for (const auto* split : req.output->inventory) {
+                    entry["prior_served"][split->path] = split->served_sha256;
+                }
+            }
+            return entry;
+        }
+        bool retryEligible(const Changes& s, const Node& n) {
+            return n.retryConfigMatches && std::ranges::all_of(n.declaration.requirements, [&](const auto& dep) {
+                       Bound best{};
+                       return prerequisite(s, n, dep.package, s.pass(), best).disposition == Disposition::Queued &&
+                              std::ranges::find(n.current->bound, best) != n.current->bound.end();
+                   });
+        }
+        Retirements retiring(const Changes& s, Time now, const Plan& planned) {
+            std::set<Id> protect;
+            if (!s.base.ages.empty() && s.base.ages.begin()->first < now - retentionWindow) {
+                for (const auto& n : s.base.nodes) {
+                    const auto& i = s.item(*n);
+                    if (i.attempt_id &&
+                        (i.state == ItemState::Processing || i.state == ItemState::Built ||
+                         ((i.state == ItemState::Failed || i.disposition == Disposition::Queued) && retryEligible(s, *n)))) {
+                        for (auto b : n->current->bound) {
+                            protect.insert(b.output->id);
+                        }
+                    }
+                }
+            }
+            return retirements(s, now, planned, protect);
+        }
+        RetiredOutput retired(const Stored<Output>& out) {
+            RetiredOutput row{out.request->item_id, out.request->revision, {}};
+            for (const auto* split : out.inventory) {
+                row.paths.push_back(split->path);
+            }
+            return row;
+        }
+        std::size_t encoded(const Json& wire) {
+            std::size_t size = 0;
+            for (unsigned char c : wire.dump(-1, ' ', true)) {
+                size += (std::isalnum(c) || c == '_' || c == '-' || c == '.' || c == '~' || c == ' ') ? 1 : 3;
+            }
+            return size;
+        }
+        std::size_t successBytes(const State& state, const Stored<Attempt>& a) {
+            Json rows = Json::array();
+            for (const auto* split : a.artifacts) {
+                auto wire = splitWire(*split);
+                Text path = a.document->request->path_prefix + split->file;
+                const auto [first, last] = state.native.equal_range({split->name, split->version, split->arch, split->sha256});
+                for (auto it = first; it != last; ++it) {
+                    const auto& known = it->second->path;
+                    if (encoded(known) > encoded(path)) {
+                        path = known;
+                    }
+                }
+                wire.update({{"path", path}, {"served_sha256", split->sha256}});
+                rows.push_back(std::move(wire));
+            }
+            return encoded({{"request", a.document->operation}, {"outcome", "already published"}, {"inventory", rows}});
+        }
+        void mark(Changes& s, Id pub, const Retirements& retire) {
+            for (const auto* out : retire) {
+                require(available(s, out->id), "retired output unavailable");
+                s.put(Mark{out->id, pub});
             }
         }
-
-        void replaceAttempt(Json& state, Json& old, Time now, const Options& options) {
-            auto document = Json::parse(old.at("document").get<Text>());
-            const auto id = old.at("id").get<Text>();
-            const auto number = old.at("attempt").get<unsigned>() + 1;
-            const bool publication = old.at("publication").get<bool>();
-            const auto queueStart = std::max(now, old.value("retry_at", now));
-            document["attempt"] = number;
-            auto next = attempt(id, number, publication, publication ? "" : document.dump(), queueStart, options);
-            for (const auto* field : {"item", "pin", "bindings", "failures", "openwrt_register"}) {
-                if (old.contains(field)) {
-                    next[field] = old.at(field);
+        Id publication(const State& state, PublicationStatus status) {
+            auto found = std::ranges::find_if(state.writers, [&](Id id) {
+                return state.get<Publication>(id).status == status;
+            });
+            return found == state.writers.end() ? 0 : *found;
+        }
+        bool writer(const Changes& s) {
+            const auto restores = s.base.pendingRestores();
+            return s.writerRun || publication(s.base, PublicationStatus::Active) ||
+                   (!restores.empty() && restores.front().status == RestoreStatus::Active);
+        }
+        bool due(Time t, Time now, Result& result) {
+            if (t > now) {
+                result.deadline = std::min(result.deadline, t);
+            }
+            return t <= now;
+        }
+        const Point* rotation(const Changes& s) {
+            const Point* target{};
+            const auto& points = s.base.retained;
+            if (std::ranges::count_if(points, [](const Point* p) {
+                    return p->publication_id.has_value();
+                }) >= 3) {
+                const auto restores = s.base.pendingRestores();
+                auto it = std::ranges::find_if(points, [&](const Point* p) {
+                    return p->publication_id && std::ranges::find(restores, p->id, &Restore::point_id) == restores.end();
+                });
+                if (it != points.end()) {
+                    target = *it;
                 }
             }
-            if (!publication) {
-                state["items"][old.at("item").get<Text>()]["attempt"] = number;
-            } else if (old.at("run_state") == "completed") {
-                next["failures"] = old.value("failures", 0U) + 1;
-                next["retry_at"] = old.at("retry_at");
-            }
-            old["reconciled"] = true;
-            old["fenced"] = true;
-            if (publication) {
-                next["dispatch"] = "batching";
-                next["batch_at"] = queueStart;
-            }
-            state["attempts"][attemptKey(id, number)] = std::move(next);
+            return target;
         }
-
-        bool sameOwner(const Json& attempt, const Json& owner) {
-            return owner.at("run_attempt") == 1 && owner.at("run_id") == attempt.at("run");
+        void publish(Changes& s, Time now, const Options& options, Result& result, const std::vector<Id>& built) {
+            const auto op = operation(s, "p");
+            const auto empty = encoded({{"publication", op}, {"items", Json::array()}, {"retirements", Json::array()}}) +
+                               Text("id=&attempt=&run_id=&run_attempt=&status=finished&outcome=published&commit=&result=").size() +
+                               op.size() + 100;
+            constexpr std::size_t limit = 1024 * 1024;
+            std::size_t bytes = empty;
+            Plan plan;
+            for (auto id : built) {
+                auto item = s.get<Item>(id);
+                const auto* a = &s.base.rows<Attempt>().at(*item.attempt_id);
+                if (due(std::max(a->completed_at.value_or(0) + options.batch, a->retry_at.value_or(0)), now, result)) {
+                    const auto row = successBytes(s.base, *a);
+                    const auto extra = row + (plan.empty() ? 0 : 3);
+                    if (bytes + extra <= limit) {
+                        plan.push_back(a);
+                        bytes += extra;
+                    } else if (empty + row > limit) {
+                        item.state = ItemState::Failed;
+                        item.reason = "report too large";
+                        s.put(item);
+                    }
+                }
+            }
+            Retirements removals;
+            Json retiredRows = Json::array();
+            for (const auto* out : retiring(s, now, plan)) {
+                Json row = retired(*out);
+                const auto extra = encoded(row) + (removals.empty() ? 0 : 3);
+                if (bytes + extra <= limit) {
+                    removals.push_back(out);
+                    retiredRows.push_back(std::move(row));
+                    bytes += extra;
+                }
+            }
+            if (plan.empty() && !removals.empty() && s.base.failedRetirements.contains(removals)) {
+                removals.clear();
+            }
+            if (!plan.empty() || !removals.empty()) {
+                const auto pub = s.next<Publication>();
+                const auto* rotate = rotation(s);
+                Json entries = Json::array();
+                for (const auto* a : plan) {
+                    s.put(PlanItem{pub, std::uint32_t(entries.size()), a->id});
+                    entries.push_back(plannedItem(*a));
+                }
+                for (const auto* out : removals) {
+                    s.put(Retirement{pub, out->id});
+                }
+                auto doc =
+                    makeDocument(s,
+                                 Kind::Publish,
+                                 "p",
+                                 {{"publication", op},
+                                  {"items", std::move(entries)},
+                                  {"retirements", std::move(retiredRows)},
+                                  {"predecessor", wire(s.base.predecessor())},
+                                  {"rotate", rotate ? Json{{"name", rotate->name}, {"commit", rotate->target_commit}} : Json(nullptr)}});
+                s.put(Publication{.id = pub,
+                                  .document_id = doc,
+                                  .predecessor = s.base.predecessor(),
+                                  .rotate_point = rotate ? std::optional{rotate->id} : std::nullopt,
+                                  .status = PublicationStatus::Active});
+                mark(s, pub, removals);
+                newAttempt(s, doc, now);
+            }
+        }
+        void settle(Changes& s, const Stored<Attempt>& a, Time now, const Options& opts, Result& result) {
+            auto settled = [&] {
+                Attempt update = a;
+                update.settled = true;
+                s.put(std::move(update));
+            };
+            const auto& d = *a.document;
+            if (!a.settled && a.run_state == RunState::Completed) {
+                if (d.kind == Kind::Build) {
+                    if (a.outcome || due(a.completed_at.value() + opts.grace, now, result)) {
+                        auto i = s.get<Item>(d.request->item_id);
+                        i.state = a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
+                        i.eligible = s.pass() + 1;
+                        i.reason = a.outcome ? a.reason : "completed without final report";
+                        s.put(i);
+                        settled();
+                    }
+                } else if (due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
+                    if (a.outcome && a.number >= 4) {
+                        const auto reason = a.reason;
+                        if (d.kind == Kind::Publish) {
+                            auto pub = s.get<Publication>(d.publication->id);
+                            pub.status = PublicationStatus::Failed;
+                            pub.reason = reason;
+                            s.put(pub);
+                            const auto* frozen = d.publication;
+                            for (const auto* build : frozen->plan) {
+                                auto i = s.get<Item>(build->document->request->item_id);
+                                i.disposition = Disposition::PublicationFailed;
+                                s.put(i);
+                            }
+                            for (const auto* out : frozen->retirements) {
+                                s.erase<Mark>(out->id);
+                            }
+                        } else {
+                            auto r = s.get<Restore>(d.restore->id);
+                            r.status = RestoreStatus::Failed;
+                            r.reason = reason;
+                            s.put(r);
+                        }
+                        settled();
+                    } else if (s.slots < opts.slots) {
+                        settled();
+                        newAttempt(s, d.id, now);
+                    }
+                }
+            }
         }
     } // namespace
-
-    Result Scheduler::claim(Json& state, bool publication, const std::string& id, const Json& owner, Time now) const {
-        Result result{409, "stale attempt or foreign run"};
-        const auto key = attemptKey(id, owner.at("attempt").get<unsigned>());
-        if (state.at("attempts").contains(key)) {
-            auto& record = state["attempts"][key];
-            const auto phase = record.at("run_state");
-            const bool unclaimed = phase == "dispatched" && record.at("dispatch") != "batching";
-            const bool known = record.at("run") != 0;
-            const bool current = record.at("publication") == true ||
-                                 (state.at("items").at(record.at("item").get<Text>()).at("request") == id &&
-                                  state.at("items").at(record.at("item").get<Text>()).at("attempt") == owner.at("attempt"));
-            if (record.at("publication") == publication && owner.at("run_attempt") == 1 && owner.at("run_id") != 0 && current &&
-                !record.value("fenced", false) && phase != "superseded" && (unclaimed || record.contains("claimed_at")) &&
-                (!known || sameOwner(record, owner))) {
-                if (unclaimed && !record.contains("claimed_at")) {
-                    record["run"] = owner.at("run_id");
-                    record["run_state"] = "claimed";
-                    record["dispatch"] = "sent";
-                    record["claimed_at"] = now;
-                    record["execute_at"] = now + config.execution;
+    void State::checkRetry(Node& n) const {
+        n.current = n.item.attempt_id ? rows<Attempt>().at(*n.item.attempt_id).document->request : nullptr;
+        n.retryConfigMatches = n.current && n.support.disposition == Disposition::Queued &&
+                               (n.item.state == ItemState::Failed || n.item.state == ItemState::Enrolled) &&
+                               identity(*this, n, environment(*this, n), n.current->bound) == n.item.identity;
+    }
+    Result Scheduler::turn(Changes& s, Time now) const {
+        Result result;
+        if (s.recovered) {
+            for (auto aid : s.base.open) {
+                settle(s, s.base.rows<Attempt>().at(aid), now, config, result);
+            }
+            if (!s.durable()) {
+                auto cutoff = s.pass();
+                if ((!cutoff || s.get<Pass>(cutoff).scanned) && s.base.lastEligible > cutoff) {
+                    s.put(Pass{cutoff + 1, now, false});
+                } else {
+                    if (cutoff && !s.get<Pass>(cutoff).scanned) {
+                        auto p = s.get<Pass>(cutoff);
+                        p.scanned = true;
+                        s.put(p);
+                    }
+                    auto& ready = s.base.plan.ready;
+                    auto& built = s.base.plan.built;
+                    ready.clear();
+                    built.clear();
+                    bool processing = false;
+                    for (const auto& n : s.base.nodes) {
+                        const bool published = n->item.state == ItemState::Published;
+                        const bool refresh = published && changedBindings(s, *n, cutoff) && newestAvailable(s, *n);
+                        if (!published || refresh || n->waiting) {
+                            evaluate(s, *n, cutoff, refresh);
+                            const auto& i = s.item(*n);
+                            processing |= i.state == ItemState::Processing;
+                            if (i.eligible <= cutoff) {
+                                if (i.disposition == Disposition::Queued) {
+                                    ready.push_back(n.get());
+                                } else if (i.state == ItemState::Built && i.disposition != Disposition::PublicationFailed) {
+                                    built.push_back(i.id);
+                                }
+                            }
+                        }
+                    }
+                    if (s.slots < config.slots && !writer(s)) {
+                        if (const auto intents = s.base.pendingRestores(); !intents.empty() && !processing) {
+                            Restore r = intents.front();
+                            newAttempt(s, r.document_id, now);
+                            r.status = RestoreStatus::Active;
+                            s.put(r);
+                        } else if (!s.paused()) {
+                            if (auto id = publication(s.base, PublicationStatus::Retry)) {
+                                auto p = s.get<Publication>(id);
+                                p.status = PublicationStatus::Active;
+                                s.put(p);
+                                newAttempt(s, p.document_id, now);
+                            } else if ((!s.base.ages.empty() && due(s.base.ages.begin()->first + retentionWindow + 1, now, result)) ||
+                                       !built.empty()) {
+                                publish(s, now, config, result, built);
+                            }
+                        }
+                    }
+                    if (!s.paused() && s.slots < config.slots) {
+                        std::ranges::sort(ready, {}, [&](const Node* n) {
+                            return Pair{s.item(*n).release_id, n->item.id};
+                        });
+                        for (auto* n : ready) {
+                            if (s.slots < config.slots) {
+                                build(s, *n, now);
+                            }
+                        }
+                    }
                 }
-                Json grant = owner;
-                grant["id"] = id;
-                grant["granted"] = true;
-                grant["document_sha256"] = sha256(record.at("document").get<Text>());
-                result = {200, grant.dump()};
             }
         }
         return result;
     }
-
-    Result Scheduler::report(Json& state, bool publication, const std::string& id, const Json& report, Time now) const {
-        const auto key = attemptKey(id, report.at("attempt").get<unsigned>());
-        Result result{409, "unknown report owner"};
-        if (state.at("attempts").contains(key)) {
-            auto& record = state["attempts"][key];
-            if (record.at("publication") == publication && record.contains("claimed_at") && !record.value("fenced", false) &&
-                sameOwner(record, report)) {
-                const auto status = report.at("status").get<Text>();
-                if (!record.value("reconciled", false)) {
-                    if (status == "started" && !record.contains("started_at")) {
-                        record["started_at"] = now;
-                    } else if (status == "finished" && !record.contains("report")) {
-                        record["report"] = report;
-                        if (!publication) {
-                            finalizeBuild(state, record, now, config);
-                        }
-                    } else if (publication && status == "item") {
-                        const auto& receipt = report.at("receipt");
-                        record["reports"][receipt.at("request").get<Text>()] = receipt;
+    namespace {
+        void publishOutput(Changes& s, const Stored<Attempt>& a, const ItemResult& row, Time now) {
+            const auto& req = *a.document->request;
+            require(a.artifacts.size() == row.inventory.size(), "split count mismatch");
+            const auto* prior = req.output;
+            const auto id = prior ? prior->id : s.next<Output>();
+            s.put(Output{id, req.document_id, a.id, now, true});
+            std::set<Text> names, paths;
+            for (const auto& split : row.inventory) {
+                const auto found = std::ranges::find(a.artifacts, split.name, &Artifact::name);
+                require(found != a.artifacts.end() && names.insert(split.name).second && paths.insert(split.path).second,
+                        "unexpected reported split");
+                const auto& src = **found;
+                require(src.arch == split.arch && src.version == split.version && src.sha256 == split.sha256 &&
+                            std::ranges::equal(src.declaredProvides, split.provides) &&
+                            std::ranges::equal(src.declaredDependencies, split.dependencies) &&
+                            (req.family == "rpm" || split.served == src.sha256),
+                        "inventory mismatch");
+                bool known = split.path == req.path_prefix + src.file;
+                if (!known) {
+                    const auto boundary =
+                        req.family == "deb" ? req.path_prefix.substr(0, req.path_prefix.find("/pool/main/") + 11) : req.path_prefix;
+                    const auto [first, last] = s.base.native.equal_range({src.name, src.version, src.arch, src.sha256});
+                    for (auto it = first; it != last; ++it) {
+                        const auto& bin = *it->second;
+                        known |= bin.path == split.path && bin.served_sha256 == split.served && split.path.starts_with(boundary);
                     }
                 }
+                require(known, "invalid split namespace");
+                if (prior) {
+                    require(std::ranges::any_of(prior->inventory,
+                                                [&](const auto* bin) {
+                                                    return bin->split_id == src.id && bin->path == split.path &&
+                                                           bin->served_sha256 == split.served;
+                                                }),
+                            "republished inventory changed");
+                } else {
+                    s.put(Inventory{s.next<Inventory>(), id, split.path, src.id, split.served});
+                }
+            }
+        }
+        void finishPublication(Changes& s, Attempt& attempt, const Report& report, Time now) {
+            const auto& doc = s.base.rows<Document>().at(attempt.document_id);
+            const auto& frozen = *doc.publication;
+            const auto pid = frozen.id;
+            require(report.publication == doc.operation && report.items.size() == frozen.plan.size() &&
+                        std::ranges::equal(frozen.retirements,
+                                           report.retired,
+                                           {},
+                                           [](const auto* out) {
+                                               return retired(*out);
+                                           }),
+                    "incomplete publication result");
+            for (const auto* a : frozen.plan) {
+                const auto& req = *a->document->request;
+                const auto& row = report.items.at(a->document->operation);
+                auto i = s.get<Item>(req.item_id);
+                require(i.state == ItemState::Built && i.selected_revision == req.revision && i.identity == req.identity,
+                        "stale publication item");
+                if (row.outcome == "published" || row.outcome == "already published") {
+                    publishOutput(s, *a, row, now);
+                    i.state = ItemState::Published;
+                    i.reason = row.outcome;
+                } else {
+                    const auto& failure = row.failure;
+                    if (failure == "artifact-unavailable") {
+                        auto a = s.get<Attempt>(*i.attempt_id);
+                        a.retry_at = now + (a.retry_at ? std::clamp<Time>(now - *a.completed_at + 60, 60, 900) : 60);
+                        s.put(a);
+                    } else if (failure == "artifact-expired" || failure == "served-digest-changed") {
+                        require(failure != "served-digest-changed" || req.output, "unexpected served digest failure");
+                        i.state = ItemState::Enrolled;
+                        i.disposition = Disposition::Queued;
+                    } else {
+                        require(failure == "artifact-invalid" || failure == "immutable-conflict", "unknown item failure");
+                        i.state = ItemState::Failed;
+                    }
+                    i.reason = row.reason;
+                }
+                i.eligible = s.pass() + 1;
+                s.put(i);
+            }
+            for (const auto* out : frozen.retirements) {
+                auto oid = out->id;
+                require(s.get<Mark>(oid).publication_id == pid, "retirement mark lost");
+                auto o = s.get<Output>(oid);
+                o.effective = false;
+                s.put(o);
+                s.erase<Mark>(oid);
+            }
+            auto pub = s.get<Publication>(pid);
+            pub.status = PublicationStatus::Published;
+            pub.resulting_commit = report.commit;
+            pub.settled_at = now;
+            s.put(pub);
+            Id point = s.next<Point>();
+            s.put(Point{point, doc.operation, pid, report.commit});
+            s.base.eachEffective([&](Id id) {
+                if (!s.delta<Output>().contains(id)) {
+                    s.put(Member{point, id});
+                }
+            });
+            for (const auto& [id, edit] : s.delta<Output>()) {
+                if (edit.row && edit.row->effective) {
+                    s.put(Member{point, id});
+                }
+            }
+            if (frozen.rotates) {
+                auto removed = frozen.rotates->id;
+                const auto& members = s.base.rows<Member>();
+                for (auto it = members.lower_bound({removed, 0}); it != members.end() && it->first.first == removed; ++it) {
+                    s.erase<Member>(it->first);
+                }
+            }
+            attempt.settled = true;
+        }
+        void finishRestore(Changes& s, Attempt& attempt, const Report& report) {
+            auto r = s.get<Restore>(s.base.rows<Document>().at(attempt.document_id).restore->id);
+            const auto& p = s.get<Point>(r.point_id);
+            require(report.target == p.name && report.commit == p.target_commit, "restore result mismatch");
+            const auto& members = s.base.rows<Member>();
+            std::set<Id> outputs;
+            s.base.eachEffective([&](Id id) {
+                outputs.insert(id);
+            });
+            for (auto it = members.lower_bound({p.id, 0}); it != members.end() && it->first.first == p.id; ++it) {
+                outputs.insert(it->first.second);
+            }
+            for (auto id : outputs) {
+                auto o = s.get<Output>(id);
+                const bool has = members.contains({p.id, id});
+                if (o.effective != has) {
+                    o.effective = has;
+                    s.put(o);
+                }
+                const auto& req = s.get<Request>(o.request_id);
+                auto i = s.get<Item>(req.item_id);
+                if (i.selected_revision == req.revision && i.identity == req.identity) {
+                    i.state = has ? ItemState::Published : ItemState::Built;
+                    i.disposition = Disposition::None;
+                    i.eligible = s.pass() + 1;
+                    i.attempt_id = o.artifact_attempt_id;
+                    s.put(i);
+                }
+            }
+            r.status = RestoreStatus::Restored;
+            s.put(r);
+            attempt.settled = true;
+        }
+    } // namespace
+    Result Scheduler::claim(Changes& s, const Text& kind, const Text& op, const Json& who, Time now) const {
+        Result result{409, "stale attempt or foreign run"};
+        auto* found = s.base.attempt(kind, op, who.at("attempt"));
+        const Id run = who.at("run_id");
+        if (found && who.at("run_attempt") == 1 && run && found->document->attempts.back() == found &&
+            found->run_state != RunState::Superseded && (!found->run_id || *found->run_id == run) &&
+            (reserved(*found) || found->claimed_at)) {
+            if (!found->claimed_at) {
+                Attempt a = *found;
+                a.claimed_at = now;
+                a.run_state = RunState::Claimed;
+                a.run_id = run;
+                a.dispatch_state = Dispatch::Sent;
+                s.put(a);
+            }
+            Json grant = who;
+            grant.update(
+                {{"id", op}, {"granted", true}, {"document", found->document->body}, {"document_sha256", sha256(found->document->body)}});
+            result = {200, grant.dump()};
+        }
+        return result;
+    }
+    Report::Report(const Json& wire)
+        : attempt(wire.at("attempt"))
+        , run(wire.at("run_id"))
+        , runAttempt(wire.at("run_attempt")) {
+        require(str(wire, "status") == "finished", "invalid report status");
+        digest = sha256(wire.dump());
+        outcome = parseEnum<Outcome>(str(wire, "outcome"));
+        reason = wire.value("reason", "");
+        if (wire.contains("timings")) {
+            for (const auto& [name, seconds] : wire.at("timings").items()) {
+                require(wire.at("timings").is_object() && !name.empty() && name.size() <= 100 && seconds.is_number_integer(),
+                        "invalid timing");
+                timings.emplace(name, seconds.get<Time>());
+            }
+        }
+        auto splits = [](const Json& list, bool build) {
+            require(list.is_array(), "invalid split array");
+            std::vector<ReportSplit> rows;
+            std::set<Text> names, files;
+            for (const auto& v : list) {
+                const auto& file = str(v, build ? "file" : "path");
+                ReportSplit split{.name = str(v, "name"),
+                                  .version = str(v, "version"),
+                                  .arch = str(v, "arch"),
+                                  .sha256 = str(v, "sha256"),
+                                  .file = build ? file : "",
+                                  .path = build ? "" : file,
+                                  .served = build ? "" : str(v, "served_sha256"),
+                                  .provides = v.at("provides").get<std::vector<Text>>(),
+                                  .dependencies = v.at("runtime_dependencies").get<std::vector<Text>>()};
+                require(!split.name.empty() && split.name.size() <= 240 && names.insert(split.name).second && !split.version.empty() &&
+                            split.version.size() <= 255 && !split.arch.empty() && split.arch.size() <= 100 &&
+                            coreci::digest(split.sha256, 64),
+                        "invalid split metadata");
+                require(!file.empty() && files.insert(file).second &&
+                            (build ? file.size() <= 255 && file != "." && file != ".." && file.find('/') == Text::npos
+                                   : file.size() <= 512 && !file.starts_with('/') && file.find("..") == Text::npos &&
+                                         coreci::digest(str(v, "served_sha256"), 64)),
+                        "invalid split path");
+                rows.push_back(std::move(split));
+            }
+            return rows;
+        };
+        if (outcome == Outcome::Built) {
+            artifact = wire.at("artifact_id");
+            artifactDigest = str(wire, "artifact_digest");
+            inventory = splits(wire.at("inventory"), true);
+            require(artifact && coreci::digest(artifactDigest, 64) && !inventory.empty(), "invalid artifact");
+        } else if (outcome == Outcome::Published || outcome == Outcome::Restored) {
+            commit = str(wire, "commit");
+            require(coreci::digest(commit, 40), "invalid writer commit");
+            if (outcome == Outcome::Restored) {
+                target = str(wire, "target");
+            } else {
+                const auto& result = wire.at("result");
+                publication = str(result, "publication");
+                retired = result.at("retirements").get<decltype(retired)>();
+                require(result.at("items").is_array(), "invalid publication results");
+                for (const auto& item : result.at("items")) {
+                    ItemResult row{str(item, "outcome"), {}, {}, splits(item.at("inventory"), false)};
+                    if (row.outcome == "failed") {
+                        row.reason = str(item, "reason");
+                        row.failure = str(item, "failure");
+                        require(row.inventory.empty(), "failed item has inventory");
+                    } else {
+                        require(row.outcome == "published" || row.outcome == "already published", "unexpected item outcome");
+                    }
+                    require(items.emplace(str(item, "request"), std::move(row)).second, "duplicate item result");
+                }
+            }
+        }
+    }
+    Result Scheduler::report(Changes& s, const Text& kind, const Text& op, const Report& report, Time now) const {
+        Result result{409, "stale report or foreign owner"};
+        auto* found = s.base.attempt(kind, op, report.attempt);
+        if (found && found->claimed_at && report.runAttempt == 1 && found->run_id == report.run) {
+            Attempt a = *found;
+            if (a.outcome) {
+                if (a.report_digest == report.digest) {
+                    result = {};
+                }
+            } else if (!a.settled && a.run_state != RunState::Superseded) {
+                a.outcome = report.outcome;
+                a.report_digest = report.digest;
+                a.reason = report.reason;
+                for (const auto& [name, seconds] : report.timings) {
+                    s.put(Timing{a.id, name, seconds});
+                }
+                if (a.outcome == Outcome::Built) {
+                    a.artifact_id = report.artifact;
+                    a.artifact_digest = report.artifactDigest;
+                    for (const auto& row : report.inventory) {
+                        s.put(Artifact{s.next<Artifact>(),
+                                       a.id,
+                                       row.file,
+                                       row.name,
+                                       row.version,
+                                       row.arch,
+                                       row.sha256,
+                                       row.dependencies,
+                                       row.provides});
+                    }
+                } else if (a.outcome == Outcome::Published) {
+                    finishPublication(s, a, report, now);
+                } else if (a.outcome == Outcome::Restored) {
+                    finishRestore(s, a, report);
+                }
+                s.put(a);
                 result = {};
             }
         }
         return result;
     }
-
-    Result Scheduler::dispatchFailed(Json& state, const std::string& key, int status, Time now) const {
-        auto& record = state.at("attempts").at(key);
-        if (record.at("run_state") == "dispatched" && record.at("dispatch") == "sent" && record.at("run") == 0) {
-            const auto failures = record.value("dispatch_failures", 0U) + 1;
-            const bool rejected = status >= 400 && status < 500;
-            const bool uncertain = !rejected || record.value("dispatch_uncertain", false);
-            record["dispatch_failures"] = failures;
-            record["dispatch_uncertain"] = uncertain;
-            if (failures <= 3) {
-                record["dispatch"] = "pending";
-                record["retry_at"] = now + (1 << (failures - 1));
-            } else if (!uncertain) {
-                const auto reason = "dispatch rejected " + std::to_string(status);
-                record["run_state"] = "completed";
-                record["completed_at"] = now;
-                record["fenced"] = true;
-                record["report"] = {{"outcome", "failed"}, {"reason", reason}};
-                if (record.at("publication") == true) {
-                    failPublication(state, record, reason);
-                } else {
-                    finalizeBuild(state, record, now, config);
-                }
+    Result Scheduler::dispatchFailed(Changes& s, Id aid, int status, Time now) const {
+        auto a = s.get<Attempt>(aid);
+        if (!a.run_id && reserved(a)) {
+            ++a.dispatch_failures;
+            a.uncertain |= status < 400 || status >= 500;
+            if (!a.uncertain && a.dispatch_failures >= 4) {
+                a.run_state = RunState::Completed;
+                a.completed_at = now;
+                a.outcome = Outcome::Failed;
+                a.reason = "dispatch rejected " + std::to_string(status);
+            } else if (now < a.dispatched_at + config.queue) {
+                a.dispatch_state = Dispatch::Pending;
+                a.retry_at = now + (1 << std::min<Id>(a.dispatch_failures, 6));
             }
+            s.put(a);
         }
         return {};
     }
-
-    Result Scheduler::observed(Json& state, const std::string& key, const Json& run, Time now) const {
-        if (state.at("attempts").contains(key)) {
-            auto& record = state["attempts"][key];
-            const bool publication = record.at("publication").get<bool>();
-            record["poll_at"] = now + config.poll;
-            if (run.contains("id") && (record.at("run") == 0 || record.at("run") == run.at("id"))) {
-                record["run"] = run.at("id");
-                record["dispatch"] = "sent";
+    Result Scheduler::observed(Changes& s, Id aid, const Json& run, Time now) const {
+        auto a = s.get<Attempt>(aid);
+        a.poll_at = now + config.poll;
+        if (reserved(a)) {
+            if (run.contains("id") && (!a.run_id || *a.run_id == run.at("id"))) {
+                a.run_id = run.at("id").get<Id>();
+                a.dispatch_state = Dispatch::Sent;
                 if (run.contains("queue_seconds")) {
-                    record["github_queue"] = run.at("queue_seconds");
+                    a.queue_seconds = run.at("queue_seconds").get<Time>();
                 }
-                if (record.at("run_state") == "superseded") {
-                    record["superseded_completed"] = run.at("status") == "completed";
-                } else if (record.at("run_state") != "completed" && run.at("status") == "completed") {
-                    record["run_state"] = "completed";
-                    record.erase("retry_at");
-                    record["completed_at"] = now;
-                    record["conclusion"] = run.at("conclusion");
-                    if (!publication) {
-                        finalizeBuild(state, record, now, config);
-                    }
-                } else if (reserved(record) && now >= record.value("execute_at", record.at("queue_at").get<Time>())) {
-                    record["cancel_requested"] = true;
+                if (run.at("status") == "completed") {
+                    a.completed_at = now;
+                    a.run_state = RunState::Completed;
+                    a.conclusion = str(run, "conclusion");
+                } else if (now >= (a.claimed_at ? *a.claimed_at + config.execution : a.dispatched_at + config.queue)) {
+                    a.cancel_requested = true;
                 }
-            } else if (run.value("not_found", false) && reserved(record) && record.at("run") == 0 && !record.contains("claimed_at") &&
-                       record.at("queue_at").get<Time>() <= now) {
-                record["run_state"] = "superseded";
-                replaceAttempt(state, record, now, config);
+            } else if (run.value("no_live_match", false) && !a.run_id && now >= a.dispatched_at + config.queue) {
+                a.run_state = RunState::Superseded;
+                a.settled = true;
+                s.put(a);
+                auto next = newAttempt(s, a.document_id, now);
+                if (const auto* req = s.base.rows<Attempt>().at(a.id).document->request) {
+                    auto i = s.get<Item>(req->item_id);
+                    i.attempt_id = next;
+                    s.put(i);
+                }
             }
         }
+        s.put(a);
         return {};
     }
-
-    namespace {
-        Text revisionKey(const Json& output) {
-            return keyFor(output) + "/" + std::to_string(output.at("revision").get<unsigned>());
+    Result Scheduler::action(Changes& s, const Text& name, const Json& body) const {
+        Result r{400, "invalid owner action"};
+        const bool restoring = !s.base.pendingRestores().empty();
+        if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring)) {
+            auto schema = s.get<Control>(controlName);
+            schema.paused = body.at("paused");
+            s.put(schema);
+            r = {};
+        } else if (name == "restore") {
+            const auto& target = str(body, "target");
+            const auto point = std::ranges::find(s.base.retained, target, &Point::name);
+            const bool rotating = std::ranges::any_of(s.base.writers, [&](Id id) {
+                auto* ref = s.base.rows<Publication>().at(id).rotates;
+                return ref && ref->name == target;
+            });
+            if (rotating) {
+                r = {409, "rotation in progress"};
+            } else if (point != s.base.retained.end()) {
+                auto doc = makeDocument(s, Kind::Restore, "r", {{"target", target}, {"commit", (*point)->target_commit}});
+                s.put(Restore{s.next<Restore>(), doc, (*point)->id, RestoreStatus::Waiting, {}});
+                auto schema = s.get<Control>(controlName);
+                schema.paused = true;
+                s.put(schema);
+                r = {};
+            } else {
+                r = {409, "ineligible rollback point"};
+            }
+        } else if (name == "retry" && body.contains("publication") && !writer(s)) {
+            const auto* doc = s.base.document(str(body, "publication"));
+            const auto* publication = doc ? doc->publication : nullptr;
+            if (publication && publication->status == PublicationStatus::Failed) {
+                const auto id = publication->id;
+                auto allowed = retiring(s, std::time(nullptr), publication->plan);
+                bool eligible = publication->predecessor == s.base.predecessor() && publication->rotates == rotation(s) &&
+                                std::ranges::all_of(publication->retirements, [&](const auto* out) {
+                                    return std::ranges::find(allowed, out) != allowed.end();
+                                });
+                for (const auto* build : publication->plan) {
+                    auto i = s.get<Item>(build->document->request->item_id);
+                    i.disposition = Disposition::None;
+                    s.put(i);
+                }
+                if (eligible) {
+                    mark(s, id, publication->retirements);
+                }
+                auto pub = s.get<Publication>(id);
+                pub.status = eligible ? PublicationStatus::Retry : PublicationStatus::Ineligible;
+                s.put(pub);
+                r = {};
+            }
+        } else if (name == "retry" && body.contains("item")) {
+            if (auto id = namedItem(s, str(body, "item"))) {
+                auto i = s.get<Item>(id);
+                if (i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)) {
+                    reset(i, s.pass() + 1);
+                    s.put(i);
+                    r = {};
+                }
+            }
         }
-
-        void restoreHistory(Json& state, const Json& entries) {
-            auto& attempts = state["attempts"];
-            const auto available = [&](const Json& original) {
-                return std::ranges::any_of(entries, [&](const auto& output) {
-                    return sameOutput(output, original);
-                });
+        return r;
+    }
+    Json itemHistory(const State& state, const Text& name) {
+        Json result;
+        if (auto id = namedItem(Changes(state), name)) {
+            result = {{"attempts", Json::array()}, {"entries", Json::array()}};
+            auto belongs = [id](const auto& request) {
+                return request.item_id == id;
             };
-            for (auto& source : attempts) {
-                if (source.contains("restore_identity") && available(publicationItem(source, source.at("restore_identity")))) {
-                    source.erase("restore_identity");
-                }
-            }
-            std::map<Text, const Json*> missing;
-            for (const auto& output : state.at("entries")) {
-                const auto item = state.at("items").find(keyFor(output));
-                if (!output.value("legacy", false) && item != state.at("items").end() && item->at("revision") > output.at("revision") &&
-                    !available(output)) {
-                    missing.emplace(revisionKey(output), &output);
-                }
-            }
-            if (!missing.empty()) {
-                std::map<Text, Json*> originals;
-                for (const auto& publication : attempts) {
-                    if (publication.at("publication") == true && publication.at("reconciled") == true && publication.at("document") != "") {
-                        const auto plan = Json::parse(publication.at("document").get<Text>());
-                        for (const auto& planned : plan.at("items")) {
-                            const auto key = revisionKey(planned);
-                            if (const auto output = missing.find(key); output != missing.end() && sameOutput(planned, *output->second)) {
-                                auto& candidate =
-                                    attempts.at(attemptKey(planned.at("request").get<Text>(), planned.at("attempt").get<unsigned>()));
-                                auto& original = originals[key];
-                                if (!original || candidate.at("attempt") > original->at("attempt")) {
-                                    original = &candidate;
-                                }
-                            }
+            for (const auto& row : state.rows<Request>() | std::views::values | std::views::filter(belongs)) {
+                const auto input = Json::parse(row.document->body);
+                for (const auto* attempt : row.document->attempts) {
+                    const auto& a = *attempt;
+                    Json timings = Json::object();
+                    const auto& times = state.rows<Timing>();
+                    for (auto it = times.lower_bound({a.id, {}}); it != times.end() && it->first.first == a.id; ++it) {
+                        timings[it->second.name] = it->second.seconds;
+                    }
+                    for (const auto& [field, v] : std::initializer_list<std::pair<Text, std::optional<Time>>>{
+                             {"claimed_at", a.claimed_at}, {"completed_at", a.completed_at}, {"queue_seconds", a.queue_seconds}}) {
+                        if (v) {
+                            timings[field] = *v;
                         }
                     }
+                    result["attempts"].push_back({{"attempt", a.number},
+                                                  {"revision", input.at("revision")},
+                                                  {"run", wire(a.run_id)},
+                                                  {"run_state", label(a.run_state)},
+                                                  {"outcome", a.outcome ? label(*a.outcome) : ""},
+                                                  {"reason", a.reason},
+                                                  {"timings", timings},
+                                                  {"bindings", input.at("closure")}});
                 }
-                for (const auto& [key, original] : originals) {
-                    (*original)["restore_identity"] = missing.at(key)->at("identity");
+                if (const auto* out = row.output) {
+                    result["entries"].push_back(
+                        {{"revision", row.revision}, {"identity", row.identity}, {"effective", int(out->effective)}});
                 }
-            }
-        }
-
-        void restoreOutputs(Json& state, const Json& entries) {
-            restoreHistory(state, entries);
-            for (auto& item : state["items"]) {
-                if (wasPublished(item)) {
-                    const auto present = [&](const Json& output) {
-                        return keyFor(output) == keyFor(item) && output.at("revision") == item.at("revision") &&
-                               output.value("identity", "") == item.at("identity").get<Text>();
-                    };
-                    const bool available = std::ranges::any_of(entries, present);
-                    if (item.at("state") == "published" && !available && std::ranges::any_of(state.at("entries"), present)) {
-                        item["state"] = "built";
-                        item["eligible"] = eligibility(state);
-                    } else if (item.at("state") == "built" && available && !item.contains("publication")) {
-                        item["state"] = "published";
-                        item["reason"] = "already published";
-                        item["eligible"] = item["output_eligible"] = eligibility(state);
-                    }
-                }
-            }
-        }
-
-        void reconcileFeed(
-            Json& state, const Json& snapshots, const Json& ledger, unsigned sequence, Time now, const Options& config) {
-            const auto receipts = ledger.is_object() ? ledger.at("receipts") : Json::array();
-            state["acks"] = Json::array();
-            for (const auto& receipt : receipts) {
-                const auto key = attemptKey(receipt.at("publication").get<Text>(), receipt.at("attempt").get<unsigned>());
-                if (state.at("attempts").contains(key) && state.at("attempts").at(key).value("reconciled", false)) {
-                    state["acks"].push_back(Json::array({receipt.at("publication"), receipt.at("attempt"), receipt.at("request")}));
-                }
-            }
-            for (auto& record : state["attempts"]) {
-                if (record.at("publication") == true && !record.value("reconciled", false) &&
-                    (record.at("document") != "" || record.at("attempt") > 1)) {
-                    const auto& id = record.at("id").get_ref<const Text&>();
-                    const Text ref = "refs/snapshots/" + config.branch + "/" + id;
-                    const bool snapshotVisible = snapshots.contains(ref);
-                    const auto publication = publicationSequence(id);
-                    if (snapshotVisible && publication && *publication <= sequence) {
-                        const auto plan = frozenPublication(state, record);
-                        for (const auto& itemPlan : plan.at("items")) {
-                            auto& item = state["items"][keyFor(itemPlan)];
-                            auto& source = state["attempts"].at(
-                                attemptKey(itemPlan.at("request").get<Text>(), itemPlan.at("attempt").get<unsigned>()));
-                            source.erase("restore_identity");
-                            const bool historic = item.at("request") != itemPlan.at("request");
-                            const auto receipt = std::ranges::find_if(receipts, [&](const auto& value) {
-                                return value.at("publication") == record.at("id") && value.at("attempt") <= record.at("attempt") &&
-                                       value.at("request") == itemPlan.at("request");
-                            });
-                            if (receipt != receipts.end()) {
-                                state["acks"].push_back(
-                                    Json::array({receipt->at("publication"), receipt->at("attempt"), receipt->at("request")}));
-                            }
-                            if (!historic && receipt != receipts.end()) {
-                                item["state"] = receipt->at("outcome");
-                                item["reason"] = receipt->value("reason", "");
-                                if (receipt->value("failure", "") == "artifact-expired") {
-                                    item["state"] = "enrolled";
-                                    item["retry"] = !wasPublished(item);
-                                } else if (item.at("state") == "published") {
-                                    item["published_revision"] = item.at("revision");
-                                }
-                            } else if (!historic) {
-                                item["state"] = "failed";
-                                item["reason"] = "publication receipt is missing";
-                            }
-                            if (!historic) {
-                                item["eligible"] = eligibility(state);
-                                if (item.at("state") == "published") {
-                                    item["output_eligible"] = item.at("eligible");
-                                }
-                                item.erase("publication");
-                                if (record.contains("started_at") && record.contains("completed_at")) {
-                                    item["publication_seconds"] =
-                                        record.at("completed_at").get<Time>() - record.at("started_at").get<Time>();
-                                }
-                            }
-                        }
-                        if (plan.at("retire_legacy_apt") == true) {
-                            state["legacy_retired"] = true;
-                        }
-                        state["rollback"].push_back(ref);
-                        if (state["rollback"].size() > 3) {
-                            state["rollback"].erase(state["rollback"].begin());
-                        }
-                        if (record.at("dispatch") != "sent" && record.at("run") == 0) {
-                            record["run_state"] = "completed";
-                            record["dispatch"] = "sent";
-                            record["fenced"] = true;
-                        }
-                        record["reconciled"] = true;
-                    } else if (!snapshotVisible && record.at("run_state") == "completed" &&
-                               (record.contains("report") || record.at("completed_at").get<Time>() + config.grace <= now)) {
-                        const auto failures = record.value("failures", 0U) + 1;
-                        if (failures <= 3) {
-                            if (!record.contains("retry_at")) {
-                                record["retry_at"] = now + 60 * (1 << (failures - 1));
-                            }
-                        } else {
-                            failPublication(state, record, record.value("report", Json::object()).value("reason", "publication failed"));
-                        }
-                    }
-                }
-            }
-        }
-    } // namespace
-
-    Result Scheduler::feed(Json& state,
-                           const std::string& head,
-                           const Json& snapshots,
-                           const Json& ledger,
-                           Time now,
-                           const std::optional<RestoreProof>& restore) const {
-        Result result;
-        const auto sequence = feedSequence(ledger);
-        const bool changed = head != state.at("head").get_ref<const Text&>();
-        const bool restored = restore && changed && restore->completed > state.at("head_changed_at").get<Time>();
-        const auto observed = state.at("observed_sequence").get<unsigned>();
-        const bool behind = sequence && *sequence < observed;
-        const bool pinned = std::ranges::any_of(snapshots, [&](const Json& commit) {
-            return commit.get_ref<const Text&>() == head;
-        });
-        if (!sequence || (!restored && (behind || !pinned))) {
-            const auto reason =
-                sequence ? (behind ? "feed head behind: " : "feed snapshots pending: ") + head : "invalid feed publication sequence";
-            state["observed_sequence"] = std::max(observed, sequence.value_or(0U));
-            state["feed_status"] = reason;
-            result = {sequence ? 409 : 400, reason};
-        } else {
-            const auto entries = ledger.is_object() ? ledger.at("entries") : Json::array();
-            if (restored) {
-                restoreOutputs(state, entries);
-                state["paused"] = true;
-                state["feed_status"] = "restored to " + restore->snapshot;
-            } else if (!state.at("feed_status").get<Text>().starts_with("restored to ")) {
-                state["feed_status"] = "";
-            }
-            if (changed) {
-                state["head_changed_at"] = now;
-                state["head"] = head;
-            }
-            state["observed_sequence"] = *sequence;
-            state["snapshots"] = snapshots;
-            state["entries"] = entries;
-            reconcileFeed(state, snapshots, ledger, *sequence, now, config);
-            if (changed || state.at("retention") != "failed") {
-                state["retention"] = retirements(entries, now).empty() ? "" : "pending";
             }
         }
         return result;
     }
-
     namespace {
-        Text attemptStage(const Json& record) {
-            Text stage = "queued_on_github";
-            if (record.at("run_state") == "completed") {
-                stage = "completed_awaiting_report";
-            } else if (record.contains("report")) {
-                stage = "report_received_awaiting_completion";
-            } else if (record.at("run_state") == "claimed") {
-                stage = "build_running";
+        Json itemView(const Changes& s, const Node* n, bool full = true) {
+            const auto& i = n->item;
+            auto condition = n->waiting ? "waiting" : label(i.disposition);
+            Json detail{{"id", key(s, i)}, {"revision", i.selected_revision}, {"stage", condition.empty() ? label(i.state) : condition}};
+            if (full) {
+                detail.update({{"package", n->package.name},
+                               {"repo", repository(s, i).name},
+                               {"version", release(s, i).version},
+                               {"target", s.get<Target>(i.target_id).name},
+                               {"identity", wire(i.identity)},
+                               {"order", i.release_id},
+                               {"eligible", i.eligible},
+                               {"condition", condition}});
             }
-            return stage;
-        }
-
-        Json timings(const Json& record) {
-            auto result = record.value("report", Json::object()).value("timings", Json::object());
-            for (const auto* field : {"github_queue", "claimed_at", "started_at", "completed_at"}) {
-                if (record.contains(field)) {
-                    result[field] = record.at(field);
+            if (full || i.state == ItemState::Failed || i.state == ItemState::Built) {
+                detail.update(
+                    {{"state", label(i.state)},
+                     {"reason", i.reason},
+                     {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}});
+            }
+            if (n->blocker) {
+                detail["blocker"] = key(s, s.get<Item>(n->blocker));
+            }
+            if (i.attempt_id) {
+                const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
+                if (i.state == ItemState::Processing) {
+                    detail["stage"] = a.run_state == RunState::Completed ? "completed_awaiting_report"
+                                      : a.outcome                        ? "report_received_awaiting_completion"
+                                      : a.claimed_at                     ? "build_running"
+                                                                         : "queued_on_github";
+                }
+                if (full || i.state == ItemState::Failed) {
+                    detail.update(
+                        {{"request", a.document->operation}, {"run", wire(a.run_id)}, {"finished_at", a.completed_at.value_or(0)}});
                 }
             }
-            return result;
+            return detail;
+        }
+        Json slotView(const Changes& s, const Stored<Attempt>& a) {
+            const auto& d = *a.document;
+            Json slot{{"kind", d.kind == Kind::Publish ? "publication" : label(d.kind)},
+                      {"item", d.operation},
+                      {"revision", nullptr},
+                      {"attempt", a.number},
+                      {"run", wire(a.run_id)},
+                      {"since", a.claimed_at.value_or(a.dispatched_at)},
+                      {"stage", reserved(a) ? (a.claimed_at ? "running" : "queued_on_github") : "awaiting_report"}};
+            if (d.kind == Kind::Build) {
+                const auto& i = s.get<Item>(d.request->item_id);
+                slot["item"] = key(s, i);
+                slot["revision"] = i.selected_revision;
+            }
+            if (d.kind == Kind::Publish) {
+                slot["item_count"] = d.publication->plan.size();
+            }
+            return slot;
+        }
+        Json publicationView(const Changes& s, const Publication& p) {
+            return {{"id", s.get<Document>(p.document_id).operation},
+                    {"reconciled", p.status != PublicationStatus::Active},
+                    {"status", label(p.status)},
+                    {"reason", p.reason}};
+        }
+        Json restoreView(const Changes& s, const Restore& r) {
+            return {{"id", r.id},
+                    {"document_id", r.document_id},
+                    {"point_id", r.point_id},
+                    {"reason", r.reason},
+                    {"status", label(r.status)},
+                    {"target", s.get<Point>(r.point_id).name}};
+        }
+        Json rollbackPoints(const State& state) {
+            Json points = Json::array();
+            for (const Point* point : state.retained) {
+                points.push_back(point->name);
+            }
+            return points;
         }
     } // namespace
-
-    Json itemHistory(const Json& state, const std::string& id) {
-        Json attempts = Json::array(), entries = Json::array(), result;
-        for (const auto& record : state.at("attempts")) {
-            if (record.contains("item") && record.at("item") == id) {
-                const auto inputs = Json::parse(record.at("document").get<Text>()).at("inputs");
-                const auto report = record.value("report", Json::object());
-                const bool missingReport = report.empty() && record.at("run_state") == "completed" && record.at("reconciled") == true;
-                attempts.push_back(
-                    {{"attempt", record.at("attempt")},
-                     {"revision", inputs.at("revision")},
-                     {"run", record.at("run")},
-                     {"run_state", record.at("run_state")},
-                     {"outcome", report.value("outcome", missingReport ? "failed" : "")},
-                     {"reason",
-                      missingReport ? "conclusion " + record.at("conclusion").get<Text>() + ", no report" : report.value("reason", "")},
-                     {"timings", timings(record)},
-                     {"bindings", inputs.at("closure")},
-                     {"ci_commit", inputs.at("ci_commit")},
-                     {"feed_commit", inputs.at("feed_commit")}});
+    Json repositoryPage(const State& state, const Text& name) {
+        Changes s(state);
+        Json rows = Json::array();
+        if (auto id = s.lookup<Repository>(name)) {
+            for (const auto* node : state.rows<Repository>().at(id).nodes) {
+                rows.push_back(itemView(s, node));
             }
         }
-        for (const auto& entry : state.at("entries")) {
-            if (keyFor(entry) == id) {
-                entries.push_back({{"revision", entry.at("revision")},
-                                   {"identity", entry.value("identity", "")},
-                                   {"ci_commit", entry.value("ci_commit", "")}});
-            }
-        }
-        if (state.at("items").contains(id) || !attempts.empty() || !entries.empty()) {
-            result = {{"attempts", std::move(attempts)}, {"entries", std::move(entries)}};
-        }
-        return result;
+        return rows;
     }
-
-    Json view(const Json& state, const Options& options, Time now) {
-        Json items = Json::array(), publications = Json::array(), ready = Json::array(), slots = Json::array(), blockers = Json::object();
-        Json publicationAwaitingReport;
-        Json reservations{{"slots", options.slots}, {"queued", 0}, {"running", 0}, {"publication", 0}};
-        for (const auto* item : readyItems(state)) {
-            ready.push_back(keyFor(*item));
-        }
-        for (const auto& record : state.at("attempts")) {
-            const bool publication = record.at("publication") == true;
-            const bool held = reserved(record);
-            const bool awaitingReport = publication && !held && record.at("run_state") == "completed" && record.at("reconciled") == false &&
-                                        !record.contains("report") && !record.contains("retry_at");
-            if (held || awaitingReport) {
-                const bool claimed = record.at("run_state") == "claimed";
-                const auto revision =
-                    publication ? Json(nullptr) : Json::parse(record.at("document").get<Text>()).at("inputs").at("revision");
-                Text stage = publication ? "dispatched" : attemptStage(record);
-                if (awaitingReport) {
-                    stage = "awaiting_report";
-                } else if (publication && record.at("dispatch") == "batching") {
-                    stage = "batching";
-                } else if (publication && claimed) {
-                    stage = "running";
+    void dashboardRows(Json& patch, const State& state, const Changes* changes) {
+        Changes s(state);
+        auto visit = [&]<class R>(auto project) {
+            if (changes) {
+                for (const auto& [id, edit] : changes->delta<R>()) {
+                    project(state.get<R>(id));
                 }
-                Json slot{{"kind", publication ? "publication" : "build"},
-                          {"item", record.at(publication ? "id" : "item")},
-                          {"revision", revision},
-                          {"attempt", record.at("attempt")},
-                          {"run", record.at("run")},
-                          {"run_state", record.at("run_state")},
-                          {"stage", stage},
-                          {"since", record.value("claimed_at", record.at("queue_at").get<Time>() - options.queue)}};
-                if (publication && record.at("document") != "") {
-                    slot["item_count"] = frozenPublication(state, record).at("items").size();
-                }
-                if (held) {
-                    const auto* kind = publication ? "publication" : (claimed ? "running" : "queued");
-                    reservations[kind] = reservations[kind].get<unsigned>() + 1;
-                    slots.push_back(std::move(slot));
-                } else {
-                    publicationAwaitingReport = std::move(slot);
+            } else {
+                for (const auto& [id, row] : state.rows<R>()) {
+                    project(row);
                 }
             }
-            if (publication) {
-                publications.push_back({{"id", record.at("id")},
-                                        {"attempt", record.at("attempt")},
-                                        {"run", record.at("run")},
-                                        {"state", record.at("run_state")},
-                                        {"reconciled", record.at("reconciled")}});
+        };
+        auto node = [&](Id id) {
+            const auto* n = state.byId.at(id);
+            if (changes || n->waiting || n->item.disposition == Disposition::Blocked || n->item.disposition == Disposition::Queued ||
+                n->item.state == ItemState::Failed || n->item.state == ItemState::Built || n->item.state == ItemState::Processing) {
+                patch["items"][std::to_string(id)] = itemView(s, n, changes != nullptr);
             }
-        }
-        for (const auto& [key, stored] : state.at("items").items()) {
-            Json item = stored;
-            item["id"] = key;
-            const auto disposition = stored.at("state").get<Text>();
-            Text stage;
-            if (disposition == "enrolled" && !stored.value("condition", "").empty()) {
-                const auto blocker = resolve(state, stored).blocker;
-                item["blocker"] = blocker.empty() ? key : blocker;
-                const auto& cause = item.at("blocker").get_ref<const Text&>();
-                blockers[cause] = blockers.value(cause, 0U) + 1;
-            } else if (disposition == "built") {
-                stage = stored.contains("publication") ? "in_publication:" + stored.at("publication").get<Text>()
-                                                       : "built_awaiting_publication";
-            } else if (disposition == "published" || disposition == "failed") {
-                stage = disposition;
-            }
-            item["retryable"] =
-                stored.at("state") == "failed" && stored.contains("desired") && stored.at("desired") == stored.at("identity");
-            if (stored.contains("request")) {
-                const auto& record =
-                    state.at("attempts").at(attemptKey(stored.at("request").get<Text>(), stored.at("attempt").get<unsigned>()));
-                const auto inputs = Json::parse(record.at("document").get<Text>()).at("inputs");
-                item["bindings"] = inputs.at("closure");
-                item["feed_commit"] = inputs.at("feed_commit");
-                item["ci_commit"] = inputs.at("ci_commit");
-                item["run"] = record.at("run");
-                if (disposition == "processing") {
-                    stage = attemptStage(record);
-                }
-                item["finished_at"] = record.value("completed_at", Time{0});
-                if (record.contains("github_queue")) {
-                    item["github_queue"] = record.at("github_queue");
-                }
-                if (record.contains("report") && record.at("report").contains("timings")) {
-                    item["timings"] = record.at("report").at("timings");
-                }
-                if (stored.contains("publication_seconds")) {
-                    item["timings"]["publication"] = stored.at("publication_seconds");
-                }
-            }
-            item["stage"] = stage;
-            items.push_back(std::move(item));
-        }
-        const auto status = state.at("feed_status").get<Text>();
-        const bool verified = std::ranges::any_of(state.at("snapshots"), [&](const Json& commit) {
-            return commit == state.at("head");
+        };
+        visit.template operator()<Item>([&](const Item& i) {
+            node(i.id);
         });
-        const Text gate = state.at("paused") == true        ? "paused"
-                          : !status.empty()                 ? "feed:" + status
-                          : !verified                       ? "head_unverified"
-                          : state.at("cutoff_open") == true ? "cutoff_open"
-                                                            : "open";
-        return {{"pass", state.at("pass")},
-                {"paused", state.at("paused")},
-                {"discovery_ready", state.at("head") != "" && state.at("discovery_ready") == true},
+        auto attempt = [&](const Stored<Attempt>& a) {
+            const auto kind = a.document->kind;
+            patch["attempts"][std::to_string(a.id)] = reserved(a) || (!a.settled && kind != Kind::Build) ? slotView(s, a) : Json();
+            if (changes && kind == Kind::Build) {
+                node(a.document->request->item_id);
+            }
+        };
+        if (changes) {
+            static const auto polling = [] {
+                uint64_t mask{};
+                Attempt::bind([&](unsigned index, std::string_view column, auto) {
+                    if (column == "poll_at") {
+                        mask = uint64_t{1} << index;
+                    }
+                });
+                return mask;
+            }();
+            for (const auto& [id, edit] : changes->delta<Attempt>()) {
+                if (edit.columns != polling) {
+                    attempt(state.rows<Attempt>().at(id));
+                }
+            }
+            for (const auto& [id, condition] : changes->waits) {
+                node(id);
+            }
+        } else {
+            for (Id id : state.open) {
+                attempt(state.rows<Attempt>().at(id));
+            }
+        }
+        visit.template operator()<Package>([&](const Package& p) {
+            patch["packages"][p.name] = state.get<Repository>(p.repository_id).name;
+        });
+        visit.template operator()<Publication>([&](const Publication& p) {
+            if (changes || p.status == PublicationStatus::Failed) {
+                patch["publications"][std::to_string(p.id)] = p.status == PublicationStatus::Failed ? publicationView(s, p) : Json();
+            }
+        });
+        visit.template operator()<Restore>([&](const Restore& r) {
+            patch["restores"][std::to_string(r.id)] = restoreView(s, r);
+        });
+        if (!changes || !changes->delta<Point>().empty()) {
+            patch["rollback_points"] = rollbackPoints(state);
+        }
+        if (!changes || !changes->delta<Attempt>().empty() || !changes->delta<Restore>().empty() ||
+            !changes->delta<Publication>().empty()) {
+            patch["writer"] = writer(s);
+        }
+        if (!changes || !changes->delta<Pass>().empty()) {
+            patch["pass"] = state.pass();
+        }
+        if (!changes || !changes->delta<Control>().empty()) {
+            patch["paused"] = state.paused();
+        }
+        if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {
+            patch["discovery_ready"] = state.recovered && !state.rows<Repository>().empty();
+        }
+    }
+    Json view(const State& state, const Options& options, Time now) {
+        Changes s(state);
+        Json items = Json::array(), ready = Json::array(), slots = Json::array(), pubs = Json::array(), waiting, restores = Json::object();
+        Json reservations{{"slots", options.slots}, {"publication", 0}, {"running", 0}, {"queued", 0}};
+        bool built = false;
+        for (const auto& n : state.nodes) {
+            auto row = itemView(s, n.get());
+            if (n->item.disposition == Disposition::Queued && !n->waiting) {
+                ready.push_back(row.at("id"));
+            }
+            built |= n->item.state == ItemState::Built;
+            items.push_back(std::move(row));
+        }
+        for (auto id : state.open) {
+            const auto& a = state.rows<Attempt>().at(id);
+            if (reserved(a)) {
+                auto bucket = a.document->kind != Kind::Build ? "publication" : a.claimed_at ? "running" : "queued";
+                reservations[bucket] = reservations.at(bucket).get<Id>() + 1;
+                slots.push_back(slotView(s, a));
+            } else if (a.document->kind != Kind::Build) {
+                waiting = slotView(s, a);
+            }
+        }
+        for (const auto& [id, p] : state.rows<Publication>()) {
+            pubs.push_back(publicationView(s, p));
+        }
+        for (const auto& [id, r] : state.rows<Restore>()) {
+            restores[std::to_string(id)] = restoreView(s, r);
+        }
+        return {{"pass", s.pass()},
+                {"paused", s.paused()},
                 {"generated_at", now},
-                {"ready", std::move(ready)},
-                {"slots", std::move(slots)},
-                {"publication_awaiting_report", std::move(publicationAwaitingReport)},
-                {"blockers", std::move(blockers)},
-                {"dispatch_gate", gate},
-                {"publication_next", reservations.at("publication") == 0 && publicationWork(state, now)},
-                {"workflow_repository", options.workflowRepository},
-                {"feed_commit", state.at("head")},
-                {"feed_status", state.at("feed_status")},
+                {"discovery_ready", s.recovered && !state.rows<Repository>().empty()},
+                {"ready", ready},
                 {"items", items},
-                {"publications", publications},
-                {"reservations", reservations}};
+                {"slots", slots},
+                {"reservations", reservations},
+                {"publications", pubs},
+                {"rollback_points", rollbackPoints(state)},
+                {"restores", restores},
+                {"workflow_repository", options.workflowRepository},
+                {"publication_awaiting_report", waiting},
+                {"dispatch_gate", s.paused() ? "paused" : "open"},
+                {"publication_next", built && !writer(s)}};
     }
 } // namespace coreci

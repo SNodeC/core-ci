@@ -2,54 +2,41 @@
 
 #include "Schema.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace coreci::mariadb {
-    MariaDBStateStore::MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details)
-        : client(details, [this](const database::mariadb::MariaDBState& state) {
+    MariaDBStateStore::MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details, bool initiallyPaused)
+        : initiallyPaused(initiallyPaused)
+        , client(details, [this](const database::mariadb::MariaDBState& state) {
             if (!state.connected) {
                 fail({StoreError::Kind::Unavailable, state.errorMessage.empty() ? "MariaDB connection lost" : state.errorMessage});
             }
         }) {
     }
     MariaDBStateStore::~MariaDBStateStore() {
+        onFailure = {};
         client.abort();
     }
     void MariaDBStateStore::fail(const StoreError& error) {
-        const bool wasReady = ready;
-        ready = false;
-        // Cancel remaining callbacks before a recovery callback may issue new commands.
-        client.abort();
-        auto failed = std::exchange(onFailure, {});
-        if (failed) {
+        if (auto failed = std::exchange(onFailure, {})) {
+            client.abort();
             failed(error);
-        } else if (wasReady && onLost) {
-            onLost(error.message);
         }
     }
     void MariaDBStateStore::execute(const std::string& sql, std::function<void()> done) {
-        client.exec(sql, std::move(done), [this](const std::string& message, unsigned int) {
-            fail({StoreError::Kind::Unavailable, message});
-        });
+        client.exec(sql, std::move(done), unavailable);
     }
-    void MariaDBStateStore::open(std::function<void()> onReady, std::function<void(const StoreError&)> onError) {
-        ready = false;
+    void MariaDBStateStore::open(std::function<void(std::shared_ptr<State>)> done, std::function<void(const StoreError&)> onError) {
         onFailure = std::move(onError);
         client.connect();
-        execute("SET NAMES utf8mb4", [this, onReady] {
-            execute("SET autocommit = 1", [this, onReady] {
-                lockWriter([this, onReady] {
-                    checkSchema([this, onReady] {
-                        ready = true;
-                        onFailure = {};
-                        onReady();
-                    });
+        execute("SET NAMES utf8mb4", [this, done] {
+            execute("SET autocommit = 1", [this, done] {
+                lockWriter([this, done] {
+                    load(done);
                 });
             });
         });
-    }
-    void MariaDBStateStore::setConnectionLost(std::function<void(const std::string&)> callback) {
-        onLost = std::move(callback);
     }
     void MariaDBStateStore::lockWriter(std::function<void()> done) {
         client.query(
@@ -63,12 +50,10 @@ namespace coreci::mariadb {
                     done();
                 }
             },
-            [this](const std::string& error, unsigned int) {
-                fail({StoreError::Kind::Unavailable, error});
-            });
+            unavailable);
     }
     void MariaDBStateStore::createSchema(std::size_t index, std::function<void()> done) {
-        // Schema.sql is embedded by CMake; its CREATE statements contain no string literals.
+        // Each statement in the embedded schema ends with a semicolon.
         const auto end = schema.find(';', index);
         if (end == std::string_view::npos) {
             done();
@@ -78,120 +63,91 @@ namespace coreci::mariadb {
             });
         }
     }
-    void MariaDBStateStore::checkSchema(std::function<void()> done) {
-        const auto exists = std::make_shared<bool>(false);
+    void MariaDBStateStore::load(std::function<void(std::shared_ptr<State>)> done) {
+        present.clear();
         client.query(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='coreci_schema'",
-            [this, exists, done](const MYSQL_ROW row) {
+            "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()",
+            [this, done](const MYSQL_ROW row) {
                 if (row) {
-                    *exists = row[0] && std::string(row[0]) == "1";
-                } else if (*exists) {
-                    const auto valid = std::make_shared<bool>(false);
-                    client.query(
-                        "SELECT COUNT(*),MIN(version) FROM coreci_schema",
-                        [this, valid, done](const MYSQL_ROW version) {
-                            if (version) {
-                                *valid = version[0] && version[1] && std::string(version[0]) == "1" && std::string(version[1]) == "11";
-                            } else if (*valid) {
-                                done();
-                            } else {
-                                fail({StoreError::Kind::Corrupt, "Contract X requires schema 11"});
-                            }
-                        },
-                        [this](const auto& message, auto) {
-                            fail({StoreError::Kind::Unavailable, message});
-                        });
+                    present.emplace(row[0]);
                 } else {
-                    createSchema(0, [this, done] {
-                        execute("INSERT INTO coreci_schema (version) VALUES (11)", done);
-                    });
+                    const auto& expected = persistence::tables();
+                    if (present.empty()) {
+                        createSchema(0, [this, done] {
+                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',13," + std::to_string(initiallyPaused) + ")",
+                                    [this, done] {
+                                        load(done);
+                                    });
+                        });
+                    } else if (present.size() == expected.size() && std::ranges::all_of(expected, [this](const auto& table) {
+                                   return present.contains(table.name);
+                               })) {
+                        read(std::make_shared<State>(), 0, done);
+                    } else {
+                        fail({StoreError::Kind::Corrupt, "missing Contract Y tables"});
+                    }
                 }
             },
-            [this](const auto& message, auto) {
-                fail({StoreError::Kind::Unavailable, message});
-            });
+            unavailable);
     }
-    void MariaDBStateStore::load(std::function<void(Json)> done, std::function<void(const StoreError&)> error) {
-        if (!ready) {
-            error({StoreError::Kind::Unavailable, "open required before state load"});
-        } else {
-            onFailure = std::move(error);
-            const auto state = std::make_shared<Json>(initialState());
-            client.query(
-                "SELECT HEX(section), HEX(record_key), HEX(payload) FROM coreci_records "
-                "ORDER BY section, LENGTH(record_key), record_key",
-                [this, state, done](const MYSQL_ROW row) {
-                    if (row) {
-                        try {
-                            if (!(row[0] && row[1] && row[2])) {
-                                throw std::runtime_error("null value in state record");
-                            }
-                            persistence::readRecord(*state, row[0], row[1], row[2]);
-                        } catch (const std::exception& failure) {
-                            fail({StoreError::Kind::Corrupt, failure.what()});
-                        }
-                    } else {
-                        try {
-                            persistence::finishRecords(*state);
-                        } catch (const std::exception& failure) {
-                            fail({StoreError::Kind::Corrupt, failure.what()});
-                        }
-                        if (ready) {
-                            onFailure = {};
-                            done(std::move(*state));
-                        }
-                    }
-                },
-                [this](const auto& message, auto) {
-                    fail({StoreError::Kind::Unavailable, message});
-                });
-        }
-    }
-    void MariaDBStateStore::write(std::shared_ptr<std::vector<std::string>> statements, std::size_t index, std::function<void()> done) {
-        if (index == statements->size()) {
-            done();
-        } else {
-            execute(statements->at(index), [this, statements, index, done] {
-                write(statements, index + 1, done);
-            });
-        }
-    }
-    void MariaDBStateStore::commit(const Json& before,
-                                   const Json& after,
-                                   const std::string& description,
-                                   std::function<void()> done,
-                                   std::function<void(const StoreError&)> error) {
-        if (!ready) {
-            error({StoreError::Kind::Unavailable, "open required before state transaction"});
-        } else {
-            onFailure = std::move(error);
-            try {
-                auto statements = std::make_shared<std::vector<std::string>>(persistence::stateSql(before, after, description));
-                client.startTransactions(
-                    [this, statements, done] {
-                        write(statements, 0, [this, done] {
-                            client.commit(
-                                [this, done] {
-                                    client.endTransactions(
-                                        [this, done] {
-                                            onFailure = {};
-                                            done();
-                                        },
-                                        [this](const auto& message, auto) {
-                                            fail({StoreError::Kind::Unavailable, message});
-                                        });
-                                },
-                                [this](const auto& message, auto) {
-                                    fail({StoreError::Kind::Unavailable, message});
-                                });
-                        });
-                    },
-                    [this](const auto& message, auto) {
-                        fail({StoreError::Kind::Unavailable, message});
-                    });
-            } catch (const std::exception& failure) {
-                fail({StoreError::Kind::Corrupt, failure.what()});
+
+    void MariaDBStateStore::read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done) {
+        const auto& tables = persistence::tables();
+        if (index == tables.size()) {
+            const auto& stamp = state->rows<Control>();
+            if (stamp.size() == 1 && stamp.contains(controlName) && stamp.at(controlName).version == 13 && !stamp.at(controlName).epoch.empty()) {
+                done(state);
+            } else {
+                fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 13 scheduler control row"});
             }
+        } else {
+            const auto& table = tables[index];
+            if (table.name == "edges") {
+                try {
+                    state->index();
+                } catch (const std::exception& e) {
+                    fail({StoreError::Kind::Corrupt, e.what()});
+                }
+            }
+            if (onFailure) {
+                client.query(
+                    "SELECT " + table.projection + " FROM `" + table.name + "`",
+                    [this, state, index, done, &table](const MYSQL_ROW row) {
+                        if (row) {
+                            try {
+                                if (!row[0]) {
+                                    throw std::runtime_error("null row in " + table.name);
+                                }
+                                table.read(*state, row);
+                            } catch (const std::exception& error) {
+                                fail({StoreError::Kind::Corrupt, error.what()});
+                            }
+                        } else if (onFailure) {
+                            read(state, index + 1, done);
+                        }
+                    },
+                    unavailable);
+            }
+        }
+    }
+    void MariaDBStateStore::commit(const Changes& changes, std::function<void()> done) {
+        try {
+            const auto statements = persistence::statements(changes);
+            auto& transaction = client.exec(
+                "START TRANSACTION",
+                [] {
+                },
+                unavailable);
+            for (const auto& statement : statements) {
+                transaction.exec(
+                    statement,
+                    [] {
+                    },
+                    unavailable);
+            }
+            transaction.commit(std::move(done), unavailable);
+        } catch (const std::exception& failure) {
+            fail({StoreError::Kind::Corrupt, failure.what()});
         }
     }
 } // namespace coreci::mariadb

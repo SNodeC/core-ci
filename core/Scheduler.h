@@ -1,60 +1,67 @@
 #pragma once
+#include "Model.h"
 
-#include <cstdint>
 #include <ctime>
-#include <nlohmann/json.hpp>
-#include <optional>
-#include <string>
+#include <limits>
 
 namespace coreci {
-    using Json = nlohmann::json;
-    using Time = std::int64_t;
-
     struct Options {
-        std::string branch = "feed", workflowRepository, fault;
+        std::string workflowRepository;
         unsigned slots = 20;
         Time batch = 120, queue = 7200, execution = 21600, grace = 900, poll = 300;
-        std::optional<bool> paused;
     };
-
     struct Result {
         int code = 200;
         std::string text;
+        Time deadline = std::numeric_limits<Time>::max();
     };
-
-    struct RestoreProof {
-        std::string snapshot;
-        Time completed;
-    };
-
-    Json initialState();
+    std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);
-    std::string attemptKey(const std::string& id, unsigned attempt);
     bool stableTag(const std::string& tag);
-    bool reserved(const Json& attempt);
-    std::optional<unsigned> feedSequence(const Json& ledger);
-    Json view(const Json& state, const Options& options, Time now = std::time(nullptr));
-    Json itemHistory(const Json& state, const std::string& id);
-    Json retirements(const Json& entries, Time now, const Json& planned = Json::array());
-
+    Json view(const State& state, const Options& options, Time now = std::time(nullptr));
+    void dashboardRows(Json& patch, const State& state, const Changes* changes);
+    Json repositoryPage(const State& state, const Text& name);
+    Json itemHistory(const State& state, const std::string& id);
+    constexpr Time retentionWindow = 7 * 86400;
+    using Plan = std::vector<const Stored<Attempt>*>;
+    using Retirements = std::vector<const Stored<Output>*>;
+    Retirements retirements(const Changes&, Time, const Plan& planned, const std::set<Id>& protectedOutputs);
+    struct RetiredOutput {
+        Id item{}, revision{};
+        std::vector<Text> paths;
+        bool operator==(const RetiredOutput&) const = default;
+    };
+    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RetiredOutput, item, revision, paths)
+    struct ReportSplit {
+        Text name, version, arch, sha256, file, path, served;
+        std::vector<Text> provides, dependencies;
+    };
+    struct ItemResult {
+        Text outcome, failure, reason;
+        std::vector<ReportSplit> inventory;
+    };
+    struct Report {
+        Id attempt, run, runAttempt, artifact{};
+        Outcome outcome;
+        Text digest, reason, artifactDigest, commit, publication, target;
+        std::map<Text, Time> timings;
+        std::vector<ReportSplit> inventory;
+        std::map<Text, ItemResult> items;
+        std::vector<RetiredOutput> retired;
+        explicit Report(const Json& wire);
+    };
     class Scheduler {
     public:
         explicit Scheduler(Options options);
         const Options& options() const;
-        Result admit(Json& state, const std::string& repo, const std::string& tag, const std::string& commit) const;
-        Result declarations(Json& state, const Json& catalog, const Json& declarations, const Json& releases) const;
-        Result action(Json& state, const std::string& action, const Json& body) const;
-        Result turn(Json& state, Time now) const;
-        Result claim(Json& state, bool publication, const std::string& id, const Json& owner, Time now) const;
-        Result report(Json& state, bool publication, const std::string& id, const Json& record, Time now) const;
-        Result dispatchFailed(Json& state, const std::string& key, int status, Time now) const;
-        Result observed(Json& state, const std::string& key, const Json& run, Time now) const;
-        Result feed(Json& state,
-                    const std::string& head,
-                    const Json& snapshots,
-                    const Json& ledger,
-                    Time now,
-                    const std::optional<RestoreProof>& restore = {}) const;
+        Result admit(Changes&, const std::string& repo, const std::string& tag, const std::string& commit) const;
+        Result declarations(Changes&, const Json& catalog, const Json& declarations, const Json& releases) const;
+        Result action(Changes&, const std::string& action, const Json& body) const;
+        Result turn(Changes&, Time now) const;
+        Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;
+        Result report(Changes&, const std::string& kind, const std::string& id, const Report& report, Time now) const;
+        Result dispatchFailed(Changes&, Id attempt, int status, Time now) const;
+        Result observed(Changes&, Id attempt, const Json& run, Time now) const;
 
     private:
         Options config;
