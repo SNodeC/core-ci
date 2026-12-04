@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 
@@ -27,8 +28,12 @@ assert 'EnvironmentFile' not in unit and 'CORECI_' not in unit
 assert all(name in unit for name in ('XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR'))
 source_suffixes = {'.cpp', '.h', '.js', '.html', '.css', '.py'}
 lines = sum(len(path.read_text().splitlines()) for path in production if path.suffix in source_suffixes)
-ddl = len((root / 'adapters/mariadb/Schema.sql').read_text().splitlines())
-print(f'Daemon source {lines} + DDL {ddl} = {lines + ddl} (Gate 1 ceiling 5100, target 5000)')
+schema = (root / 'adapters/mariadb/Schema.sql').read_text()
+ddl = len(schema.splitlines())
+ceiling = 6_000  # raised for the typed model, planning context and change sets (Contract Y)
+generate = runpy.run_path(str(root / 'adapters/mariadb/rows.py'))['generate']
+print(f'Daemon source {lines} (including generator) + DDL {ddl} = {lines + ddl} (Gate 1 ceiling {ceiling}, target 5000)')
+print(f'Generated bindings {len(generate(schema).splitlines())} lines (reported separately)')
 if '--gate-1' in sys.argv:
-    assert lines + ddl <= 5100, ('Gate 1 daemon source and DDL ceiling exceeded', lines, ddl)
+    assert lines + ddl <= ceiling, ('Gate 1 daemon source and DDL ceiling exceeded', lines, ddl)
 print('Daemon source and linked binary contain no replay, legacy persistence or configuration environment lookup')

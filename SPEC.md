@@ -529,8 +529,10 @@ transactional and traversal invariants.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL, with a ceiling of 5,100 lines and a
-re-tightening target of 5,000. Packages tools Python has a ceiling of 1,000.
+count in tests/slim_source.py plus DDL. Owner amendment: the 6,000-line ceiling
+was raised for the typed model, planning context and change sets (Contract Y).
+Count the row generator in the ceiling and report generated bindings separately.
+The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests
 separately. Exceeding either ceiling at Gate 1 prevents acceptance.
 
