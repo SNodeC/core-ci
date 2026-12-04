@@ -1,6 +1,7 @@
 #pragma once
 #include "Protocol.h"
 
+#include <deque>
 #include <functional>
 #include <memory>
 namespace coreci::github {
@@ -8,13 +9,18 @@ namespace coreci::github {
     class HttpClient {
     public:
         HttpClient(Url base, std::string ca);
+        HttpClient(const HttpClient&) = delete;
+        HttpClient& operator=(const HttpClient&) = delete;
         ~HttpClient();
         void request(std::string path, std::string token, Completion done, std::optional<std::string> body = {}, bool raw = false);
 
     private:
         struct Exchange;
+        struct Connection;
+        void next();
         Url base;
         std::string ca;
-        std::vector<std::shared_ptr<Exchange>> active;
+        std::deque<std::shared_ptr<Exchange>> waiting;
+        std::vector<std::shared_ptr<Connection>> connections;
     };
 } // namespace coreci::github

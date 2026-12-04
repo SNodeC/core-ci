@@ -233,7 +233,7 @@ class Fixture:
     ci_commit = 'a' * 40
     ci_tree = 'd' * 40
     def __init__(self, build, work, small=False, wrong_host=False, parser=(), virtual_clock=False, wave_deadline=120,
-                 coreci_options=None, executable="core-ci"):
+                 coreci_options=None, executable="core-ci", provider=Provider):
         self.build, self.work = Path(build), Path(work)
         self.codes, self.tokens = {}, {}
         self.refresh_tokens, self.renewals = {}, []
@@ -313,7 +313,8 @@ class Fixture:
             preload.append(str(self.build / 'libcoreci-test-clock.so'))
             self.env.update(LD_PRELOAD=':'.join(preload), CORECI_TEST_CLOCK_FILE=str(self.clock_path))
         self.context = ssl.create_default_context(cafile=str(self.cert))
-        self.server = ThreadingHTTPServer(('127.0.0.1', self.api_port), Provider)
+        self.server = ThreadingHTTPServer(('127.0.0.1', self.api_port), provider)
+        self.server.exchanges = []
         self.server.state = self
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(self.cert, self.key_path)

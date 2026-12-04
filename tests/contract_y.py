@@ -14,7 +14,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).parent / "dashboard"))
-from fixture import fixture
+from fixture import Provider, fixture
 from checks import Stream, auth_checks
 from database import database, eventually
 
@@ -449,9 +449,24 @@ def check_recovery(build):
             assert fx.dispatches.empty()
 
 
+class PersistentProvider(Provider):
+    protocol_version = "HTTP/1.1"
+
+    def respond(self, status, body=None, headers=None):
+        if self.path.startswith(("/app/", "/repos/")):
+            port = self.client_address[1]
+            close = self.path.endswith("/ci/registry.json") or "/contents/ci/registry.json?" in self.path
+            self.server.exchanges.append((port, self.command, self.path, close))
+            if self.path.startswith("/repos/"):
+                assert self.headers["Authorization"] == "Bearer fixture-installation"
+            if close:
+                headers = dict(headers or {}, Connection="close")
+        super().respond(status, body, headers)
+
+
 def check_dispatch(build, failure):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
-        with fixture(build, small=True, coreci_options={"queue-deadline": "45"}) as fx:
+        with fixture(build, small=True, provider=PersistentProvider, coreci_options={"queue-deadline": "45"}) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
             if failure == 422:
                 fx.dispatch_status = failure
@@ -460,6 +475,12 @@ def check_dispatch(build, failure):
             fx.ready()
             assert fx.webhook("owner/a") == 200
             assert eventually(lambda: len(fx.dispatch_posts) >= 1)
+            exchanges = list(fx.server.exchanges)
+            assert len({port for port, *_ in exchanges}) < len(exchanges)
+            assert any(row[3] for row in exchanges)
+            for i, (port, _, _, closed) in enumerate(exchanges):
+                if closed:
+                    assert all(row[0] != port for row in exchanges[i + 1:])
             original, started_at = fx.dispatch_posts[0]
             original_bytes = fx.plan_bytes(original)
             if failure == 422:
