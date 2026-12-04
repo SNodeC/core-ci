@@ -191,12 +191,19 @@ int main(int argc, char** argv) {
     sample("observe_mariadb_commit_apply", 501, [&](unsigned n) {
         observe(1000 + n, true);
     });
-    sample("quiescent_scheduler_pass", 21, [&](unsigned) {
+    auto scan = [&] {
         Changes change(s);
         scheduler.turn(change, now);
         if (change.changed()) {
             throw std::runtime_error("fixture is not quiescent");
         }
+    };
+    sample("quiescent_scheduler_pass", 21, [&](unsigned) {
+        scan();
+    });
+    sample("observe_commit_apply_and_pass", 51, [&](unsigned n) {
+        observe(2000 + n, true);
+        scan();
     });
     return 0;
 }
