@@ -42,8 +42,10 @@ point membership, pending retirements, pause, restore intent and the unsettled
 writer. Build availability and retention decisions from those committed facts.
 
 Traverse the in-memory projection at startup and on qualifying changes under
-Y14. A triggered prerequisite parks one caller. A committed publication result
-resumes it, terminal failure releases it and a transient failure follows Y8.
+Y14. The traversal that triggers a prerequisite parks its own continuation.
+A later traversal reaching that prerequisite receives `in progress` immediately
+and continues other work. Only the triggering traversal resumes on the committed
+publication result. Terminal failure releases it and a transient failure follows Y8.
 Reserve via the same queues after checking the cutoff. Observe execution
 completion independently of callback delivery and writer settlement.
 
