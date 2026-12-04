@@ -23,7 +23,33 @@ namespace coreci {
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id);
     constexpr Time retentionWindow = 7 * 86400;
-    Json retirements(const Changes&, Time, const Json& planned, const std::set<Id>& protectedOutputs);
+    using Plan = std::vector<const Stored<Attempt>*>;
+    using Retirements = std::vector<const Stored<Output>*>;
+    Retirements retirements(const Changes&, Time, const Plan& planned, const std::set<Id>& protectedOutputs);
+    struct RetiredOutput {
+        Id item{}, revision{};
+        std::vector<Text> paths;
+        bool operator==(const RetiredOutput&) const = default;
+    };
+    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RetiredOutput, item, revision, paths)
+    struct ReportSplit {
+        Text name, version, arch, sha256, file, path, served;
+        std::vector<Text> provides, dependencies;
+    };
+    struct ItemResult {
+        Text outcome, failure, reason;
+        std::vector<ReportSplit> inventory;
+    };
+    struct Report {
+        Id attempt, run, runAttempt, artifact{};
+        std::optional<Outcome> outcome;
+        Text digest, reason, artifactDigest, commit, publication, target;
+        std::map<Text, Time> timings;
+        std::vector<ReportSplit> inventory;
+        std::map<Text, ItemResult> items;
+        std::vector<RetiredOutput> retired;
+        explicit Report(const Json& wire);
+    };
     class Scheduler {
     public:
         explicit Scheduler(Options options);
@@ -33,7 +59,7 @@ namespace coreci {
         Result action(Changes&, const std::string& action, const Json& body) const;
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;
-        Result report(Changes&, const std::string& kind, const std::string& id, const Json& report, Time now) const;
+        Result report(Changes&, const std::string& kind, const std::string& id, const Report& report, Time now) const;
         Result dispatchFailed(Changes&, Id attempt, int status, Time now) const;
         Result observed(Changes&, Id attempt, const Json& run, Time now) const;
 

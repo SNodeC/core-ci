@@ -439,11 +439,29 @@ Y14 (owner amendment): a single vector scan after committed changes.
    inserts, updates and deletions. MariaDB commits exactly those changes before
    they are applied to the objects. Transition preparation, persistence and
    application do not copy the state or compare full JSON trees. JSON is used
-   for the six structured columns and wire documents. Schema.sql is the single
+   for the structured declarations, target environments, native dependency and
+   provides lists, and wire formats. Schema.sql is the single
    source for build-generated plain row structs and column bindings. The graph,
    model and relations are handwritten. Reject unsupported DDL. Keep generated
    files in the build tree. Count the generator and DDL toward the ceiling and
    report generated lines separately.
+ - Owner amendment: Store attempt outcome, reason, timings, artifact splits,
+   publication membership and retirements as typed relational facts. A frozen
+   publication records its predecessor and its reserved rollback point. The named
+   scheduler control row owns the database epoch and pause state.
+   Parse authenticated reports at the API boundary. Retain the final report's
+   digest for duplicate detection. Recovery and decisions use the relational
+   facts. The frozen document is the wire contract for claims and byte-identical
+   retries. Build the publication plan from typed relations, account for the
+   encoded size of each added row and serialize the document once at freeze.
+ - Owner amendment: Mirror database unique keys for catalog names, releases and
+   enrollments. Connect each newly enrolled consumer to matching producers on
+   its target, and each new producer to existing consumers whose range admits it.
+   Re-evaluate the affected consumers on declaration change. Store both
+   directions as node pointers. Compare JSON columns by value in change sets.
+   An unchanged declaration reload produces an empty change set. At Gate 1
+   measure two idle minutes and verify that an unchanged reconcile commits nothing.
+   Use fresh simulator databases and preserve earlier qualification runs.
  - Owner amendment: Settling visits only the in-memory open attempts corresponding
    to the run_state index. Maintain the occupied slot count. The pass scans nodes
    and uses indexed relations for selection; per-turn work never scans history.

@@ -353,7 +353,7 @@ namespace coreci::app {
             void send(Id key, const Attempt& record, const Document& doc) {
                 queue->enqueue(
                     [key](auto& state) {
-                        auto current = attemptFields(state.template get<Attempt>(key));
+                        auto current = state.template get<Attempt>(key);
                         const bool pending = current.dispatch_state == Dispatch::Pending && !current.run_id && reserved(current);
                         if (pending) {
                             current.dispatch_state = Dispatch::Sent;
@@ -423,7 +423,7 @@ namespace coreci::app {
                                         busy.erase(key);
                                         if (status == 202 || status == 409) {
                                             queue->enqueue([key](auto& state) {
-                                                auto a = attemptFields(state.template get<Attempt>(key));
+                                                auto a = state.template get<Attempt>(key);
                                                 a.cancel_sent = true;
                                                 state.put(a);
                                                 return Result{};

@@ -21,38 +21,27 @@ namespace coreci::app {
                         {"run_id", positive(fields.at("run_id"))},
                         {"run_attempt", positive(fields.at("run_attempt"))}};
             if (!claim) {
-                const auto& status = fields.at("status");
-                if (status == "finished") {
+                result["status"] = fields.at("status");
+                if (result["status"] == "finished") {
                     const auto& outcome = fields.at("outcome");
-                    if (outcome != "failed" && outcome != (kind == "publish" ? "published" : kind == "restore" ? "restored" : "built")) {
+                    if (outcome != "failed" && outcome != (kind == "build" ? "built" : kind == "publish" ? "published" : "restored")) {
                         throw std::invalid_argument("invalid outcome");
                     }
                     result["outcome"] = outcome;
+                    for (const auto* name : {"reason", "failure", "artifact_digest", "commit", "target"}) {
+                        if (fields.contains(name)) {
+                            result[name] = fields.at(name);
+                        }
+                    }
+                    for (const auto* name : {"timings", "inventory", "result"}) {
+                        if (fields.contains(name)) {
+                            result[name] = Json::parse(fields.at(name));
+                        }
+                    }
                     if (outcome == "built") {
                         result["artifact_id"] = positive(fields.at("artifact_id"));
-                        result["artifact_digest"] = fields.at("artifact_digest");
-                        result["inventory"] = Json::parse(fields.at("inventory"));
                     }
-                    if (fields.contains("reason")) {
-                        result["reason"] = fields.at("reason");
-                    }
-                    if (fields.contains("timings")) {
-                        result["timings"] = Json::parse(fields.at("timings"));
-                    }
-                    if (outcome == "published" || outcome == "restored") {
-                        result["commit"] = fields.at("commit");
-                        if (outcome == "published") {
-                            result["result"] = Json::parse(fields.at("result"));
-                        } else {
-                            result["target"] = fields.at("target");
-                        }
-                    } else if (fields.contains("failure")) {
-                        result["failure"] = fields.at("failure");
-                    }
-                } else if (status != "started") {
-                    throw std::invalid_argument("invalid report status");
                 }
-                result["status"] = status;
             }
             return result;
         }
@@ -81,24 +70,28 @@ namespace coreci::app {
                             }
                             const auto input = report(std::get<github::Form>(form), claim, kind);
                             const auto id = req->param("id");
-                            state.enqueue(
-                                [&, input, id, claim, kind](auto& facts) {
-                                    const auto& scheduler = state.scheduler();
-                                    return claim ? scheduler.claim(facts, kind, id, input, now())
-                                                 : scheduler.report(facts, kind, id, input, now());
-                                },
-                                [res, secret, claim](const auto& result) {
-                                    if (claim && result.code == 200) {
-                                        const auto stamp = std::to_string(now());
-                                        res->set("Content-Type", "application/json")
-                                            .set("Cache-Control", "no-store")
-                                            .set("X-CoreCI-Timestamp", stamp)
-                                            .set("X-CoreCI-Signature-256", github::hmac(secret, stamp + "." + result.text))
-                                            .send(result.text);
-                                    } else {
-                                        answer(res, result.code, result.text);
-                                    }
-                                });
+                            persistence::StateSession::Transition transition;
+                            if (claim) {
+                                transition = [&, input, kind, id](Changes& facts) {
+                                    return state.scheduler().claim(facts, kind, id, input, now());
+                                };
+                            } else {
+                                transition = [&, input = Report(input), kind, id](Changes& facts) {
+                                    return state.scheduler().report(facts, kind, id, input, now());
+                                };
+                            }
+                            state.enqueue(std::move(transition), [res, secret, claim](const auto& result) {
+                                if (claim && result.code == 200) {
+                                    const auto stamp = std::to_string(now());
+                                    res->set("Content-Type", "application/json")
+                                        .set("Cache-Control", "no-store")
+                                        .set("X-CoreCI-Timestamp", stamp)
+                                        .set("X-CoreCI-Signature-256", github::hmac(secret, stamp + "." + result.text))
+                                        .send(result.text);
+                                } else {
+                                    answer(res, result.code, result.text);
+                                }
+                            });
                         } catch (const std::exception&) {
                             answer(res, 400, "invalid form");
                         }
@@ -120,9 +113,7 @@ namespace coreci::app {
                                               ? facts->attempt(kind, req->param("id"), serial)
                                               : nullptr;
                     if (attempt) {
-                        res->set("Content-Type", "application/json")
-                            .set("Cache-Control", "no-store")
-                            .send(facts->get<Document>(attempt->document_id).body.dump());
+                        res->set("Content-Type", "application/json").set("Cache-Control", "no-store").send(attempt->document->body);
                     } else {
                         answer(res, 404, "not found");
                     }

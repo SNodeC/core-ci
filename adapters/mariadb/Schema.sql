@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS documents (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     operation VARCHAR(100) NOT NULL UNIQUE,
     kind ENUM('build','publish','restore') NOT NULL,
-    body JSON NOT NULL
+    body LONGTEXT NOT NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS attempts (
@@ -59,8 +59,21 @@ CREATE TABLE IF NOT EXISTS attempts (
     cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
     cancel_sent BOOLEAN NOT NULL DEFAULT FALSE,
     settled BOOLEAN NOT NULL DEFAULT FALSE,
-    conclusion VARCHAR(40), report JSON,
+    conclusion VARCHAR(40), outcome ENUM('built','failed','published','restored'), reason TEXT NOT NULL,
+    report_digest CHAR(64), artifact_id BIGINT UNSIGNED, artifact_digest CHAR(64),
     UNIQUE (document_id,number), INDEX (run_state,poll_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS attempt_timings (
+    attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id), name VARCHAR(100) NOT NULL,
+    seconds BIGINT NOT NULL, PRIMARY KEY (attempt_id,name)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS artifact_splits (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    file VARCHAR(255) NOT NULL, name VARCHAR(240) NOT NULL, version VARCHAR(255) NOT NULL,
+    arch VARCHAR(100) NOT NULL, sha256 CHAR(64) NOT NULL, runtime_dependencies JSON NOT NULL, provides JSON NOT NULL,
+    UNIQUE (attempt_id,file), UNIQUE (attempt_id,name), INDEX (name)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS revision_seeds (
@@ -89,13 +102,14 @@ CREATE TABLE IF NOT EXISTS requests (
     item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
     revision BIGINT UNSIGNED NOT NULL,
     identity CHAR(64) NOT NULL,
+    path_prefix VARCHAR(512) NOT NULL, family VARCHAR(20) NOT NULL, registered BOOLEAN NOT NULL,
     UNIQUE (item_id,revision)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS publications (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     document_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES documents(id),
-    resulting_commit CHAR(40), settled_at BIGINT,
+    resulting_commit CHAR(40), settled_at BIGINT, predecessor VARCHAR(100), rotate_point BIGINT UNSIGNED,
     status ENUM('active','retry','published','failed','ineligible') NOT NULL, reason TEXT NOT NULL
 ) ENGINE=InnoDB;
 
@@ -139,10 +153,19 @@ CREATE TABLE IF NOT EXISTS inventory (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
     path VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-    name VARCHAR(240) NOT NULL, version VARCHAR(255) NOT NULL,
-    arch VARCHAR(100) NOT NULL, sha256 CHAR(64) NOT NULL, served_sha256 CHAR(64) NOT NULL,
-    runtime_dependencies JSON NOT NULL, provides JSON NOT NULL,
-    UNIQUE (output_id,path), INDEX (name)
+    split_id BIGINT UNSIGNED NOT NULL REFERENCES artifact_splits(id), served_sha256 CHAR(64) NOT NULL,
+    UNIQUE (output_id,path)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS publication_items (
+    publication_id BIGINT UNSIGNED NOT NULL REFERENCES publications(id), position INT UNSIGNED NOT NULL,
+    attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id), PRIMARY KEY (publication_id,position),
+    UNIQUE (publication_id,attempt_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS publication_retirements (
+    publication_id BIGINT UNSIGNED NOT NULL REFERENCES publications(id), output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
+    PRIMARY KEY (publication_id,output_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS retention_marks (

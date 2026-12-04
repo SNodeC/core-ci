@@ -42,7 +42,7 @@ namespace {
         const auto target = s.get<Target>(1);
         const auto release = s.get<Release>(1);
         const auto sample = s.get<Repository>(1).declaration.value();
-        const auto split = s.get<Inventory>(1);
+        const auto split = s.rows<Inventory>().at(1).split;
         for (std::size_t n = s.nodes.size(); n < count; ++n) {
             const Id item = 100000 + n, doc = 2 * item, producer = item - 1;
             const bool consumer = (n % 2 == 0 && s.byId.contains(producer));
@@ -71,7 +71,8 @@ namespace {
                        .attempt_id = doc + 1});
             for (Id i = 0; i < 2; ++i) {
                 const Id id = doc + i;
-                c.put(Document{id, "bench." + std::to_string(id), Kind::Build, {{"revision", i + 1}, {"closure", Json::array()}}});
+                c.put(
+                    Document{id, "bench." + std::to_string(id), Kind::Build, Json{{"revision", i + 1}, {"closure", Json::array()}}.dump()});
                 c.put(Request{id, item, i + 1, name});
                 c.put(Attempt{.id = id,
                               .document_id = id,
@@ -83,7 +84,8 @@ namespace {
                               .settled = true,
                               .conclusion = "success"});
                 c.put(Output{id, id, id, 100, i == 1});
-                c.put(Inventory{id, id, name, name, "1.0", "any", split.sha256, split.served_sha256, Json::array(), Json::array()});
+                c.put(Artifact{id, id, name, name, "1.0", "any", split->sha256, Json::array(), Json::array()});
+                c.put(Inventory{id, id, name, id, split->sha256});
                 if (consumer) {
                     c.put(Binding{id, 2 * producer + i, 0});
                 }

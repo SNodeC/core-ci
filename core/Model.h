@@ -49,16 +49,6 @@ namespace coreci {
     };
     template <class R>
     using Edits = std::map<Key<R>, Edit<R>>;
-    // Reports are immutable once accepted. A scalar update leaves its report column absent.
-    inline Attempt attemptFields(const Attempt& source) {
-        Attempt state;
-        Attempt::bind([&](unsigned, const char*, auto member) {
-            if constexpr (!std::is_same_v<decltype(member), std::optional<Json> Attempt::*>) {
-                state.*member = source.*member;
-            }
-        });
-        return state;
-    }
     template <template <class> class T>
     using Relations = std::tuple<T<Control>,
                                  T<Repository>,
@@ -68,6 +58,8 @@ namespace coreci {
                                  T<Pass>,
                                  T<Document>,
                                  T<Attempt>,
+                                 T<Timing>,
+                                 T<Artifact>,
                                  T<Seed>,
                                  T<Item>,
                                  T<Request>,
@@ -77,6 +69,8 @@ namespace coreci {
                                  T<Output>,
                                  T<Binding>,
                                  T<Inventory>,
+                                 T<PlanItem>,
+                                 T<Retirement>,
                                  T<Mark>,
                                  T<Member>>;
     struct Declaration {
@@ -98,15 +92,17 @@ namespace coreci {
         std::string_view reason() const;
     };
     struct Node;
+    template <class R>
+    struct Stored;
     struct Bound {
-        const Output* output;
+        const Stored<Output>* output;
         const Node* producer;
         bool operator==(const Bound&) const = default;
     };
     template <class R>
     auto catalogKey(const R& row) {
         if constexpr (std::is_same_v<R, Release>) {
-            return std::pair{row.package_id, row.version};
+            return std::pair{row.package_id, Version::parse(row.version)};
         } else if constexpr (std::is_same_v<R, Item>) {
             return Pair{row.release_id, row.target_id};
         } else {
@@ -149,21 +145,39 @@ namespace coreci {
         const Restore* restore{};
     };
     template <>
+    struct Links<Publication> {
+        std::vector<const Stored<Attempt>*> plan;
+        std::vector<const Stored<Output>*> retirements;
+        const Point* rotates{};
+    };
+    template <>
     struct Links<Attempt> {
+        std::vector<const Stored<Artifact>*> artifacts;
+        std::vector<const Timing*> timings;
         const Stored<Document>* document{};
     };
     template <>
     struct Links<Request> {
         const Stored<Document>* document{};
         const Stored<Output>* output{};
+        Node* node{};
         std::vector<Bound> bound;
-        bool registered{};
     };
     template <>
     struct Links<Output> {
         const Stored<Request>* request{};
-        std::vector<const Inventory*> inventory;
+        std::vector<const Stored<Inventory>*> inventory;
     };
+    template <>
+    struct Links<Inventory> {
+        const Stored<Artifact>* split{};
+    };
+    template <>
+    struct Links<Artifact> {
+        std::vector<std::string_view> declaredProvides, declaredDependencies;
+        std::vector<Text> needs, supplies;
+    };
+    void compileTerms(Stored<Artifact>&);
     struct Node {
         const Item& item;
         const Output* newest{};
@@ -177,7 +191,7 @@ namespace coreci {
         const Package& package;
         Version version;
         std::vector<Node*> dependents;
-        std::map<Id, Id, std::greater<>> outputs;
+        std::map<Id, const Stored<Output>*, std::greater<>> outputs;
         std::vector<const Stored<Request>*> requests;
         const Declaration* declaration{};
         Pick support;
@@ -207,7 +221,8 @@ namespace coreci {
         }
         std::vector<std::unique_ptr<Node>> nodes;
         std::unordered_map<Id, Node*> byId;
-        std::unordered_map<Text, Id> documents, points, itemsByName;
+        std::unordered_map<Text, const Stored<Document>*> documents;
+        std::unordered_map<Text, Id> points, itemsByName;
         std::multimap<std::tuple<Text, Text, Text, Text>, Id> native;
         std::map<Id, Declaration> declarations;
         template <class R>
@@ -224,19 +239,19 @@ namespace coreci {
         };
         mutable Planning plan;
         std::set<Id> open, writers, intents, retained, effective;
-        std::multiset<Text> failedRetirements;
+        std::multiset<std::vector<const Stored<Output>*>> failedRetirements;
         std::set<std::pair<Time, Id>> ages;
         std::map<Pair, std::set<std::tuple<Version, Id, Id>>> ranks;
         std::map<std::pair<Id, Text>, std::set<Id>> runtimeConsumers;
         void indexOutput(const Node& node, const Output& o, Id revision, bool add);
-        void indexRuntime(const Inventory& bin, bool add);
+        void indexRuntime(const Stored<Inventory>& bin, bool add);
         Id lastWriter{}, lastEligible{};
         std::optional<Text> predecessor;
         bool recovered{};
         void index();
         void checkRetry(Node& node) const;
         void link(Pair ids, bool add);
-        const Attempt* attempt(const Text& kind, const Text& op, Id number) const;
+        const Stored<Attempt>* attempt(const Text& kind, const Text& op, Id number) const;
         bool paused() const {
             return get<Control>(controlName).paused;
         }
@@ -302,9 +317,6 @@ namespace coreci {
                 declarations.insert_or_assign(key, Declaration(value.declaration));
             }
             if constexpr (std::is_same_v<R, Attempt>) {
-                if (auto staged = delta<R>().find(key); !value.report && staged != delta<R>().end() && staged->second.row) {
-                    value.report = std::move(staged->second.row->report);
-                }
                 const auto* previous = find<R>(key);
                 const bool occupied = previous && reserved(*previous);
                 if (occupied != reserved(value)) {
@@ -317,11 +329,7 @@ namespace coreci {
             }
             uint64_t mask{};
             R::bind([&]<typename Column>(unsigned n, const char*, Column R::* member) {
-                bool changed = old == base.rows<R>().end() || value.*member != old->second.*member;
-                if constexpr (std::is_same_v<R, Attempt> && std::is_same_v<Column, std::optional<Json>>) {
-                    changed &= (value.*member).has_value() || old == base.rows<R>().end();
-                }
-                if (changed) {
+                if (old == base.rows<R>().end() || value.*member != old->second.*member) {
                     mask |= std::uint64_t{1} << n;
                 }
             });
@@ -345,19 +353,6 @@ namespace coreci {
             const auto& added = delta<R>();
             return 1 + std::max(rows.empty() ? Id{} : rows.rbegin()->first, added.empty() ? Id{} : added.rbegin()->first);
         }
-        template <class R, class F>
-        void each(F f) const {
-            for (const auto& [key, row] : base.rows<R>()) {
-                if (const auto* value = find<R>(key)) {
-                    f(*value);
-                }
-            }
-            for (const auto& [key, row] : delta<R>()) {
-                if (row.row && !base.rows<R>().contains(key)) {
-                    f(*row.row);
-                }
-            }
-        }
         template <class R>
         Id lookup(const typename Unique<R>::key_type& key) const {
             const auto& pending = std::get<Unique<R>>(catalog);
@@ -365,6 +360,17 @@ namespace coreci {
             const auto found = pending.find(key);
             const auto old = stored.find(key);
             return found != pending.end() ? found->second : old != stored.end() ? old->second : 0;
+        }
+        std::optional<Version> highestRelease(Id package) const {
+            std::optional<Version> highest;
+            for (const auto* source : {&base.catalog, &catalog}) {
+                const auto& releases = std::get<Unique<Release>>(*source);
+                auto end = releases.lower_bound({package + 1, {}});
+                if (end != releases.begin() && (--end)->first.first == package) {
+                    highest = std::max(highest, end->first.second);
+                }
+            }
+            return highest;
         }
         template <class R, class F>
         void group(Id parent, F visit) const {

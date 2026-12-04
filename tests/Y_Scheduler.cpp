@@ -226,10 +226,14 @@ namespace {
                      }).code,
                      200);
             turn();
+            Changes reload(state);
+            CHECK_EQ(scheduler.declarations(reload, {{"native", target}}, declarations, tags).code, 200);
+            CHECK(!reload.changed());
+            CHECK(!reload.graphChanged);
         }
         Json op(Id aid) const {
             const auto& d = state.get<Document>(state.get<Attempt>(aid).document_id);
-            return {{"id", d.id}, {"operation", d.operation}, {"kind", label(d.kind)}, {"body", d.body.dump()}};
+            return {{"id", d.id}, {"operation", d.operation}, {"kind", label(d.kind)}, {"body", d.body}};
         }
         Json owner(Id aid) const {
             return {{"attempt", state.get<Attempt>(aid).number}, {"run_id", aid + 100}, {"run_attempt", 1}};
@@ -249,12 +253,12 @@ namespace {
             fields["status"] = "finished";
             const auto doc = op(aid);
             CHECK_EQ(apply([&](Changes& tx) {
-                         return scheduler.report(tx, doc.at("kind"), doc.at("operation"), fields, now++);
+                         return scheduler.report(tx, doc.at("kind"), doc.at("operation"), Report(fields), now++);
                      }).code,
                      200);
             turn();
             CHECK_EQ(apply([&](Changes& tx) {
-                         return scheduler.report(tx, doc.at("kind"), doc.at("operation"), fields, now++);
+                         return scheduler.report(tx, doc.at("kind"), doc.at("operation"), Report(fields), now++);
                      }).code,
                      200);
             turn();
@@ -465,28 +469,33 @@ namespace {
             for (Id rev = 1; rev <= 3; ++rev) {
                 ++id;
                 const auto name = Text(package) + std::to_string(rev);
-                initial.put(Document{id, name, Kind::Build, Json::object()});
+                initial.put(Document{id, name, Kind::Build, "{}"});
                 initial.put(Attempt{.id = id, .document_id = id, .number = 1, .run_state = RunState::Completed, .settled = true});
                 initial.put(Request{id, item, rev, ""});
                 initial.put(Output{id, id, id, 1, true});
-                initial.put(Inventory{id,
-                                      id,
-                                      name,
-                                      name,
-                                      "1",
-                                      "any",
-                                      "",
-                                      "",
-                                      name == "base1" ? Json::array({"runtime1 (>= 1)"}) : Json::array(),
-                                      name == "alternate1" ? Json::array({"virtual = 1"}) : Json::array()});
+                initial.put(Artifact{id,
+                                     id,
+                                     name,
+                                     name,
+                                     "1",
+                                     "any",
+                                     "",
+                                     name == "base1" ? Json::array({"runtime1 (>= 1)"}) : Json::array(),
+                                     name == "alternate1" ? Json::array({"virtual = 1"}) : Json::array()});
+                initial.put(Inventory{id, id, name, id, ""});
             }
         }
+        initial.put(Document{13, "consumer", Kind::Build, "{}"});
+        initial.put(Request{13, 1, 4, ""});
+        initial.put(Attempt{.id = 13, .document_id = 13, .number = 1, .run_state = RunState::Completed, .settled = true});
+        initial.put(Artifact{13, 13, "consumer", "consumer", "1", "any", "", Json::array({"base1 | virtual"}), Json::array()});
         initial.apply(state);
-        const Json planned = Json::array(
-            {{{"target", {{"id", "native"}}},
-              {"inventory",
-               Json::array({{{"name", "consumer"}, {"provides", Json::array()}, {"runtime_dependencies", {"base1 | virtual"}}}})}}});
-        const Json unused = {{{"item", 4}, {"revision", 1}, {"paths", {"unused1"}}}};
+        const Plan planned{&state.rows<Attempt>().at(13)};
+        const auto& retired = state.rows<Output>().at(10);
+        CHECK_EQ(retired.request->item_id, 4U);
+        CHECK_EQ(retired.request->revision, 1U);
+        CHECK_EQ(retired.inventory.at(0)->path, "unused1");
+        const Retirements unused{&retired};
         CHECK_EQ(retirements(Changes(state), now, planned, {}), unused);
         CHECK(retirements(Changes(state), now, planned, {10}).empty());
         Changes update(state);

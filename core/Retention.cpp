@@ -25,9 +25,22 @@ namespace coreci {
             return s.get<Item>(s.get<Request>(s.get<Output>(out).request_id).item_id);
         }
     } // namespace
-    void State::indexRuntime(const Inventory& bin, bool add) {
+    void compileTerms(Stored<Artifact>& split) {
+        for (const auto& value : split.runtime_dependencies) {
+            split.declaredDependencies.push_back(value.get_ref<const Text&>());
+        }
+        requirements(split.runtime_dependencies, [&](const Text& name) {
+            split.needs.push_back(name);
+        });
+        split.supplies.push_back(split.name);
+        for (const auto& value : split.provides) {
+            split.declaredProvides.push_back(value.get_ref<const Text&>());
+            split.supplies.push_back(capability(value.get<Text>()));
+        }
+    }
+    void State::indexRuntime(const Stored<Inventory>& bin, bool add) {
         const auto target = owner(*this, bin.output_id).target_id;
-        requirements(bin.runtime_dependencies, [&](const Text& name) {
+        for (const auto& name : bin.split->needs) {
             auto key = std::pair{target, name};
             if (add) {
                 runtimeConsumers[key].insert(bin.output_id);
@@ -37,7 +50,7 @@ namespace coreci {
                     runtimeConsumers.erase(it);
                 }
             }
-        });
+        }
     }
     void State::indexOutput(const Node& node, const Output& o, Id revision, bool add) {
         auto& group = ranks[{node.package.id, node.item.target_id}];
@@ -68,7 +81,7 @@ namespace coreci {
             indexRuntime(*bin, add);
         }
     }
-    Json retirements(const Changes& s, Time now, const Json& planned, const std::set<Id>& protect) {
+    Retirements retirements(const Changes& s, Time now, const Plan& planned, const std::set<Id>& protect) {
         std::set<Id> candidates;
         const auto& state = s.base;
         const auto end = state.ages.lower_bound({now - retentionWindow, 0});
@@ -77,12 +90,13 @@ namespace coreci {
                 candidates.insert(it->second);
             }
         }
-        std::set<std::pair<Text, Text>> needed;
-        for (const auto& item : planned) {
-            for (const auto& bin : item.at("inventory")) {
-                requirements(bin.at("runtime_dependencies"), [&](const auto& name) {
-                    needed.emplace(item.at("target").at("id"), name);
-                });
+        std::set<std::pair<Id, Text>> needed;
+        for (const auto* attempt : planned) {
+            const auto target = s.get<Item>(attempt->document->request->item_id).target_id;
+            for (const auto* split : attempt->artifacts) {
+                for (const auto& name : split->needs) {
+                    needed.emplace(target, name);
+                }
             }
         }
         std::multimap<Id, Id> depends;
@@ -91,7 +105,7 @@ namespace coreci {
             const auto& item = owner(state, id);
             const auto& target = s.get<Target>(item.target_id);
             auto supplied = [&](const Text& name) {
-                if (needed.contains({target.name, name})) {
+                if (needed.contains({target.id, name})) {
                     keep.push_back(id);
                 }
                 if (auto consumers = state.runtimeConsumers.find({target.id, name}); consumers != state.runtimeConsumers.end()) {
@@ -105,9 +119,8 @@ namespace coreci {
                 }
             };
             for (const auto* bin : state.rows<Output>().at(id).inventory) {
-                supplied(bin->name);
-                for (const auto& value : bin->provides) {
-                    supplied(capability(value.get<Text>()));
+                for (const auto& name : bin->split->supplies) {
+                    supplied(name);
                 }
             }
         }
@@ -121,14 +134,9 @@ namespace coreci {
                 }
             }
         }
-        Json result = Json::array();
+        Retirements result;
         for (auto id : candidates) {
-            const auto& req = s.get<Request>(s.get<Output>(id).request_id);
-            auto paths = Json::array();
-            for (const auto* bin : state.rows<Output>().at(id).inventory) {
-                paths.push_back(bin->path);
-            }
-            result.push_back({{"item", req.item_id}, {"revision", req.revision}, {"paths", paths}});
+            result.push_back(&state.rows<Output>().at(id));
         }
         return result;
     }
