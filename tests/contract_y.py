@@ -72,7 +72,7 @@ def check_sse_coalescing(fx, cli):
             for _ in range(100):
                 paused = not paused
                 assert fx.post("/api/dispatch-paused", {"paused": paused})[0] == 200
-            persisted = subprocess.check_output([*cli, "probe", "-e", "SELECT paused FROM coreci_schema"], text=True)
+            persisted = subprocess.check_output([*cli, "probe", "-e", "SELECT paused FROM control WHERE name='scheduler'"], text=True)
             assert int(persisted.strip()) == int(paused)
             freeze(wall + 249_000_000)
             assert all(stream.messages.empty() for stream in streams)

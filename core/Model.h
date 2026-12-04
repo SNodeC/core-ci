@@ -20,6 +20,7 @@ namespace coreci {
     using Time = std::int64_t;
     using Json = nlohmann::json;
     using Text = std::string;
+    inline const Text controlName = "scheduler";
     using Pair = std::pair<Id, Id>;
     using SeedKey = std::tuple<Text, Text, Text>;
     template <class E>
@@ -61,7 +62,7 @@ namespace coreci {
         return state;
     }
     template <template <class> class T>
-    using Relations = std::tuple<T<Schema>,
+    using Relations = std::tuple<T<Control>,
                                  T<Repository>,
                                  T<Package>,
                                  T<Target>,
@@ -176,7 +177,7 @@ namespace coreci {
         void link(Pair ids, bool add);
         const Attempt* attempt(const Text& kind, const Text& op, Id number) const;
         bool paused() const {
-            return get<Schema>(12).paused;
+            return get<Control>(controlName).paused;
         }
         Id pass() const {
             return rows<Pass>().empty() ? 0 : rows<Pass>().rbegin()->first;
@@ -320,7 +321,7 @@ namespace coreci {
             return next<Pass>() - 1;
         }
         bool paused() const {
-            return get<Schema>(12).paused;
+            return get<Control>(controlName).paused;
         }
         bool durable() const {
             return !links.empty() || std::apply(

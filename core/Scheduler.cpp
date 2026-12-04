@@ -461,7 +461,7 @@ namespace coreci {
             condition(s, n, waiting, s.item(n).disposition);
         }
         Text operation(const Changes& s, const Text& prefix) {
-            return prefix + "." + s.get<Schema>(12).epoch + "." + std::to_string(s.next<Document>());
+            return prefix + "." + s.get<Control>(controlName).epoch + "." + std::to_string(s.next<Document>());
         }
         Id makeDocument(Changes& s, Kind kind, const Text& prefix, const Json& input) {
             auto id = s.next<Document>();
@@ -1105,7 +1105,7 @@ namespace coreci {
         Result r{400, "invalid owner action"};
         const bool restoring = !s.base.intents.empty();
         if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring)) {
-            auto schema = s.get<Schema>(12);
+            auto schema = s.get<Control>(controlName);
             schema.paused = body.at("paused");
             s.put(schema);
             r = {};
@@ -1121,7 +1121,7 @@ namespace coreci {
             } else if (point && (target == "pre-x" || s.base.retained.contains(point))) {
                 auto doc = makeDocument(s, Kind::Restore, "r", {{"target", target}, {"commit", s.get<Point>(point).target_commit}});
                 s.put(Restore{s.next<Restore>(), doc, point, RestoreStatus::Waiting, {}});
-                auto schema = s.get<Schema>(12);
+                auto schema = s.get<Control>(controlName);
                 schema.paused = true;
                 s.put(schema);
                 r = {};
@@ -1371,7 +1371,7 @@ namespace coreci {
         if (!changes || !changes->delta<Pass>().empty()) {
             patch["pass"] = state.pass();
         }
-        if (!changes || !changes->delta<Schema>().empty()) {
+        if (!changes || !changes->delta<Control>().empty()) {
             patch["paused"] = state.paused();
         }
         if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {

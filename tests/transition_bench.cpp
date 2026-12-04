@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("expected a published consumer");
     }
     Changes queued(s);
-    auto paused = s.get<Schema>(12);
+    auto paused = s.get<Control>(controlName);
     paused.paused = true;
     queued.put(paused);
     auto item = (*candidate)->item;

@@ -9,9 +9,9 @@ TYPES = r"BIGINT UNSIGNED|BIGINT|INT UNSIGNED|INT|BOOLEAN|TEXT|JSON|(?:VAR)?CHAR
 ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
-ROWS = dict(zip("coreci_schema repositories packages targets releases passes documents attempts revision_seeds items "
+ROWS = dict(zip("control repositories packages targets releases passes documents attempts revision_seeds items "
                 "requests publications rollback_points restores outputs frozen_bindings inventory retention_marks rollback_members".split(),
-                "Schema Repository Package Target Release Pass Document Attempt Seed Item Request Publication Point Restore Output "
+                "Control Repository Package Target Release Pass Document Attempt Seed Item Request Publication Point Restore Output "
                 "Binding Inventory Mark Member".split(), strict=True))
 ENUMS = {"state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind"}
 CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
