@@ -7,7 +7,8 @@ generate = runpy.run_path(root / "rows.py")["generate"]
 sql = (root / "Schema.sql").read_text()
 header = generate(sql)
 for field in ("std::uint64_t id", "std::string reason", "std::optional<std::string> identity",
-              "nlohmann::json body", "std::optional<nlohmann::json> report", "enum class RunState"):
+              "nlohmann::json body", "std::optional<nlohmann::json> report", "enum class RunState",
+              "Disposition disposition", "PublicationStatus status", "RestoreStatus status"):
     assert field in header, field
 for original, change in (("ci_tree CHAR(40)", "ci_tree BINARY(20)"),
                          ("INDEX (name)", "FULLTEXT INDEX (name)"),

@@ -5,7 +5,7 @@ from pathlib import Path
 
 IDENT = r"[a-z][a-z_0-9]*"
 NAMES = rf"{IDENT}(?:,{IDENT})*"
-TYPES = r"BIGINT UNSIGNED|BIGINT|INT UNSIGNED|INT|BOOLEAN|TEXT|JSON|(?:VAR)?CHAR\([1-9][0-9]*\)|ENUM\('[a-z]+'(?:,'[a-z]+')*\)"
+TYPES = r"BIGINT UNSIGNED|BIGINT|INT UNSIGNED|INT|BOOLEAN|TEXT|JSON|(?:VAR)?CHAR\([1-9][0-9]*\)|ENUM\('(?:[a-z]+(?: [a-z]+)*)?'(?:,'[a-z]+(?: [a-z]+)*')*\)"
 ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
@@ -13,7 +13,7 @@ ROWS = dict(zip("coreci_schema repositories packages targets releases passes doc
                 "requests publications rollback_points restores outputs frozen_bindings inventory retention_marks rollback_members".split(),
                 "Schema Repository Package Target Release Pass Document Attempt Seed Item Request Publication Point Restore Output "
                 "Binding Inventory Mark Member".split(), strict=True))
-ENUMS = {"state": "ItemState", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind"}
+ENUMS = {"state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind"}
 CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
        "TEXT": "std::string", "BOOLEAN": "bool", "JSON": "nlohmann::json"}
 
@@ -50,9 +50,9 @@ def generate(sql):
                 if "PRIMARY KEY" in attrs:
                     primary.append(field)
                 if kind.startswith("ENUM"):
-                    cpp = ENUMS[field]
-                    labels = re.findall(r"'([a-z]+)'", kind)
-                    result += [f"enum class {cpp} {{ {', '.join(x.title() for x in labels)} }};",
+                    cpp = ROWS[name] + "Status" if field == "status" else ENUMS[field]
+                    labels = re.findall(r"'([^']*)'", kind)
+                    result += [f"enum class {cpp} {{ {', '.join(x.title().replace(' ', '') or 'None' for x in labels)} }};",
                                f"template<> struct Labels<{cpp}> {{ static constexpr std::string_view values[] = "
                                + "{" + ", ".join(f'\"{x}\"' for x in labels) + "}; };"]
                 else:

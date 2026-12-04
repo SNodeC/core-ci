@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS items (
     release_id BIGINT UNSIGNED NOT NULL REFERENCES releases(id),
     target_id BIGINT UNSIGNED NOT NULL REFERENCES targets(id),
     state ENUM('enrolled','processing','built','published','failed') NOT NULL,
-    disposition VARCHAR(32) NOT NULL DEFAULT '',
+    disposition ENUM('','queued','blocked','unsupported','publication failed') NOT NULL DEFAULT '',
     reason TEXT NOT NULL,
     eligible BIGINT UNSIGNED NOT NULL,
     selected_revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS publications (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     document_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES documents(id),
     resulting_commit CHAR(40), settled_at BIGINT,
-    status VARCHAR(32) NOT NULL, reason TEXT NOT NULL
+    status ENUM('active','retry','published','failed','ineligible') NOT NULL, reason TEXT NOT NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS rollback_points (
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS restores (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     document_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES documents(id),
     point_id BIGINT UNSIGNED NOT NULL REFERENCES rollback_points(id),
-    status VARCHAR(32) NOT NULL, reason TEXT NOT NULL
+    status ENUM('waiting','active','restored','failed') NOT NULL, reason TEXT NOT NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS outputs (

@@ -438,6 +438,15 @@ Y14 (owner amendment): a single vector scan after committed changes.
  - Owner amendment: Settling visits only the in-memory open attempts corresponding
    to the run_state index. Maintain the occupied slot count. The pass scans nodes
    and uses indexed relations for selection; per-turn work never scans history.
+ - Owner amendment: Parse declarations at admission or load into typed package
+   requirements and ranges, target and hook flags, and openwrt_register. The
+   scheduling scan reads typed fields only. Store item disposition, publication
+   status and restore status as ENUM and use the generated enums in the daemon.
+   Each node points to its newest available output and to the bound outputs of
+   its frozen request. Maintain those pointers when applying committed changes.
+   Test Y5 refresh by pointer comparison. Select bindings only for enrolled
+   candidates, using reusable planning buffers. Measure a quiescent pass at 173
+   and 30,000 items. The target at 30,000 is at most 1 ms and zero allocations.
  - Scheduling is one mechanism: after every committed state change (publication,
    failure, take-on, admission, declaration or target change, retry, restart
    reconciliation) one pass scans the vector, at most one at a time, coalesced.

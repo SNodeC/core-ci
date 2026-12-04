@@ -66,7 +66,7 @@ namespace coreci {
             return package(s, i).name + "/" + release(s, i).version + "/" + s.get<Target>(i.target_id).name;
         }
         bool taken(const Item& i) {
-            return i.disposition == "queued" || i.state == ItemState::Processing || i.state == ItemState::Built;
+            return i.disposition == Disposition::Queued || i.state == ItemState::Processing || i.state == ItemState::Built;
         }
         template <class R>
         Id named(const Changes& s, const Text& name) {
@@ -74,13 +74,13 @@ namespace coreci {
                 return r.name == name;
             });
         }
-        void enroll(Changes& s, Id rid, const Json& decl) {
-            for (const auto& name : decl.at("targets")) {
+        void enroll(Changes& s, Id rid, const Declaration& decl) {
+            for (const auto& name : decl.targets) {
                 const auto target = named<Target>(s, name);
                 if (target && !s.match<Item>([&](const Item& i) {
                         return i.release_id == rid && i.target_id == target;
                     })) {
-                    SeedKey key{decl.at("package"), s.get<Release>(rid).version, name};
+                    SeedKey key{decl.package, s.get<Release>(rid).version, name};
                     auto* seed = s.find<Seed>(key);
                     Item item{.id = s.next<Item>(),
                               .release_id = rid,
@@ -97,7 +97,7 @@ namespace coreci {
         }
         void reset(Item& item, Id eligible) {
             item.state = ItemState::Enrolled;
-            item.disposition = "";
+            item.disposition = Disposition::None;
             item.reason.clear();
             item.eligible = eligible;
         }
@@ -108,8 +108,8 @@ namespace coreci {
         if (!id || !stableTag(tag) || !s.get<Repository>(id).declaration) {
             r = {400, "invalid release or repository"};
         } else {
-            auto decl = (s.get<Repository>(id).declaration.value());
-            auto pkg = named<Package>(s, decl.at("package"));
+            const auto& decl = s.declaration(id);
+            auto pkg = named<Package>(s, decl.package);
             auto version = tag.substr(1);
             auto prior = s.match<Release>([&](const Release& r) {
                 return r.package_id == pkg && r.version == version;
@@ -172,7 +172,7 @@ namespace coreci {
                 if (r.package_id == pkg) {
                     highest = std::max(highest, Version::parse(r.version));
                     if (repos.contains(id) || !targets.empty()) {
-                        enroll(s, r.id, data);
+                        enroll(s, r.id, s.declaration(id));
                     }
                 }
             });
@@ -212,17 +212,12 @@ namespace coreci {
         Id requestItem(const Changes& s, const Attempt& a) {
             return s.get<Request>(a.document_id).item_id;
         }
-        const std::vector<Id>& closure(const Changes& s, Id req) {
-            static const std::vector<Id> empty;
-            const auto at = s.base.bindings.find(req);
-            return at == s.base.bindings.end() ? empty : at->second;
-        }
         bool available(const Changes& s, Id id) {
             return s.get<Output>(id).effective && !s.find<Mark>(id);
         }
         bool bindable(const Changes& s, Id output) {
-            return available(s, output) && std::ranges::all_of(closure(s, s.get<Output>(output).request_id), [&](Id id) {
-                       return available(s, id);
+            return available(s, output) && std::ranges::all_of(s.base.frozen.at(s.get<Output>(output).request_id).bound, [&](Bound b) {
+                       return available(s, b.output->id);
                    });
         }
         Json inventory(const Changes& s, Id output) {
@@ -252,141 +247,143 @@ namespace coreci {
             b["inventory"] = inventory(s, out);
             return b;
         }
-        struct Pick {
-            Text condition, reason, identity;
-            std::vector<Id> bound;
-            Json inputs;
-        };
         bool later(const Version* a, const Version* b) {
             return a && (!b || *a > *b);
         }
-        Pick select(const Changes& s, const Node& n, Id cutoff, bool freeze = false) {
-            Pick p;
-            const auto& i = s.item(n);
-            const auto& repo = repository(s, i);
-            const auto& t = s.get<Target>(i.target_id);
-            std::map<Text, Id> chosen;
-            if (!repo.declaration || !t.environment) {
-                p.condition = "blocked";
-                p.reason = "target missing";
-            } else {
-                const auto& decl = *repo.declaration;
-                const auto& family = str(*t.environment, "family");
-                bool ow = family == "apk" || family == "ipk";
-                if (i.state != ItemState::Published) {
-                    if (!n.version.satisfies(str(decl, "releases"))) {
-                        p.condition = "unsupported";
-                        p.reason = "release outside declaration range";
-                    } else if (std::ranges::find(decl.at("targets"), Json(t.name)) == decl.at("targets").end()) {
-                        p.condition = "blocked";
-                        p.reason = "target missing";
-                    } else if (!decl.at("build").contains(ow ? "openwrt" : family) ||
-                               (ow && !decl.at("build").contains("openwrt_register"))) {
-                        p.condition = "unsupported";
-                        p.reason = "no " + family + " hook declared";
+        Pick prerequisite(const Changes& s, const Node& n, const Text& package, Id cutoff, Bound& best) {
+            Pick pick;
+            Id revision{};
+            const Version *published = nullptr, *pending = nullptr, *idle = nullptr;
+            bool failed = false, unregistered = false;
+            for (const auto* child : n.dependencies) {
+                const auto& c = s.item(*child);
+                const auto* v = &child->version;
+                if (c.eligible <= cutoff && child->package.name == package) {
+                    if ((taken(c) || s.waiting(*child)) && later(v, pending)) {
+                        pending = v;
+                    } else if (c.state == ItemState::Enrolled && c.disposition == Disposition::None && later(v, idle)) {
+                        idle = v;
                     }
-                }
-                const bool supported = p.condition.empty();
-                for (const auto& dep : decl.at("depends_on")) {
-                    if (supported && p.condition != "waiting") {
-                        Id best{}, revision{};
-                        const Version *published = nullptr, *pending = nullptr, *idle = nullptr;
-                        bool failed = false, unregistered = false;
-                        for (const auto* child : n.dependencies) {
-                            const auto& c = s.item(*child);
-                            const auto* v = &child->version;
-                            if (c.eligible <= cutoff && child->package.name == str(dep, "package")) {
-                                if ((taken(c) || s.waiting(*child)) && later(v, pending)) {
-                                    pending = v;
-                                } else if (c.state == ItemState::Enrolled && c.disposition.empty() && later(v, idle)) {
-                                    idle = v;
-                                }
-                                failed |= c.state == ItemState::Failed || c.disposition == "blocked";
-                                auto out = child->outputs.begin();
-                                bool chosenChild = false;
-                                while (c.reason != "cycle" && !chosenChild && out != child->outputs.end() &&
-                                       (later(v, published) || (*v == *published && out->first > revision))) {
-                                    const auto req = s.get<Output>(out->second).request_id;
-                                    if (bindable(s, out->second)) {
-                                        if (ow && s.get<Document>(req).body.value("openwrt_register", "").empty()) {
-                                            unregistered = true;
-                                        } else {
-                                            published = v;
-                                            revision = out->first;
-                                            best = out->second;
-                                            chosenChild = true;
-                                        }
-                                    }
-                                    ++out;
-                                }
+                    failed |= c.state == ItemState::Failed || c.disposition == Disposition::Blocked;
+                    auto out = child->outputs.begin();
+                    bool chosen = false;
+                    while (c.reason != "cycle" && !chosen && out != child->outputs.end() &&
+                           (later(v, published) || (*v == *published && out->first > revision))) {
+                        const auto& output = s.get<Output>(out->second);
+                        if (bindable(s, output.id)) {
+                            if (n.openwrt && !s.base.frozen.at(output.request_id).registered) {
+                                unregistered = true;
+                            } else {
+                                published = v;
+                                revision = out->first;
+                                best = {&output, child};
+                                chosen = true;
                             }
                         }
-                        if (later(pending, published)) {
-                            p.condition = "waiting";
-                            p.reason = "newer prerequisite in progress";
-                        } else if (later(idle, published)) {
-                            if (p.condition.empty()) {
-                                p.condition = "idle";
-                            }
-                        } else if (!best) {
-                            p.condition = "blocked";
-                            p.reason = failed         ? "prerequisite failed"
-                                       : unregistered ? "dependency lacks openwrt_register"
-                                                      : "range unsatisfiable or target missing";
-                        } else {
-                            auto deps = closure(s, s.get<Output>(best).request_id);
-                            deps.push_back(best);
-                            for (auto id : deps) {
-                                const auto& owner = s.get<Item>(s.get<Request>(s.get<Output>(id).request_id).item_id);
-                                auto [at, added] = chosen.emplace(package(s, owner).name, id);
-                                if (added) {
-                                    p.bound.push_back(id);
-                                } else if (at->second != id) {
-                                    p.condition = "blocked";
-                                    p.reason = "closure conflict";
-                                }
-                            }
-                        }
-                    }
-                }
-                if (freeze && p.condition.empty()) {
-                    auto env = *t.environment;
-                    env.erase("runner_prefix");
-                    Json bound = Json::array(), identities = Json::array();
-                    for (auto id : p.bound) {
-                        bound.push_back(binding(s, id));
-                    }
-                    for (const auto& [name, id] : chosen) {
-                        const auto& r = s.get<Request>(s.get<Output>(id).request_id);
-                        std::map<Text, Text> bytes;
-                        for (auto sid : s.base.inventories.at(id)) {
-                            const auto& split = s.get<Inventory>(sid);
-                            bytes.emplace(split.path, split.served_sha256);
-                        }
-                        identities.push_back(Json::array({r.identity, r.revision, bytes}));
-                    }
-                    const auto& tag = release(s, i);
-                    p.identity = sha256(Json::array({tag.source_commit, repo.ci_tree, env, "Y", identities}).dump());
-                    p.inputs = {{"package", package(s, i).name},
-                                {"repository", repo.name},
-                                {"commit", tag.source_commit},
-                                {"ci_commit", repo.ci_commit},
-                                {"version", tag.version},
-                                {"target", env},
-                                {"closure", bound},
-                                {"contract", "Y"}};
-                    if (ow) {
-                        p.inputs["openwrt_register"] = decl.at("build").at("openwrt_register");
+                        ++out;
                     }
                 }
             }
-            if (p.reason == "closure conflict" && std::ranges::any_of(n.dependencies, [&](auto* c) {
+            if (later(pending, published)) {
+                pick = {Disposition::None, Cause::Waiting};
+            } else if (later(idle, published)) {
+                pick = {Disposition::None};
+            } else if (!best.output) {
+                pick = {Disposition::Blocked, failed ? Cause::Failed : unregistered ? Cause::Unregistered : Cause::Range};
+            }
+            return pick;
+        }
+        Pick select(const Changes& s, const Item& enrollment, Id cutoff) {
+            if (enrollment.state != ItemState::Enrolled) {
+                throw std::logic_error("selection requires enrollment");
+            }
+            const auto& n = *s.base.byId.at(enrollment.id);
+            auto& bound = s.base.plan.bound;
+            bound.clear();
+            auto pick = enrollment.eligible <= cutoff ? n.support : Pick{Disposition::None};
+            if (pick.disposition == Disposition::Queued) {
+                for (const auto& dep : n.declaration->requirements) {
+                    if (pick.cause != Cause::Waiting) {
+                        Bound best{};
+                        auto part = prerequisite(s, n, dep.package, cutoff, best);
+                        if (part.disposition != Disposition::Queued) {
+                            if (part.cause != Cause::None || pick.disposition == Disposition::Queued) {
+                                pick = part;
+                            }
+                        } else {
+                            auto include = [&](Bound b) {
+                                auto at = std::ranges::find_if(bound, [&](Bound other) {
+                                    return b.producer->package.id == other.producer->package.id;
+                                });
+                                if (at == bound.end()) {
+                                    bound.push_back(b);
+                                } else if (at->output != b.output) {
+                                    pick = {Disposition::Blocked, Cause::Conflict};
+                                }
+                            };
+                            for (auto b : s.base.frozen.at(best.output->request_id).bound) {
+                                include(b);
+                            }
+                            include(best);
+                        }
+                    }
+                }
+            }
+            if (pick.cause == Cause::Conflict && std::ranges::any_of(n.dependencies, [&](auto* c) {
                     return taken(s.item(*c)) || s.waiting(*c);
                 })) {
-                p.condition = "waiting";
-                p.reason = "checking dependency refresh";
+                pick = {Disposition::None, Cause::Waiting};
             }
-            return p;
+            return pick;
+        }
+        // Frozen wire identity uses package-name order, independent of post-order binding positions.
+        Json environment(const State& state, const Node& n) {
+            auto env = *state.get<Target>(n.item.target_id).environment;
+            env.erase("runner_prefix");
+            return env;
+        }
+        Text identity(const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings) {
+            Json identities = Json::array();
+            std::map<Text, Json> byPackage;
+            for (auto [out, producer] : bindings) {
+                const auto& r = state.get<Request>(out->request_id);
+                std::map<Text, Text> bytes;
+                for (auto sid : state.inventories.at(out->id)) {
+                    const auto& split = state.get<Inventory>(sid);
+                    bytes.emplace(split.path, split.served_sha256);
+                }
+                byPackage.emplace(producer->package.name, Json::array({r.identity, r.revision, bytes}));
+            }
+            for (auto& [name, value] : byPackage) {
+                identities.push_back(std::move(value));
+            }
+            return sha256(Json::array({state.get<Release>(n.item.release_id).source_commit,
+                                       state.get<Repository>(n.package.repository_id).ci_tree,
+                                       env,
+                                       "Y",
+                                       identities})
+                              .dump());
+        }
+        std::pair<Text, Json> freeze(const Changes& s, const Node& n) {
+            const auto& repo = repository(s, n.item);
+            const auto& tag = release(s, n.item);
+            const auto env = environment(s.base, n);
+            Json closure = Json::array();
+            for (auto b : s.base.plan.bound) {
+                closure.push_back(binding(s, b.output->id));
+            }
+            Json inputs{{"package", n.package.name},
+                        {"repository", repo.name},
+                        {"commit", tag.source_commit},
+                        {"ci_commit", repo.ci_commit},
+                        {"version", tag.version},
+                        {"target", env},
+                        {"closure", std::move(closure)},
+                        {"contract", "Y"}};
+            if (n.openwrt) {
+                inputs["openwrt_register"] = n.declaration->openwrtRegister;
+            }
+            return {identity(s.base, n, env, s.base.plan.bound), std::move(inputs)};
         }
         bool newestAvailable(const Changes& s, const Node& n) {
             const auto group = s.base.ranks.find({n.package.id, n.item.target_id});
@@ -400,30 +397,53 @@ namespace coreci {
             }
             return newest;
         }
-        void evaluate(Changes& s, const Node& n, Id cutoff) {
+        bool changedBindings(const Changes& s, const Node& n, Id cutoff) {
+            bool changed = false;
+            if (n.frozen && !n.dependencies.empty()) {
+                const auto& bound = n.frozen->bound;
+                if (bound.size() == 1 && n.dependencies.size() == 1) {
+                    changed = n.dependencies.front()->newest != bound.front().output;
+                } else {
+                    changed = std::ranges::any_of(n.dependencies, [&](const Node* dep) {
+                        auto old = std::ranges::find_if(bound, [&](Bound b) {
+                            return b.producer->package.id == dep->package.id;
+                        });
+                        return old != bound.end() && old->producer == dep
+                                   ? old->output != dep->newest
+                                   : dep->newest && dep->item.eligible <= cutoff &&
+                                         (old == bound.end() || dep->version > old->producer->version);
+                    });
+                    // An unavailable transitive input can invalidate the direct output that froze it.
+                    if (!changed) {
+                        changed = std::ranges::any_of(bound, [&](Bound b) {
+                            return b.producer->newest != b.output && !available(s, b.output->id);
+                        });
+                    }
+                }
+            }
+            return changed;
+        }
+        void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh) {
             const auto& prior = s.item(n);
             bool waiting = false;
-            if ((prior.state == ItemState::Enrolled || (prior.state == ItemState::Published && !n.dependencies.empty())) &&
-                prior.reason != "cycle" && prior.disposition != "unsupported" && prior.eligible <= cutoff) {
-                const auto p = select(s, n, cutoff);
-                waiting = prior.state != ItemState::Published && p.condition == "waiting";
-                if (prior.state == ItemState::Published) {
-                    if (p.condition.empty() && p.bound != closure(s, s.get<Attempt>(*prior.attempt_id).document_id) &&
-                        newestAvailable(s, n)) {
+            if ((refresh || prior.state == ItemState::Enrolled) && prior.reason != "cycle" &&
+                prior.disposition != Disposition::Unsupported && prior.eligible <= cutoff) {
+                // Y5 proposes enrollment locally. Persist it only if Y4 can bind a different closure.
+                const Item proposal{.id = prior.id, .state = ItemState::Enrolled, .eligible = prior.eligible};
+                const auto pick = select(s, refresh ? proposal : prior, cutoff);
+                waiting = !refresh && (pick.cause == Cause::Waiting);
+                if (refresh) {
+                    if (pick.disposition == Disposition::Queued && s.base.plan.bound != n.frozen->bound) {
                         auto i = prior;
                         reset(i, prior.eligible);
-                        i.disposition = "queued";
+                        i.disposition = Disposition::Queued;
                         s.put(i);
                     }
-                } else {
-                    const auto condition = p.condition.empty() ? "queued" : waiting || p.condition == "idle" ? "" : p.condition;
-                    const Text reason = condition == "" ? Text{} : p.reason;
-                    if (prior.disposition != condition || prior.reason != reason) {
-                        auto i = prior;
-                        i.disposition = condition;
-                        i.reason = reason;
-                        s.put(i);
-                    }
+                } else if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
+                    auto i = prior;
+                    i.disposition = pick.disposition;
+                    i.reason = pick.reason();
+                    s.put(i);
                 }
             }
             s.wait(n, waiting);
@@ -448,27 +468,27 @@ namespace coreci {
         }
         void build(Changes& s, const Node& n, Time now) {
             auto i = s.item(n);
-            auto p = select(s, n, s.pass(), true);
-            if (!p.condition.empty()) {
-                bool waits = p.condition == "waiting";
-                s.wait(n, waits);
-                i.disposition = waits || p.condition == "idle" ? "" : p.condition;
-                i.reason = waits ? "" : p.reason;
+            const auto pick = select(s, i, s.pass());
+            if (pick.disposition != Disposition::Queued) {
+                s.wait(n, (pick.cause == Cause::Waiting));
+                i.disposition = pick.disposition;
+                i.reason = pick.reason();
             } else {
+                auto [identity, inputs] = freeze(s, n);
                 Id doc = i.attempt_id ? s.get<Attempt>(*i.attempt_id).document_id : 0;
-                if (!doc || i.identity != p.identity || s.base.outputByRequest.contains(doc)) {
-                    p.inputs["revision"] = i.next_revision;
+                if (!doc || i.identity != identity || s.base.outputByRequest.contains(doc)) {
+                    inputs["revision"] = i.next_revision;
                     const auto& env = *s.get<Target>(i.target_id).environment;
-                    doc = makeDocument(s, Kind::Build, str(env, "runner_prefix"), p.inputs);
+                    doc = makeDocument(s, Kind::Build, str(env, "runner_prefix"), inputs);
                     i.selected_revision = i.next_revision++;
-                    i.identity = p.identity;
-                    s.put(Request{doc, i.id, i.selected_revision, p.identity});
-                    for (std::uint32_t pos = 0; pos < p.bound.size(); ++pos) {
-                        s.put(Binding{doc, p.bound[pos], pos});
+                    i.identity = identity;
+                    s.put(Request{doc, i.id, i.selected_revision, identity});
+                    for (std::uint32_t pos = 0; pos < s.base.plan.bound.size(); ++pos) {
+                        s.put(Binding{doc, s.base.plan.bound[pos].output->id, pos});
                     }
                 }
                 i.state = ItemState::Processing;
-                i.disposition = "";
+                i.disposition = Disposition::None;
                 i.reason.clear();
                 i.attempt_id = newAttempt(s, doc, now);
             }
@@ -499,16 +519,24 @@ namespace coreci {
             }
             return entry;
         }
+        bool retryEligible(const Changes& s, const Node& n) {
+            return n.retryConfigMatches && std::ranges::all_of(n.declaration->requirements, [&](const auto& dep) {
+                       Bound best{};
+                       return prerequisite(s, n, dep.package, s.pass(), best).disposition == Disposition::Queued &&
+                              std::ranges::find(n.frozen->bound, best) != n.frozen->bound.end();
+                   });
+        }
         Json retiring(const Changes& s, Time now, const Json& planned) {
             std::set<Id> protect;
             if (!s.base.ages.empty() && s.base.ages.begin()->first < now - retentionWindow) {
                 for (const auto& n : s.base.nodes) {
                     const auto& i = s.item(*n);
-                    if (i.attempt_id && (i.state == ItemState::Processing || i.state == ItemState::Built ||
-                                         ((i.state == ItemState::Failed || i.disposition == "queued") &&
-                                          i.identity == select(s, *n, s.pass(), true).identity))) {
-                        const auto refs = closure(s, s.get<Attempt>(*i.attempt_id).document_id);
-                        protect.insert(refs.begin(), refs.end());
+                    if (i.attempt_id &&
+                        (i.state == ItemState::Processing || i.state == ItemState::Built ||
+                         ((i.state == ItemState::Failed || i.disposition == Disposition::Queued) && retryEligible(s, *n)))) {
+                        for (auto b : n->frozen->bound) {
+                            protect.insert(b.output->id);
+                        }
                     }
                 }
             }
@@ -566,7 +594,7 @@ namespace coreci {
             }
         }
         template <class R>
-        Id inState(const Changes& s, const std::set<Id>& ids, std::string_view state) {
+        Id inState(const Changes& s, const std::set<Id>& ids, decltype(R::status) state) {
             Id result{};
             for (auto id : ids) {
                 if (!result && s.get<R>(id).status == state) {
@@ -582,7 +610,8 @@ namespace coreci {
             return result;
         }
         bool writer(const Changes& s) {
-            return s.writerRun || inState<Publication>(s, s.base.writers, "active") || inState<Restore>(s, s.base.intents, "active");
+            return s.writerRun || inState<Publication>(s, s.base.writers, PublicationStatus::Active) ||
+                   inState<Restore>(s, s.base.intents, RestoreStatus::Active);
         }
         bool due(Time t, Time now, Result& result) {
             if (t > now) {
@@ -640,7 +669,7 @@ namespace coreci {
                 plan["predecessor"] = wire(s.base.predecessor);
                 auto doc = makeDocument(s, Kind::Publish, "p", plan);
                 auto pub = s.next<Publication>();
-                s.put(Publication{.id = pub, .document_id = doc, .status = "active"});
+                s.put(Publication{.id = pub, .document_id = doc, .status = PublicationStatus::Active});
                 mark(s, pub, plan.at("retirements"));
                 newAttempt(s, doc, now);
             }
@@ -669,13 +698,13 @@ namespace coreci {
                         const auto reason = a.report->at("reason").get<Text>();
                         if (d.kind == Kind::Publish) {
                             auto pub = s.get<Publication>(s.base.publicationByDoc.at(d.id));
-                            pub.status = "failed";
+                            pub.status = PublicationStatus::Failed;
                             pub.reason = reason;
                             s.put(pub);
                             const auto& plan = d.body;
                             for (const auto& entry : plan.at("items")) {
                                 auto i = s.get<Item>(entry.at("item"));
-                                i.disposition = "publication failed";
+                                i.disposition = Disposition::PublicationFailed;
                                 s.put(i);
                             }
                             for (const auto& row : plan.at("retirements")) {
@@ -683,7 +712,7 @@ namespace coreci {
                             }
                         } else {
                             auto r = s.get<Restore>(s.base.restoreByDoc.at(d.id));
-                            r.status = "failed";
+                            r.status = RestoreStatus::Failed;
                             r.reason = reason;
                             s.put(r);
                         }
@@ -696,6 +725,11 @@ namespace coreci {
             }
         }
     } // namespace
+    void State::checkRetry(Node& n) const {
+        n.retryConfigMatches = n.frozen && n.support.disposition == Disposition::Queued &&
+                               (n.item.state == ItemState::Failed || n.item.state == ItemState::Enrolled) &&
+                               identity(*this, n, environment(*this, n), n.frozen->bound) == n.item.identity;
+    }
     Result Scheduler::turn(Changes& s, Time now) const {
         Result result;
         if (s.recovered) {
@@ -704,9 +738,7 @@ namespace coreci {
             }
             if (!s.durable()) {
                 auto cutoff = s.pass();
-                if ((!cutoff || s.get<Pass>(cutoff).scanned) && std::ranges::any_of(s.base.nodes, [&](const auto& n) {
-                        return s.item(*n).eligible > cutoff;
-                    })) {
+                if ((!cutoff || s.get<Pass>(cutoff).scanned) && s.base.lastEligible > cutoff) {
                     s.put(Pass{cutoff + 1, now, false});
                 } else {
                     if (cutoff && !s.get<Pass>(cutoff).scanned) {
@@ -714,31 +746,37 @@ namespace coreci {
                         p.scanned = true;
                         s.put(p);
                     }
-                    std::vector<const Node*> ready;
-                    std::vector<Id> built;
+                    auto& ready = s.base.plan.ready;
+                    auto& built = s.base.plan.built;
+                    ready.clear();
+                    built.clear();
                     bool processing = false;
                     for (const auto& n : s.base.nodes) {
-                        evaluate(s, *n, cutoff);
-                        const auto& i = s.item(*n);
-                        processing |= i.state == ItemState::Processing;
-                        if (i.eligible <= cutoff) {
-                            if (i.disposition == "queued") {
-                                ready.push_back(n.get());
-                            } else if (i.state == ItemState::Built && i.disposition != "publication failed") {
-                                built.push_back(i.id);
+                        const bool published = n->item.state == ItemState::Published;
+                        const bool refresh = published && changedBindings(s, *n, cutoff) && newestAvailable(s, *n);
+                        if (!published || refresh || n->waiting) {
+                            evaluate(s, *n, cutoff, refresh);
+                            const auto& i = s.item(*n);
+                            processing |= i.state == ItemState::Processing;
+                            if (i.eligible <= cutoff) {
+                                if (i.disposition == Disposition::Queued) {
+                                    ready.push_back(n.get());
+                                } else if (i.state == ItemState::Built && i.disposition != Disposition::PublicationFailed) {
+                                    built.push_back(i.id);
+                                }
                             }
                         }
                     }
                     if (s.slots < config.slots && !writer(s)) {
-                        if (auto id = inState<Restore>(s, s.base.intents, "waiting"); id && !processing) {
+                        if (auto id = inState<Restore>(s, s.base.intents, RestoreStatus::Waiting); id && !processing) {
                             auto r = s.get<Restore>(id);
                             newAttempt(s, r.document_id, now);
-                            r.status = "active";
+                            r.status = RestoreStatus::Active;
                             s.put(r);
                         } else if (!s.paused()) {
-                            if (auto id = inState<Publication>(s, s.base.writers, "retry")) {
+                            if (auto id = inState<Publication>(s, s.base.writers, PublicationStatus::Retry)) {
                                 auto p = s.get<Publication>(id);
-                                p.status = "active";
+                                p.status = PublicationStatus::Active;
                                 s.put(p);
                                 newAttempt(s, p.document_id, now);
                             } else if ((!s.base.ages.empty() && due(s.base.ages.begin()->first + retentionWindow + 1, now, result)) ||
@@ -854,7 +892,7 @@ namespace coreci {
                     } else if (failure == "artifact-expired" || failure == "served-digest-changed") {
                         require(failure != "served-digest-changed" || entry.contains("prior_served"), "unexpected served digest failure");
                         i.state = ItemState::Enrolled;
-                        i.disposition = "queued";
+                        i.disposition = Disposition::Queued;
                     } else {
                         require(failure == "artifact-invalid" || failure == "immutable-conflict", "unknown item failure");
                         i.state = ItemState::Failed;
@@ -873,7 +911,7 @@ namespace coreci {
                 s.erase<Mark>(oid);
             }
             auto pub = s.get<Publication>(pid);
-            pub.status = "published";
+            pub.status = PublicationStatus::Published;
             pub.resulting_commit = str(report, "commit");
             pub.settled_at = now;
             s.put(pub);
@@ -919,13 +957,13 @@ namespace coreci {
                 auto i = s.get<Item>(req.item_id);
                 if (i.selected_revision == req.revision && i.identity == req.identity) {
                     i.state = has ? ItemState::Published : ItemState::Built;
-                    i.disposition = "";
+                    i.disposition = Disposition::None;
                     i.eligible = s.pass() + 1;
                     i.attempt_id = o.artifact_attempt_id;
                     s.put(i);
                 }
             }
-            r.status = "restored";
+            r.status = RestoreStatus::Restored;
             s.put(r);
             attempt.settled = true;
         }
@@ -1070,7 +1108,7 @@ namespace coreci {
                 r = {409, "rotation in progress"};
             } else if (point && (target == "pre-x" || s.base.retained.contains(point))) {
                 auto doc = makeDocument(s, Kind::Restore, "r", {{"target", target}, {"commit", s.get<Point>(point).target_commit}});
-                s.put(Restore{s.next<Restore>(), doc, point, "waiting", {}});
+                s.put(Restore{s.next<Restore>(), doc, point, RestoreStatus::Waiting, {}});
                 auto schema = s.get<Schema>(12);
                 schema.paused = true;
                 s.put(schema);
@@ -1081,7 +1119,7 @@ namespace coreci {
         } else if (name == "retry" && body.contains("publication") && !writer(s)) {
             auto doc = lookup(s.base.documents, str(body, "publication"));
             auto id = lookup(s.base.publicationByDoc, doc);
-            if (id && s.get<Publication>(id).status == "failed") {
+            if (id && s.get<Publication>(id).status == PublicationStatus::Failed) {
                 const auto& plan = s.get<Document>(doc).body;
                 auto allowed = retiring(s, std::time(nullptr), plan.at("items"));
                 bool eligible = plan.at("predecessor") == wire(s.base.predecessor) && plan.value("rotate", Json()) == rotation(s) &&
@@ -1090,21 +1128,21 @@ namespace coreci {
                                 });
                 for (const auto& entry : plan.at("items")) {
                     auto i = s.get<Item>(entry.at("item"));
-                    i.disposition = "";
+                    i.disposition = Disposition::None;
                     s.put(i);
                 }
                 if (eligible) {
                     mark(s, id, plan.at("retirements"));
                 }
                 auto pub = s.get<Publication>(id);
-                pub.status = eligible ? "retry" : "ineligible";
+                pub.status = eligible ? PublicationStatus::Retry : PublicationStatus::Ineligible;
                 s.put(pub);
                 r = {};
             }
         } else if (name == "retry" && body.contains("item")) {
             if (auto id = lookup(s.base.itemsByName, str(body, "item"))) {
                 auto i = s.get<Item>(id);
-                if (i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == "blocked")) {
+                if (i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)) {
                     reset(i, s.pass() + 1);
                     s.put(i);
                     r = {};
@@ -1161,7 +1199,7 @@ namespace coreci {
         bool built = false;
         for (const auto& n : state.nodes) {
             const auto& i = s.item(*n);
-            auto condition = n->waiting ? "waiting" : i.disposition;
+            auto condition = n->waiting ? "waiting" : label(i.disposition);
             built |= i.state == ItemState::Built;
             Json detail{{"id", key(s, i)},
                         {"package", package(s, i).name},
@@ -1176,8 +1214,8 @@ namespace coreci {
                         {"eligible", i.eligible},
                         {"condition", condition},
                         {"stage", condition.empty() ? label(i.state) : condition},
-                        {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == "blocked")}};
-            if (condition == "waiting" || condition == "blocked") {
+                        {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}};
+            if (n->waiting || i.disposition == Disposition::Blocked) {
                 auto cause = std::ranges::find_if(n->dependencies, [&](auto* c) {
                     return std::ranges::none_of(c->outputs, [&](const auto& output) {
                         return bindable(s, output.second);
@@ -1185,7 +1223,7 @@ namespace coreci {
                 });
                 detail["blocker"] = cause == n->dependencies.end() ? detail.at("id") : Json(key(s, s.item(**cause)));
             }
-            if (condition == "queued") {
+            if (i.disposition == Disposition::Queued && !n->waiting) {
                 ready.push_back(detail.at("id"));
             }
             if (i.attempt_id) {
@@ -1231,8 +1269,8 @@ namespace coreci {
         }
         for (const auto& [id, p] : state.rows<Publication>()) {
             pubs.push_back({{"id", s.get<Document>(p.document_id).operation},
-                            {"reconciled", p.status != "active"},
-                            {"status", p.status},
+                            {"reconciled", p.status != PublicationStatus::Active},
+                            {"status", label(p.status)},
                             {"reason", p.reason}});
         }
         auto retained = state.retained;
@@ -1247,7 +1285,7 @@ namespace coreci {
                                             {"document_id", r.document_id},
                                             {"point_id", r.point_id},
                                             {"reason", r.reason},
-                                            {"status", r.status},
+                                            {"status", label(r.status)},
                                             {"target", s.get<Point>(r.point_id).name}};
         }
         return {{"pass", s.pass()},

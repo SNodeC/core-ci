@@ -71,7 +71,7 @@ namespace {
                 const auto& pkg = state.get<Package>(rel.package_id);
                 const auto& declaration = declarations.at(state.get<Repository>(pkg.repository_id).name);
                 const Id id = item.id;
-                if (item.state == ItemState::Processing || item.state == ItemState::Built || item.disposition == "queued") {
+                if (item.state == ItemState::Processing || item.state == ItemState::Built || item.disposition == Disposition::Queued) {
                     active.insert(id);
                 }
                 const auto family = target.at("family").get<std::string>();
@@ -81,7 +81,7 @@ namespace {
                 if (Version::parse(rel.version)->satisfies(declaration.at("releases")) && hasHook) {
                     supported.insert(id);
                 }
-                CHECK(item.disposition != "waiting");
+                CHECK(label(item.disposition) != "waiting");
                 for (const auto& dependency : declaration.at("depends_on")) {
                     auto& choices = alternatives[id].emplace_back();
                     for (const auto& other : (state.rows<Item>() | std::views::values)) {
@@ -97,6 +97,29 @@ namespace {
                 }
             }
             for (const auto& node : state.nodes) {
+                Id newest{}, revision{};
+                for (const auto& [id, output] : state.rows<Output>()) {
+                    const auto& request = state.get<Request>(output.request_id);
+                    if (present(id) && request.item_id == node->item.id && request.revision > revision) {
+                        newest = id;
+                        revision = request.revision;
+                    }
+                }
+                CHECK_EQ(node->newest ? node->newest->id : 0, newest);
+                if (node->item.attempt_id) {
+                    const auto doc = state.get<Attempt>(*node->item.attempt_id).document_id;
+                    std::map<unsigned, Id> frozen;
+                    for (const auto& [key, b] : state.rows<Binding>()) {
+                        if (b.request_id == doc) {
+                            frozen.emplace(b.position, b.output_id);
+                        }
+                    }
+                    CHECK(node->frozen);
+                    CHECK_EQ(node->frozen->bound.size(), frozen.size());
+                    for (const auto& [position, id] : frozen) {
+                        CHECK_EQ(node->frozen->bound.at(position).output, &state.get<Output>(id));
+                    }
+                }
                 for (const auto* dependency : node->dependencies) {
                     forward.emplace(node->item.id, dependency->item.id);
                 }
@@ -145,7 +168,7 @@ namespace {
                             return effective.contains(child);
                         });
                     })) {
-                    CHECK_EQ(item.disposition, "queued");
+                    CHECK_EQ(item.disposition, Disposition::Queued);
                     CHECK(state.paused() || std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved) == options.slots);
                 }
             }
@@ -320,7 +343,18 @@ namespace {
         s.add("consumer", {"base"});
         s.load();
         CHECK_EQ(s.state.rows<Request>().size(), 1U);
-        CHECK_EQ(s.state.get<Item>(2).disposition, "blocked");
+        CHECK_EQ(s.state.get<Item>(2).disposition, Disposition::Blocked);
+        Changes restore(s.state);
+        if (pending) {
+            restore.erase<Mark>(1);
+        } else {
+            auto out = s.state.get<Output>(1);
+            out.effective = true;
+            restore.put(out);
+        }
+        restore.apply(s.state);
+        s.turn();
+        CHECK_EQ(s.claim(3).at("closure").at(0).at("revision"), 1);
     }
     void refreshAvailableConsumer() {
         Scenario s(2, 0);
@@ -377,7 +411,7 @@ namespace {
         CHECK(s.state.rows<Seed>().empty());
         const auto& historical = s.state.get<Item>(2);
         CHECK_EQ(historical.next_revision, 9U);
-        CHECK_EQ(historical.disposition, "unsupported");
+        CHECK_EQ(historical.disposition, Disposition::Unsupported);
         s.declarations["example/sdk"]["releases"] = ">=0";
         s.declarations["example/sdk"]["tree"] = std::string(40, 'c');
         s.load();
@@ -606,7 +640,7 @@ namespace {
         s.add("consumer", {"sdk"});
         s.declarations["example/consumer"]["depends_on"][0]["version"] = "==1.0.0";
         s.load();
-        CHECK_EQ(s.state.get<Item>(4).disposition, "queued");
+        CHECK_EQ(s.state.get<Item>(4).disposition, Disposition::Queued);
         s.now += retentionWindow + 1;
         pause(false);
         CHECK_EQ(s.apply([&](Changes& tx) {
@@ -619,7 +653,7 @@ namespace {
                   }).code,
                  200);
         s.turn();
-        CHECK_EQ(s.state.get<Item>(4).disposition, "blocked");
+        CHECK_EQ(s.state.get<Item>(4).disposition, Disposition::Blocked);
         CHECK_EQ(s.state.slots, 1U);
     }
     void retirementRetry() {
@@ -733,7 +767,7 @@ int main() {
              3);
     CHECK_EQ(std::ranges::count_if(cycles.state.rows<Item>() | std::views::values,
                                    [](const Item& item) {
-                                       return item.disposition == "blocked";
+                                       return item.disposition == Disposition::Blocked;
                                    }),
              4);
     cycles.declarations["example/right"]["tree"] = std::string(40, 'c');

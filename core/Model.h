@@ -80,14 +80,49 @@ namespace coreci {
                                  T<Inventory>,
                                  T<Mark>,
                                  T<Member>>;
+    struct Declaration {
+        struct Requirement {
+            Text package;
+            VersionRange range;
+        };
+        Text package, openwrtRegister;
+        VersionRange releases;
+        std::vector<Text> targets;
+        std::vector<Requirement> requirements;
+        bool deb{}, rpm{}, openwrt{};
+        explicit Declaration(const std::optional<Json>& data);
+    };
+    enum class Cause { None, Waiting, Missing, OutsideRange, NoDeb, NoRpm, NoIpk, NoApk, Failed, Unregistered, Range, Conflict };
+    struct Pick {
+        Disposition disposition = Disposition::Queued;
+        Cause cause{};
+        std::string_view reason() const;
+    };
+    struct Node;
+    struct Bound {
+        const Output* output;
+        const Node* producer;
+        bool operator==(const Bound&) const = default;
+    };
+    struct Frozen {
+        std::vector<Bound> bound;
+        bool registered{};
+    };
     struct Node {
         const Item& item;
         const Package& package;
+        const Output* newest{};
+        const Frozen* frozen{};
         Version version;
         bool waiting{};
         std::vector<Node*> dependencies, dependents;
         std::map<Id, Id, std::greater<>> outputs;
         std::vector<Id> requests;
+        const Declaration* declaration{};
+        Pick support;
+        bool openwrt{}, retryConfigMatches{};
+        Node(const Item& item, const Package& package, Version version);
+        void configure(const Declaration* decl, const Target& target);
     };
     struct Reservations {
         std::size_t slots{};
@@ -114,7 +149,16 @@ namespace coreci {
         std::multimap<std::tuple<Text, Text, Text, Text>, Id> native;
         std::map<Pair, Id> attemptNumbers;
         std::map<Id, Id> latest, publicationByDoc, restoreByDoc, outputByRequest;
-        std::map<Id, std::vector<Id>> inventories, bindings;
+        std::map<Id, std::vector<Id>> inventories;
+        std::map<Id, Declaration> declarations;
+        std::map<Id, Frozen> frozen;
+        struct Planning {
+            std::vector<Bound> bound;
+            std::vector<const Node*> ready;
+            std::vector<Id> built;
+            void reserve(std::size_t count);
+        };
+        mutable Planning plan;
         std::set<Id> open, writers, intents, retained, effective;
         std::multiset<Text> failedRetirements;
         std::set<std::pair<Time, Id>> ages;
@@ -122,10 +166,11 @@ namespace coreci {
         std::map<std::pair<Id, Text>, std::set<Id>> runtimeConsumers;
         void indexOutput(const Output& o, bool add);
         void indexRuntime(const Inventory& bin, bool add);
-        Id lastWriter{};
+        Id lastWriter{}, lastEligible{};
         std::optional<Text> predecessor;
         bool recovered{};
         void index();
+        void checkRetry(Node& node) const;
         void link(Pair ids, bool add);
         const Attempt* attempt(const Text& kind, const Text& op, Id number) const;
         bool paused() const {
@@ -145,6 +190,11 @@ namespace coreci {
         Changes(const Changes&) = delete;
         const State& base;
         Relations<Edits> edits;
+        std::map<Id, Declaration> declarations;
+        const Declaration& declaration(Id id) const {
+            auto staged = declarations.find(id);
+            return staged == declarations.end() ? base.declarations.at(id) : staged->second;
+        }
         std::map<Pair, bool> links;
         std::map<Id, bool> waits;
         bool recovered, graphChanged = false;
@@ -183,6 +233,9 @@ namespace coreci {
         template <class R>
         void put(R value) {
             auto key = value.key();
+            if constexpr (std::is_same_v<R, Repository>) {
+                declarations.insert_or_assign(key, Declaration(value.declaration));
+            }
             if constexpr (std::is_same_v<R, Attempt>) {
                 if (auto staged = delta<R>().find(key); !value.report && staged != delta<R>().end() && staged->second.row) {
                     value.report = std::move(staged->second.row->report);

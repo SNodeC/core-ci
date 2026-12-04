@@ -8,7 +8,7 @@
 #include <sstream>
 
 using namespace coreci;
-extern std::size_t allocated;
+extern std::size_t allocated, allocations;
 namespace {
     using Clock = std::chrono::steady_clock;
     using Micros = std::chrono::duration<double, std::micro>;
@@ -125,17 +125,18 @@ namespace {
     }
     struct Cost {
         double us;
-        std::size_t bytes;
+        std::size_t bytes, calls;
     };
     Cost measure(auto work) {
         const auto before = Clock::now();
-        const auto memory = allocated;
+        const auto memory = allocated, calls = allocations;
         work();
-        return {Micros(Clock::now() - before).count(), allocated - memory};
+        return {Micros(Clock::now() - before).count(), allocated - memory, allocations - calls};
     }
     void sample(const char* label, unsigned count, auto operation) {
         std::vector<double> times;
         std::vector<std::size_t> bytes;
+        std::size_t maxCalls{};
         operation(0);
         for (unsigned n = 1; n <= count; ++n) {
             const auto v = measure([&] {
@@ -143,16 +144,18 @@ namespace {
             });
             times.push_back(v.us);
             bytes.push_back(v.bytes);
+            maxCalls = std::max(maxCalls, v.calls);
         }
         std::ranges::sort(times);
         std::ranges::sort(bytes);
         std::cout << label << " n=" << count << " median_us=" << times.at(count / 2) << " p95_us=" << times.at(count * 95 / 100)
-                  << " median_allocated_bytes=" << bytes.at(count / 2) << "\n";
+                  << " max_us=" << times.back() << " median_allocated_bytes=" << bytes.at(count / 2) << " max_allocations=" << maxCalls
+                  << "\n";
     }
 } // namespace
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        throw std::invalid_argument("transition_bench ROW_DUMP ITEM_COUNT EMPTY_TEST_DB_SOCKET");
+    if (argc != 4 && argc != 3) {
+        throw std::invalid_argument("transition_bench ROW_DUMP ITEM_COUNT [EMPTY_TEST_DB_SOCKET]");
     }
     State s;
     std::ifstream input(argv[1]);
@@ -163,47 +166,75 @@ int main(int argc, char** argv) {
     Scheduler scheduler({});
     std::cout << "items=" << s.nodes.size() << " attempts=" << s.rows<Attempt>().size() << " outputs=" << s.rows<Output>().size()
               << " bindings=" << s.rows<Binding>().size() << "\n";
-    std::unique_ptr<MYSQL, decltype(&mysql_close)> db(mysql_init(nullptr), mysql_close);
-    if (!mysql_real_connect(db.get(), "localhost", nullptr, nullptr, "probe", 0, argv[3], 0)) {
-        throw std::runtime_error(mysql_error(db.get()));
-    }
-    setup(db.get(), s);
-    auto observe = [&](unsigned n, bool commit) {
-        Changes change(s);
-        scheduler.observed(change, id, {}, now + n);
-        const auto sql = persistence::statements(change);
-        if (sql.size() != 1 || sql.front().find("SET `poll_at`=") == Text::npos) {
-            throw std::runtime_error("expected poll timestamp update");
-        }
-        if (commit) {
-            query(db.get(), "START TRANSACTION");
-            query(db.get(), sql.front());
-            if (mysql_affected_rows(db.get()) != 1) {
-                throw std::runtime_error("expected one affected row");
-            }
-            query(db.get(), "COMMIT");
-        }
-        change.apply(s);
-    };
-    sample("observe_encode_apply", 501, [&](unsigned n) {
-        observe(n, false);
-    });
-    sample("observe_mariadb_commit_apply", 501, [&](unsigned n) {
-        observe(1000 + n, true);
-    });
     auto scan = [&] {
+        const auto before = allocations;
         Changes change(s);
         scheduler.turn(change, now);
+        if (allocations != before) {
+            throw std::runtime_error("quiescent pass allocated");
+        }
         if (change.changed()) {
             throw std::runtime_error("fixture is not quiescent");
         }
     };
-    sample("quiescent_scheduler_pass", 21, [&](unsigned) {
+    sample("quiescent_scheduler_pass", 201, [&](unsigned) {
         scan();
     });
-    sample("observe_commit_apply_and_pass", 51, [&](unsigned n) {
-        observe(2000 + n, true);
+    if (argc == 4) {
+        std::unique_ptr<MYSQL, decltype(&mysql_close)> db(mysql_init(nullptr), mysql_close);
+        if (!mysql_real_connect(db.get(), "localhost", nullptr, nullptr, "probe", 0, argv[3], 0)) {
+            throw std::runtime_error(mysql_error(db.get()));
+        }
+        setup(db.get(), s);
+        auto observe = [&](unsigned n, bool commit) {
+            Changes change(s);
+            scheduler.observed(change, id, {}, now + n);
+            const auto sql = persistence::statements(change);
+            if (sql.size() != 1 || sql.front().find("SET `poll_at`=") == Text::npos) {
+                throw std::runtime_error("expected poll timestamp update");
+            }
+            if (commit) {
+                query(db.get(), "START TRANSACTION");
+                query(db.get(), sql.front());
+                if (mysql_affected_rows(db.get()) != 1) {
+                    throw std::runtime_error("expected one affected row");
+                }
+                query(db.get(), "COMMIT");
+            }
+            change.apply(s);
+        };
+        sample("observe_encode_apply", 501, [&](unsigned n) {
+            observe(n, false);
+        });
+        sample("observe_mariadb_commit_apply", 501, [&](unsigned n) {
+            observe(1000 + n, true);
+        });
+        sample("observe_commit_apply_and_pass", 51, [&](unsigned n) {
+            observe(2000 + n, true);
+            scan();
+        });
+    }
+    const auto candidate = std::ranges::find_if(s.nodes, [](const auto& n) {
+        return !n->dependencies.empty() && n->dependents.empty() && n->item.state == ItemState::Published;
+    });
+    if (candidate == s.nodes.end()) {
+        throw std::runtime_error("expected a published consumer");
+    }
+    Changes queued(s);
+    auto paused = s.get<Schema>(12);
+    paused.paused = true;
+    queued.put(paused);
+    auto item = (*candidate)->item;
+    item.state = ItemState::Enrolled;
+    item.disposition = Disposition::Queued;
+    item.reason.clear();
+    queued.put(item);
+    queued.apply(s);
+    sample("paused_queued_consumer_pass", 201, [&](unsigned) {
         scan();
+        if (s.plan.ready.size() != 1 || s.plan.bound.empty()) {
+            throw std::runtime_error("queued consumer did not select bindings");
+        }
     });
     return 0;
 }
