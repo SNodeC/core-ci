@@ -173,6 +173,19 @@ Y3 Declaration, schema 2 (read at the default-branch tip = ci_commit):
    declared".
 
 Y4 Items, outputs, reservations, selection.
+ - Owner amendment: Store the graph in relational tables. Repositories, packages,
+   targets, items, attempts, outputs, publications and restores each have a BIGINT
+   AUTO_INCREMENT primary key and a unique key on their natural identity. References
+   use integer foreign keys. Store names and versions once in the relational model.
+   Each item row is unique on (package_id, version, target_id). Its state, condition,
+   reason, current attempt, selected revision and identity are columns.
+ - Owner amendment: An edge stores the consumer item, a producer item for the same
+   target, the allowed range and the currently bound output. The primary key is
+   (consumer_id, producer_id), supporting dependency lookup by consumer. Inventory,
+   passes and retention marks also use relational tables with keys and foreign keys.
+   Commit related node, edge and node-state changes in one transaction. Use JSON
+   only where a column representation would worsen the design. At Gate 1 report
+   the tables, keys, indexes and the justification for each JSON column.
  - Item states: enrolled → processing → built → published, or failed. Conditions of
    enrolled items, with reason: waiting, blocked (range unsatisfiable, target missing,
    prerequisite failed, closure conflict, cycle, dependency lacks openwrt_register),
@@ -343,6 +356,12 @@ Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
    retries with backoff).
 
 Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
+ - Owner amendment: On restart load items, stored node states and prerequisite
+   edges into the C++ object graph. Reconcile processing and built items and pending
+   publications against their associated Actions runs under the Y11 ownership,
+   lookup and deadline rules. Commit corrections before resuming scheduling.
+   At Gate 1 exercise restart with builds and a publication in flight and report
+   the recovered graph, node states and Actions observations.
  - Runs are observed by polling (default 5 min) independently of callbacks; unknown run
    ids are looked up by run-name among runs created after the attempt was dispatched,
    and adopted only if the claim owner matches. Runs of an earlier database are never
