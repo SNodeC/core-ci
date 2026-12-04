@@ -10,6 +10,7 @@ namespace coreci::persistence {
                                               {"passes", {"id"}},
                                               {"documents", {"id"}},
                                               {"attempts", {"id"}},
+                                              {"revision_seeds", {"package", "version", "target"}},
                                               {"items", {"id"}},
                                               {"requests", {"document_id"}},
                                               {"publications", {"id"}},

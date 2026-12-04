@@ -62,12 +62,6 @@ namespace coreci::persistence {
         error(failure);
     }
 
-    void StateSession::recover(const std::string& reason) {
-        if (live(epoch)) {
-            failed({StoreError::Kind::Unavailable, reason});
-        }
-    }
-
     std::shared_ptr<const State> StateSession::state() const {
         return live(epoch) ? current : nullptr;
     }
@@ -114,26 +108,18 @@ namespace coreci::persistence {
                     writing = true;
                     active = std::move(item.reply);
                     const auto value = epoch;
-                    store.commit(
-                        current->rows,
-                        candidate->rows,
-                        [this, candidate, value, result] {
-                            if (live(value)) {
-                                current = candidate;
-                                auto reply = std::exchange(active, {});
-                                writing = false;
-                                changed();
-                                if (reply) {
-                                    reply(result);
-                                }
-                                pump();
+                    store.commit(current->rows, candidate->rows, [this, candidate, value, result] {
+                        if (live(value)) {
+                            current = candidate;
+                            auto reply = std::exchange(active, {});
+                            writing = false;
+                            changed();
+                            if (reply) {
+                                reply(result);
                             }
-                        },
-                        [this, value](const auto& failure) {
-                            if (live(value)) {
-                                failed(failure);
-                            }
-                        });
+                            pump();
+                        }
+                    });
                 }
             }
             draining = false;

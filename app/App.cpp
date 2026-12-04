@@ -171,9 +171,6 @@ namespace coreci::app {
                         [] {
                             return core::SNodeC::state() != core::State::STOPPING;
                         });
-                    store->setConnectionLost([this](const auto& reason) {
-                        queue->recover(reason);
-                    });
                     std::set<std::string> users;
                     std::istringstream names(config.get("dashboard-users"));
                     std::string name;

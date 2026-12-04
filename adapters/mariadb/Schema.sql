@@ -63,6 +63,12 @@ CREATE TABLE IF NOT EXISTS attempts (
     UNIQUE (document_id,number), INDEX (run_state,poll_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS revision_seeds (
+    package VARCHAR(100) NOT NULL, version VARCHAR(100) NOT NULL, target VARCHAR(100) NOT NULL,
+    next_revision BIGINT UNSIGNED NOT NULL CHECK (next_revision > 0),
+    PRIMARY KEY (package,version,target)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS items (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     release_id BIGINT UNSIGNED NOT NULL REFERENCES releases(id),

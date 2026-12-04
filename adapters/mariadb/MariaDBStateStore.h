@@ -13,9 +13,8 @@ namespace coreci::mariadb {
     public:
         explicit MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details, bool initiallyPaused);
         ~MariaDBStateStore();
-        void setConnectionLost(std::function<void(const std::string&)> callback);
         void open(std::function<void(Json)> done, std::function<void(const StoreError&)> error);
-        void commit(const Json& before, const Json& after, std::function<void()> done, std::function<void(const StoreError&)> error);
+        void commit(const Json& before, const Json& after, std::function<void()> done);
 
     private:
         void fail(const StoreError& error);
@@ -31,7 +30,5 @@ namespace coreci::mariadb {
         };
         database::mariadb::MariaDBClient client;
         std::function<void(const StoreError&)> onFailure;
-        std::function<void(const std::string&)> onLost;
-        bool ready = false;
     };
 } // namespace coreci::mariadb

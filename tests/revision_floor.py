@@ -32,6 +32,20 @@ def revision_floors(dump, digest):
     return floors
 
 
+def import_sql(floors):
+    statements = ["START TRANSACTION;"]
+    for row in floors:
+        names = ",".join("_utf8mb4 X'" + row[k].encode().hex() + "'" for k in ("package", "version", "target"))
+        statements.append(f"INSERT INTO revision_seeds (package,version,target,next_revision) VALUES ({names},{row['next_revision']}) "
+                          "ON DUPLICATE KEY UPDATE next_revision=GREATEST(next_revision,VALUES(next_revision));")
+    matches = ("revision_seeds s JOIN packages p ON p.name=s.package "
+               "JOIN releases r ON r.package_id=p.id AND r.version=s.version JOIN targets t ON t.name=s.target "
+               "JOIN items i ON i.release_id=r.id AND i.target_id=t.id")
+    statements.extend([f"UPDATE {matches} SET i.next_revision=GREATEST(i.next_revision,s.next_revision);",
+                       f"DELETE s FROM {matches};", "COMMIT;"])
+    return "\n".join(statements)
+
+
 def backup_test():
     import tempfile
     with database() as (_, cli, _, directory):
@@ -44,7 +58,27 @@ def backup_test():
             subprocess.run(["mariadb-dump", *cli[1:-2], "probe"], stdout=file, check=True)
             file.flush()
             digest = hashlib.sha256(dump.read_bytes()).hexdigest()
-            assert [r["next_revision"] for r in revision_floors(dump, digest)] == [9, 42]
+            floors = revision_floors(dump, digest)
+            assert [r["next_revision"] for r in floors] == [9, 42]
+    with database() as (_, cli, _, _):
+        ddl = Path(__file__).resolve().parents[1] / "adapters/mariadb/Schema.sql"
+        subprocess.run([*cli, "probe"], input=ddl.read_bytes(), check=True)
+        for _ in range(2):
+            subprocess.run([*cli, "probe"], input=import_sql(floors), text=True, check=True)
+        rows = subprocess.check_output([*cli, "probe", "-e", "SELECT next_revision FROM revision_seeds ORDER BY version"], text=True)
+        assert rows.splitlines() == ["9", "42"]
+        assert subprocess.check_output([*cli, "probe", "-e", "SELECT count(*) FROM releases"], text=True).strip() == "0"
+        subprocess.run([*cli, "probe", "-e",
+            "INSERT INTO repositories (name,branch,ci_commit,ci_tree) VALUES ('owner/lib','main',REPEAT('a',40),REPEAT('b',40));"
+            "INSERT INTO packages (name,repository_id) VALUES ('lib',1); INSERT INTO targets (name) VALUES ('native');"
+            "INSERT INTO releases (package_id,version,source_commit) VALUES (1,'1.0.0',REPEAT('c',40));"
+            "INSERT INTO items (release_id,target_id,state,reason,eligible) VALUES (1,1,'enrolled','',1)"], check=True)
+        for floor in (42,43):
+            subprocess.run([*cli, "probe"], input=import_sql(floors), text=True, check=True)
+            selected = subprocess.check_output([*cli, "probe", "-e", "SELECT next_revision FROM items; SELECT version FROM revision_seeds"], text=True)
+            assert selected.splitlines() == [str(floor), "0.8.0"]
+            subprocess.run([*cli, "probe", "-e", "UPDATE items SET next_revision=43"], check=True)
+
 
 
 if __name__ == "__main__":
@@ -55,6 +89,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--dump-sha256", required=True)
+    parser.add_argument("--sql", action="store_true", help="emit the transaction for the paused Y cutover database")
     options = parser.parse_args()
-    print(json.dumps(dict(dump_sha256=options.dump_sha256,
-                          revision_floors=revision_floors(options.dump, options.dump_sha256)), indent=2))
+    floors = revision_floors(options.dump, options.dump_sha256)
+    print(import_sql(floors) if options.sql else json.dumps(dict(dump_sha256=options.dump_sha256, revision_floors=floors), indent=2))

@@ -54,6 +54,9 @@ namespace coreci {
                     return row.at("release_id") == rid && row.at("target_id") == target;
                 });
                 if (target && !found) {
+                    const auto seed = Json::array({declaration.at("package"), s.row("releases", rid).at("version"), name}).dump();
+                    auto& seeds = s.rows.at("revision_seeds");
+                    const auto floor = seeds.find(seed);
                     s.insert("items",
                              {{"release_id", rid},
                               {"target_id", target},
@@ -62,9 +65,10 @@ namespace coreci {
                               {"reason", ""},
                               {"eligible", s.pass() + 1},
                               {"selected_revision", 0},
-                              {"next_revision", 1},
+                              {"next_revision", floor == seeds.end() ? 1 : number(*floor, "next_revision")},
                               {"attempt_id", nullptr},
                               {"identity", nullptr}});
+                    seeds.erase(seed);
                 }
             }
         }
@@ -684,12 +688,14 @@ namespace coreci {
                     return number(out, "effective") && out.at("published_at").get<Time>() < now - retentionWindow;
                 })) {
                 std::set<Id> protectedOutputs;
-                for (const auto& item : s.rows.at("items")) {
+                for (const auto& node : s.nodes) {
+                    const auto& item = *node->item;
                     const auto attempt = number(item, "attempt_id");
-                    if (attempt && (taken(item) || item.at("state") == "failed")) {
-                        for (auto bound : closure(s, number(s.row("attempts", attempt), "document_id"))) {
-                            protectedOutputs.insert(bound);
-                        }
+                    if (attempt && (item.at("state") == "processing" || item.at("state") == "built" ||
+                                    ((item.at("state") == "failed" || item.at("disposition") == "queued") &&
+                                     str(item, "identity") == select(s, *node, s.pass()).identity))) {
+                        const auto bound = closure(s, number(s.row("attempts", attempt), "document_id"));
+                        protectedOutputs.insert(bound.begin(), bound.end());
                     }
                 }
                 for (const auto& out : s.rows.at("outputs")) {
@@ -939,6 +945,21 @@ namespace coreci {
                 }
             }
         }
+        std::set<Id> retained(const State& s) {
+            std::set<Id> recent;
+            for (const auto& point : s.rows.at("rollback_points")) {
+                if (!point.at("publication_id").is_null()) {
+                    recent.insert(number(point, "id"));
+                    if (recent.size() > 3) {
+                        recent.erase(recent.begin());
+                    }
+                }
+            }
+            if (const auto pre = find(s.rows.at("rollback_points"), "name", "pre-x")) {
+                recent.insert(pre);
+            }
+            return recent;
+        }
         void finishPublication(State& s, Json& attempt, const Json& report, Time now) {
             const auto& doc = document(s, attempt);
             const auto plan = Json::parse(str(doc, "body"));
@@ -1030,13 +1051,14 @@ namespace coreci {
                                                                                                    {"output_id", output.at("id")}};
                 }
             }
+            auto keep = retained(s);
+            if (const auto pending = find(s.rows.at("restores"), "status", "waiting")) {
+                keep.insert(number(s.row("restores", pending), "point_id"));
+            }
+            std::erase_if(s.rows.at("rollback_members").get_ref<Json::object_t&>(), [&](const auto& member) {
+                return !keep.contains(number(member.second, "point_id"));
+            });
             attempt["settled"] = 1;
-        }
-        bool retained(const State& s, const Json& point) {
-            return point.at("name") == "pre-x" ||
-                   std::ranges::count_if(s.rows.at("rollback_points"), [&](const Json& other) {
-                       return !other.at("publication_id").is_null() && other.at("publication_id") > point.at("publication_id");
-                   }) < 3;
         }
         void finishRestore(State& s, Json& attempt, const Json& report) {
             auto& restore = s.row("restores", find(s.rows.at("restores"), "document_id", attempt.at("document_id")));
@@ -1175,7 +1197,7 @@ namespace coreci {
             result = {};
         } else if (name == "restore") {
             const auto point = find(s.rows.at("rollback_points"), "name", body.at("target"));
-            if (point && retained(s, s.row("rollback_points", point)) && !restoring) {
+            if (point && !restoring && retained(s).contains(point)) {
                 const auto& row = s.row("rollback_points", point);
                 const auto doc = makeDocument(s, "restore", "r", {{"target", row.at("name")}, {"commit", row.at("target_commit")}});
                 s.insert("restores", {{"document_id", doc}, {"point_id", point}, {"status", "waiting"}, {"reason", ""}});
@@ -1332,10 +1354,8 @@ namespace coreci {
                             {"status", p.at("status")},
                             {"reason", p.at("reason")}});
         }
-        for (const auto& point : s.rows.at("rollback_points")) {
-            if (retained(s, point)) {
-                points.push_back(point.at("name"));
-            }
+        for (auto point : retained(s)) {
+            points.push_back(s.row("rollback_points", point).at("name"));
         }
         auto restores = s.rows.at("restores");
         for (auto& restore : restores) {

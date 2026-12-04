@@ -13,7 +13,6 @@ namespace coreci::persistence {
         StateSession(mariadb::MariaDBStateStore& store, Options options, std::function<void()> changed, std::function<bool()> operational);
         void start(std::function<void()> ready, std::function<void(const StoreError&)> error);
         void enqueue(Transition apply, Reply reply = {});
-        void recover(const std::string& reason);
         std::shared_ptr<const State> state() const;
         std::uint64_t generation() const {
             return epoch;

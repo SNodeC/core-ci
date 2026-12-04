@@ -236,6 +236,26 @@ namespace {
             complete(aid);
         }
     };
+    void seededEnrollment() {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        const auto token = Json::array({"sdk", "0.8.0", "native"}).dump();
+        s.state.rows.at("revision_seeds")[token] = {{"package", "sdk"}, {"version", "0.8.0"}, {"target", "native"}, {"next_revision", 9}};
+        s.load();
+        CHECK(s.state.rows.at("revision_seeds").contains(token));
+        CHECK_EQ(s.state.rows.at("releases").size(), 1U);
+        CHECK_EQ(s.scheduler.admit(s.state, "example/sdk", "v0.8.0", std::string(40, 'a')).code, 200);
+        s.turn();
+        CHECK(s.state.rows.at("revision_seeds").empty());
+        const auto& historical = s.state.row("items", 2);
+        CHECK_EQ(historical.at("next_revision"), 9);
+        CHECK_EQ(historical.at("disposition"), "unsupported");
+        s.declarations["example/sdk"]["releases"] = ">=0";
+        s.declarations["example/sdk"]["tree"] = std::string(40, 'c');
+        s.load();
+        CHECK_EQ(Json::parse(s.op(2).at("body").get<std::string>()).at("revision"), 9);
+        CHECK_EQ(s.state.row("items", 2).at("next_revision"), 10);
+    }
     void admissionCutoff() {
         Scenario s(2, 0);
         s.add("pkg", {});
@@ -324,6 +344,68 @@ namespace {
         CHECK_EQ(refreshed.at("closure").at(0).at("revision"), 2);
         CHECK_EQ(s.state.rows.at("requests").size(), 4U);
     }
+    void rollbackMembership() {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        s.load();
+        for (Id version = 1; version <= 5; ++version) {
+            if (version > 1) {
+                CHECK_EQ(s.scheduler.admit(s.state, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'a')).code, 200);
+                s.turn();
+            }
+            s.build(2 * version - 1);
+            s.publish(2 * version);
+            for (const auto& member : s.state.rows.at("rollback_members")) {
+                CHECK(member.at("point_id").get<Id>() + 3 > version);
+            }
+        }
+        CHECK_EQ(view(s.state, s.options).at("rollback_points").size(), 3U);
+        CHECK_EQ(s.state.rows.at("outputs").size(), 5U);
+        CHECK_EQ(s.state.rows.at("rollback_members").size(), 12U);
+    }
+    void retirementRetry() {
+        Scenario s(2, 0);
+        s.add("client", {"sdk"});
+        s.add("sdk", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        s.claim(3);
+        s.report(3, {{"outcome", "failed"}, {"reason", "compile error"}});
+        s.complete(3);
+        const auto old = s.state.rows.at("outputs").front().at("id");
+        for (int version = 2; version <= 3; ++version) {
+            CHECK_EQ(s.scheduler.admit(s.state, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'c')).code, 200);
+            s.turn();
+            s.build(2 * version);
+            s.publish(2 * version + 1);
+        }
+        s.now += retentionWindow + 1;
+        s.turn();
+        const auto plan = s.claim(8);
+        CHECK(plan.at("items").empty());
+        CHECK_EQ(plan.at("retirements").size(), 1U);
+        for (Id attempt = 8; attempt < 12; ++attempt) {
+            if (attempt != 8) {
+                CHECK_EQ(s.claim(attempt), plan);
+            }
+            s.report(attempt, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.complete(attempt);
+            s.now += 60 * (attempt - 7);
+            s.turn();
+        }
+        CHECK(s.state.rows.at("retention_marks").empty());
+        CHECK_EQ(s.state.rows.at("attempts").size(), 11U);
+        CHECK_EQ(s.state.row("outputs", old).at("effective"), 1);
+        s.add("keep", {"sdk"});
+        s.declarations["example/keep"]["depends_on"][0]["version"] = "==1.0.0";
+        s.load();
+        CHECK_EQ(s.state.rows.at("attempts").size(), 12U);
+        CHECK_EQ(s.scheduler.action(s.state, "retry", {{"publication", plan.at("publication")}}).code, 200);
+        s.turn();
+        CHECK(s.state.rows.at("retention_marks").empty());
+        CHECK_EQ(s.state.rows.at("attempts").size(), 12U);
+    }
     void artifactFailures() {
         Scenario s(1, 0);
         s.add("pkg", {});
@@ -394,9 +476,12 @@ int main() {
     cycles.load();
     CHECK_EQ(cycles.state.rows.at("requests").size(), 1U);
     CHECK_EQ(cycles.waiting().size(), 2U);
+    seededEnrollment();
     admissionCutoff();
     retirementClosure();
     republication();
+    rollbackMembership();
+    retirementRetry();
     artifactFailures();
     return checkResult();
 }

@@ -15,25 +15,19 @@ namespace coreci::mariadb {
         }) {
     }
     MariaDBStateStore::~MariaDBStateStore() {
+        onFailure = {};
         client.abort();
     }
     void MariaDBStateStore::fail(const StoreError& error) {
-        const bool wasReady = ready;
-        ready = false;
-        // Cancel remaining callbacks before a recovery callback may issue new commands.
-        client.abort();
-        auto failed = std::exchange(onFailure, {});
-        if (failed) {
+        if (auto failed = std::exchange(onFailure, {})) {
+            client.abort();
             failed(error);
-        } else if (wasReady && onLost) {
-            onLost(error.message);
         }
     }
     void MariaDBStateStore::execute(const std::string& sql, std::function<void()> done) {
         client.exec(sql, std::move(done), unavailable);
     }
     void MariaDBStateStore::open(std::function<void(Json)> done, std::function<void(const StoreError&)> onError) {
-        ready = false;
         onFailure = std::move(onError);
         client.connect();
         execute("SET NAMES utf8mb4", [this, done] {
@@ -43,9 +37,6 @@ namespace coreci::mariadb {
                 });
             });
         });
-    }
-    void MariaDBStateStore::setConnectionLost(std::function<void(const std::string&)> callback) {
-        onLost = std::move(callback);
     }
     void MariaDBStateStore::lockWriter(std::function<void()> done) {
         client.query(
@@ -115,8 +106,6 @@ namespace coreci::mariadb {
         if (index == tables.size()) {
             const auto& stamp = state->at("coreci_schema");
             if (stamp.size() == 1 && stamp.contains("12") && stamp.at("12").at("epoch").is_string()) {
-                ready = true;
-                onFailure = {};
                 done(std::move(*state));
             } else {
                 fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 12 epoch"});
@@ -143,37 +132,24 @@ namespace coreci::mariadb {
                 unavailable);
         }
     }
-    void MariaDBStateStore::commit(const Json& before,
-                                   const Json& after,
-                                   std::function<void()> done,
-                                   std::function<void(const StoreError&)> error) {
-        if (!ready) {
-            error({StoreError::Kind::Unavailable, "open required before state transaction"});
-        } else {
-            onFailure = std::move(error);
-            try {
-                const auto statements = persistence::stateSql(before, after);
-                auto& transaction = client.exec(
-                    "START TRANSACTION",
+    void MariaDBStateStore::commit(const Json& before, const Json& after, std::function<void()> done) {
+        try {
+            const auto statements = persistence::stateSql(before, after);
+            auto& transaction = client.exec(
+                "START TRANSACTION",
+                [] {
+                },
+                unavailable);
+            for (const auto& statement : statements) {
+                transaction.exec(
+                    statement,
                     [] {
                     },
                     unavailable);
-                for (const auto& statement : statements) {
-                    transaction.exec(
-                        statement,
-                        [] {
-                        },
-                        unavailable);
-                }
-                transaction.commit(
-                    [this, done] {
-                        onFailure = {};
-                        done();
-                    },
-                    unavailable);
-            } catch (const std::exception& failure) {
-                fail({StoreError::Kind::Corrupt, failure.what()});
             }
+            transaction.commit(std::move(done), unavailable);
+        } catch (const std::exception& failure) {
+            fail({StoreError::Kind::Corrupt, failure.what()});
         }
     }
 } // namespace coreci::mariadb
