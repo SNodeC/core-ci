@@ -572,12 +572,20 @@ GitHubSim default and global-10 scenarios on the Y branches on dashboard ports
 line counts, interface and schema changes, observed Y14 behavior and open
 questions. Stop for owner review. The review keyword is `review`.
 
-**Cutover.** On `cutover`, quiesce X on vchrist, back up the production
-database, create the fresh Y database and epoch, seed revision high-water marks
-from that backup only and verify pre-x. Merge the three PRs, tag core-ci and
-deploy against the installed SNode.C versions with MQTTsuite preserved. The
-first Y publication creates first-y. Report the result. The contract/y branch
-is obsolete after merge.
+**Cutover (owner amendment).** Preserve the verified production backup of
+coreci_x_staging. Integration selects the highest stable vMAJOR.MINOR.PATCH
+tag of each dependency. Bootstrap on Debian trixie amd64 with the manual
+smoke workflow, using snode.c v3.3.5, snodec-idp v2.1.0, mqttsuite v1.2.3
+and the core-ci review head, in dependency order. Verify the artifact and
+simulate the complete APT transaction on vchrist. It must preserve every
+installed package and move MQTTsuite to 1.2.3. Stop for owner approval before
+installation. Rollback uses core-ci 1.1.4-2~trixie with coreci_x_staging and
+the prior feed packages for snodec 2.1.2, snodec-idp 2.0.6 and mqttsuite 1.0.3.
+
+Quiesce X before cutover. Seed the fresh Y database and epoch from the verified
+revision high-water marks and verify pre-x. Merge the three PRs, tag core-ci
+and start Y paused. Stop at first-y before authorizing one publication to
+create first-y. Report its result and stop before unpause.
 
 **Unpause.** On `unpause`, release the scheduler for normal operation and
 report the first passes.
