@@ -303,6 +303,11 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
    the commit time of refs/rollback/feed/first-y (created by the first Y publication),
    reclaiming only paths no kept entry or by-hash generation needs. Replay never
    mutates anything.
+ - Owner amendment: X-published .deb payloads stay byte-identical and listed in their
+   distribution indices during the 30-day legacy window. They are never eligible for
+   Y output membership or "already published". On the first fresh plan due for
+   cleanup, the publisher removes their index entries and reclaims payloads once
+   no kept entry or retained by-hash generation needs them.
 
 Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
  - Owner action "restore to <rollback point>" (a point known to MariaDB: one of the 3
