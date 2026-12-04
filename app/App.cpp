@@ -24,6 +24,7 @@
 #include <set>
 #include <sstream>
 #include <tuple>
+#include <utility>
 #include <utils/Config.h>
 #include <web/http/ConfigHttpParser.h>
 namespace coreci::app {
@@ -60,19 +61,7 @@ namespace coreci::app {
                         Config::invalid(name, valid);
                     }
                 }
-                for (const auto& key : {"github-app-id",
-                                        "github-installation-id",
-                                        "github-app-key-file",
-                                        "target-catalog",
-                                        "workflow-repository",
-                                        "callback-base-url",
-                                        "db-user",
-                                        "db-name",
-                                        "webhook-secret-file",
-                                        "callback-secret-file",
-                                        "idp-client-id",
-                                        "idp-public-key-path",
-                                        "dashboard-users"}) {
+                for (const auto& key : {"github-app-key-file", "db-user", "db-name", "idp-client-id", "dashboard-users"}) {
                     if (config.get(key).empty()) {
                         Config::invalid(key, valid);
                     }
@@ -230,9 +219,10 @@ namespace coreci::app {
                         recoveryDelay = 1;
                         dashboard->changed();
                         recovering.clear();
-                        const auto* state = queue->state();
+                        busy.clear();
+                        const auto state = queue->state();
                         for (const auto& attempt : state->rows.at("attempts")) {
-                            if (reserved(attempt)) {
+                            if (reserved(attempt) || attempt.at("settled") == 0) {
                                 recovering.emplace(attempt.at("id").get<Id>(), 0);
                             }
                         }
@@ -297,7 +287,7 @@ namespace coreci::app {
             }
 
             void tick() {
-                if (const auto* state = queue->state()) {
+                if (const auto state = queue->state()) {
                     if (!state->recovered && recovering.empty()) {
                         queue->enqueue([](State& state) {
                             state.recover();
@@ -319,31 +309,24 @@ namespace coreci::app {
                                 wake(pass.deadline);
                             });
                     }
-                    state = queue->state();
-                    if (state) {
-                        const auto attempts = state->rows.at("attempts");
-                        for (const auto& record : attempts) {
+                    if (const auto snapshot = queue->state()) {
+                        for (const auto& record : snapshot->rows.at("attempts")) {
                             const auto key = record.at("id").get<Id>();
-                            if (!busy.contains(key) && (recovering.contains(key) || (state->recovered && reserved(record)))) {
-                                const bool dispatch = state->recovered && record.at("dispatch_state") == "pending";
-                                const auto deadline =
-                                    recovering.contains(key) ? recovering.at(key)
-                                    : dispatch ? record.value("retry_at", Json()).is_null() ? 0 : record.at("retry_at").get<Time>()
-                                               : record.at("poll_at").get<Time>();
+                            if (!busy.contains(key) && (recovering.contains(key) || (snapshot->recovered && reserved(record)))) {
+                                const bool dispatch = snapshot->recovered && record.at("dispatch_state") == "pending";
+                                const auto deadline = recovering.contains(key) ? recovering.at(key)
+                                                      : dispatch ? record.at("retry_at").is_null() ? 0 : record.at("retry_at").get<Time>()
+                                                                 : record.at("poll_at").get<Time>();
                                 if (deadline > now()) {
                                     wake(deadline);
                                 } else {
-                                    const auto doc = state->row("documents", record.at("document_id").get<Id>());
+                                    const auto doc = snapshot->row("documents", record.at("document_id").get<Id>());
                                     if (dispatch) {
                                         send(key, record, doc);
                                     } else {
                                         observe(key, record, doc);
                                     }
-                                    state = queue->state();
                                 }
-                            }
-                            if (!state) {
-                                break;
                             }
                         }
                     }
@@ -352,6 +335,17 @@ namespace coreci::app {
 
             std::string workflow(const Json& record) const {
                 return remote + "/actions/workflows/" + record.at("kind").get<std::string>() + ".yml";
+            }
+
+            void runRequest(std::string path, gh::Completion done, std::optional<std::string> body = {}) {
+                github->request(
+                    std::move(path),
+                    [this, generation = queue->generation(), done = std::move(done)](int status, auto data, auto link) {
+                        if (generation == queue->generation()) {
+                            done(status, std::move(data), std::move(link));
+                        }
+                    },
+                    std::move(body));
             }
 
             void send(Id key, const Json& record, const Json& doc) {
@@ -377,7 +371,7 @@ namespace coreci::app {
                                          doc.at("operation")},
                                         {"attempt", std::to_string(record.at("number").get<unsigned>())}};
                             const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
-                            github->request(
+                            runRequest(
                                 workflow(doc) + "/dispatches",
                                 [this, key](int status, std::string body, const auto&) {
                                     busy.erase(key);
@@ -416,12 +410,12 @@ namespace coreci::app {
                         if (r.code == 200 && confirmed && recovering.erase(key)) {
                             wake(now());
                         }
-                        if (const auto* state = queue->state(); state && state->rows.at("attempts").contains(std::to_string(key))) {
+                        if (const auto state = queue->state(); state && state->rows.at("attempts").contains(std::to_string(key))) {
                             const auto& record = state->row("attempts", key);
                             if (record.at("cancel_requested") == 1 && record.at("cancel_sent") == 0 &&
                                 record.at("run_state") != "completed" && !busy.contains(key)) {
                                 busy.insert(key);
-                                github->request(
+                                runRequest(
                                     remote + "/actions/runs/" + std::to_string(record.at("run_id").get<std::uint64_t>()) + "/cancel",
                                     [this, key](int status, const auto&, const auto&) {
                                         busy.erase(key);
@@ -440,53 +434,39 @@ namespace coreci::app {
 
             void lookup(Id key, const std::string& page, const std::string& title, Time since, std::set<std::string> visited = {}) {
                 visited.insert(page);
-                github->request(
-                    page, [this, key, title, since, visited = std::move(visited)](int status, std::string body, std::string link) {
-                        const auto data = Json::parse(body, nullptr, false);
-                        std::optional<bool> terminal;
-                        if (status == 200 && data.is_object() && data.contains("workflow_runs") && data.at("workflow_runs").is_array()) {
-                            try {
-                                terminal = std::ranges::none_of(data.at("workflow_runs"), [&](const Json& run) {
-                                    return run.at("display_title") == title &&
-                                           gh::isoTime(run.at("created_at").get<std::string>()) >= since && run.at("status") != "completed";
-                                });
-                            } catch (const std::exception&) {
-                                terminal.reset();
-                            }
+                runRequest(page, [this, key, title, since, visited = std::move(visited)](int status, std::string body, std::string link) {
+                    const auto data = Json::parse(body, nullptr, false);
+                    std::optional<bool> terminal;
+                    if (status == 200 && data.is_object() && data.contains("workflow_runs") && data.at("workflow_runs").is_array()) {
+                        try {
+                            terminal = std::ranges::none_of(data.at("workflow_runs"), [&](const Json& run) {
+                                return run.at("display_title") == title && gh::isoTime(run.at("created_at").get<std::string>()) >= since &&
+                                       run.at("status") != "completed";
+                            });
+                        } catch (const std::exception&) {
+                            terminal.reset();
                         }
-                        const auto next = gh::nextLink(link, *base);
-                        if (terminal.value_or(false) && std::holds_alternative<std::optional<std::string>>(next)) {
-                            const auto uri = std::get<std::optional<std::string>>(next);
-                            if (!uri) {
-                                busy.erase(key);
-                                applyObservation(key, {{"no_live_match", true}});
-                            } else {
-                                const auto path = gh::httpsUrl(*uri).value().path;
-                                if (visited.contains(path)) {
-                                    busy.erase(key);
-                                    applyObservation(key, Json::object());
-                                } else {
-                                    lookup(key, path, title, since, visited);
-                                }
-                            }
-                        } else {
+                    }
+                    const auto next = gh::nextLink(link, *base);
+                    if (terminal.value_or(false) && std::holds_alternative<std::optional<std::string>>(next)) {
+                        const auto uri = std::get<std::optional<std::string>>(next);
+                        if (!uri) {
                             busy.erase(key);
-                            applyObservation(key, terminal == false ? Json{{"no_live_match", false}} : Json::object());
+                            applyObservation(key, {{"no_live_match", true}});
+                        } else {
+                            const auto path = gh::httpsUrl(*uri).value().path;
+                            if (visited.contains(path)) {
+                                busy.erase(key);
+                                applyObservation(key, Json::object());
+                            } else {
+                                lookup(key, path, title, since, visited);
+                            }
                         }
-                    });
-            }
-
-            void observeOriginal(Id key, std::uint64_t run) {
-                github->request(remote + "/actions/runs/" + std::to_string(run) + "/attempts/1",
-                                [this, key](int status, std::string body, const auto&) {
-                                    busy.erase(key);
-                                    const auto result = Json::parse(body, nullptr, false);
-                                    if (status == 200 && result.is_object() && result.value("run_attempt", 0U) == 1) {
-                                        applyObservation(key, result);
-                                    } else {
-                                        applyObservation(key, Json::object());
-                                    }
-                                });
+                    } else {
+                        busy.erase(key);
+                        applyObservation(key, terminal == false ? Json{{"no_live_match", false}} : Json::object());
+                    }
+                });
             }
 
             void observe(Id key, const Json& record, const Json& doc) {
@@ -495,7 +475,16 @@ namespace coreci::app {
                     recovering.at(key) = now() + scheduling.poll;
                 }
                 if (!record.at("run_id").is_null()) {
-                    observeOriginal(key, record.at("run_id").get<std::uint64_t>());
+                    runRequest(remote + "/actions/runs/" + record.at("run_id").dump() + "/attempts/1",
+                               [this, key](int status, std::string body, const auto&) {
+                                   busy.erase(key);
+                                   const auto result = Json::parse(body, nullptr, false);
+                                   if (status == 200 && result.is_object() && result.value("run_attempt", 0U) == 1) {
+                                       applyObservation(key, result);
+                                   } else {
+                                       applyObservation(key, Json::object());
+                                   }
+                               });
                 } else {
                     lookup(key,
                            workflow(doc) + "/runs?branch=main&event=workflow_dispatch&per_page=100",
@@ -533,9 +522,7 @@ namespace coreci::app {
                     reloadPending = false;
                     reload();
                 } else {
-                    auto replies = std::move(loadReplies);
-                    loadReplies.clear();
-                    for (const auto& reply : replies) {
+                    for (const auto& reply : std::exchange(loadReplies, {})) {
                         reply(success);
                     }
                 }

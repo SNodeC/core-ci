@@ -4,7 +4,10 @@
 #include <utility>
 
 namespace coreci::persistence {
-    StateSession::StateSession(StateStore& store, Options options, std::function<void()> changed, std::function<bool()> operational)
+    StateSession::StateSession(mariadb::MariaDBStateStore& store,
+                               Options options,
+                               std::function<void()> changed,
+                               std::function<bool()> operational)
         : store(store)
         , driver(std::move(options))
         , changed(std::move(changed))
@@ -17,7 +20,6 @@ namespace coreci::persistence {
 
     void StateSession::start(std::function<void()> onReady, std::function<void(const StoreError&)> onError) {
         if (live(epoch)) {
-            ready = std::move(onReady);
             error = std::move(onError);
             current.reset();
             const auto value = ++epoch;
@@ -27,10 +29,10 @@ namespace coreci::persistence {
                 }
             };
             store.open(
-                [this, value](auto loaded) {
+                [this, value, ready = std::move(onReady)](auto loaded) {
                     if (live(value)) {
                         try {
-                            current = std::make_unique<State>(std::move(loaded));
+                            current = std::make_shared<State>(std::move(loaded));
                         } catch (const std::exception& e) {
                             failed({StoreError::Kind::Corrupt, e.what()});
                         }
@@ -66,8 +68,8 @@ namespace coreci::persistence {
         }
     }
 
-    const State* StateSession::state() const {
-        return live(epoch) ? current.get() : nullptr;
+    std::shared_ptr<const State> StateSession::state() const {
+        return live(epoch) ? current : nullptr;
     }
 
     const Scheduler& StateSession::scheduler() const {
@@ -100,7 +102,7 @@ namespace coreci::persistence {
                     if (result.code < 400) {
                         const bool updated = candidate->recovered != current->recovered ||
                                              !std::ranges::equal(candidate->nodes, current->nodes, {}, &Node::waiting, &Node::waiting);
-                        current = std::make_unique<State>(std::move(*candidate));
+                        current = candidate;
                         if (updated) {
                             changed();
                         }
@@ -117,7 +119,7 @@ namespace coreci::persistence {
                         candidate->rows,
                         [this, candidate, value, result] {
                             if (live(value)) {
-                                current = std::make_unique<State>(std::move(*candidate));
+                                current = candidate;
                                 auto reply = std::exchange(active, {});
                                 writing = false;
                                 changed();

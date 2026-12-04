@@ -5,15 +5,17 @@
 #include <memory>
 
 namespace coreci::mariadb {
-    class MariaDBStateStore : public persistence::StateStore {
+    struct StoreError {
+        enum class Kind { Unavailable, Corrupt } kind;
+        std::string message;
+    };
+    class MariaDBStateStore {
     public:
-        using StoreError = persistence::StoreError;
         explicit MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details, bool initiallyPaused);
-        ~MariaDBStateStore() override;
+        ~MariaDBStateStore();
         void setConnectionLost(std::function<void(const std::string&)> callback);
-        void open(std::function<void(Json)> done, std::function<void(const StoreError&)> error) override;
-        void
-        commit(const Json& before, const Json& after, std::function<void()> done, std::function<void(const StoreError&)> error) override;
+        void open(std::function<void(Json)> done, std::function<void(const StoreError&)> error);
+        void commit(const Json& before, const Json& after, std::function<void()> done, std::function<void(const StoreError&)> error);
 
     private:
         void fail(const StoreError& error);

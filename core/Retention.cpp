@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <sstream>
 #include <vector>
 
 namespace coreci {
@@ -30,19 +31,12 @@ namespace coreci {
             if (consumer.at("target").at("id") == provider.at("target").at("id")) {
                 for (const auto& bin : consumer.at("inventory")) {
                     for (const auto& relation : bin.at("runtime_dependencies")) {
-                        const auto raw = relation.get<Text>();
-                        std::size_t position = 0;
-                        while (!result && position < raw.size()) {
-                            const auto start = raw.find_first_not_of(" \t", position);
-                            const auto end = raw.find('|', position);
-                            if (start != Text::npos && (end == Text::npos || start < end)) {
-                                const auto alternative = raw.substr(start, end - start);
-                                const auto name = capability(alternative);
-                                if (!name.empty()) {
-                                    result = supplies(provider, name);
-                                }
-                            }
-                            position = end == Text::npos ? raw.size() : end + 1;
+                        std::istringstream alternatives(relation.get<Text>());
+                        Text alternative;
+                        while (!result && std::getline(alternatives, alternative, '|')) {
+                            alternative.erase(0, alternative.find_first_not_of(" \t"));
+                            const auto name = capability(alternative);
+                            result = !name.empty() && supplies(provider, name);
                         }
                     }
                 }
@@ -58,7 +52,7 @@ namespace coreci {
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& output = entries[i];
             groups[{output.at("package").get<Text>(), output.at("target").at("id").get<Text>()}].push_back(i);
-            if (output.value("protected", false) || output.at("published_at").get<Time>() >= now - 7 * 86400 ||
+            if (output.value("protected", false) || output.at("published_at").get<Time>() >= now - retentionWindow ||
                 std::ranges::any_of(planned, [&](const auto& consumer) {
                     return needs(consumer, output);
                 })) {

@@ -105,7 +105,10 @@ class Provider(BaseHTTPRequestHandler):
         elif path.endswith('/tags'):
             repo = path.removeprefix('/repos/').removesuffix('/tags')
             records = [dict(name=tag, commit=dict(sha=sha)) for tag, sha in state.tags.get(repo, {}).items()]
-            self.page(path, urllib.parse.parse_qs(query.query), records)
+            if repo in state.tag_responses:
+                self.respond(200, state.tag_responses[repo])
+            else:
+                self.page(path, urllib.parse.parse_qs(query.query), records)
         elif '/actions/runs/' in path:
             parts = path.split('/actions/runs/', 1)[1].split('/')
             identity = int(parts[0])
@@ -254,6 +257,7 @@ class Fixture:
         self.run_list_response = threading.Event()
         self.run_list_response.set()
         self.revisions = {}
+        self.tag_responses = {}
         self.tags, self.contents, self.api_requests, self.mints = {}, [], [], 0
         self.subject, self.revoked = 'owner', set()
         self.unavailable = False
@@ -458,6 +462,8 @@ class Fixture:
         self.server.server_close()
         self.thread.join(timeout=5)
         log = (self.work / 'daemon.log').read_text(errors='replace')
+        diagnostics = [line for line in log.splitlines() if any(marker in line for marker in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:'))]
+        assert not diagnostics, diagnostics[:3]
         assert not any(token in log for token in self.tokens), 'credential appeared in fixture log'
         assert not any(cookie.value in log for cookie in getattr(self, 'jar', ()) if cookie.value), 'browser credential appeared in fixture log'
         assert not any(secret in log for secret in ('fixture-installation', 'fixture-webhook', 'fixture-callback')), 'credential appeared in fixture log'

@@ -29,8 +29,4 @@ namespace coreci::github {
         std::string branch = {}, defaultBranch = {};
     };
     std::variant<Push, Error, std::monostate> webhook(const std::string& body, const std::string& event);
-    struct Tag {
-        std::string tag, sha;
-    };
-    std::variant<std::vector<Tag>, Error> tags(const std::string& body);
 } // namespace coreci::github

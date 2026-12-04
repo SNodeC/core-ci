@@ -44,9 +44,9 @@ async function action(name, body) {
     }
 }
 
-function retry(item) {
+function retry(value, key = "item") {
     const button = node("button", "Retry");
-    button.onclick = () => action("retry", {item: item.id});
+    button.onclick = () => action("retry", {[key]: value.id});
     return button;
 }
 
@@ -93,9 +93,14 @@ function overview() {
     }
     const failures = state.items.filter(item => item.stage === "failed").sort((a, b) => b.finished_at - a.finished_at)
         .slice(0, 6).map(item => [itemLink(item), " · " + item.reason, ...(item.retryable ? [" ", retry(item)] : [])]);
+    for (const pub of state.publications.filter(pub => pub.status === "failed")) {
+        failures.push(["Publication " + pub.id + " · " + pub.reason, " ", retry(pub, "publication")]);
+    }
+    const restores = Object.values(state.restores).map(r => ["Restore · " + r.status + (r.reason ? " · " + r.reason : "")]);
     work.replaceChildren(
         panel("Running", node("p", state.slots.length + " of " + state.reservations.slots + " slots reserved"), list(running, "No reserved attempts."),
-            ...(state.publication_awaiting_report ? [node("p", ...slotRow(state.publication_awaiting_report))] : [])),
+            ...(state.publication_awaiting_report ? [node("p", ...slotRow(state.publication_awaiting_report))] : []),
+            ...(restores.length ? [list(restores, "")] : [])),
         panel("Next", node("p", "Dispatch gate · " + title(state.dispatch_gate)),
             node("p", state.publication_next ? "Unreserved publication work" : "No publication waiting"),
             node("h3", "Ready now, as of " + stamp(state.generated_at) + ", pass " + state.pass), list(next, "No ready targets.", "ol")),

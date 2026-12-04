@@ -117,9 +117,6 @@ namespace coreci::app {
                 });
             }
         };
-        const auto unsupported = [](const Req&, const Res& res) {
-            res->status(405).send("Method not allowed");
-        };
         router.get("/auth/callback", snodec::auth::callback::OAuth2CallbackHandler(client));
         for (const auto& [path, type, bytes] : assets) {
             router.get(path, auth, [this, path, type, bytes](const auto&, const Res& res) {
@@ -129,7 +126,7 @@ namespace coreci::app {
                     asset(res, assetDirectory, path == "/" ? "index.html" : path.substr(1), type);
                 }
             });
-            router.all(path, auth, unsupported);
+            router.all(path, auth, method);
         }
         const auto assetPath = "/dashboard-assets/:file";
         router.get(assetPath, auth, [this](const Req& req, const Res& res) {
@@ -165,7 +162,7 @@ namespace coreci::app {
                 sendState(*stream, model);
             }
         });
-        router.all("/events", auth, unsupported);
+        router.all("/events", auth, method);
         router.post("/api/:operation", auth, [this](const auto& req, const Res& res) {
             const auto operation = req->param("operation");
             if (!contentType(req, "application/json")) {
@@ -194,7 +191,7 @@ namespace coreci::app {
                 }
             }
         });
-        router.all("/api/:operation", auth, unsupported);
+        router.all("/api/:operation", auth, method);
     }
     void Dashboard::removeClosedStreams() {
         std::erase_if(streams, std::not_fn(&Stream::open));
@@ -259,7 +256,7 @@ namespace coreci::app {
             stream.close();
         } else if (stream.authorization != Auth::Accepted) {
             stream.snapshot = true;
-        } else if (const auto* state = queue.state()) {
+        } else if (const auto state = queue.state()) {
             if (model.is_null()) {
                 model = view(*state, queue.scheduler().options(), now());
                 model.erase("publications");

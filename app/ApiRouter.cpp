@@ -29,15 +29,9 @@ namespace coreci::app {
                     }
                     result["outcome"] = outcome;
                     if (outcome == "built") {
-                        const auto& digest = fields.at("artifact_digest");
-                        const auto inventory = Json::parse(fields.at("inventory"));
-                        if (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != std::string::npos ||
-                            !inventory.is_array() || inventory.empty()) {
-                            throw std::invalid_argument("invalid build artifact");
-                        }
                         result["artifact_id"] = positive(fields.at("artifact_id"));
-                        result["artifact_digest"] = digest;
-                        result["inventory"] = inventory;
+                        result["artifact_digest"] = fields.at("artifact_digest");
+                        result["inventory"] = Json::parse(fields.at("inventory"));
                     }
                     if (fields.contains("reason")) {
                         result["reason"] = fields.at("reason");
@@ -115,7 +109,7 @@ namespace coreci::app {
             const auto document = route + "/attempts/:attempt";
             router.head(document, method);
             router.get(document, [&state, kind](const Req& req, const Res& res) {
-                const auto* facts = state.state();
+                const auto facts = state.state();
                 if (!facts) {
                     answer(res, 503, "unavailable");
                 } else {
@@ -138,7 +132,7 @@ namespace coreci::app {
         }
         router.head("/api/v1/status.json", method);
         router.get("/api/v1/status.json", [&state](const Req&, const Res& res) {
-            if (const auto* facts = state.state()) {
+            if (const auto facts = state.state()) {
                 res->set("Content-Type", "application/json")
                     .set("Cache-Control", "no-store")
                     .send(view(*facts, state.scheduler().options(), now()).dump());
@@ -150,7 +144,7 @@ namespace coreci::app {
         const auto itemPath = "/api/v1/items/:id";
         router.head(itemPath, method);
         router.get(itemPath, [&state](const Req& req, const Res& res) {
-            if (const auto* facts = state.state()) {
+            if (const auto facts = state.state()) {
                 const auto id = github::decodePath(req->param("id"));
                 const auto history = id ? itemHistory(*facts, *id) : Json();
                 res->set("Cache-Control", "no-store");
@@ -170,7 +164,7 @@ namespace coreci::app {
             const auto package = req->param("package");
             const auto target = req->param("target");
             std::string message = "unavailable";
-            if (const auto* facts = state.state()) {
+            if (const auto facts = state.state()) {
                 message = "unknown";
                 unsigned order = 0;
                 const auto model = view(*facts, state.scheduler().options());

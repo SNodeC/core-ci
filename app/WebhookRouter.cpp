@@ -38,7 +38,7 @@ namespace coreci::app {
                     } else {
                         const auto push = std::get<github::Push>(parsed);
 
-                        const auto* facts = state.state();
+                        const auto facts = state.state();
                         const auto registryName = registry.owner + "/" + registry.repo;
                         const bool registryPush = !push.branch.empty() && push.branch == push.defaultBranch &&
                                                   strcasecmp(push.repo.c_str(), registryName.c_str()) == 0;
@@ -53,26 +53,21 @@ namespace coreci::app {
                         }
                         if (!registryPush && !facts) {
                             answer(res, 503, "unavailable");
-                        } else if (registryPush) {
-                            reload([deliveries, delivery](bool success) {
+                        } else if (registryPush || sourcePush) {
+                            reload([deliveries, delivery, res, registryPush](bool success) {
                                 if (success) {
                                     deliveries->push_back(delivery);
                                     if (deliveries->size() > 1000) {
                                         deliveries->pop_front();
                                     }
                                 }
-                            });
-                            answer(res, 202, "scheduled");
-                        } else if (sourcePush) {
-                            reload([deliveries, delivery, res](bool success) {
-                                if (success) {
-                                    deliveries->push_back(delivery);
-                                    if (deliveries->size() > 1000) {
-                                        deliveries->pop_front();
-                                    }
+                                if (!registryPush) {
+                                    answer(res, success ? 200 : 503, success ? "accepted" : "unavailable");
                                 }
-                                answer(res, success ? 200 : 503, success ? "accepted" : "unavailable");
                             });
+                            if (registryPush) {
+                                answer(res, 202, "scheduled");
+                            }
                         } else {
                             answer(res, 202, "ignored");
                         }

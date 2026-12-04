@@ -184,6 +184,7 @@ def check_dashboard(build):
         assert history["attempts"][0]["bindings"] == []
         assert fx.request(path, b"", browser=False).status == 405
         assert fx.request("/api/v1/items/missing", browser=False).status == 404
+        assert eventually(lambda: any(item.get("blocker") for item in fx.status()["items"]))
         with fx.request("/events") as stream:
             assert stream.readline().strip() == b"event: snapshot"
             snapshot = json.loads(stream.readline().removeprefix(b"data: "))
@@ -517,7 +518,7 @@ def check_hard_restart(build, checkpoint):
             fx.sources["owner/a"]["targets"] = ["t1"]
             fx.ready()
             if checkpoint in ("pending", "sent"):
-                needle = "INSERT INTO attempts" if checkpoint == "pending" else "`dispatch_state`=_utf8mb4 X'73656E74'"
+                needle = "INSERT INTO attempts" if checkpoint == "pending" else "`dispatch_state`=_utf8mb4 X'73656e74'"
                 proxy.arm(needle, "commit")
             assert fx.webhook("owner/a") == 200
             if checkpoint in ("pending", "sent"):
@@ -775,6 +776,13 @@ def check_repository_policy(build):
                 assert item["state"] == "enrolled" and item["condition"] == "unsupported"
                 assert item["reason"] == f"no {family} hook declared" and not item.get("attempt")
             assert fx.status()["reservations"]["queued"] == 1
+            frozen = fx.plan_bytes(request)
+            assert fx.request("/").status == 200
+            for malformed in ({}, [{}], [{"name": 1}], "invalid"):
+                fx.tag_responses[repo] = malformed
+                assert fx.post("/api/reconcile", {})[0] == 503
+                assert fx.plan_bytes(request) == frozen
+
     return None
 
 

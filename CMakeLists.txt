@@ -25,9 +25,7 @@ target_compile_options(coreci_core PUBLIC -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(
     coreci_core PUBLIC nlohmann_json::nlohmann_json OpenSSL::Crypto
 )
-add_library(
-    coreci_persistence persistence/StateSession.cpp persistence/StateSql.cpp
-)
+add_library(coreci_persistence persistence/StateSql.cpp)
 target_link_libraries(coreci_persistence PUBLIC coreci_core)
 
 add_executable(Y_Scheduler tests/Y_Scheduler.cpp)
@@ -35,14 +33,21 @@ target_link_libraries(Y_Scheduler PRIVATE coreci_persistence)
 add_test(NAME Y_Scheduler COMMAND Y_Scheduler)
 if(CORECI_WITH_SNODEC)
     add_library(coreci-test-clock SHARED tests/dashboard/Clock.cpp)
-    target_link_libraries(coreci-test-clock PRIVATE ${CMAKE_DL_LIBS})
+    # The loader calls the clock interposer before the sanitizer runtime
+    # initializes.
+    target_compile_options(coreci-test-clock PRIVATE -fno-sanitize=all)
     find_package(
         snodec REQUIRED COMPONENTS db-mariadb http-client net-in-stream-tls
                                    http-server-express-tls-in
     )
     find_package(snodec-auth REQUIRED)
-    if(snodec-auth_VERSION VERSION_LESS 2.0 OR NOT snodec-auth_VERSION VERSION_LESS 2.2)
-        message(FATAL_ERROR "core-ci requires snodec-auth >=2.0,<2.2 (found ${snodec-auth_VERSION})")
+    if(snodec-auth_VERSION VERSION_LESS 2.0 OR NOT snodec-auth_VERSION
+                                               VERSION_LESS 2.2
+    )
+        message(
+            FATAL_ERROR
+                "core-ci requires snodec-auth >=2.0,<2.2 (found ${snodec-auth_VERSION})"
+        )
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_library(
@@ -77,8 +82,8 @@ if(CORECI_WITH_SNODEC)
         coreci_mariadb PUBLIC coreci_persistence snodec::db-mariadb
     )
     add_library(
-        coreci_app app/App.cpp app/Config.cpp app/ApiRouter.cpp
-                   app/WebhookRouter.cpp app/Dashboard.cpp
+        coreci_app persistence/StateSession.cpp app/App.cpp app/Config.cpp
+                   app/ApiRouter.cpp app/WebhookRouter.cpp app/Dashboard.cpp
     )
     target_include_directories(
         coreci_app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -113,6 +118,10 @@ if(CORECI_WITH_SNODEC)
             $<TARGET_FILE:core-ci>
     )
     set_tests_properties(A_SlimSource PROPERTIES LABELS adapters)
+    add_test(NAME Y_RevisionFloors
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/revision_floor.py --test
+    )
     set(http_cases
         Http
         Http_Dashboard
@@ -148,13 +157,8 @@ if(CORECI_WITH_SNODEC)
     endforeach()
     list(TRANSFORM http_cases PREPEND Y_)
     set_tests_properties(
-        ${http_cases}
-        PROPERTIES LABELS
-                   "integration;mariadb"
-                   TIMEOUT
-                   150
-                   ENVIRONMENT
-                   "PYTHONDONTWRITEBYTECODE=1"
+        ${http_cases} PROPERTIES LABELS "integration;mariadb" TIMEOUT 150
+                                 ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
     )
 endif()
 # Explicit discovery stays within owned source directories.

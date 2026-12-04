@@ -114,9 +114,6 @@ namespace coreci {
         }
         index();
     }
-    Node& State::node(Id id) {
-        return *byId.at(id);
-    }
     void State::index() {
         for (auto& item : rows.at("items")) {
             const auto id = number(item, "id");
@@ -131,13 +128,13 @@ namespace coreci {
             ptr->outputs.clear();
         }
         for (const auto& output : rows.at("outputs")) {
-            node(number(row("requests", number(output, "request_id")), "item_id")).outputs.push_back(number(output, "id"));
+            byId.at(number(row("requests", number(output, "request_id")), "item_id"))->outputs.push_back(number(output, "id"));
         }
         for (const auto& edge : rows.at("edges")) {
-            auto& consumer = node(number(edge, "consumer_id"));
-            auto& producer = node(number(edge, "producer_id"));
-            consumer.dependencies.push_back(&producer);
-            producer.dependents.push_back(&consumer);
+            auto* consumer = byId.at(number(edge, "consumer_id"));
+            auto* producer = byId.at(number(edge, "producer_id"));
+            consumer->dependencies.push_back(producer);
+            producer->dependents.push_back(consumer);
         }
     }
     void State::cycles() {
@@ -211,16 +208,20 @@ namespace coreci {
     bool State::paused() const {
         return number(rows.at("coreci_schema").front(), "paused") != 0;
     }
-    std::string sha256(const std::string& bytes) {
+    std::string hex(const unsigned char* bytes, std::size_t length) {
         static constexpr char digits[] = "0123456789abcdef";
-        unsigned char digest[SHA256_DIGEST_LENGTH];
-        SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), digest);
         Text value;
-        for (const auto b : digest) {
-            value += digits[b >> 4];
-            value += digits[b & 15];
+        value.reserve(2 * length);
+        for (std::size_t i = 0; i < length; ++i) {
+            value += digits[bytes[i] >> 4];
+            value += digits[bytes[i] & 15];
         }
         return value;
+    }
+    std::string sha256(const std::string& bytes) {
+        unsigned char digest[SHA256_DIGEST_LENGTH];
+        SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), digest);
+        return hex(digest, sizeof(digest));
     }
     bool stableTag(const Text& tag) {
         const auto ver = Version::parse(tag);
@@ -565,13 +566,18 @@ namespace coreci {
             return s.insert("documents",
                             {{"kind", kind}, {"operation", prefix + "." + epoch(s) + "." + std::to_string(serial)}, {"body", body.dump()}});
         }
-        Id newAttempt(State& s, Id doc, Time now) {
-            Id serial = 1;
+        Id latest(const State& s, Id doc) {
+            Id id = 0;
             for (const auto& attempt : s.rows.at("attempts")) {
                 if (attempt.at("document_id") == doc) {
-                    serial = std::max(serial, number(attempt, "number") + 1);
+                    id = std::max(id, number(attempt, "id"));
                 }
             }
+            return id;
+        }
+        Id newAttempt(State& s, Id doc, Time now) {
+            const auto prior = latest(s, doc);
+            const auto serial = prior ? number(s.row("attempts", prior), "number") + 1 : 1;
             return s.insert("attempts",
                             {{"document_id", doc},
                              {"number", serial},
@@ -647,15 +653,6 @@ namespace coreci {
             return value.is_string() && value.get_ref<const Text&>().size() == length &&
                    value.get_ref<const Text&>().find_first_not_of("0123456789abcdef") == Text::npos;
         }
-        Id latest(const State& s, Id doc) {
-            Id id = 0;
-            for (const auto& attempt : s.rows.at("attempts")) {
-                if (attempt.at("document_id") == doc) {
-                    id = std::max(id, number(attempt, "id"));
-                }
-            }
-            return id;
-        }
         Json plannedItem(const State& s, const Json& item) {
             const auto& attempt = s.row("attempts", number(item, "attempt_id"));
             const auto& doc = document(s, attempt);
@@ -683,22 +680,26 @@ namespace coreci {
         }
         Json retiring(const State& s, Time now, const Json& planItems) {
             Json entries = Json::array();
-            std::set<Id> protectedOutputs;
-            for (const auto& item : s.rows.at("items")) {
-                const auto attempt = number(item, "attempt_id");
-                if (attempt && (taken(item) || item.at("state") == "failed")) {
-                    for (auto bound : closure(s, number(s.row("attempts", attempt), "document_id"))) {
-                        protectedOutputs.insert(bound);
+            if (std::ranges::any_of(s.rows.at("outputs"), [&](const Json& out) {
+                    return number(out, "effective") && out.at("published_at").get<Time>() < now - retentionWindow;
+                })) {
+                std::set<Id> protectedOutputs;
+                for (const auto& item : s.rows.at("items")) {
+                    const auto attempt = number(item, "attempt_id");
+                    if (attempt && (taken(item) || item.at("state") == "failed")) {
+                        for (auto bound : closure(s, number(s.row("attempts", attempt), "document_id"))) {
+                            protectedOutputs.insert(bound);
+                        }
                     }
                 }
-            }
-            for (const auto& out : s.rows.at("outputs")) {
-                if (number(out, "effective")) {
-                    auto b = binding(s, number(out, "id"));
-                    b.update({{"item", s.row("requests", number(out, "request_id")).at("item_id")},
-                              {"published_at", out.at("published_at")},
-                              {"protected", protectedOutputs.contains(number(out, "id"))}});
-                    entries.push_back(std::move(b));
+                for (const auto& out : s.rows.at("outputs")) {
+                    if (number(out, "effective")) {
+                        auto b = binding(s, number(out, "id"));
+                        b.update({{"item", s.row("requests", number(out, "request_id")).at("item_id")},
+                                  {"published_at", out.at("published_at")},
+                                  {"protected", protectedOutputs.contains(number(out, "id"))}});
+                        entries.push_back(std::move(b));
+                    }
                 }
             }
             return retirements(entries, now, planItems);
@@ -744,14 +745,11 @@ namespace coreci {
             return size <= 1024 * 1024;
         }
         Id outputFor(const State& s, const Json& row) {
-            Id result = 0;
-            for (const auto& out : s.rows.at("outputs")) {
-                const auto& req = s.row("requests", number(out, "request_id"));
-                if (req.at("item_id") == row.at("item") && req.at("revision") == row.at("revision")) {
-                    result = number(out, "id");
-                }
-            }
-            return result;
+            const auto& outputs = s.byId.at(number(row, "item"))->outputs;
+            const auto matched = std::ranges::find_if(outputs, [&](Id id) {
+                return s.row("requests", number(s.row("outputs", id), "request_id")).at("revision") == row.at("revision");
+            });
+            return matched == outputs.end() ? 0 : *matched;
         }
         void mark(State& s, Id pub, const Json& retire) {
             for (const auto& entry : retire) {
@@ -920,7 +918,7 @@ namespace coreci {
         return pass;
     }
     namespace {
-        Id putOutput(State& s, const Json& item, const Json& splits, Time now) {
+        void putOutput(State& s, const Json& item, const Json& splits, Time now) {
             const auto aid = number(item, "attempt_id");
             const auto doc = number(s.row("attempts", aid), "document_id");
             auto output = find(s.rows.at("outputs"), "request_id", doc);
@@ -930,7 +928,7 @@ namespace coreci {
                 s.row("outputs", output).update({{"effective", 1}, {"published_at", now}});
             } else {
                 output = s.insert("outputs", {{"request_id", doc}, {"artifact_attempt_id", aid}, {"published_at", now}, {"effective", 1}});
-                s.node(number(item, "id")).outputs.push_back(output);
+                s.byId.at(number(item, "id"))->outputs.push_back(output);
                 for (const auto& split : splits) {
                     auto native = split;
                     for (auto field : {"runtime_dependencies", "provides"}) {
@@ -940,7 +938,6 @@ namespace coreci {
                     s.insert("inventory", std::move(native));
                 }
             }
-            return output;
         }
         void finishPublication(State& s, Json& attempt, const Json& report, Time now) {
             const auto& doc = document(s, attempt);
@@ -1002,7 +999,11 @@ namespace coreci {
                     const auto failure = str(row, "failure");
                     const auto aid = number(item, "attempt_id");
                     if (failure == "artifact-unavailable") {
-                        s.row("attempts", aid)["retry_at"] = now + 60;
+                        auto& build = s.row("attempts", aid);
+                        const auto delay = build.at("retry_at").is_null()
+                                               ? 60
+                                               : std::clamp<Time>(now - build.at("completed_at").get<Time>() + 60, 60, 900);
+                        build["retry_at"] = now + delay;
                     } else if (failure == "artifact-expired" || failure == "served-digest-changed") {
                         require(failure != "served-digest-changed" || entry.contains("prior_served"), "unexpected served digest failure");
                         item.update({{"state", "enrolled"}, {"disposition", "queued"}});
@@ -1091,19 +1092,23 @@ namespace coreci {
                 } else {
                     require(report.at("status") == "finished", "unknown report");
                     attempt["report"] = report.dump();
-                    if (kind == "build") {
-                        if (report.at("outcome") == "built") {
-                            require(number(report, "artifact_id") && digest(report.at("artifact_digest"), 64) &&
-                                        report.at("inventory").is_array() && !report.at("inventory").empty(),
-                                    "invalid build inventory");
-                            std::set<Text> files, names;
-                            for (const auto& split : report.at("inventory")) {
-                                require(digest(split.at("sha256"), 64) && files.insert(str(split, "file")).second &&
-                                            str(split, "file").find('/') == Text::npos && names.insert(str(split, "name")).second &&
-                                            split.at("version").is_string() && split.at("arch").is_string() &&
-                                            split.at("runtime_dependencies").is_array() && split.at("provides").is_array(),
-                                        "invalid split inventory");
-                            }
+                    if (report.at("outcome") == "built") {
+                        require(number(report, "artifact_id") && digest(report.at("artifact_digest"), 64) &&
+                                    report.at("inventory").is_array() && !report.at("inventory").empty(),
+                                "invalid build inventory");
+                        std::set<Text> files, names;
+                        for (const auto& split : report.at("inventory")) {
+                            const auto file = str(split, "file"), name = str(split, "name");
+                            auto relations = [&](const char* field) {
+                                const auto& list = split.at(field);
+                                return list.is_array() && std::ranges::all_of(list, &Json::is_string);
+                            };
+                            require(digest(split.at("sha256"), 64) && !file.empty() && file != "." && file != ".." && file.size() <= 255 &&
+                                        file.find('/') == Text::npos && files.insert(file).second && !name.empty() && name.size() <= 240 &&
+                                        names.insert(name).second && !str(split, "version").empty() &&
+                                        str(split, "version").size() <= 255 && !str(split, "arch").empty() &&
+                                        str(split, "arch").size() <= 100 && relations("runtime_dependencies") && relations("provides"),
+                                    "invalid split inventory");
                         }
                     } else if (report.at("outcome") != "failed") {
                         if (kind == "publish") {
@@ -1164,13 +1169,13 @@ namespace coreci {
     }
     Result Scheduler::action(State& s, const Text& name, const Json& body) const {
         Result result{400, "invalid owner action"};
-        if (name == "dispatch-paused" && body.at("paused").is_boolean()) {
+        const bool restoring = find(s.rows.at("restores"), "status", "waiting") || find(s.rows.at("restores"), "status", "active");
+        if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring)) {
             s.rows.at("coreci_schema").front()["paused"] = int(body.at("paused").get<bool>());
             result = {};
         } else if (name == "restore") {
             const auto point = find(s.rows.at("rollback_points"), "name", body.at("target"));
-            if (point && retained(s, s.row("rollback_points", point)) && !find(s.rows.at("restores"), "status", "waiting") &&
-                !find(s.rows.at("restores"), "status", "active")) {
+            if (point && retained(s, s.row("rollback_points", point)) && !restoring) {
                 const auto& row = s.row("rollback_points", point);
                 const auto doc = makeDocument(s, "restore", "r", {{"target", row.at("name")}, {"commit", row.at("target_commit")}});
                 s.insert("restores", {{"document_id", doc}, {"point_id", point}, {"status", "waiting"}, {"reason", ""}});
@@ -1199,10 +1204,9 @@ namespace coreci {
             }
         } else if (name == "retry" && body.contains("item")) {
             for (auto& ptr : s.nodes) {
-                auto& node = *ptr;
-                const auto id = node.id;
-                auto& item = s.row("items", id);
-                if (key(s, item) == str(body, "item") && (item.at("state") == "failed" || item.at("disposition") == "blocked")) {
+                auto& item = *ptr->item;
+                if (key(s, item) == str(body, "item") && item.at("reason") != "cycle" &&
+                    (item.at("state") == "failed" || item.at("disposition") == "blocked")) {
                     item.update({{"state", "enrolled"}, {"disposition", ""}, {"reason", ""}, {"eligible", s.pass() + 1}});
                     result = {};
                 }
@@ -1271,7 +1275,7 @@ namespace coreci {
                         {"condition", condition},
                         {"stage", stage},
 
-                        {"retryable", item.at("state") == "failed" || condition == "blocked"}};
+                        {"retryable", item.at("reason") != "cycle" && (item.at("state") == "failed" || condition == "blocked")}};
             if (condition == "waiting" || condition == "blocked") {
                 const auto cause = std::ranges::find_if(node.dependencies, [](auto* child) {
                     return child->item->at("state") != "published";
@@ -1326,7 +1330,8 @@ namespace coreci {
         for (const auto& p : s.rows.at("publications")) {
             pubs.push_back({{"id", s.row("documents", number(p, "document_id")).at("operation")},
                             {"reconciled", p.at("status") != "active"},
-                            {"status", p.at("status")}});
+                            {"status", p.at("status")},
+                            {"reason", p.at("reason")}});
         }
         for (const auto& point : s.rows.at("rollback_points")) {
             if (retained(s, point)) {
@@ -1335,7 +1340,6 @@ namespace coreci {
         }
         return {{"pass", s.pass()},
                 {"paused", s.paused()},
-
                 {"generated_at", now},
                 {"discovery_ready", s.recovered && !s.rows.at("repositories").empty()},
                 {"ready", ready},

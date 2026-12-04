@@ -44,7 +44,6 @@ namespace coreci {
         bool recovered = false;
         void index();
         void recover();
-        Node& node(Id id);
         void cycles();
         const Json& row(const std::string& table, Id id) const;
         Json& row(const std::string& table, Id id);
@@ -53,11 +52,13 @@ namespace coreci {
         bool paused() const;
         const Json* attempt(const std::string& kind, const std::string& operation, Id serial) const;
     };
+    std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);
     bool stableTag(const std::string& tag);
     bool reserved(const Json& attempt);
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     Json itemHistory(const State& state, const std::string& id);
+    constexpr Time retentionWindow = 7 * 86400;
     Json retirements(const Json& entries, Time now, const Json& planned = Json::array());
     class Scheduler {
     public:

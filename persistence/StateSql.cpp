@@ -25,14 +25,7 @@ namespace coreci::persistence {
     }
 
     std::string sqlText(const std::string& bytes) {
-        static constexpr char digits[] = "0123456789ABCDEF";
-        std::string result = "_utf8mb4 X'";
-        for (const unsigned char byte : bytes) {
-            result += digits[byte >> 4];
-            result += digits[byte & 15];
-        }
-        result += "'";
-        return result;
+        return "_utf8mb4 X'" + hex(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size()) + "'";
     }
 
     namespace {
