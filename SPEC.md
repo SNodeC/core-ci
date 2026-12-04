@@ -360,6 +360,9 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    edges into the C++ object graph. Reconcile processing and built items and pending
    publications against their associated Actions runs under the Y11 ownership,
    lookup and deadline rules. Commit corrections before resuming scheduling.
+   After reconciliation against the Actions API, every taken-on node (active, or
+   waiting in the queue for a slot) recreates its parked traverser and its upward
+   claim cone from the stored graph. Then rebuild the idle set.
    At Gate 1 exercise restart with builds and a publication in flight and report
    the recovered graph, node states and Actions observations.
  - Runs are observed by polling (default 5 min) independently of callbacks; unknown run
@@ -396,52 +399,43 @@ Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
    repositories in dependency order in one job with the same catalog, hooks and
    build.py functions; uploads an artifact with packages and a summary.
 
-Y14 Scheduling by resumable graph traversal.
- - Each build item (package version × target) is a node. Enrollment records its
-   forward prerequisite edges and allowed versions for that target, including
-   prerequisites with no published output. Live enrollment and declaration or
-   target changes update the affected edges at the applicable Y2 cutoff. No item
-   records or queries its dependents.
- - One root pass enumerates every non-retired item once per round, including
-   published consumers and blocked items. Y2 limits decisions to eligible inputs.
-   A consumer calls its prerequisites and compares the revisions and identities
-   it was built against with the current selection. Apply Y4 selection and Y5
-   refresh before any fast path. Reconsider a blocked item when a missing
-   prerequisite appears. This traversal replaces the separate global dependency
-   rescan.
- - When A calls B, an available output selected under Y4 returns immediately.
-   A queued or building B, or a built B awaiting publication, returns "in
-   progress" to later callers. A failed or blocked B returns its reason under
-   the existing blocking rules. Recursive calls may revisit shared prerequisites.
-   Cycle detection uses the active dependency path. There is no round-wide
-   visited set or prerequisite counter.
- - If B needs a build and none is underway, the calling traversal visits B's
-   prerequisites and discovers readiness. The existing queue alone selects work
-   under Y2/Y4, including writer priority, and atomically commits the reservation,
-   frozen request, attempt and pending dispatch before dispatch. This prevents
-   duplicate triggers. The traversal that takes on B parks one continuation
-   recording where to resume A. Parking never holds a round open. Other callers
-   continue with other work. Later root passes revisit their waiting items.
- - B returns its output to the parked A only after the publisher's validated Y8
-   final report commits "published" or "already published" for B's selected
-   revision in MariaDB. Core-ci never inspects the feed. A continues at its next
-   prerequisite or becomes ready for queue selection. Terminal failure releases
-   the parked call with the reason. Transient failure follows Y8 retry rules.
-   Before dispatching A, recheck its inputs and Y2 cutoff. Resumed and newly
-   discovered items use the same queue order and priority.
- - Parked continuations are derived state and are never persisted. At startup a
-   root pass picks up unfinished work from committed state. Startup arms the
-   applicable Y11 timers; due deadlines wake the scheduler and timers are
-   rearmed as needed. After startup, only commits changing readiness, eligibility
-   or capacity trigger a dependency round. Claims and started reports alone do
-   not. At most one root pass runs at a time. Qualifying commits during a pass
-   coalesce into one further pass. A no-op pass never marks itself dirty. With
-   no pending work the scheduler sleeps until the next relevant event or deadline.
- - Owner amendment: Traversal decisions read committed state from an in-memory projection
-   loaded at startup and updated on each commit; never one database query per call.
- - Version selection, pass cutoffs, slot limits, retry rules, publication
-   priority, retirement, frozen build inputs and the GitHub dispatch, claim,
-   report and cancel interfaces retain their existing meaning.
+Y14 (owner amendment): bidirectional resumable traversal over the C++ object graph.
+ - Each node holds a vector of dependencies and a vector of dependents (pointers),
+   loaded from the stored edges (indexed in both directions). Commits update the
+   objects after the transaction succeeds. Traversal decisions read only this graph,
+   never one query per call.
+ - On visit, a traverser first resolves all dependencies recursively (post-order).
+   Published and compatible (Y4/Y5) → returns immediately. Already triggered or
+   claimed by another traverser → returns "in progress" immediately: the traverser
+   does not wait, leaves the current node and continues on another path; the owner
+   of that dependency reaches the node through its dependents after publication.
+   Needs a build → taken on. A traverser waits only on the node it triggered itself.
+ - A node becomes active when its attempt is really triggered on GitHub (committed
+   reservation, frozen request, attempt, pending dispatch; the queue alone selects
+   under Y2/Y4 and reserves the slot).
+ - The traverser waits on its own node until the publisher's validated final report
+   for the selected revision is committed (published or already published). Then it
+   proceeds with the same recursive build on all dependents of that node except
+   the calling one (this also performs Y5 refresh).
+ - Claims are set when a node is taken on (including while queued for a slot) and
+   travel up recursively to all dependents. A traverser arriving from elsewhere at
+   a claimed node skips it. A traverser arriving from below (from a dependency it
+   built that is now published) always enters the node: all dependencies published
+   → builds it; any still in progress → leaves, because that dependency's owner
+   arrives later. The last arriving owner builds the node; the single-threaded
+   event loop guarantees exactly one finds all dependencies published.
+ - Terminal failure releases the parked traverser with the reason and its whole
+   upward claim cone; transient failure follows Y8 retry rules. Before dispatching
+   a dependent, its inputs and Y2 cutoff are rechecked.
+ - An in-memory idle set holds all nodes not published, active, claimed, blocked
+   or failed. Blocked and failed nodes become idle again on retry, declaration
+   change, or when an admission or committed publication can satisfy their blocking
+   reason. A new root pass starts only when the idle set is non-empty. At most one
+   root pass at a time, coalesced. No round-wide visited set; cycle detection on
+   the active path. With an empty idle set the scheduler sleeps until the next
+   committed event or Y11 deadline.
+ - Version selection, pass cutoffs, slot limits, retry rules, publication priority,
+   retirement, frozen build inputs and the GitHub interfaces keep their meaning.
 
 ---
 
