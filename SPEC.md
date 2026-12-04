@@ -474,7 +474,8 @@ Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
 count in tests/slim_source.py plus DDL, with a ceiling of 5,100 lines and a
 re-tightening target of 5,000. Packages tools Python has a ceiling of 1,000.
-Report production and tests separately. Exceeding either ceiling stops the work.
+Owner amendment: Check both ceilings at Gate 1. Report production and tests
+separately. Exceeding either ceiling at Gate 1 prevents acceptance.
 
 **Gate 1.** Submit one linked feature PR per repository. Start detached
 GitHubSim default and global-10 scenarios on the Y branches on dashboard ports
