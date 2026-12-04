@@ -41,7 +41,7 @@ Record published outputs and their inventories, effective membership, rollback
 point membership, pending retirements, pause, restore intent and the unsettled
 writer. Build availability and retention decisions from those committed facts.
 
-Run Y14 over the committed in-memory node vector. Store waiting on the item.
+Run Y14 over the committed topological node vector. Derive waiting during the pass.
 Queue selection and slot reservation recheck the inputs and pass cutoff.
 Observe execution completion independently of callback delivery and writer settlement.
 
@@ -361,10 +361,9 @@ Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
    retries with backoff).
 
 Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
- - Owner amendment: Load items with stored states including waiting, and edges,
-   into the vector. Reconcile non-terminal nodes against the Actions API, never
-   the feed. Commit corrections and recompute the idle counter. Nothing else
-   is recreated. At Gate 1 exercise restart with builds and a publication in flight.
+ - Owner amendment: Load items and edges into the vector, reconcile non-terminal
+   nodes against the Actions API (never the feed), commit corrections, run one pass.
+   At Gate 1 exercise restart with builds and a publication in flight.
  - Runs are observed by polling (default 5 min) independently of callbacks; unknown run
    ids are looked up by run-name among runs created after the attempt was dispatched,
    and adopted only if the claim owner matches. Runs of an earlier database are never
@@ -399,42 +398,30 @@ Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
    repositories in dependency order in one job with the same catalog, hooks and
    build.py functions; uploads an artifact with packages and a summary.
 
-Y14 (owner amendment): event-driven scheduling on the bidirectional node vector.
- - All nodes are owned by one vector (std::vector<std::unique_ptr<Node>> or
-   dense indices; never pointers into a reallocating vector). Each node holds
-   its dependencies and dependents (pointers or indices into the vector).
-   Keep the vector in topological order where cheap; correctness must not depend on it.
- - There are no traverser objects, continuations, claim owners or recursion.
-   All scheduling state is node state, stored in items like every other node
-   state, and mirrored in the object graph.
- - Root pass = one linear scan of the vector. For each idle node: all dependencies
-   published and compatible (Y4/Y5) → take it on (the queue alone selects under
-   Y2/Y4, reserves the slot and commits reservation, frozen request, attempt and
-   pending dispatch); any dependency active or waiting → the node becomes
-   waiting; any dependency still idle → skip it (the scan reaches that dependency,
-   and taking it on sets the skipped node waiting).
- - Waiting replaces claims: a node is waiting while any dependency is active or
-   waiting. Taking on a node sets waiting upward through its dependents. On commit
-   of B's published/already-published final report for its selected revision, a
-   handler walks B's dependents: each dependent whose dependencies are now all
-   published is taken on immediately (this also performs Y5 refresh); waiting is
-   cleared upward where no active or waiting dependency remains. The last
-   publication event therefore triggers a shared dependent exactly once.
- - Terminal failure turns waiting into blocked upward with the reason; transient
-   failure follows Y8 retry rules. Before dispatching, inputs and Y2 cutoff are rechecked.
- - Idle counter instead of idle set: idle = not published, active, waiting,
-   blocked, failed or unsupported. Blocked, failed and unsupported nodes become
-   idle again only on retry, declaration or target change, or when an admission
-   or committed publication can satisfy their reason. Unsupported items are
-   outside the idle count until a relevant declaration or target change.
-   A root pass runs only when the counter is > 0; at most one at a time,
-   coalesced; otherwise the scheduler sleeps until the next committed event or
-   Y11 deadline.
- - Restart: load items (with stored states including waiting) and edges into
-   the vector, reconcile non-terminal nodes against the Actions API (never the
-   feed), commit corrections, recompute the idle counter; nothing else to recreate.
- - Version selection, pass cutoffs, slot limits, retry rules, publication priority,
-   retirement, frozen build inputs and the GitHub interfaces keep their meaning.
+Y14 (owner amendment): a single topologically ordered scan after committed changes.
+ - All nodes are owned by one vector in topological order (dependencies before
+   dependents; new nodes inserted accordingly), as std::vector<std::unique_ptr<Node>>
+   or dense indices — never pointers into a reallocating vector. Each node holds
+   its dependencies and dependents. Entry-point lookups (callbacks, reports,
+   admissions) use std::unordered_map<item id, Node*>.
+ - Scheduling is one mechanism: after every committed state change (publication,
+   failure, take-on, admission, declaration or target change, retry, restart
+   reconciliation) one pass scans the vector, at most one at a time, coalesced.
+   A pass that changed any state is followed by one more pass. Otherwise the
+   scheduler sleeps until the next committed event or Y11 deadline.
+ - Local rule per non-terminal node: all dependencies published and compatible
+   (Y4/Y5) → take on (the queue alone selects under Y2/Y4, reserves the slot and
+   commits reservation, frozen request, attempt and pending dispatch); any
+   dependency active or waiting → waiting; any dependency blocked or failed →
+   blocked with reason; any dependency idle → skip. Unsupported nodes are skipped
+   until a relevant declaration or target change.
+ - No traversers, continuations, claims, upward walks or publication handler.
+   Waiting is derived each pass and not stored; published, active, blocked,
+   failed and unsupported are stored in items.
+ - Transient failure follows Y8 retry rules; before dispatching, inputs and Y2
+   cutoff are rechecked.
+ - Restart: load items and edges into the vector, reconcile non-terminal nodes
+   against the Actions API (never the feed), commit corrections, run one pass.
 
 ---
 
@@ -447,10 +434,11 @@ transactional and traversal invariants.
    missing prerequisite and admit during an open pass. Verify the cutoff,
    repository queue order, range and hook conditions, cycles and shared closures.
 2. Verify that the last of two dependency publications triggers the shared
-   dependent exactly once, and that no root pass runs with an idle count of zero.
+   dependent exactly once, and that an unchanged pass sleeps until a committed
+   event or a Y11 deadline.
    Restart with builds and a publication in flight. Exercise all three in GitHubSim
    at Gate 1. After every scenario step in tests, independently scan the full
-   graph to verify no buildable node is missed and stored waiting matches the graph.
+   graph to verify no buildable node is missed and derived waiting matches the graph.
 3. Compare frozen requests across retries. Change a producer revision or served
    split digest and check consumer identity and refresh. Check monotonic
    per-key allocation through restart, rollback and artifact expiry.
