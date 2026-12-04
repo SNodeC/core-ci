@@ -110,12 +110,13 @@ namespace coreci {
     };
     struct Node {
         const Item& item;
-        const Package& package;
         const Output* newest{};
         const Frozen* frozen{};
-        Version version;
+        std::vector<Node*> dependencies;
         bool waiting{};
-        std::vector<Node*> dependencies, dependents;
+        const Package& package;
+        Version version;
+        std::vector<Node*> dependents;
         std::map<Id, Id, std::greater<>> outputs;
         std::vector<Id> requests;
         const Declaration* declaration{};

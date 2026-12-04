@@ -149,8 +149,8 @@ namespace {
         std::ranges::sort(times);
         std::ranges::sort(bytes);
         std::cout << label << " n=" << count << " median_us=" << times.at(count / 2) << " p95_us=" << times.at(count * 95 / 100)
-                  << " max_us=" << times.back() << " median_allocated_bytes=" << bytes.at(count / 2) << " max_allocations=" << maxCalls
-                  << "\n";
+                  << " max_us=" << times.back() << " samples_over_1ms=" << (times.end() - std::ranges::upper_bound(times, 1000.0))
+                  << " median_allocated_bytes=" << bytes.at(count / 2) << " max_allocations=" << maxCalls << "\n";
     }
 } // namespace
 int main(int argc, char** argv) {
