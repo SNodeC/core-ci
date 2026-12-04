@@ -582,8 +582,8 @@ installed package and move MQTTsuite to 1.2.3. Stop for owner approval before
 installation. Rollback uses core-ci 1.1.4-2~trixie with coreci_x_staging and
 the prior feed packages for snodec 2.1.2, snodec-idp 2.0.6 and mqttsuite 1.0.3.
 
-Quiesce X before cutover. Seed the fresh Y database and epoch from the verified
-revision high-water marks and verify pre-x. Merge the three PRs, tag core-ci
+Quiesce X before cutover. Create a fresh Y database with its own epoch. Seed
+revision high-water marks from the verified backup only and verify pre-x. Merge the three PRs, tag core-ci
 and start Y paused. Stop at first-y before authorizing one publication to
 create first-y. Report its result and stop before unpause.
 
