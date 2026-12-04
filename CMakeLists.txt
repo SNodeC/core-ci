@@ -195,8 +195,9 @@ if(CORECI_WITH_SNODEC)
     endforeach()
     list(TRANSFORM http_cases PREPEND Y_)
     set_tests_properties(
-        ${http_cases} PROPERTIES LABELS "integration;mariadb" TIMEOUT 150
-                                 ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
+        Y_RevisionFloors ${http_cases}
+        PROPERTIES LABELS "integration;mariadb" TIMEOUT 150 ENVIRONMENT
+                   "PYTHONDONTWRITEBYTECODE=1"
     )
 endif()
 # Explicit discovery stays within owned source directories.
