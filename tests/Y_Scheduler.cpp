@@ -454,6 +454,7 @@ namespace {
         const Time now = retentionWindow * 2;
         State state;
         Changes initial(state);
+        initial.put(Repository{1, "fixture", "main", "", "", {}});
         initial.put(Target{1, "native", {}});
         Id item = 0, id = 0;
         for (const auto* package : {"base", "alternate", "runtime", "unused"}) {

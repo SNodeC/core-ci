@@ -81,6 +81,8 @@ namespace coreci {
                     auto node = std::make_unique<Node>(r, package, Version::parse(release.version).value());
                     configure(s, *node);
                     it->second = node.get();
+                    s.object<Target>(r.target_id).nodes.push_back(node.get());
+                    s.object<Repository>(package.repository_id).nodes.push_back(node.get());
                     s.nodes.push_back(std::move(node));
                     s.plan.reserve(s.nodes.size());
                 }
@@ -230,6 +232,9 @@ namespace coreci {
             auto& rows = std::get<Rows<R>>(s.tables);
             for (auto& [key, change] : edits) {
                 auto old = rows.find(key);
+                if (old == rows.end() && change.row) {
+                    catalogInsert(s.catalog, *change.row);
+                }
                 if (old != rows.end()) {
                     index(s, static_cast<const R&>(old->second), false);
                 }
@@ -280,7 +285,9 @@ namespace coreci {
             [&](const auto&... tables) {
                 auto load = [&](const auto& rows) {
                     for (const auto& [key, row] : rows) {
-                        coreci::index(*this, static_cast<const typename std::decay_t<decltype(row)>::Row&>(row), true);
+                        const auto& data = static_cast<const typename std::decay_t<decltype(row)>::Row&>(row);
+                        catalogInsert(catalog, data);
+                        coreci::index(*this, data, true);
                     }
                 };
                 (load(tables), ...);
@@ -301,28 +308,26 @@ namespace coreci {
         return result;
     }
     void Changes::apply(State& state) {
-        bool reconfigure = std::ranges::any_of(delta<Target>(), [&](const auto& row) {
-            return state.rows<Target>().contains(row.first);
-        });
         for (auto& [id, decl] : declarations) {
-            const bool inserted = state.declarations.insert_or_assign(id, std::move(decl)).second;
-            reconfigure |= !inserted;
+            state.declarations.insert_or_assign(id, std::move(decl));
         }
         std::apply(
             [&](auto&... rows) {
                 (applyRows(state, rows), ...);
             },
             edits);
-        if (reconfigure) {
-            for (const auto& node : state.nodes) {
-                if (declarations.contains(node->package.repository_id) || delta<Target>().contains(node->item.target_id)) {
+        auto configureNodes = [&](const auto& changes, const auto& rows) {
+            for (const auto& [id, edit] : changes) {
+                for (auto* node : rows.at(id).nodes) {
                     configure(state, *node);
                     if (!delta<Item>().contains(node->item.id)) {
                         state.checkRetry(*node);
                     }
                 }
             }
-        }
+        };
+        configureNodes(delta<Repository>(), state.rows<Repository>());
+        configureNodes(delta<Target>(), state.rows<Target>());
         for (const auto& [id, edit] : delta<Item>()) {
             state.checkRetry(*state.byId.at(id));
         }

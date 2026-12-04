@@ -68,18 +68,10 @@ namespace coreci {
         bool taken(const Item& i) {
             return i.disposition == Disposition::Queued || i.state == ItemState::Processing || i.state == ItemState::Built;
         }
-        template <class R>
-        Id named(const Changes& s, const Text& name) {
-            return s.match<R>([&](const R& r) {
-                return r.name == name;
-            });
-        }
         void enroll(Changes& s, Id rid, const Declaration& decl) {
             for (const auto& name : decl.targets) {
-                const auto target = named<Target>(s, name);
-                if (target && !s.match<Item>([&](const Item& i) {
-                        return i.release_id == rid && i.target_id == target;
-                    })) {
+                const auto target = s.lookup<Target>(name);
+                if (target && !s.lookup<Item>({rid, target})) {
                     SeedKey key{decl.package, s.get<Release>(rid).version, name};
                     auto* seed = s.find<Seed>(key);
                     Item item{.id = s.next<Item>(),
@@ -104,16 +96,14 @@ namespace coreci {
     } // namespace
     Result Scheduler::admit(Changes& s, const Text& repo, const Text& tag, const Text& commit) const {
         Result r;
-        auto id = named<Repository>(s, repo);
+        auto id = s.lookup<Repository>(repo);
         if (!id || !stableTag(tag) || !s.get<Repository>(id).declaration) {
             r = {400, "invalid release or repository"};
         } else {
             const auto& decl = s.declaration(id);
-            auto pkg = named<Package>(s, decl.package);
+            auto pkg = s.lookup<Package>(decl.package);
             auto version = tag.substr(1);
-            auto prior = s.match<Release>([&](const Release& r) {
-                return r.package_id == pkg && r.version == version;
-            });
+            auto prior = s.lookup<Release>({pkg, version});
             if (!prior) {
                 auto rid = s.next<Release>();
                 s.put(Release{rid, pkg, version, commit});
@@ -128,7 +118,7 @@ namespace coreci {
         Result result;
         std::set<Id> targets, repos;
         for (const auto& [name, env] : catalog.items()) {
-            auto id = named<Target>(s, name);
+            auto id = s.lookup<Target>(name);
             if (!id || !s.get<Target>(id).environment || *s.get<Target>(id).environment != env) {
                 if (!id) {
                     id = s.next<Target>();
@@ -137,22 +127,24 @@ namespace coreci {
                 targets.insert(id);
             }
         }
-        s.each<Target>([&](Target t) {
-            if (t.environment && !catalog.contains(t.name)) {
-                targets.insert(t.id);
-                t.environment.reset();
-                s.put(t);
+        for (const auto& [name, id] : std::get<Unique<Target>>(s.base.catalog)) {
+            if (!catalog.contains(name) && s.get<Target>(id).environment) {
+                auto target = s.get<Target>(id);
+                target.environment.reset();
+                s.put(target);
+                targets.insert(id);
             }
-        });
-        s.each<Repository>([&](Repository r) {
-            if (r.declaration && !decls.contains(r.name)) {
-                repos.insert(r.id);
-                r.declaration.reset();
-                s.put(r);
+        }
+        for (const auto& [name, id] : std::get<Unique<Repository>>(s.base.catalog)) {
+            if (!decls.contains(name) && s.get<Repository>(id).declaration) {
+                auto repo = s.get<Repository>(id);
+                repo.declaration.reset();
+                s.put(repo);
+                repos.insert(id);
             }
-        });
+        }
         for (const auto& [name, data] : decls.items()) {
-            auto id = named<Repository>(s, name);
+            auto id = s.lookup<Repository>(name);
             if (!id || !s.get<Repository>(id).declaration || s.get<Repository>(id).ci_tree != str(data, "tree")) {
                 if (!id) {
                     id = s.next<Repository>();
@@ -160,7 +152,7 @@ namespace coreci {
                 repos.insert(id);
                 s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}});
             }
-            auto pkg = named<Package>(s, data.at("package"));
+            auto pkg = s.lookup<Package>(data.at("package"));
             if (!pkg) {
                 pkg = s.next<Package>();
                 s.put(Package{pkg, data.at("package"), id});
@@ -168,12 +160,10 @@ namespace coreci {
                 result = {409, "package already owned"};
             }
             std::optional<Version> highest;
-            s.each<Release>([&](const Release& r) {
-                if (r.package_id == pkg) {
-                    highest = std::max(highest, Version::parse(r.version));
-                    if (repos.contains(id) || !targets.empty()) {
-                        enroll(s, r.id, s.declaration(id));
-                    }
+            s.group<Release>(pkg, [&](const Release& release) {
+                highest = std::max(highest, Version::parse(release.version));
+                if (repos.contains(id) || !targets.empty()) {
+                    enroll(s, release.id, s.declaration(id));
                 }
             });
             std::vector<const Json*> tags;
@@ -195,12 +185,21 @@ namespace coreci {
             }
         }
         if (!targets.empty() || !repos.empty()) {
-            s.each<Item>([&](Item i) {
-                if (!taken(i) && (targets.contains(i.target_id) || repos.contains(repository(s, i).id))) {
-                    reset(i, s.pass() + 1);
-                    s.put(i);
+            auto resetNodes = [&](const auto& ids, const auto& rows) {
+                for (auto id : ids) {
+                    if (auto row = rows.find(id); row != rows.end()) {
+                        for (const auto* node : row->second.nodes) {
+                            auto item = s.item(*node);
+                            if (!taken(item)) {
+                                reset(item, s.pass() + 1);
+                                s.put(item);
+                            }
+                        }
+                    }
                 }
-            });
+            };
+            resetNodes(targets, s.base.rows<Target>());
+            resetNodes(repos, s.base.rows<Repository>());
             s.graphChanged = true;
         }
         return result;

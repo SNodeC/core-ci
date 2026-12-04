@@ -104,6 +104,26 @@ namespace coreci {
         bool operator==(const Bound&) const = default;
     };
     template <class R>
+    auto catalogKey(const R& row) {
+        if constexpr (std::is_same_v<R, Release>) {
+            return std::pair{row.package_id, row.version};
+        } else if constexpr (std::is_same_v<R, Item>) {
+            return Pair{row.release_id, row.target_id};
+        } else {
+            return row.name;
+        }
+    }
+    template <class R>
+    struct Unique : std::map<decltype(catalogKey(R{})), Id> {};
+    using Catalog = std::tuple<Unique<Repository>, Unique<Package>, Unique<Target>, Unique<Release>, Unique<Item>>;
+    template <class R>
+    void catalogInsert(Catalog& catalog, const R& row) {
+        if constexpr (std::is_same_v<R, Repository> || std::is_same_v<R, Package> || std::is_same_v<R, Target> ||
+                      std::is_same_v<R, Release> || std::is_same_v<R, Item>) {
+            std::get<Unique<R>>(catalog).emplace(catalogKey(row), row.id);
+        }
+    }
+    template <class R>
     struct Links {};
     template <class R>
     struct Stored
@@ -113,6 +133,14 @@ namespace coreci {
     };
     template <class R>
     using Rows = std::map<Key<R>, Stored<R>>;
+    template <>
+    struct Links<Repository> {
+        std::vector<Node*> nodes;
+    };
+    template <>
+    struct Links<Target> {
+        std::vector<Node*> nodes;
+    };
     template <>
     struct Links<Document> {
         std::vector<const Stored<Attempt>*> attempts;
@@ -168,6 +196,7 @@ namespace coreci {
         State(const State&) = delete;
         State& operator=(const State&) = delete;
         Relations<Rows> tables;
+        Catalog catalog;
         template <class R>
         const auto& rows() const {
             return std::get<Rows<R>>(tables);
@@ -223,6 +252,7 @@ namespace coreci {
         Changes(const Changes&) = delete;
         const State& base;
         Relations<Edits> edits;
+        Catalog catalog;
         std::map<Id, Declaration> declarations;
         const Declaration& declaration(Id id) const {
             auto staged = declarations.find(id);
@@ -280,6 +310,9 @@ namespace coreci {
                 }
             }
             auto old = base.rows<R>().find(key);
+            if (old == base.rows<R>().end()) {
+                catalogInsert(catalog, value);
+            }
             uint64_t mask{};
             R::bind([&]<typename Column>(unsigned n, const char*, Column R::* member) {
                 bool changed = old == base.rows<R>().end() || value.*member != old->second.*member;
@@ -323,15 +356,22 @@ namespace coreci {
                 }
             }
         }
+        template <class R>
+        Id lookup(const typename Unique<R>::key_type& key) const {
+            const auto& pending = std::get<Unique<R>>(catalog);
+            const auto& stored = std::get<Unique<R>>(base.catalog);
+            const auto found = pending.find(key);
+            const auto old = stored.find(key);
+            return found != pending.end() ? found->second : old != stored.end() ? old->second : 0;
+        }
         template <class R, class F>
-        Id match(F predicate) const {
-            Id result{};
-            each<R>([&](const R& r) {
-                if (predicate(r)) {
-                    result = r.key();
+        void group(Id parent, F visit) const {
+            for (const auto* source : {&base.catalog, &catalog}) {
+                const auto& keys = std::get<Unique<R>>(*source);
+                for (auto it = keys.lower_bound({parent, {}}); it != keys.end() && it->first.first == parent; ++it) {
+                    visit(get<R>(it->second));
                 }
-            });
-            return result;
+            }
         }
         const Item& item(const Node& n) const {
             const auto update = delta<Item>().find(n.item.id);
