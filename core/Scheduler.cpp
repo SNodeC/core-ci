@@ -1257,8 +1257,7 @@ namespace coreci {
         Json reservations{{"slots", options.slots}, {"publication", 0}, {"running", 0}, {"queued", 0}};
         for (const auto& ptr : s.nodes) {
             const auto& node = *ptr;
-            const auto id = node.id;
-            const auto& item = s.row("items", id);
+            const auto& item = *node.item;
             auto condition = node.waiting ? Text("waiting") : str(item, "disposition");
             const auto stage = condition.empty() ? str(item, "state") : condition;
             Json detail{{"id", key(s, item)},
@@ -1338,6 +1337,10 @@ namespace coreci {
                 points.push_back(point.at("name"));
             }
         }
+        auto restores = s.rows.at("restores");
+        for (auto& restore : restores) {
+            restore["target"] = s.row("rollback_points", number(restore, "point_id")).at("name");
+        }
         return {{"pass", s.pass()},
                 {"paused", s.paused()},
                 {"generated_at", now},
@@ -1348,15 +1351,10 @@ namespace coreci {
                 {"reservations", reservations},
                 {"publications", pubs},
                 {"rollback_points", points},
-                {"restores", s.rows.at("restores")},
+                {"restores", restores},
                 {"workflow_repository", options.workflowRepository},
                 {"publication_awaiting_report", waiting},
                 {"dispatch_gate", s.paused() ? "paused" : "open"},
-                {"publication_next",
-                 std::ranges::any_of(s.rows.at("items"),
-                                     [](const Json& item) {
-                                         return item.at("state") == "built";
-                                     }) &&
-                     !writer(s)}};
+                {"publication_next", find(s.rows.at("items"), "state", "built") && !writer(s)}};
     }
 } // namespace coreci

@@ -259,7 +259,9 @@ namespace coreci::app {
         } else if (const auto state = queue.state()) {
             if (model.is_null()) {
                 model = view(*state, queue.scheduler().options(), now());
-                model.erase("publications");
+                std::erase_if(model.at("publications").get_ref<Json::array_t&>(), [](const Json& pub) {
+                    return pub.at("status") != "failed";
+                });
                 model["load_error"] = loadError;
             }
             model["email"] = stream.user.email;

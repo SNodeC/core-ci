@@ -93,10 +93,10 @@ function overview() {
     }
     const failures = state.items.filter(item => item.stage === "failed").sort((a, b) => b.finished_at - a.finished_at)
         .slice(0, 6).map(item => [itemLink(item), " · " + item.reason, ...(item.retryable ? [" ", retry(item)] : [])]);
-    for (const pub of state.publications.filter(pub => pub.status === "failed")) {
+    for (const pub of state.publications) {
         failures.push(["Publication " + pub.id + " · " + pub.reason, " ", retry(pub, "publication")]);
     }
-    const restores = Object.values(state.restores).map(r => ["Restore · " + r.status + (r.reason ? " · " + r.reason : "")]);
+    const restores = Object.values(state.restores).map(r => ["Restore to " + r.target + " · " + r.status + (r.reason ? " · " + r.reason : "")]);
     work.replaceChildren(
         panel("Running", node("p", state.slots.length + " of " + state.reservations.slots + " slots reserved"), list(running, "No reserved attempts."),
             ...(state.publication_awaiting_report ? [node("p", ...slotRow(state.publication_awaiting_report))] : []),

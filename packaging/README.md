@@ -18,7 +18,7 @@ to read the selected asset files.
 
 The status and SSE models expose scheduler-ordered item IDs in `ready`.
 Consumers that previously used the readiness boolean should use
-`discovery_ready`. Fetch attempt history and retained ledger entries from
+`discovery_ready`. Fetch attempt history and published outputs from
 `GET /api/v1/items/<percent-encoded-item-id>` when needed.
 
 Use a fresh schema 12 database at cutover. Seed revision high-water marks from

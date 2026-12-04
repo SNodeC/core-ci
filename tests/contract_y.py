@@ -189,6 +189,7 @@ def check_dashboard(build):
             assert stream.readline().strip() == b"event: snapshot"
             snapshot = json.loads(stream.readline().removeprefix(b"data: "))
             assert snapshot["slots"] and any(item.get("blocker") for item in snapshot["items"])
+            assert snapshot["publications"] == []
             assert "attempts" not in snapshot
             assert all("attempts" not in row for row in snapshot["items"])
 
@@ -738,6 +739,7 @@ def check_restore(build):
             assert set(restore) == {"restore_id", "attempt"}
             doc = fx.plan(restore)
             assert doc == dict(target=pub["publication_id"], commit=fields["commit"])
+            assert any(r["target"] == doc["target"] and r["status"] == "active" for r in fx.status()["restores"].values())
             owner = dict(attempt=1, run_id=run, run_attempt=1)
             assert fx.callback(restore, "claim", **owner).status == 200
             report = dict(owner, status="finished", outcome="restored", **doc)
