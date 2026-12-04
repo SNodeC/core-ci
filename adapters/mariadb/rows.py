@@ -1,0 +1,86 @@
+"""Generate C++ row values and column bindings for the Contract Y DDL dialect."""
+import re
+import sys
+from pathlib import Path
+
+IDENT = r"[a-z][a-z_0-9]*"
+NAMES = rf"{IDENT}(?:,{IDENT})*"
+TYPES = r"BIGINT UNSIGNED|BIGINT|INT UNSIGNED|INT|BOOLEAN|TEXT|JSON|(?:VAR)?CHAR\([1-9][0-9]*\)|ENUM\('[a-z]+'(?:,'[a-z]+')*\)"
+ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
+         rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
+         rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
+ROWS = dict(zip("coreci_schema repositories packages targets releases passes documents attempts revision_seeds items "
+                "requests publications rollback_points restores outputs frozen_bindings inventory retention_marks rollback_members".split(),
+                "Schema Repository Package Target Release Pass Document Attempt Seed Item Request Publication Point Restore Output "
+                "Binding Inventory Mark Member".split(), strict=True))
+ENUMS = {"state": "ItemState", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind"}
+CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
+       "TEXT": "std::string", "BOOLEAN": "bool", "JSON": "nlohmann::json"}
+
+
+def generate(sql):
+    result = ["#pragma once", "#include <cstdint>", "#include <nlohmann/json.hpp>", "#include <optional>", "#include <string>",
+              "#include <string_view>", "#include <tuple>", "namespace coreci {", "template<class E> struct Labels;"]
+    statements = sql.strip().split(";")
+    if statements.pop():
+        raise ValueError("missing final semicolon")
+    for statement in statements:
+        table = re.fullmatch(rf"CREATE TABLE IF NOT EXISTS ({IDENT}) \((.*)\) ENGINE=InnoDB", " ".join(statement.split()))
+        if not table:
+            raise ValueError(f"unsupported CREATE TABLE: {statement}")
+        name, definitions = table.groups()
+        columns, fields, primary = [], [], []
+        # Consume complete clauses; commas inside index lists and ENUMs are part of the clause.
+        while definitions:
+            definitions = definitions.lstrip()
+            clause = re.match(r"((?:[^(),]|\((?:[^()]|\(\))*\))+?)(?:,|$)", definitions)
+            if not clause:
+                raise ValueError(f"unsupported SQL in {name}: {definitions}")
+            definition = clause[1].strip()
+            definitions = definitions[clause.end():]
+            key = re.fullmatch(rf"(INDEX|UNIQUE|PRIMARY KEY) \(({NAMES})\)", definition)
+            if key:
+                if key[1] == "PRIMARY KEY":
+                    primary = key[2].split(",")
+            else:
+                col = re.fullmatch(rf"({IDENT}) ({TYPES})({ATTRS})", definition)
+                if not col:
+                    raise ValueError(f"unsupported declaration in {name}: {definition}")
+                field, kind, attrs = col.groups()
+                if "PRIMARY KEY" in attrs:
+                    primary.append(field)
+                if kind.startswith("ENUM"):
+                    cpp = ENUMS[field]
+                    labels = re.findall(r"'([a-z]+)'", kind)
+                    result += [f"enum class {cpp} {{ {', '.join(x.title() for x in labels)} }};",
+                               f"template<> struct Labels<{cpp}> {{ static constexpr std::string_view values[] = "
+                               + "{" + ", ".join(f'\"{x}\"' for x in labels) + "}; };"]
+                else:
+                    cpp = "std::string" if "CHAR" in kind else CPP[kind]
+                if "NOT NULL" not in attrs and field not in primary:
+                    cpp = f"std::optional<{cpp}>"
+                fields.append(f"    {cpp} {field}{{{'1' if 'DEFAULT 1' in attrs else ''}}};")
+                columns.append(field)
+        if len(columns) > 64 or not primary or primary != columns[:len(primary)]:
+            raise ValueError(f"unsupported primary key in {name}")
+        if name == "edges":
+            if columns != ["consumer_id", "producer_id"] or primary != columns:
+                raise ValueError("edges must contain only the two node ids")
+            result.append(f'inline constexpr char edgeProjection[] = "{",".join(columns)}";')
+        else:
+            keys = ", ".join(primary)
+            if len(primary) > 1:
+                keys = ("std::pair" if len(primary) == 2 else "std::tuple") + "{" + keys + "}"
+            row = ROWS[name]
+            bindings = [f'        visit({i}, "{col}", &{row}::{col});' for i, col in enumerate(columns)]
+            result += [f"struct {row} {{", *fields, f'    static constexpr char table[] = "{name}";',
+                       f"    static constexpr unsigned keySize = {len(primary)};", f"    auto key() const {{ return {keys}; }}",
+                       f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]
+    return "\n".join([*result, "}", ""])
+
+
+if __name__ == "__main__":
+    output = Path(sys.argv[2])
+    header = generate(Path(sys.argv[1]).read_text())
+    if not output.exists() or output.read_text() != header:
+        output.write_text(header)

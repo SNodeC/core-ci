@@ -9,7 +9,7 @@ namespace coreci::persistence {
     class StateSession {
     public:
         using Reply = std::function<void(Result)>;
-        using Transition = std::function<Result(State&)>;
+        using Transition = std::function<Result(Changes&)>;
         StateSession(mariadb::MariaDBStateStore& store, Options options, std::function<void()> changed, std::function<bool()> operational);
         void start(std::function<void()> ready, std::function<void(const StoreError&)> error);
         void enqueue(Transition apply, Reply reply = {});
@@ -26,6 +26,7 @@ namespace coreci::persistence {
         };
         bool live(std::uint64_t epoch) const;
         void pump();
+        bool install(Changes& changes);
         void failed(const StoreError& error);
         mariadb::MariaDBStateStore& store;
         Scheduler driver;

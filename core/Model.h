@@ -1,0 +1,290 @@
+#pragma once
+
+#include "Rows.h"
+#include "Version.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+namespace coreci {
+    using Id = std::uint64_t;
+    using Time = std::int64_t;
+    using Json = nlohmann::json;
+    using Text = std::string;
+    using Pair = std::pair<Id, Id>;
+    using SeedKey = std::tuple<Text, Text, Text>;
+    template <class E>
+    std::string_view label(E e) {
+        return Labels<E>::values[static_cast<unsigned>(e)];
+    }
+    template <class E>
+    E parseEnum(std::string_view name) {
+        const auto& labels = Labels<E>::values;
+        auto at = std::ranges::find(labels, name);
+        if (at == std::end(labels)) {
+            throw std::invalid_argument("invalid state " + Text(name));
+        }
+        return static_cast<E>(at - std::begin(labels));
+    }
+
+    inline bool reserved(const Attempt& a) {
+        return a.run_state == RunState::Dispatched || a.run_state == RunState::Claimed;
+    }
+    template <class R>
+    using Key = decltype(R{}.key());
+    template <class R>
+    using Rows = std::map<Key<R>, R>;
+    template <class R>
+    struct Edit {
+        std::optional<R> row;
+        uint64_t columns{};
+    };
+    template <class R>
+    using Edits = std::map<Key<R>, Edit<R>>;
+    // Reports are immutable once accepted. A scalar update leaves its report column absent.
+    inline Attempt attemptFields(const Attempt& source) {
+        Attempt state;
+        Attempt::bind([&](unsigned, const char*, auto member) {
+            if constexpr (!std::is_same_v<decltype(member), std::optional<Json> Attempt::*>) {
+                state.*member = source.*member;
+            }
+        });
+        return state;
+    }
+    template <template <class> class T>
+    using Relations = std::tuple<T<Schema>,
+                                 T<Repository>,
+                                 T<Package>,
+                                 T<Target>,
+                                 T<Release>,
+                                 T<Pass>,
+                                 T<Document>,
+                                 T<Attempt>,
+                                 T<Seed>,
+                                 T<Item>,
+                                 T<Request>,
+                                 T<Publication>,
+                                 T<Point>,
+                                 T<Restore>,
+                                 T<Output>,
+                                 T<Binding>,
+                                 T<Inventory>,
+                                 T<Mark>,
+                                 T<Member>>;
+    struct Node {
+        const Item& item;
+        const Package& package;
+        Version version;
+        bool waiting{};
+        std::vector<Node*> dependencies, dependents;
+        std::map<Id, Id, std::greater<>> outputs;
+        std::vector<Id> requests;
+    };
+    struct Reservations {
+        std::size_t slots{};
+        Id writerRun{};
+        void account(const Attempt& a, Kind kind, bool add);
+    };
+    class State : public Reservations {
+    public:
+        State() = default;
+        State(const State&) = delete;
+        State& operator=(const State&) = delete;
+        Relations<Rows> tables;
+        template <class R>
+        const auto& rows() const {
+            return std::get<Rows<R>>(tables);
+        }
+        template <class R>
+        const R& get(const Key<R>& key) const {
+            return rows<R>().at(key);
+        }
+        std::vector<std::unique_ptr<Node>> nodes;
+        std::unordered_map<Id, Node*> byId;
+        std::unordered_map<Text, Id> documents, points, itemsByName;
+        std::multimap<std::tuple<Text, Text, Text, Text>, Id> native;
+        std::map<Pair, Id> attemptNumbers;
+        std::map<Id, Id> latest, publicationByDoc, restoreByDoc, outputByRequest;
+        std::map<Id, std::vector<Id>> inventories, bindings;
+        std::set<Id> open, writers, intents, retained, effective;
+        std::multiset<Text> failedRetirements;
+        std::set<std::pair<Time, Id>> ages;
+        std::map<Pair, std::set<std::tuple<Version, Id, Id>>> ranks;
+        std::map<std::pair<Id, Text>, std::set<Id>> runtimeConsumers;
+        void indexOutput(const Output& o, bool add);
+        void indexRuntime(const Inventory& bin, bool add);
+        Id lastWriter{};
+        std::optional<Text> predecessor;
+        bool recovered{};
+        void index();
+        void link(Pair ids, bool add);
+        const Attempt* attempt(const Text& kind, const Text& op, Id number) const;
+        bool paused() const {
+            return get<Schema>(12).paused;
+        }
+        Id pass() const {
+            return rows<Pass>().empty() ? 0 : rows<Pass>().rbegin()->first;
+        }
+    };
+    class Changes : public Reservations {
+    public:
+        explicit Changes(const State& source)
+            : Reservations(source)
+            , base(source)
+            , recovered(source.recovered) {
+        }
+        Changes(const Changes&) = delete;
+        const State& base;
+        Relations<Edits> edits;
+        std::map<Pair, bool> links;
+        std::map<Id, bool> waits;
+        bool recovered, graphChanged = false;
+        template <class R>
+        auto& delta() {
+            return std::get<Edits<R>>(edits);
+        }
+        template <class R>
+        const auto& delta() const {
+            return std::get<Edits<R>>(edits);
+        }
+        template <class R>
+        const R* find(const Key<R>& key) const {
+            auto edit = delta<R>().find(key);
+            const R* result = nullptr;
+            if (edit != delta<R>().end()) {
+                if (edit->second.row) {
+                    result = &*edit->second.row;
+                }
+            } else {
+                auto old = base.rows<R>().find(key);
+                if (old != base.rows<R>().end()) {
+                    result = &old->second;
+                }
+            }
+            return result;
+        }
+        template <class R>
+        const R& get(const Key<R>& key) const {
+            auto* r = find<R>(key);
+            if (!r) {
+                throw std::out_of_range(Text(R::table));
+            }
+            return *r;
+        }
+        template <class R>
+        void put(R value) {
+            auto key = value.key();
+            if constexpr (std::is_same_v<R, Attempt>) {
+                if (auto staged = delta<R>().find(key); !value.report && staged != delta<R>().end() && staged->second.row) {
+                    value.report = std::move(staged->second.row->report);
+                }
+                const auto* previous = find<R>(key);
+                const bool occupied = previous && reserved(*previous);
+                if (occupied != reserved(value)) {
+                    account(value, get<Document>(value.document_id).kind, !occupied);
+                }
+            }
+            auto old = base.rows<R>().find(key);
+            uint64_t mask{};
+            R::bind([&]<typename Column>(unsigned n, const char*, Column R::* member) {
+                bool changed = old == base.rows<R>().end();
+                if (!changed) {
+                    if constexpr (std::is_same_v<Column, Json>) {
+                        changed = true;
+                    } else if constexpr (std::is_same_v<Column, std::optional<Json>>) {
+                        changed = (value.*member).has_value() || (!std::is_same_v<R, Attempt> && (old->second.*member).has_value());
+                    } else {
+                        changed = value.*member != old->second.*member;
+                    }
+                }
+                if (changed) {
+                    mask |= std::uint64_t{1} << n;
+                }
+            });
+            if (mask) {
+                delta<R>()[key] = {std::move(value), mask};
+            } else {
+                delta<R>().erase(key);
+            }
+        }
+        template <class R>
+        void erase(const Key<R>& key) {
+            if (base.rows<R>().contains(key)) {
+                delta<R>()[key] = {};
+            } else {
+                delta<R>().erase(key);
+            }
+        }
+        template <class R>
+        Id next() const {
+            const auto& rows = base.rows<R>();
+            const auto& added = delta<R>();
+            return 1 + std::max(rows.empty() ? Id{} : rows.rbegin()->first, added.empty() ? Id{} : added.rbegin()->first);
+        }
+        template <class R, class F>
+        void each(F f) const {
+            for (const auto& [key, row] : base.rows<R>()) {
+                if (const auto* value = find<R>(key)) {
+                    f(*value);
+                }
+            }
+            for (const auto& [key, row] : delta<R>()) {
+                if (row.row && !base.rows<R>().contains(key)) {
+                    f(*row.row);
+                }
+            }
+        }
+        template <class R, class F>
+        Id match(F predicate) const {
+            Id result{};
+            each<R>([&](const R& r) {
+                if (predicate(r)) {
+                    result = r.key();
+                }
+            });
+            return result;
+        }
+        const Item& item(const Node& n) const {
+            const auto update = delta<Item>().find(n.item.id);
+            return update == delta<Item>().end() ? n.item : update->second.row.value();
+        }
+        bool waiting(const Node& n) const {
+            return waits.contains(n.item.id) ? waits.at(n.item.id) : n.waiting;
+        }
+        void wait(const Node& n, bool value) {
+            if (n.waiting != value) {
+                waits[n.item.id] = value;
+            } else {
+                waits.erase(n.item.id);
+            }
+        }
+        Id pass() const {
+            return next<Pass>() - 1;
+        }
+        bool paused() const {
+            return get<Schema>(12).paused;
+        }
+        bool durable() const {
+            return !links.empty() || std::apply(
+                                         [](const auto&... rows) {
+                                             return (... || !rows.empty());
+                                         },
+                                         edits);
+        }
+        bool changed() const {
+            return durable() || !waits.empty() || recovered != base.recovered;
+        }
+        void apply(State& state);
+        void cycles();
+        void graph();
+    };
+} // namespace coreci

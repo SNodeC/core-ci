@@ -27,7 +27,7 @@ namespace coreci::mariadb {
     void MariaDBStateStore::execute(const std::string& sql, std::function<void()> done) {
         client.exec(sql, std::move(done), unavailable);
     }
-    void MariaDBStateStore::open(std::function<void(Json)> done, std::function<void(const StoreError&)> onError) {
+    void MariaDBStateStore::open(std::function<void(std::shared_ptr<State>)> done, std::function<void(const StoreError&)> onError) {
         onFailure = std::move(onError);
         client.connect();
         execute("SET NAMES utf8mb4", [this, done] {
@@ -63,36 +63,26 @@ namespace coreci::mariadb {
             });
         }
     }
-    void MariaDBStateStore::load(std::function<void(Json)> done) {
-        projections.clear();
-        // Derive the projection from the actual columns. MariaDB JSON is LONGTEXT;
-        // preserve the serialized documents and native relation lists.
+    void MariaDBStateStore::load(std::function<void(std::shared_ptr<State>)> done) {
+        present.clear();
         client.query(
-            "SELECT table_name,column_name,data_type FROM information_schema.columns "
-            "WHERE table_schema=DATABASE() ORDER BY table_name,ordinal_position",
+            "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()",
             [this, done](const MYSQL_ROW row) {
                 if (row) {
-                    const std::string column(row[1]);
-                    auto& fields = projections[row[0]];
-                    if (!fields.empty()) {
-                        fields += ",";
-                    }
-                    fields += persistence::sqlText(column) + ",";
-                    fields += std::string_view(row[2]) == "longtext" ? "CAST(`" + column + "` AS CHAR CHARACTER SET utf8mb4)"
-                                                                     : "`" + column + "`";
+                    present.emplace(row[0]);
                 } else {
                     const auto& expected = persistence::tables();
-                    if (projections.empty()) {
+                    if (present.empty()) {
                         createSchema(0, [this, done] {
                             execute("INSERT INTO coreci_schema (version,paused) VALUES (12," + std::to_string(initiallyPaused) + ")",
                                     [this, done] {
                                         load(done);
                                     });
                         });
-                    } else if (projections.size() == expected.size() && std::ranges::all_of(expected, [this](const auto& table) {
-                                   return projections.contains(table.name);
+                    } else if (present.size() == expected.size() && std::ranges::all_of(expected, [this](const auto& table) {
+                                   return present.contains(table.name);
                                })) {
-                        read(std::make_shared<Json>(Json::object()), 0, done);
+                        read(std::make_shared<State>(), 0, done);
                     } else {
                         fail({StoreError::Kind::Corrupt, "missing Contract Y tables"});
                     }
@@ -101,40 +91,48 @@ namespace coreci::mariadb {
             unavailable);
     }
 
-    void MariaDBStateStore::read(std::shared_ptr<Json> state, std::size_t index, std::function<void(Json)> done) {
+    void MariaDBStateStore::read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done) {
         const auto& tables = persistence::tables();
         if (index == tables.size()) {
-            const auto& stamp = state->at("coreci_schema");
-            if (stamp.size() == 1 && stamp.contains("12") && stamp.at("12").at("epoch").is_string()) {
-                done(std::move(*state));
+            const auto& stamp = state->rows<Schema>();
+            if (stamp.size() == 1 && stamp.contains(12) && !stamp.at(12).epoch.empty()) {
+                done(state);
             } else {
                 fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 12 epoch"});
             }
         } else {
             const auto& table = tables[index];
-            (*state)[table.name] = Json::object();
-            client.query(
-                "SELECT JSON_OBJECT(" + projections[table.name] + ") FROM `" + table.name + "`",
-                [this, state, index, done, &table](const MYSQL_ROW row) {
-                    if (row) {
-                        try {
-                            if (!row[0]) {
-                                throw std::runtime_error("null row in " + table.name);
+            if (table.name == "edges") {
+                try {
+                    state->index();
+                } catch (const std::exception& e) {
+                    fail({StoreError::Kind::Corrupt, e.what()});
+                }
+            }
+            if (onFailure) {
+                client.query(
+                    "SELECT " + table.projection + " FROM `" + table.name + "`",
+                    [this, state, index, done, &table](const MYSQL_ROW row) {
+                        if (row) {
+                            try {
+                                if (!row[0]) {
+                                    throw std::runtime_error("null row in " + table.name);
+                                }
+                                table.read(*state, row);
+                            } catch (const std::exception& error) {
+                                fail({StoreError::Kind::Corrupt, error.what()});
                             }
-                            table.read(state->at(table.name), row[0]);
-                        } catch (const std::exception& error) {
-                            fail({StoreError::Kind::Corrupt, error.what()});
+                        } else if (onFailure) {
+                            read(state, index + 1, done);
                         }
-                    } else if (onFailure) {
-                        read(state, index + 1, done);
-                    }
-                },
-                unavailable);
+                    },
+                    unavailable);
+            }
         }
     }
-    void MariaDBStateStore::commit(const Json& before, const Json& after, std::function<void()> done) {
+    void MariaDBStateStore::commit(const Changes& changes, std::function<void()> done) {
         try {
-            const auto statements = persistence::stateSql(before, after);
+            const auto statements = persistence::statements(changes);
             auto& transaction = client.exec(
                 "START TRANSACTION",
                 [] {

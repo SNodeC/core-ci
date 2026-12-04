@@ -125,8 +125,6 @@ CREATE TABLE IF NOT EXISTS outputs (
 CREATE TABLE IF NOT EXISTS edges (
     consumer_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
     producer_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
-    allowed_range VARCHAR(255) NOT NULL,
-    bound_output_id BIGINT UNSIGNED REFERENCES outputs(id),
     PRIMARY KEY (consumer_id,producer_id), INDEX (producer_id,consumer_id)
 ) ENGINE=InnoDB;
 

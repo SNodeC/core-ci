@@ -660,8 +660,9 @@ def check_report_size(build):
     return None
 
 
-def check_atomic_publication(build):
-    with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+def check_atomic_publication(build, apply_failure=False):
+    executable = "coreci-test-apply-failure" if apply_failure else "core-ci"
+    with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, executable=executable) as fx:
         fx.sources["owner/a"]["targets"] = ["t1"]
         fx.ready()
         assert fx.webhook("owner/a") == 200
@@ -676,9 +677,13 @@ def check_atomic_publication(build):
             return subprocess.check_output([*cli, "probe", "-e",
                 "SELECT COUNT(*) FROM outputs; SELECT COUNT(*) FROM inventory; SELECT COUNT(*) FROM rollback_points"], text=True).splitlines()
         assert facts() == ["0", "0", "0"]
-        proxy.arm("INSERT INTO inventory", "before")
+        if not apply_failure:
+            proxy.arm("INSERT INTO inventory", "before")
         assert fx.callback(publication, "report", **fields).status == 503
-        assert proxy.fired.wait(5) and facts() == ["0", "0", "0"]
+        if apply_failure:
+            assert facts() == ["1", "1", "1"]
+        else:
+            assert proxy.fired.wait(5) and facts() == ["0", "0", "0"]
         assert eventually(lambda: fx.status()["discovery_ready"])
         assert fx.callback(publication, "report", **fields).status == 200
         assert facts() == ["1", "1", "1"]
@@ -818,8 +823,8 @@ if __name__ == "__main__":
         check_rerun(build)
     elif mode == "Http_Report_Size":
         check_report_size(build)
-    elif mode == "Http_Atomic_Publication":
-        check_atomic_publication(build)
+    elif mode in ("Http_Atomic_Publication", "Http_Apply_Recovery"):
+        check_atomic_publication(build, mode == "Http_Apply_Recovery")
     elif mode == "Http_Publish_Pending":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":

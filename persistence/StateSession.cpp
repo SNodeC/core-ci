@@ -31,11 +31,7 @@ namespace coreci::persistence {
             store.open(
                 [this, value, ready = std::move(onReady)](auto loaded) {
                     if (live(value)) {
-                        try {
-                            current = std::make_shared<State>(std::move(loaded));
-                        } catch (const std::exception& e) {
-                            failed({StoreError::Kind::Corrupt, e.what()});
-                        }
+                        current = std::move(loaded);
                         if (current) {
                             ready();
                         }
@@ -79,26 +75,38 @@ namespace coreci::persistence {
         }
     }
 
+    bool StateSession::install(Changes& changes) {
+        bool installed = false;
+        try {
+            changes.apply(*current);
+            installed = true;
+        } catch (const std::exception& e) {
+            store.fail({StoreError::Kind::Unavailable, "cannot apply committed state: " + std::string(e.what())});
+        }
+        return installed;
+    }
     void StateSession::pump() {
         if (!draining) {
             draining = true;
             while (state() && !writing && !pending.empty()) {
                 auto item = std::move(pending.front());
                 pending.pop_front();
-                auto candidate = std::make_shared<State>(*current);
+                auto changes = std::make_shared<Changes>(*current);
                 Result result;
                 try {
-                    result = item.apply(*candidate);
+                    result = item.apply(*changes);
+                    if (result.code < 400 && changes->graphChanged) {
+                        changes->graph();
+                    }
                 } catch (const std::exception&) {
                     result = {400, "invalid transition details"};
                 }
-                if (result.code >= 400 || candidate->rows == current->rows) {
-                    if (result.code < 400) {
-                        const bool updated = candidate->recovered != current->recovered ||
-                                             !std::ranges::equal(candidate->nodes, current->nodes, {}, &Node::waiting, &Node::waiting);
-                        current = candidate;
-                        if (updated) {
+                if (result.code >= 400 || !changes->durable()) {
+                    if (result.code < 400 && changes->changed()) {
+                        if (install(*changes)) {
                             changed();
+                        } else {
+                            result = {503, "rebuilding committed state"};
                         }
                     }
                     if (item.reply) {
@@ -108,9 +116,8 @@ namespace coreci::persistence {
                     writing = true;
                     active = std::move(item.reply);
                     const auto value = epoch;
-                    store.commit(current->rows, candidate->rows, [this, candidate, value, result] {
-                        if (live(value)) {
-                            current = candidate;
+                    store.commit(*changes, [this, changes, value, result] {
+                        if (live(value) && install(*changes)) {
                             auto reply = std::exchange(active, {});
                             writing = false;
                             changed();

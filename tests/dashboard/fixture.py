@@ -233,7 +233,7 @@ class Fixture:
     ci_commit = 'a' * 40
     ci_tree = 'd' * 40
     def __init__(self, build, work, small=False, wrong_host=False, parser=(), virtual_clock=False, wave_deadline=120,
-                 coreci_options=None):
+                 coreci_options=None, executable="core-ci"):
         self.build, self.work = Path(build), Path(work)
         self.codes, self.tokens = {}, {}
         self.refresh_tokens, self.renewals = {}, []
@@ -308,7 +308,7 @@ class Fixture:
         if virtual_clock:
             self.clock_path = self.work / 'clock-offset'
             self.clock_path.write_text('0')
-            linked = subprocess.check_output(['ldd', self.build / 'core-ci'], text=True)
+            linked = subprocess.check_output(['ldd', self.build / executable], text=True)
             preload = [line.split()[2] for line in linked.splitlines() if 'libasan.so' in line and '=>' in line]
             preload.append(str(self.build / 'libcoreci-test-clock.so'))
             self.env.update(LD_PRELOAD=':'.join(preload), CORECI_TEST_CLOCK_FILE=str(self.clock_path))
@@ -341,7 +341,7 @@ class Fixture:
             'coreci-redirect.local': dict(host='127.0.0.1', port=self.redirect_port)}
         self.settings['coreci'].update(coreci_options or {})
         self.write_config()
-        self.command = [str(self.build / 'core-ci'), '--config-file', str(self.config_path), 'coreci', 'local', 'tls', 'socket', 'http', 'parser', 'coreci-redirect', 'local', 'coreci']
+        self.command = [str(self.build / executable), '--config-file', str(self.config_path), 'coreci', 'local', 'tls', 'socket', 'http', 'parser', 'coreci-redirect', 'local', 'coreci']
         if parser:
             index = self.command.index('parser') + 1
             self.command[index:index] = parser

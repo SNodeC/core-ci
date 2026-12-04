@@ -175,9 +175,13 @@ Y4 Items, outputs, reservations, selection.
    use integer foreign keys. Store names and versions once in the relational model.
    Each item row is unique on (package_id, version, target_id). Its state, condition,
    reason, current attempt, selected revision and identity are columns.
- - Owner amendment: An edge stores the consumer item, a producer item for the same
-   target, the allowed range and the currently bound output. The primary key is
-   (consumer_id, producer_id), supporting dependency lookup by consumer. Inventory,
+ - Owner amendment: The graph contains nodes only. The edges table contains only
+   consumer_id and producer_id, with that pair as primary key and a reverse index.
+   Enrollment reads the version ranges from the frozen declaration and links every
+   producer item of the named package within range on the consumer's target.
+   Dependencies and dependents are both vector<Node*>; there are no edge or
+   requirement objects. A pass selects the outputs. Take-on persists that selection
+   only in frozen_bindings. Inventory,
    passes and retention marks also use relational tables with keys and foreign keys.
    Commit related node, edge and node-state changes in one transaction. Use JSON
    only where a column representation would worsen the design. At Gate 1 report
@@ -426,7 +430,14 @@ Y14 (owner amendment): a single vector scan after committed changes.
    inserts, updates and deletions. MariaDB commits exactly those changes before
    they are applied to the objects. Transition preparation, persistence and
    application do not copy the state or compare full JSON trees. JSON is used
-   for the six structured columns and wire documents.
+   for the six structured columns and wire documents. Schema.sql is the single
+   source for build-generated plain row structs and column bindings. The graph,
+   model and relations are handwritten. Reject unsupported DDL. Keep generated
+   files in the build tree. Count the generator and DDL toward the ceiling and
+   report generated lines separately.
+ - Owner amendment: Settling visits only the in-memory open attempts corresponding
+   to the run_state index. Maintain the occupied slot count. The pass scans nodes
+   and uses indexed relations for selection; per-turn work never scans history.
  - Scheduling is one mechanism: after every committed state change (publication,
    failure, take-on, admission, declaration or target change, retry, restart
    reconciliation) one pass scans the vector, at most one at a time, coalesced.
@@ -443,6 +454,26 @@ Y14 (owner amendment): a single vector scan after committed changes.
    failed and unsupported are stored in items.
  - Transient failure follows Y8 retry rules; before dispatching, inputs and Y2
    cutoff are rechecked.
+ - Owner amendment: The local rule uses available outputs (current effective
+   membership, excluding pending retirements). Historical published state alone
+   cannot satisfy a dependency, including after a restore.
+ - Every pass accounts for free slots, allocated IDs, its writer reservation and
+   retirements in its local planning context. Its ChangeSet cannot exceed the
+   slot limit, double-reserve a writer or pick an output it has marked to retire.
+ - Failure applying a committed ChangeSet invalidates the entire in-memory model.
+   Discard it and rebuild through the MariaDB and Actions API restart path before
+   handling further work.
+ - A pass on an unchanged, quiescent model produces an empty ChangeSet. Pass
+   opening, cutoffs, retries and condition updates cannot retrigger themselves.
+   Every scenario drains to this fixed point; idle periods run zero passes.
+ - Fence each writer until the previous publication or restore run is observed
+   completed or superseded through the Actions API, even after its final report
+   commits. Freeze the expected ledger predecessor from committed publications
+   and restores. Before preparing a fresh publication, the publisher checks the
+   publication identity in the current ledger against that predecessor (none on
+   the pre-Y tree). Its commit has the observed feed head as its parent. Push
+   feed without force and verify the advertised old head; update rollback refs
+   atomically with it. An already committed publication follows the Y8 replay rule.
  - Restart: load items and edges into the vector, reconcile non-terminal nodes
    against the Actions API (never the feed), commit corrections, run one pass.
 

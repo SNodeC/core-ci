@@ -122,7 +122,7 @@ namespace coreci::app {
                     if (attempt) {
                         res->set("Content-Type", "application/json")
                             .set("Cache-Control", "no-store")
-                            .send(facts->row("documents", attempt->at("document_id").get<Id>()).at("body").get<std::string>());
+                            .send(facts->get<Document>(attempt->document_id).body.dump());
                     } else {
                         answer(res, 404, "not found");
                     }

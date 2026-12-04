@@ -13,17 +13,18 @@ namespace coreci::mariadb {
     public:
         explicit MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details, bool initiallyPaused);
         ~MariaDBStateStore();
-        void open(std::function<void(Json)> done, std::function<void(const StoreError&)> error);
-        void commit(const Json& before, const Json& after, std::function<void()> done);
+        void open(std::function<void(std::shared_ptr<State>)> done, std::function<void(const StoreError&)> error);
+        void commit(const Changes& changes, std::function<void()> done);
+
+        void fail(const StoreError& error);
 
     private:
-        void fail(const StoreError& error);
         void execute(const std::string& sql, std::function<void()> done);
         void createSchema(std::size_t index, std::function<void()> done);
         void lockWriter(std::function<void()> done);
-        void load(std::function<void(Json)> done);
-        void read(std::shared_ptr<Json> state, std::size_t index, std::function<void(Json)> done);
-        std::map<std::string, std::string> projections;
+        void load(std::function<void(std::shared_ptr<State>)> done);
+        void read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done);
+        std::set<std::string> present;
         const bool initiallyPaused;
         const std::function<void(const std::string&, unsigned)> unavailable = [this](const auto& message, unsigned) {
             fail({StoreError::Kind::Unavailable, message});

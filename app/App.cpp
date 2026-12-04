@@ -218,14 +218,12 @@ namespace coreci::app {
                         recovering.clear();
                         busy.clear();
                         const auto state = queue->state();
-                        for (const auto& attempt : state->rows.at("attempts")) {
-                            if (reserved(attempt) || attempt.at("settled") == 0) {
-                                recovering.emplace(attempt.at("id").get<Id>(), 0);
-                            }
+                        for (auto id : state->open) {
+                            recovering.emplace(id, 0);
                         }
-                        for (const auto& item : state->rows.at("items")) {
-                            if (item.at("state") == "built") {
-                                recovering.emplace(item.at("attempt_id").get<Id>(), 0);
+                        for (const auto& [id, item] : state->rows<Item>()) {
+                            if (item.state == ItemState::Built) {
+                                recovering.emplace(*item.attempt_id, 0);
                             }
                         }
                         tick();
@@ -286,19 +284,20 @@ namespace coreci::app {
             void tick() {
                 if (const auto state = queue->state()) {
                     if (!state->recovered && recovering.empty()) {
-                        queue->enqueue([](State& state) {
-                            state.recover();
+                        queue->enqueue([](Changes& state) {
+                            state.cycles();
+                            state.recovered = true;
                             return Result{};
                         });
                     } else if (state->recovered && !passPending) {
                         passPending = true;
                         queue->enqueue(
-                            [this](State& state) {
+                            [this](Changes& state) {
                                 static const auto log = logger::LogScopeOwner(logger::LogOrigin::Application,
                                                                               logger::LogBoundary::Application,
                                                                               "coreci.scheduler")
                                                             .logger(logger::Logger::semanticSink());
-                                log.debug() << "Scheduling pass over " << state.nodes.size() << " items";
+                                log.debug() << "Scheduling pass over " << state.base.nodes.size() << " items";
                                 return queue->scheduler().turn(state, now());
                             },
                             [this](const Result& pass) {
@@ -307,17 +306,21 @@ namespace coreci::app {
                             });
                     }
                     if (const auto snapshot = queue->state()) {
-                        for (const auto& record : snapshot->rows.at("attempts")) {
-                            const auto key = record.at("id").get<Id>();
+                        auto open = snapshot->open;
+                        for (const auto& [id, deadline] : recovering) {
+                            open.insert(id);
+                        }
+                        for (auto key : open) {
+                            const auto& record = snapshot->get<Attempt>(key);
                             if (!busy.contains(key) && (recovering.contains(key) || (snapshot->recovered && reserved(record)))) {
-                                const bool dispatch = snapshot->recovered && record.at("dispatch_state") == "pending";
+                                const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
                                 const auto deadline = recovering.contains(key) ? recovering.at(key)
-                                                      : dispatch ? record.at("retry_at").is_null() ? 0 : record.at("retry_at").get<Time>()
-                                                                 : record.at("poll_at").get<Time>();
+                                                      : dispatch               ? record.retry_at.value_or(0)
+                                                                               : record.poll_at;
                                 if (deadline > now()) {
                                     wake(deadline);
                                 } else {
-                                    const auto doc = snapshot->row("documents", record.at("document_id").get<Id>());
+                                    const auto& doc = snapshot->get<Document>(record.document_id);
                                     if (dispatch) {
                                         send(key, record, doc);
                                     } else {
@@ -330,8 +333,8 @@ namespace coreci::app {
                 }
             }
 
-            std::string workflow(const Json& record) const {
-                return remote + "/actions/workflows/" + record.at("kind").get<std::string>() + ".yml";
+            std::string workflow(const Document& record) const {
+                return remote + "/actions/workflows/" + Text(label(record.kind)) + ".yml";
             }
 
             void runRequest(std::string path, gh::Completion done, std::optional<std::string> body = {}) {
@@ -345,31 +348,31 @@ namespace coreci::app {
                     std::move(body));
             }
 
-            void send(Id key, const Json& record, const Json& doc) {
+            void send(Id key, const Attempt& record, const Document& doc) {
                 busy.insert(key);
                 queue->enqueue(
                     [key](auto& state) {
-                        auto& current = state.row("attempts", key);
-                        const bool pending =
-                            current.at("dispatch_state") == "pending" && current.at("run_id").is_null() && reserved(current);
+                        auto current = attemptFields(state.template get<Attempt>(key));
+                        const bool pending = current.dispatch_state == Dispatch::Pending && !current.run_id && reserved(current);
                         if (pending) {
-                            current["dispatch_state"] = "sent";
+                            current.dispatch_state = Dispatch::Sent;
+                            state.put(current);
                         }
                         return pending ? Result{} : Result{409, "dispatch no longer pending"};
                     },
-                    [this, key, record, doc](const auto& result) {
+                    [this, key, number = record.number, kind = Text(label(doc.kind)), operation = doc.operation, endpoint = workflow(doc)](
+                        const auto& result) {
                         if (result.code != 200) {
                             busy.erase(key);
                         } else {
-                            const auto kind = doc.at("kind").get<std::string>();
                             Json inputs{{kind == "build"     ? "request_id"
                                          : kind == "publish" ? "publication_id"
                                                              : "restore_id",
-                                         doc.at("operation")},
-                                        {"attempt", std::to_string(record.at("number").get<unsigned>())}};
+                                         operation},
+                                        {"attempt", std::to_string(number)}};
                             const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
                             runRequest(
-                                workflow(doc) + "/dispatches",
+                                endpoint + "/dispatches",
                                 [this, key](int status, std::string body, const auto&) {
                                     busy.erase(key);
                                     const auto run = Json::parse(body, nullptr, false);
@@ -407,18 +410,20 @@ namespace coreci::app {
                         if (r.code == 200 && confirmed && recovering.erase(key)) {
                             wake(now());
                         }
-                        if (const auto state = queue->state(); state && state->rows.at("attempts").contains(std::to_string(key))) {
-                            const auto& record = state->row("attempts", key);
-                            if (record.at("cancel_requested") == 1 && record.at("cancel_sent") == 0 &&
-                                record.at("run_state") != "completed" && !busy.contains(key)) {
+                        if (const auto state = queue->state(); state && state->rows<Attempt>().contains(key)) {
+                            const auto& record = state->get<Attempt>(key);
+                            if (record.cancel_requested && !record.cancel_sent && record.run_state != RunState::Completed &&
+                                !busy.contains(key)) {
                                 busy.insert(key);
                                 runRequest(
-                                    remote + "/actions/runs/" + std::to_string(record.at("run_id").get<std::uint64_t>()) + "/cancel",
+                                    remote + "/actions/runs/" + std::to_string(*record.run_id) + "/cancel",
                                     [this, key](int status, const auto&, const auto&) {
                                         busy.erase(key);
                                         if (status == 202 || status == 409) {
                                             queue->enqueue([key](auto& state) {
-                                                state.row("attempts", key)["cancel_sent"] = 1;
+                                                auto a = attemptFields(state.template get<Attempt>(key));
+                                                a.cancel_sent = true;
+                                                state.put(a);
                                                 return Result{};
                                             });
                                         }
@@ -466,13 +471,13 @@ namespace coreci::app {
                 });
             }
 
-            void observe(Id key, const Json& record, const Json& doc) {
+            void observe(Id key, const Attempt& record, const Document& doc) {
                 busy.insert(key);
                 if (recovering.contains(key)) {
                     recovering.at(key) = now() + scheduling.poll;
                 }
-                if (!record.at("run_id").is_null()) {
-                    runRequest(remote + "/actions/runs/" + record.at("run_id").dump() + "/attempts/1",
+                if (record.run_id) {
+                    runRequest(remote + "/actions/runs/" + std::to_string(*record.run_id) + "/attempts/1",
                                [this, key](int status, std::string body, const auto&) {
                                    busy.erase(key);
                                    const auto result = Json::parse(body, nullptr, false);
@@ -485,9 +490,8 @@ namespace coreci::app {
                 } else {
                     lookup(key,
                            workflow(doc) + "/runs?branch=main&event=workflow_dispatch&per_page=100",
-                           doc.at("kind").get<std::string>() + " " + doc.at("operation").get<std::string>() + "/" +
-                               record.at("number").dump(),
-                           record.at("dispatched_at").get<Time>());
+                           Text(label(doc.kind)) + " " + doc.operation + "/" + std::to_string(record.number),
+                           record.dispatched_at);
                 }
             }
 
