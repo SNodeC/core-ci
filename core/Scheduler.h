@@ -42,7 +42,7 @@ namespace coreci {
     };
     struct Report {
         Id attempt, run, runAttempt, artifact{};
-        std::optional<Outcome> outcome;
+        Outcome outcome;
         Text digest, reason, artifactDigest, commit, publication, target;
         std::map<Text, Time> timings;
         std::vector<ReportSplit> inventory;

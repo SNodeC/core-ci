@@ -427,9 +427,15 @@ class Fixture:
                 else '/api/v1/restores/' + values['restore_id'] if 'restore_id' in values else '/api/v1/requests/' + values['request_id'])
 
     def plan_bytes(self, values):
-        response = self.request(self.workflow_path(values) + '/attempts/' + values['attempt'], browser=False)
-        assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
-        return response.read()
+        # Inspect the frozen bytes without claiming or otherwise changing an attempt.
+        key = self.workflow_path(values).rsplit('/', 1)[1].encode().hex()
+        number = int(values['attempt'])
+        query = (f"SELECT HEX(d.body) FROM documents d JOIN attempts a ON a.document_id=d.id "
+                 f"WHERE d.operation=UNHEX('{key}') AND a.number={number}")
+        result = subprocess.check_output(['mariadb', '--no-defaults', '--socket=' + self.env['CORECI_TEST_DB_SOCKET'],
+            '-u', self.env['CORECI_TEST_DB_USER'], '-NB', self.env['CORECI_TEST_DB_NAME'], '-e', query], text=True)
+        assert result.strip()
+        return bytes.fromhex(result.strip())
 
     def plan(self, values):
         return json.loads(self.plan_bytes(values))

@@ -244,9 +244,11 @@ namespace {
                 return scheduler.claim(tx, doc.at("kind"), doc.at("operation"), owner(aid), now++);
             });
             CHECK_EQ(result.code, 200);
-            CHECK_EQ(Json::parse(result.text).at("document_sha256"), sha256(doc.at("body")));
+            const auto grant = Json::parse(result.text);
+            CHECK_EQ(grant.at("document"), doc.at("body"));
+            CHECK_EQ(grant.at("document_sha256"), sha256(grant.at("document")));
             turn();
-            return Json::parse(doc.at("body").get<std::string>());
+            return Json::parse(grant.at("document").get<std::string>());
         }
         void report(Id aid, Json fields) {
             fields.update(owner(aid));

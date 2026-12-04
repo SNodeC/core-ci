@@ -63,8 +63,8 @@ dispatching again. Reconnect with bounded backoff and honor framework shutdown.
 ### Inbound routes
 
 Signed GitHub pushes enter at POST /api/v1/github/webhook. For each of requests,
-publications and restores, GET /api/v1/{kind}/{id}/attempts/{attempt} serves the
-immutable document. POST /api/v1/{kind}/{id}/claim and /report use Y10. Verify
+publications and restores, POST /api/v1/{kind}/{id}/claim returns the signed
+grant containing the immutable document. POST …/report accepts the final outcome under Y10. Verify
 X-CoreCI-Timestamp and X-CoreCI-Signature-256 over timestamp + "." + raw form body
 before parsing. Reject an invalid signature or skew over 300 seconds with 401
 and malformed input with 400. Sign the successful claim response. Authenticate
@@ -364,16 +364,19 @@ Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
    are kept; core-ci stays paused. Only the owner resumes. Restore works in both
    directions between retained points.
 
-Y10 Callbacks and claims (HMAC with CORECI_CALLBACK_SECRET).
+Y10 Callbacks and claims (owner amendment, HMAC with CORECI_CALLBACK_SECRET).
+ - Every build, publication and restore job claims once and sends one final report.
+   Delivery retries are idempotent. A rejected claim ends the job without work.
  - POST /api/v1/{requests|publications|restores}/{id}/claim (run_id, run_attempt,
    attempt): 200 signed {"id","attempt","run_id","run_attempt","granted":true,
-   "document_sha256"} for the owner, idempotently; 409 for another run, a stale
-   attempt or run_attempt > 1. The workflow works only on a valid signature
-   (<= 5 min), matching ids and a matching document hash.
- - GET /api/v1/{requests|publications|restores}/{id}/attempts/{attempt}: the document.
- - POST …/report: started | finished. finished may arrive before started; duplicates
-   idempotent; terminal states monotonic; 503 when storage is unavailable (workflow
-   retries with backoff).
+   "document","document_sha256"} for the owner; 409 for another run, a stale attempt
+   or run_attempt > 1. The document is the exact frozen UTF-8 text in a JSON string.
+   Verify the signature (<= 5 min), matching owner and SHA-256 over the decoded
+   document bytes before parsing or acting. This grant is the sole document delivery.
+ - POST …/report accepts only finished. Identical final reports succeed, conflicting
+   reports are rejected and terminal states are monotonic. Storage unavailability
+   returns 503 and the job retries with backoff. Item history uses claimed_at.
+   An uncertain writer push follows the existing recovery and replay rules.
 
 Owner amendment to the Contract Y dashboard. On connect, send one committed
 overview snapshot and load repository details on demand. After commit, project
@@ -536,7 +539,7 @@ transactional and traversal invariants.
    highest revisions and alternative runtime dependencies. Exercise retirement
    alone, exclusion during selection, release on failure and retry revalidation.
 5. Exercise signed claims and all three immutable documents, competing owners,
-   stale attempts, invalid HMAC, finished before started, duplicate and conflicting
+   stale attempts, invalid HMAC, final-only reports and exact document bytes, duplicate and conflicting
    reports, malformed inventory, report size boundaries and storage loss.
    Verify the committed effects of each complete final report.
 6. Build native and OpenWrt packages against exact dependencies. Verify catalog

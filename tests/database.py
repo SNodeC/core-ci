@@ -136,7 +136,7 @@ def database():
                 stderr=subprocess.DEVNULL).returncode == 0), 'disposable MariaDB did not start'
             subprocess.run(cli + ['-e', "CREATE DATABASE probe; CREATE USER 'coreci_test'@'localhost'; GRANT ALL ON probe.* TO 'coreci_test'@'localhost'"], check=True)
             proxy = Proxy(endpoint)
-            environment = dict(os.environ, CORECI_TEST_DB_HOST='127.0.0.1', CORECI_TEST_DB_PORT=str(proxy.port),
+            environment = dict(os.environ, CORECI_TEST_DB_SOCKET=str(endpoint), CORECI_TEST_DB_HOST='127.0.0.1', CORECI_TEST_DB_PORT=str(proxy.port),
                 CORECI_TEST_DB_USER='coreci_test', CORECI_TEST_DB_NAME='probe', CORECI_TEST_DB_PASSWORD='',
                 PYTHONDONTWRITEBYTECODE='1')
             yield proxy, cli, environment, work

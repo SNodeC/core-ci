@@ -22,25 +22,23 @@ namespace coreci::app {
                         {"run_attempt", positive(fields.at("run_attempt"))}};
             if (!claim) {
                 result["status"] = fields.at("status");
-                if (result["status"] == "finished") {
-                    const auto& outcome = fields.at("outcome");
-                    if (outcome != "failed" && outcome != (kind == "build" ? "built" : kind == "publish" ? "published" : "restored")) {
-                        throw std::invalid_argument("invalid outcome");
+                const auto& outcome = fields.at("outcome");
+                if (outcome != "failed" && outcome != (kind == "build" ? "built" : kind == "publish" ? "published" : "restored")) {
+                    throw std::invalid_argument("invalid outcome");
+                }
+                result["outcome"] = outcome;
+                for (const auto* name : {"reason", "failure", "artifact_digest", "commit", "target"}) {
+                    if (fields.contains(name)) {
+                        result[name] = fields.at(name);
                     }
-                    result["outcome"] = outcome;
-                    for (const auto* name : {"reason", "failure", "artifact_digest", "commit", "target"}) {
-                        if (fields.contains(name)) {
-                            result[name] = fields.at(name);
-                        }
+                }
+                for (const auto* name : {"timings", "inventory", "result"}) {
+                    if (fields.contains(name)) {
+                        result[name] = Json::parse(fields.at(name));
                     }
-                    for (const auto* name : {"timings", "inventory", "result"}) {
-                        if (fields.contains(name)) {
-                            result[name] = Json::parse(fields.at(name));
-                        }
-                    }
-                    if (outcome == "built") {
-                        result["artifact_id"] = positive(fields.at("artifact_id"));
-                    }
+                }
+                if (outcome == "built") {
+                    result["artifact_id"] = positive(fields.at("artifact_id"));
                 }
             }
             return result;
@@ -99,27 +97,6 @@ namespace coreci::app {
                 });
                 router.all(endpoint, method);
             }
-            const auto document = route + "/attempts/:attempt";
-            router.head(document, method);
-            router.get(document, [&state, kind](const Req& req, const Res& res) {
-                const auto facts = state.state();
-                if (!facts) {
-                    answer(res, 503, "unavailable");
-                } else {
-                    Id serial = 0;
-                    const auto text = req->param("attempt");
-                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), serial);
-                    const auto* attempt = parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()
-                                              ? facts->attempt(kind, req->param("id"), serial)
-                                              : nullptr;
-                    if (attempt) {
-                        res->set("Content-Type", "application/json").set("Cache-Control", "no-store").send(attempt->document->body);
-                    } else {
-                        answer(res, 404, "not found");
-                    }
-                }
-            });
-            router.all(document, method);
         }
         router.head("/api/v1/status.json", method);
         router.get("/api/v1/status.json", [&state](const Req&, const Res& res) {

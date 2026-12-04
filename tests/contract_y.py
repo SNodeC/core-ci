@@ -182,6 +182,8 @@ def check_dashboard(build):
         history = json.loads(response.read())
         assert history["attempts"][0]["revision"] == item["revision"]
         assert history["attempts"][0]["run"] == run and history["attempts"][0]["run_state"] == "claimed"
+        timings = history["attempts"][0]["timings"]
+        assert 0 < timings["claimed_at"] <= fx.now() and "started_at" not in timings
         assert history["attempts"][0]["bindings"] == []
         assert fx.request(path, b"", browser=False).status == 405
         assert fx.request("/api/v1/items/missing", browser=False).status == 404
@@ -302,7 +304,8 @@ def check(build):
         raw = grant.read()
         expected = hmac.new(b"fixture-callback", stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
         assert grant.headers["X-CoreCI-Signature-256"] == "sha256=" + expected
-        assert json.loads(raw) == dict(facts, id=request, granted=True, document_sha256=hashlib.sha256(frozen).hexdigest())
+        assert json.loads(raw) == dict(facts, id=request, granted=True, document=frozen.decode(), document_sha256=hashlib.sha256(frozen).hexdigest())
+        assert fx.request(fx.workflow_path(values) + "/attempts/1", browser=False).status == 404
         assert fx.callback(values, "claim", **dict(facts, run_id=run + 1000)).status == 409
         assert fx.callback(values, "claim", **dict(facts, run_attempt=2)).status == 409
         assert fx.callback(values, "claim", **facts).status == 200
@@ -315,7 +318,7 @@ def check(build):
                            artifact_digest="a" * 64, inventory=native_inventory(fx, values)).status == 200
         assert fx.callback(values, "report", **dict(facts, run_id=run + 1000), status="finished", outcome="failed").status == 409
         assert fx.callback(values, "report", **facts, status="finished", outcome="failed").status == 409
-        assert fx.callback(values, "report", **facts, status="started").status == 200
+        assert fx.callback(values, "report", **facts, status="started").status == 400
         assert any(item["request"] == request and item["state"] == "processing" for item in fx.status()["items"])
         fx.restart()
         assert eventually(lambda: fx.request("/api/v1/status.json", browser=False).status == 200)

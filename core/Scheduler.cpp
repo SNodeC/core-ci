@@ -987,7 +987,8 @@ namespace coreci {
                 s.put(a);
             }
             Json grant = who;
-            grant.update({{"id", op}, {"granted", true}, {"document_sha256", sha256(found->document->body)}});
+            grant.update(
+                {{"id", op}, {"granted", true}, {"document", found->document->body}, {"document_sha256", sha256(found->document->body)}});
             result = {200, grant.dump()};
         }
         return result;
@@ -996,73 +997,70 @@ namespace coreci {
         : attempt(wire.at("attempt"))
         , run(wire.at("run_id"))
         , runAttempt(wire.at("run_attempt")) {
-        const auto status = str(wire, "status");
-        require(status == "started" || status == "finished", "invalid report status");
-        if (status == "finished") {
-            digest = sha256(wire.dump());
-            outcome = parseEnum<Outcome>(str(wire, "outcome"));
-            reason = wire.value("reason", "");
-            if (wire.contains("timings")) {
-                for (const auto& [name, seconds] : wire.at("timings").items()) {
-                    require(wire.at("timings").is_object() && !name.empty() && name.size() <= 100 && seconds.is_number_integer(),
-                            "invalid timing");
-                    timings.emplace(name, seconds.get<Time>());
-                }
+        require(str(wire, "status") == "finished", "invalid report status");
+        digest = sha256(wire.dump());
+        outcome = parseEnum<Outcome>(str(wire, "outcome"));
+        reason = wire.value("reason", "");
+        if (wire.contains("timings")) {
+            for (const auto& [name, seconds] : wire.at("timings").items()) {
+                require(wire.at("timings").is_object() && !name.empty() && name.size() <= 100 && seconds.is_number_integer(),
+                        "invalid timing");
+                timings.emplace(name, seconds.get<Time>());
             }
-            auto splits = [](const Json& list, bool build) {
-                require(list.is_array(), "invalid split array");
-                std::vector<ReportSplit> rows;
-                std::set<Text> names, files;
-                for (const auto& v : list) {
-                    const auto& file = str(v, build ? "file" : "path");
-                    ReportSplit split{.name = str(v, "name"),
-                                      .version = str(v, "version"),
-                                      .arch = str(v, "arch"),
-                                      .sha256 = str(v, "sha256"),
-                                      .file = build ? file : "",
-                                      .path = build ? "" : file,
-                                      .served = build ? "" : str(v, "served_sha256"),
-                                      .provides = v.at("provides").get<std::vector<Text>>(),
-                                      .dependencies = v.at("runtime_dependencies").get<std::vector<Text>>()};
-                    require(!split.name.empty() && split.name.size() <= 240 && names.insert(split.name).second && !split.version.empty() &&
-                                split.version.size() <= 255 && !split.arch.empty() && split.arch.size() <= 100 &&
-                                coreci::digest(split.sha256, 64),
-                            "invalid split metadata");
-                    require(!file.empty() && files.insert(file).second &&
-                                (build ? file.size() <= 255 && file != "." && file != ".." && file.find('/') == Text::npos
-                                       : file.size() <= 512 && !file.starts_with('/') && file.find("..") == Text::npos &&
-                                             coreci::digest(str(v, "served_sha256"), 64)),
-                            "invalid split path");
-                    rows.push_back(std::move(split));
-                }
-                return rows;
-            };
-            if (outcome == Outcome::Built) {
-                artifact = wire.at("artifact_id");
-                artifactDigest = str(wire, "artifact_digest");
-                inventory = splits(wire.at("inventory"), true);
-                require(artifact && coreci::digest(artifactDigest, 64) && !inventory.empty(), "invalid artifact");
-            } else if (outcome == Outcome::Published || outcome == Outcome::Restored) {
-                commit = str(wire, "commit");
-                require(coreci::digest(commit, 40), "invalid writer commit");
-                if (outcome == Outcome::Restored) {
-                    target = str(wire, "target");
-                } else {
-                    const auto& result = wire.at("result");
-                    publication = str(result, "publication");
-                    retired = result.at("retirements").get<decltype(retired)>();
-                    require(result.at("items").is_array(), "invalid publication results");
-                    for (const auto& item : result.at("items")) {
-                        ItemResult row{str(item, "outcome"), {}, {}, splits(item.at("inventory"), false)};
-                        if (row.outcome == "failed") {
-                            row.reason = str(item, "reason");
-                            row.failure = str(item, "failure");
-                            require(row.inventory.empty(), "failed item has inventory");
-                        } else {
-                            require(row.outcome == "published" || row.outcome == "already published", "unexpected item outcome");
-                        }
-                        require(items.emplace(str(item, "request"), std::move(row)).second, "duplicate item result");
+        }
+        auto splits = [](const Json& list, bool build) {
+            require(list.is_array(), "invalid split array");
+            std::vector<ReportSplit> rows;
+            std::set<Text> names, files;
+            for (const auto& v : list) {
+                const auto& file = str(v, build ? "file" : "path");
+                ReportSplit split{.name = str(v, "name"),
+                                  .version = str(v, "version"),
+                                  .arch = str(v, "arch"),
+                                  .sha256 = str(v, "sha256"),
+                                  .file = build ? file : "",
+                                  .path = build ? "" : file,
+                                  .served = build ? "" : str(v, "served_sha256"),
+                                  .provides = v.at("provides").get<std::vector<Text>>(),
+                                  .dependencies = v.at("runtime_dependencies").get<std::vector<Text>>()};
+                require(!split.name.empty() && split.name.size() <= 240 && names.insert(split.name).second && !split.version.empty() &&
+                            split.version.size() <= 255 && !split.arch.empty() && split.arch.size() <= 100 &&
+                            coreci::digest(split.sha256, 64),
+                        "invalid split metadata");
+                require(!file.empty() && files.insert(file).second &&
+                            (build ? file.size() <= 255 && file != "." && file != ".." && file.find('/') == Text::npos
+                                   : file.size() <= 512 && !file.starts_with('/') && file.find("..") == Text::npos &&
+                                         coreci::digest(str(v, "served_sha256"), 64)),
+                        "invalid split path");
+                rows.push_back(std::move(split));
+            }
+            return rows;
+        };
+        if (outcome == Outcome::Built) {
+            artifact = wire.at("artifact_id");
+            artifactDigest = str(wire, "artifact_digest");
+            inventory = splits(wire.at("inventory"), true);
+            require(artifact && coreci::digest(artifactDigest, 64) && !inventory.empty(), "invalid artifact");
+        } else if (outcome == Outcome::Published || outcome == Outcome::Restored) {
+            commit = str(wire, "commit");
+            require(coreci::digest(commit, 40), "invalid writer commit");
+            if (outcome == Outcome::Restored) {
+                target = str(wire, "target");
+            } else {
+                const auto& result = wire.at("result");
+                publication = str(result, "publication");
+                retired = result.at("retirements").get<decltype(retired)>();
+                require(result.at("items").is_array(), "invalid publication results");
+                for (const auto& item : result.at("items")) {
+                    ItemResult row{str(item, "outcome"), {}, {}, splits(item.at("inventory"), false)};
+                    if (row.outcome == "failed") {
+                        row.reason = str(item, "reason");
+                        row.failure = str(item, "failure");
+                        require(row.inventory.empty(), "failed item has inventory");
+                    } else {
+                        require(row.outcome == "published" || row.outcome == "already published", "unexpected item outcome");
                     }
+                    require(items.emplace(str(item, "request"), std::move(row)).second, "duplicate item result");
                 }
             }
         }
@@ -1072,43 +1070,37 @@ namespace coreci {
         auto* found = s.base.attempt(kind, op, report.attempt);
         if (found && found->claimed_at && report.runAttempt == 1 && found->run_id == report.run) {
             Attempt a = *found;
-            if (report.outcome && a.outcome) {
+            if (a.outcome) {
                 if (a.report_digest == report.digest) {
                     result = {};
                 }
             } else if (!a.settled && a.run_state != RunState::Superseded) {
-                if (!report.outcome) {
-                    a.started_at = a.started_at.value_or(now);
-                } else {
-                    a.outcome = report.outcome;
-                    a.report_digest = report.digest;
-                    a.reason = report.reason;
-                    for (const auto& [name, seconds] : report.timings) {
-                        s.put(Timing{a.id, name, seconds});
+                a.outcome = report.outcome;
+                a.report_digest = report.digest;
+                a.reason = report.reason;
+                for (const auto& [name, seconds] : report.timings) {
+                    s.put(Timing{a.id, name, seconds});
+                }
+                if (a.outcome == Outcome::Built) {
+                    a.artifact_id = report.artifact;
+                    a.artifact_digest = report.artifactDigest;
+                    for (const auto& row : report.inventory) {
+                        s.put(Artifact{s.next<Artifact>(),
+                                       a.id,
+                                       row.file,
+                                       row.name,
+                                       row.version,
+                                       row.arch,
+                                       row.sha256,
+                                       row.dependencies,
+                                       row.provides});
                     }
-                    if (a.outcome == Outcome::Built) {
-                        a.artifact_id = report.artifact;
-                        a.artifact_digest = report.artifactDigest;
-                        for (const auto& row : report.inventory) {
-                            s.put(Artifact{s.next<Artifact>(),
-                                           a.id,
-                                           row.file,
-                                           row.name,
-                                           row.version,
-                                           row.arch,
-                                           row.sha256,
-                                           row.dependencies,
-                                           row.provides});
-                        }
-                    } else if (a.outcome == Outcome::Published) {
-                        finishPublication(s, a, report, now);
-                    } else if (a.outcome == Outcome::Restored) {
-                        finishRestore(s, a, report);
-                    }
+                } else if (a.outcome == Outcome::Published) {
+                    finishPublication(s, a, report, now);
+                } else if (a.outcome == Outcome::Restored) {
+                    finishRestore(s, a, report);
                 }
                 s.put(a);
-                result = {};
-            } else if (!report.outcome && a.outcome) {
                 result = {};
             }
         }
@@ -1242,11 +1234,8 @@ namespace coreci {
                     for (auto it = times.lower_bound({a.id, {}}); it != times.end() && it->first.first == a.id; ++it) {
                         timings[it->second.name] = it->second.seconds;
                     }
-                    for (const auto& [field, v] :
-                         std::initializer_list<std::pair<Text, std::optional<Time>>>{{"claimed_at", a.claimed_at},
-                                                                                     {"started_at", a.started_at},
-                                                                                     {"completed_at", a.completed_at},
-                                                                                     {"queue_seconds", a.queue_seconds}}) {
+                    for (const auto& [field, v] : std::initializer_list<std::pair<Text, std::optional<Time>>>{
+                             {"claimed_at", a.claimed_at}, {"completed_at", a.completed_at}, {"queue_seconds", a.queue_seconds}}) {
                         if (v) {
                             timings[field] = *v;
                         }
