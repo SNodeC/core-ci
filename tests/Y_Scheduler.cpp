@@ -580,6 +580,48 @@ namespace {
         }
         s.turn();
     }
+    void retirementAndPickInOnePass() {
+        Scenario s(2, 0);
+        s.add("sdk", {});
+        s.load();
+        for (Id version = 1; version <= 3; ++version) {
+            if (version > 1) {
+                CHECK_EQ(s.apply([&](Changes& tx) {
+                              return s.scheduler.admit(tx, "example/sdk", "v" + std::to_string(version) + ".0.0", std::string(40, 'b'));
+                          }).code,
+                         200);
+                s.turn();
+            }
+            s.build(2 * version - 1);
+            s.publish(2 * version);
+        }
+        auto pause = [&](bool paused) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "dispatch-paused", {{"paused", paused}});
+                      }).code,
+                     200);
+        };
+        pause(true);
+        s.turn();
+        s.add("consumer", {"sdk"});
+        s.declarations["example/consumer"]["depends_on"][0]["version"] = "==1.0.0";
+        s.load();
+        CHECK_EQ(s.state.get<Item>(4).disposition, "queued");
+        s.now += retentionWindow + 1;
+        pause(false);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      const auto result = s.scheduler.turn(tx, s.now);
+                      CHECK_EQ(tx.delta<Mark>().size(), 1U);
+                      CHECK_EQ(tx.delta<Publication>().size(), 1U);
+                      CHECK_EQ(tx.delta<Attempt>().size(), 1U);
+                      CHECK(tx.delta<Request>().empty());
+                      return result;
+                  }).code,
+                 200);
+        s.turn();
+        CHECK_EQ(s.state.get<Item>(4).disposition, "blocked");
+        CHECK_EQ(s.state.slots, 1U);
+    }
     void retirementRetry() {
         Scenario s(2, 0);
         s.add("client", {"sdk"});
@@ -710,6 +752,7 @@ int main() {
     rollbackMembership();
     rotationReservation(false);
     rotationReservation(true);
+    retirementAndPickInOnePass();
     retirementRetry();
     artifactFailures();
     return checkResult();
