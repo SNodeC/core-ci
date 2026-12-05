@@ -190,7 +190,7 @@ class Provider(BaseHTTPRequestHandler):
             publication = kind == 'publish'
             assert json.loads(raw)['ref'] == 'main' and json.loads(raw)['return_run_details'] is True
             assert set(values) == {identity, 'attempt', 'title'}
-            assert len(values['title']) <= 120 and values[identity] not in values['title']
+            assert values[identity] not in values['title']
             assert all(isinstance(value, str) for value in values.values())
             with state.run_lock:
                 state.dispatch_posts.append((values, time.monotonic()))

@@ -771,6 +771,9 @@ namespace coreci {
                 fenced.run_state = RunState::Superseded;
                 fenced.settled = true;
                 s.put(fenced);
+                if (attempt.run_id) {
+                    result.fencedRuns.push_back(*attempt.run_id);
+                }
                 auto next = newAttempt(s, attempt.document_id, now);
                 if (const auto* request = attempt.document->request) {
                     auto item = s.get<Item>(request->item_id);
@@ -1223,9 +1226,6 @@ namespace coreci {
             if (run.contains("id") && (!a.run_id || *a.run_id == run.at("id"))) {
                 a.run_id = run.at("id").get<Id>();
                 a.dispatch_state = Dispatch::Sent;
-                if (run.contains("queue_seconds")) {
-                    a.queue_seconds = run.at("queue_seconds").get<Time>();
-                }
                 if (run.at("status") == "completed") {
                     a.completed_at = now;
                     a.run_state = RunState::Completed;
@@ -1343,7 +1343,7 @@ namespace coreci {
                         timings[it->second.name] = it->second.seconds;
                     }
                     for (const auto& [field, v] : std::initializer_list<std::pair<Text, std::optional<Time>>>{
-                             {"claimed_at", a.claimed_at}, {"completed_at", a.completed_at}, {"queue_seconds", a.queue_seconds}}) {
+                             {"claimed_at", a.claimed_at}, {"completed_at", a.completed_at}}) {
                         if (v) {
                             timings[field] = *v;
                         }

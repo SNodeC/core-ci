@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     run_state ENUM('dispatched','claimed','completed','superseded') NOT NULL,
     dispatch_state ENUM('pending','sent') NOT NULL,
     run_id BIGINT UNSIGNED,
-    claimed_at BIGINT, completed_at BIGINT, queue_seconds BIGINT,
+    claimed_at BIGINT, completed_at BIGINT,
     dispatched_at BIGINT NOT NULL, poll_at BIGINT NOT NULL, retry_at BIGINT,
     dispatch_failures INT UNSIGNED NOT NULL DEFAULT 0,
     uncertain BOOLEAN NOT NULL DEFAULT FALSE,
