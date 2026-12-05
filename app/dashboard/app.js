@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-let onRepo, params;
+let onRepo, directoryPage, params;
 const labels = {
     active: "Building", finishing: "Finishing", ready: "Ready", waiting: "Waiting", built: "To publish", published: "Published",
     failed: "Needs attention", unsupported: "Unsupported", other: "Other builds"
@@ -21,6 +21,14 @@ const repositoryName = repo => repo.split("/").at(-1);
 let pageSize = 8;
 let snapshot, rows, byId, slotsByItem, repos, repo, release, choice, search = "", limit = pageSize;
 let catalog, catalogOrder, distributionLabels, releaseBuilds;
+
+const stacked = matchMedia("(max-width:1180px)");
+function placeSidebar() {
+    const side = $("side"), host = document.querySelector(stacked.matches ? ".activity" : ".layout");
+    if (side && side.parentNode !== host) { host.append(side); }
+}
+stacked.addEventListener("change",placeSidebar);
+placeSidebar();
 
 function element(tag, text, cls) {
     const el = document.createElement(tag);
@@ -45,14 +53,14 @@ function button(text, fn, cls) {
     return el;
 }
 function relativeRepo(name, version, item) {
-    const q = new URLSearchParams({repository:name});
+    const q = new URLSearchParams({repo:name});
     if (version) { q.set("version",version); }
     if (item) {
         const [pkg,,target] = item.split("/");
         q.set("package",pkg);
         q.set("target",target);
     }
-    return "/?" + q;
+    return "/repository.html?" + q;
 }
 function targetLink(item, text) {
     return anchor(text, relativeRepo(item.repo, item.version, item.id), "entity");
@@ -138,15 +146,12 @@ function elapsed(since) {
     const hours = Math.floor(minutes / 60);
     return hours ? hours + "h " + minutes % 60 + "m" : minutes ? minutes + "m" : "<1m";
 }
-function availability() {
-    return {busy:snapshot.slots.length,slots:snapshot.capacity};
-}
 function explain(item) {
     const key = category(item);
     let text = item.reason || readable(item.stage);
     if (key === "finishing") { text = "Final report received · waiting for the GitHub run to complete and release its slot."; }
     else if (key === "ready") {
-        const {busy,slots} = availability();
+        const busy = snapshot.slots.length, slots = snapshot.capacity;
         const capacity = busy + "/" + slots + " busy";
         text = snapshot.paused ? "Ready · dispatch paused" : busy >= slots
             ? "Ready · waiting for a free slot (" + capacity + ")" : "Ready · awaiting dispatch (" + capacity + ")";
@@ -241,11 +246,21 @@ function stateCell(item, waiting = 0) {
     cell.setAttribute("aria-label",item.package + " " + item.version + " · " + item.target + " · " + label + (waiting ? ", holds up " + waiting : ""));
     return cell;
 }
+function dismissDetail() {
+    const url = new URL(location.href);
+    if (url.searchParams.has("target")) {
+        for (const key of ["target","package","revision","ci_commit","identity"]) { url.searchParams.delete(key); params.delete(key); }
+        if (url.hash.startsWith("#attempt-")) { url.hash = ""; }
+        history.replaceState(history.state,"",url);
+    }
+    $("build-detail").close();
+}
+$("build-detail").addEventListener("cancel",event => { event.preventDefault(); dismissDetail(); });
 function showDetail(item) {
     const dialog = $("build-detail");
     const title = element("h2",item.package + " " + item.version);
     title.id = "detail-title";
-    const close = button("Close",() => dialog.close(),"tool");
+    const close = button("Close",dismissDetail,"tool");
     const heading = container("div",title,close);
     heading.className = "detail-heading";
     const platform = catalog.get(item.target) || {distribution:item.target};
@@ -440,6 +455,60 @@ function repositoryDirectory() {
     }
     return box;
 }
+function renderDirectory(affected) {
+    const host = $("table"), existing = new Map([...host.querySelectorAll(".repo-overview")].map(row => [row.dataset.repo,row]));
+    const releases = grouped(Object.entries(snapshot.release_sizes),([id]) => snapshot.packages[id.split("/")[0]]);
+    const held = grouped(snapshot.items.filter(i => i.stage === "waiting" && i.blocker),i => snapshot.packages[i.blocker.split("/")[0]]);
+    for (const name of repos) {
+        if (!existing.has(name) || !affected || affected.has(name)) {
+            const versions = (releases.get(name) || []).sort(([a],[b]) => sortName.compare(b.split("/")[1],a.split("/")[1]));
+            const counts = {}, waits = new Set(), older = [];
+            let total = 0;
+            versions.forEach(([id,size],index) => {
+                const [pkg,v] = id.split("/"), items = releaseBuilds.get(JSON.stringify([name,pkg,v])) || [];
+                const pending = items.filter(i => category(i) !== "published");
+                if (!index || pending.some(i => category(i) !== "unsupported")) {
+                    total += size;
+                    counts.published = (counts.published || 0) + size - pending.length;
+                    if (index) { older.push(v); }
+                    for (const i of pending) {
+                        const k = i.stage === "blocked" ? "blocked" : category(i);
+                        counts[k] = (counts[k] || 0) + 1;
+                        if (k === "waiting" && i.blocker) { waits.add(i.blocker.split("/").slice(0,2).join(" ")); }
+                    }
+                }
+            });
+            const version = versions[0]?.[0].split("/")[1], done = counts.published || 0;
+            const row = element("article",undefined,"repo-overview"), identity = container("div",anchor(repositoryName(name),relativeRepo(name,version),"repo-primary"));
+            identity.append(element("small",version ? "Current release · "+version : "No releases"));
+            for (const v of older) { identity.append(anchor(v+" in progress",relativeRepo(name,v),"older-release")); }
+            const bar = element("progress"); bar.max = total || 1; bar.value = done; bar.setAttribute("aria-label","Publication progress");
+            const progress = container("div",element("strong",done+" / "+total+" Published"),bar);
+            const states = element("div",undefined,"repo-states");
+            for (const k of ["active","finishing","ready","waiting","built","published","failed","blocked","unsupported","other"]) {
+                if (counts[k]) {
+                    const caption = k === "failed" ? "Failed" : k === "blocked" ? "Blocked" : labels[k];
+                    states.append(element("span", (markers[k] || "!")+" "+counts[k]+" "+caption,"summary-state "+k));
+                }
+            }
+            const detail = container("div",states), impact = held.get(name)?.length || 0;
+            if (waits.size) { detail.append(element("small","waiting on "+[...waits].sort(sortName.compare).join(", "))); }
+            if (impact) { detail.append(element("small","holds up "+impact+(impact === 1 ? " build" : " builds"))); }
+            row.append(identity,progress,detail);
+            row.dataset.repo = name;
+            row.dataset.problem = counts.failed || counts.blocked ? "1" : "0";
+            row.dataset.progress = total ? done/total : 1;
+            existing.get(name)?.replaceWith(row);
+            existing.set(name,row);
+        }
+    }
+    const ordered = [...existing.values()].sort((a,b) => b.dataset.problem-a.dataset.problem || a.dataset.progress-b.dataset.progress ||
+        sortName.compare(a.dataset.repo,b.dataset.repo));
+    ordered.forEach((row,i) => { if (host.children[i] !== row) { host.insertBefore(row,host.children[i] || null); } });
+    $("list-title").textContent = "Release progress";
+    $("list-note").textContent = "";
+    $("foot").replaceChildren();
+}
 function releaseProgress() {
     const box = element("div",undefined,"release-progress"), done = count(rows,"published");
     const metric = container("div",element("strong",String(done)),element("small","/ " + rows.length + " Published"));
@@ -474,14 +543,18 @@ function attention() {
     $("attention").replaceChildren(...(onRepo && !failures.length ? [] : [warning]));
 }
 function render(opened = new Set()) {
-    document.body.classList.toggle("wide-view",onRepo || choice !== "jobs");
-    renderMetrics();
-    if (!onRepo && choice === "jobs") { renderJobs(); }
-    else if (!onRepo && choice === "waiting") { waitingGroups(opened); }
-    else if (!onRepo && choice === "published") { publishedDirectory(); }
-    else { buildView(); }
-    if (!onRepo) {
-        $("list-control").replaceChildren(...(choice !== "jobs" ? [button("Back to active jobs",() => choose("jobs"),"tool")] : []));
+    document.body.classList.toggle("wide-view",directoryPage || onRepo || choice !== "jobs");
+    if (directoryPage) {
+        renderDirectory();
+    } else {
+        renderMetrics();
+        if (!onRepo && choice === "jobs") { renderJobs(); }
+        else if (!onRepo && choice === "waiting") { waitingGroups(opened); }
+        else if (!onRepo && choice === "published") { publishedDirectory(); }
+        else { buildView(); }
+        if (!onRepo) {
+            $("list-control").replaceChildren(...(choice !== "jobs" ? [button("Back to active jobs",() => choose("jobs"),"tool")] : []));
+        }
     }
 }
 function itemLink(item, rev = item.revision, number, historical, label = item.id) {
@@ -554,7 +627,7 @@ async function loadHistory(id, host, filterRevision = 0) {
         host.replaceChildren(...cards);
         if (filterRevision) {
             const query = url.searchParams;
-            const repo = query.get("repository");
+            const repo = query.get("repo") || query.get("repository");
             const attempt = Number(url.hash.match(/^#attempt-(\d+)$/)?.[1]);
             focused = attempt ? cards.find(card => card.id.endsWith("#attempt-" + attempt)) : cards[0];
             if (focused) {
@@ -660,14 +733,14 @@ function publishedDirectory() {
     $("foot").replaceChildren();
 }
 function updateHeader() {
-    $("page-title").textContent = onRepo ? repositoryName(repo) : "Build overview";
+    $("page-title").textContent = directoryPage ? "Repositories" : onRepo ? repositoryName(repo) : "Build overview";
     document.title = $("page-title").textContent + " · core-ci";
     $("subtitle").textContent = onRepo ? repo + " · " + rows.length + " builds in this release" : totalBuilds() + " builds across " + repos.length + " repositories";
     $("progress").replaceChildren(...(onRepo ? [releaseProgress()] : []));
     $("dispatch").replaceChildren(...(onRepo ? [] : [element("span",snapshot.paused ? "Dispatch paused" : "Dispatch enabled",snapshot.paused ? "gate paused" : "gate")]));
-    $("repo-nav").href = relativeRepo(repo || repos[0] || "");
-    $("repo-nav").toggleAttribute("aria-current",onRepo);
-    document.querySelector('nav a:first-child').toggleAttribute("aria-current",!onRepo);
+    $("repo-nav").href = "/repository.html";
+    $("repo-nav").toggleAttribute("aria-current",onRepo || directoryPage);
+    document.querySelector('nav a:first-child').toggleAttribute("aria-current",!onRepo && !directoryPage);
 }
 function selectors() {
     $("tools").replaceChildren(...(onRepo ? [selector("Repository",repos,repo,r => navigateTo(relativeRepo(r)),repositoryName),
@@ -675,10 +748,12 @@ function selectors() {
 }
 async function navigate() {
     const here = location.href, epoch = generation;
+    $("table").replaceChildren();
     params = new URLSearchParams(location.search);
-    repo = params.get("repository");
+    repo = params.get("repo") || params.get("repository");
+    directoryPage = !repo && location.pathname === "/repository.html";
     onRepo = Boolean(repo);
-    document.body.dataset.page = onRepo ? "repository" : "index";
+    document.body.dataset.page = directoryPage ? "directory" : onRepo ? "repository" : "index";
     $("build-detail").close();
     search = "";
     pageSize = onRepo ? 50 : 8;
@@ -702,7 +777,7 @@ async function navigate() {
         $("side").replaceChildren(...(onRepo ? [] : [capacityCard(),repositoryDirectory()]));
         attention();
         render();
-        document.querySelector(".layout").scrollTop = 0;
+        document.querySelector(".activity").scrollTop = 0;
         const selected = rows.find(i => i.target === params.get("target") && i.package === params.get("package"));
         if (selected) { showDetail(selected); }
         else if (onRepo && Number(params.get("revision")) && params.get("package") && params.get("target")) {
@@ -732,11 +807,11 @@ function refreshList() {
     const key = d => d.dataset.dependency ?? d.dataset.consumer ?? JSON.stringify([d.closest("[data-dependency]")?.dataset.dependency,
         d.closest("[data-consumer]")?.dataset.consumer,d.closest("[data-family]")?.dataset.family,d.dataset.release]);
     const opened = new Set([...host.querySelectorAll("details[open]")].map(key));
-    const offset = document.querySelector(".layout").scrollTop;
+    const offset = document.querySelector(".activity").scrollTop;
     render(opened);
     for (const d of host.querySelectorAll(".platform-release")) { d.open = opened.has(key(d)); }
     if (focused) { host.querySelector('[data-item="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true}); }
-    document.querySelector(".layout").scrollTop = offset;
+    document.querySelector(".activity").scrollTop = offset;
 }
 function receive(event) {
     const initial = event.type === "snapshot", delta = JSON.parse(event.data), next = Number(event.lastEventId);
@@ -750,14 +825,14 @@ function receive(event) {
             pages.clear(); versions.clear();
             byId = new Map();
             releaseBuilds = new Map();
-            snapshot = {items:[],packages:{},repo_sizes:{},attempts:{},restores:{},publications:[],platforms:{}};
+            snapshot = {items:[],packages:{},release_sizes:{},repo_sizes:{},attempts:{},restores:{},publications:[],platforms:{}};
             $("notice").textContent = "";
         }
         const previous = new Map();
         const sizesChanged = Object.entries(delta.repo_sizes || {}).some(([name,total]) => snapshot.repo_sizes[name] !== total);
         const slotsBefore = snapshot.slots?.length;
         for (const [field,value] of Object.entries(delta)) {
-            if (["packages","repo_sizes","attempts","restores","platforms"].includes(field)) {
+            if (["packages","release_sizes","repo_sizes","attempts","restores","platforms"].includes(field)) {
                 for (const [key,row] of Object.entries(value)) {
                     if (row === null) { delete snapshot[field][key]; } else { snapshot[field][key] = row; }
                 }
@@ -809,7 +884,14 @@ function receive(event) {
             if (!onRepo && (delta.packages || sizesChanged)) { $("side").lastChild?.replaceWith(repositoryDirectory()); }
             if (delta.publications || local.some(i => category(i)==="failed" || category(previous.get(i.id) || {})==="failed")) { attention(); }
             const matrix = onRepo && choice === "all" && !phone.matches && !search && !delta.platforms;
-            if (matrix && local.length && local.every(i => previous.get(i.id))) {
+            if (directoryPage) {
+                const dirty = new Set(touched.map(i => i.repo));
+                for (const i of [...touched,...previous.values()]) {
+                    if (i?.blocker) { dirty.add(snapshot.packages[i.blocker.split("/")[0]]); }
+                }
+                Object.keys(delta.release_sizes || {}).forEach(id => dirty.add(snapshot.packages[id.split("/")[0]]));
+                if (dirty.size || delta.packages) { renderDirectory(dirty); }
+            } else if (matrix && local.length && local.every(i => previous.get(i.id))) {
                 for (const i of local) {
                     const cell = $("table").querySelector('[data-item="'+CSS.escape(i.id)+'"]');
                     if (cell) { cell.replaceWith(stateCell(i)); }
@@ -848,7 +930,7 @@ function connect() {
 }
 document.addEventListener("click",event => {
     const a = event.target.closest("a");
-    if (a && a.origin === location.origin && a.pathname === "/" && !event.defaultPrevented && event.button === 0 &&
+    if (a && a.origin === location.origin && ["/","/repository.html"].includes(a.pathname) && !event.defaultPrevented && event.button === 0 &&
         !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && snapshot) {
         event.preventDefault();
         if (a.href !== location.href) { navigateTo(a.href); }

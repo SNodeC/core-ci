@@ -248,6 +248,8 @@ def check_dashboard(build):
                               and item_state(fx, failed_values) == "failed"
                               and any(row["version"] == "0.9.0" and row.get("condition") == "unsupported"
                                       for row in fx.status()["items"]))
+            assert fx.webhook("owner/a", "v1.1.0") == 200
+            assert eventually(lambda: any(i["repo"] == "owner/a" and i["version"] == "1.1.0" for i in fx.status()["items"]))
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
                             fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
                            check=True, timeout=40)

@@ -394,7 +394,15 @@ including collapsed release rows. Keep historical detail scoped and on demand.
 Send daemon release and start time in the snapshot; elapsed time advances locally.
 Overview, filtered views and repository pages scroll their activity inside the
 viewport, keeping the header and service footer visible. Reserve the scrollbar
-gutter so switching between long and short lists does not shift the layout. Preserve session
+gutter so switching between long and short lists does not shift the layout.
+Keep the card frame and heading outside the scrollable build content.
+The authenticated /repository.html directory orders repositories by attention
+(failed or blocked first), then by least published progress. List the current
+release and older unfinished releases, their combined progress, state counts,
+dependency waits and producer impact. Link each release to its detail page.
+Use one row per repository on desktop and a stacked card on phones. Dismissing a
+build detail clears its selection from the URL and preserves the release, so a
+reload stays on that release with the detail closed. Preserve session
 revalidation, expiry and idle keep-alives. At Gate 1 compare one-tab CPU under
 load, SSE bytes per minute and the ten hottest functions in GitHubSim.
 

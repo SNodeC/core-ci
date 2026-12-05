@@ -162,6 +162,10 @@ namespace coreci::app {
             });
             router.all(path, auth, method);
         }
+        router.get("/repository.html", auth, [this](const Req&, const Res& res) {
+            asset(res, assetDirectory, "index.html", "text/html");
+        });
+        router.all("/repository.html", auth, method);
         const auto assetPath = "/dashboard-assets/:file";
         router.get(assetPath, auth, [this](const Req& req, const Res& res) {
             const auto& name = req->param("file");

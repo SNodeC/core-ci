@@ -1368,10 +1368,20 @@ namespace coreci {
                 }
             }
         };
+        auto size = [&](const Release& release) {
+            const auto& pkg = state.get<Package>(release.package_id);
+            const auto& repo = state.rows<Repository>().at(pkg.repository_id);
+            patch["repo_sizes"][repo.name] = repo.nodes.size();
+            patch["release_sizes"][pkg.name + "/" + release.version] = state.rows<Release>().at(release.id).builds;
+        };
+        visit.template operator()<Release>(size);
+        if (changes) {
+            for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {
+                size(state.get<Release>(key.first));
+            }
+        }
         auto node = [&](Id id) {
             const auto* n = state.byId.at(id);
-            const auto& repo = repository(s, n->item);
-            patch["repo_sizes"][repo.name] = state.rows<Repository>().at(repo.id).nodes.size();
             if (changes || n->item.state != ItemState::Published || n->waiting || n->item.disposition != Disposition::None) {
                 patch["items"][std::to_string(id)] = itemView(s, n, changes != nullptr);
             }

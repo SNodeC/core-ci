@@ -64,12 +64,28 @@ async function shot(name) {
     await writeFile(join(screenshots, name + ".png"), Buffer.from(data, "base64"));
 }
 
+async function checkWheel() {
+    const bounds = () => evaluate(`[...document.querySelectorAll("body > header,.primary > .card,.card-head,.service")].flatMap(e => {
+        const r=e.getBoundingClientRect(); return [r.left,r.top,r.right,r.bottom];
+    })`);
+    const before = await bounds();
+    const [x,y,overflow] = await evaluate(`(() => {
+        const pane=document.querySelector(".activity"), r=pane.getBoundingClientRect();
+        pane.scrollTop=0; return [r.left+r.width/2,r.top+r.height/2,pane.scrollHeight>pane.clientHeight];
+    })()`);
+    await command("Input.dispatchMouseEvent",{type:"mouseWheel",x,y,deltaX:0,deltaY:360});
+    if (overflow) { await waitFor('document.querySelector(".activity").scrollTop > 0'); }
+    await delay(120);
+    assert.deepEqual(await bounds(),before,"wheel moved the card frame, controls, header or footer");
+    await evaluate('document.querySelector(".activity").scrollTop=0');
+}
+
 async function checkScroll(view) {
     for (const [width,height] of [[1440,960],[760,1024],[390,844]]) {
         await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
         await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",true);
         const box = await evaluate(`(() => {
-            const pane = document.querySelector(".layout"), head = document.querySelector("body > header"), foot = document.querySelector(".service");
+            const pane = document.querySelector(".activity"), head = document.querySelector("body > header"), foot = document.querySelector(".service");
             const width = pane.clientWidth;
             pane.style.overflowY = "scroll";
             const sameWidth = width === pane.clientWidth;
@@ -81,6 +97,7 @@ async function checkScroll(view) {
             return result;
         })()`);
         assert.deepEqual(box,[0,0,height,true,true,width], view+" "+width+" scroll bounds");
+        await checkWheel();
         await shot(view+"-"+width);
     }
     await command("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
@@ -128,27 +145,40 @@ try {
     assert.equal(await evaluate('document.querySelectorAll(".waiting-consumers .family").length'),0);
     await checkScroll("waiting");
     await evaluate('document.querySelector("#repo-nav").click()');
+    await waitFor('document.querySelectorAll(".repo-overview").length > 1');
+    assert.equal(await evaluate('location.pathname'),"/repository.html");
+    assert.equal(await evaluate('document.querySelector(".repo-overview").dataset.repo'),"owner/a");
+    assert.match(await evaluate('document.querySelector(".repo-overview").innerText'),/1 Failed/);
+    await checkScroll("repositories");
+    const first = 'document.querySelector(".repo-overview")';
+    assert.match(await evaluate(`${first}.innerText`),/Current release · 1\.1\.0/);
+    assert.deepEqual(await evaluate(`Array.from(${first}.querySelectorAll(".older-release"),a=>a.textContent)`),["1.0.0 in progress"]);
+    await evaluate(`${first}.querySelector(".repo-primary").click()`);
+    await waitFor('document.body.dataset.page === "repository" && location.search.includes("version=1.1.0")');
+    await evaluate('window.history.back()');
+    await waitFor('document.querySelector(".older-release")');
+    await evaluate('document.querySelector(".older-release").click()');
     await waitFor(`Boolean(${cell})`);
     assert(await evaluate("events === window.initialStream"));
     await evaluate("window.history.back()");
-    await waitFor('document.body.dataset.page === "index"');
+    await waitFor('document.body.dataset.page === "directory"');
     await evaluate("window.history.forward()");
     await waitFor(`Boolean(${cell})`);
     assert(await evaluate("events === window.initialStream"));
     assert.equal(await evaluate('document.querySelector(".family h3").textContent'),"Test Linux");
     const filterGeometry = await evaluate(`(() => {
-        const pane = document.querySelector(".layout"), geometry = () => [pane.clientWidth,$("metrics").getBoundingClientRect().left,$("stamp").getBoundingClientRect().right];
-        const originalHeight = pane.clientHeight, card = pane.querySelector(".primary .card");
-        const longHeight = card.offsetHeight, filter = document.querySelector('[data-filter="published"]');
+        const pane = document.querySelector(".activity"), geometry = () => [pane.clientWidth,$("metrics").getBoundingClientRect().left,$("stamp").getBoundingClientRect().right];
+        const frame = pane.closest(".layout"), originalHeight = pane.clientHeight, filter = document.querySelector('[data-filter="published"]');
+        const longHeight = $("table").offsetHeight;
         filter.click();
-        const shortHeight = card.offsetHeight;
+        const shortHeight = $("table").offsetHeight, overhead = frame.offsetHeight-pane.clientHeight;
         filter.click();
-        pane.style.flex = "0 0 "+Math.ceil((shortHeight+longHeight)/2)+"px";
+        frame.style.flex = "0 0 "+Math.ceil(overhead+(shortHeight+longHeight)/2)+"px";
         const before = geometry(), long = pane.scrollHeight > pane.clientHeight;
         filter.click();
         const after = geometry(), short = pane.scrollHeight <= pane.clientHeight;
         filter.click();
-        pane.style.flex = "";
+        frame.style.flex = "";
         return {before,after,long,short,restored:pane.clientHeight===originalHeight};
     })()`);
     assert.deepEqual(filterGeometry.after,filterGeometry.before);
@@ -176,6 +206,11 @@ try {
     }
     await command("Page.navigate", {url: origin + "/?" + params + "#attempt-1"});
     await waitFor(`document.getElementById(${JSON.stringify(id + "/1#attempt-1")})?.open === true`);
+    await evaluate('document.querySelector("#build-detail .tool").click()');
+    assert(await evaluate('!location.hash && !new URLSearchParams(location.search).has("target")'));
+    await command("Page.reload");
+    await waitFor('document.querySelector(".state-cell") && $("connection").textContent === "Live"');
+    assert(await evaluate('!$("build-detail").open && new URLSearchParams(location.search).get("version")==="1.0.0"'));
     params.set("revision", "99");
     params.set("ci_commit", "a".repeat(40));
     params.set("identity", "c".repeat(64));

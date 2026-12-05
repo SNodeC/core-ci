@@ -131,6 +131,10 @@ namespace coreci {
         std::vector<Node*> nodes;
     };
     template <>
+    struct Stored<Release> : Release {
+        std::size_t builds{};
+    };
+    template <>
     struct Stored<Target> : Target {
         std::vector<Node*> nodes;
     };
