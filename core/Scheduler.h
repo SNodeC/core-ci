@@ -9,6 +9,9 @@ namespace coreci {
         std::string workflowRepository;
         unsigned slots = 20;
         Time batch = 120, queue = 7200, execution = 21600, grace = 900, poll = 300;
+        Time runDeadline(const Attempt& a) const {
+            return a.claimed_at ? *a.claimed_at + execution : a.dispatched_at + queue;
+        }
     };
     struct Result {
         int code = 200;

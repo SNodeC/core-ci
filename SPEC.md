@@ -98,7 +98,7 @@ WebApp instances. The service runs /usr/bin/core-ci with --config-file
 /etc/coreci/coreci.conf. Configure registry, catalog, workflow repository, App,
 API, CA, HTTPS origin, HMAC files, IDP, subjects, database and reconciliation.
 Read secrets from operator-owned files. Preserve the 20-slot default, 2-minute
-publication batching, 5-minute run polling, 2-hour queue deadline, 6-hour
+publication batching, 5-minute build and restore run polling, 2-hour queue deadline, 6-hour
 execution deadline and 15-minute callback grace. Workflows take the service
 origin from CORECI_ORIGIN. Persist pause and allow the current writer to settle.
 
@@ -410,7 +410,15 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
  - Owner amendment: Load items and edges into the vector, reconcile non-terminal
    nodes against the Actions API (never the feed), commit corrections, run one pass.
    At Gate 1 exercise restart with builds and a publication in flight.
- - Runs are observed by polling (default 5 min) independently of callbacks; unknown run
+ - Owner amendment: subscribe the GitHub App to the Workflow run event on the
+   workflow repository. A signed workflow_run.completed delivery for the matching
+   publish.yml dispatch, run ID and GitHub run attempt 1 commits completion and
+   releases the reserved slot immediately. Duplicate and unrelated deliveries
+   have no effect. Only the publisher's validated final report settles the feed
+   result. Either delivery may arrive first. Publications have no periodic run
+   polling; restart reconciliation and overdue queue or execution recovery use
+   the Actions API. The repository discovery interval is independent.
+ - Build and restore runs are observed by polling (default 5 min); unknown run
    ids are looked up by run-name among runs created after the attempt was dispatched,
    and adopted only if the claim owner matches. Runs of an earlier database are never
    adopted.
@@ -525,7 +533,7 @@ Y14 (owner amendment): a single vector scan after committed changes.
    opening, cutoffs, retries and condition updates cannot retrigger themselves.
    Every scenario drains to this fixed point; idle periods run zero passes.
  - Fence each writer until the previous publication or restore run is observed
-   completed or superseded through the Actions API, even after its final report
+   completed or superseded as specified in Y11, even after its final report
    commits. Freeze the expected ledger predecessor from committed publications
    and restores. Before preparing a fresh publication, the publisher checks the
    publication identity in the current ledger against that predecessor (none on
@@ -582,8 +590,8 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,200
-for the production dashboard. The index audit is recorded in PR #105.
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,240
+including signed publication-completion events. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests
