@@ -74,14 +74,22 @@ async function checkWheel() {
         pane.scrollTop=0; return [r.left+r.width/2,r.top+r.height/2,pane.scrollHeight>pane.clientHeight];
     })()`);
     await command("Input.dispatchMouseEvent",{type:"mouseWheel",x,y,deltaX:0,deltaY:360});
-    if (overflow) { await waitFor('document.querySelector(".activity").scrollTop > 0'); }
+    if (overflow) {
+        try { await waitFor('document.querySelector(".activity").scrollTop > 0'); }
+        catch (error) {
+            const hit = await evaluate(`[innerWidth, innerHeight, document.elementFromPoint(${x},${y})?.outerHTML.slice(0,200),document.querySelector(".activity").getBoundingClientRect().toJSON()]`);
+            throw new Error(JSON.stringify(hit), {cause:error});
+        }
+    }
     await delay(120);
     assert.deepEqual(await bounds(),before,"wheel moved the card frame, controls, header or footer");
     await evaluate('document.querySelector(".activity").scrollTop=0');
 }
 
 async function checkScroll(view) {
-    for (const [width,height] of [[1440,960],[760,1024],[390,844]]) {
+    const reviewSizes = [[1440,960],[760,1024],[390,844]];
+    const sizes = view === "overview" ? [...reviewSizes,[701,900],[601,900],[600,900],[320,760]] : reviewSizes;
+    for (const [width,height] of sizes) {
         await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
         await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",true);
         const box = await evaluate(`(() => {
@@ -98,15 +106,21 @@ async function checkScroll(view) {
         })()`);
         assert.deepEqual(box,[0,0,height,true,true,width], view+" "+width+" scroll bounds");
         assert(await evaluate('[$("connection"),$("stamp")].every(e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right <= innerWidth)'));
-        if (view === "overview" || view === "repository") {
+        if (view === "repository") {
             assert(await evaluate(`(() => {
                 const b = [...$("attention").querySelectorAll("button")].find(el => el.textContent === "Acknowledge");
                 const r = b.getBoundingClientRect();
                 return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === b;
             })()`), view+" "+width+" Acknowledge must be visible and clickable");
         }
+        if (view === "overview") {
+            assert(await evaluate(`[...document.querySelectorAll("#table td")].every(cell => {
+                const r=cell.getBoundingClientRect(), container=cell.closest(".activity").getBoundingClientRect();
+                return !r.width || (r.left>=container.left-1 && r.right<=container.right+1 && cell.scrollWidth <= cell.clientWidth+1);
+            })`),view+" "+width+" visible job columns");
+        }
         await checkWheel();
-        await shot(view+"-"+width);
+        if (reviewSizes.some(size => size[0] === width)) { await shot(view+"-"+width); }
     }
     await command("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
 }
@@ -117,15 +131,56 @@ try {
     await mkdir(screenshots, {recursive: true});
     await command("Page.navigate", {url: origin + "/"});
     await waitFor('document.querySelector("#connection").textContent === "Live" && document.querySelectorAll(".metric").length === 6');
+    assert.deepEqual(await evaluate('[...document.querySelectorAll(".metric .label")].map(el => el.textContent)'),
+        ["Waiting","Queued","Building","To publish","Published","Failed"]);
+    const failedCard = 'document.querySelector("[data-filter=failed]")';
+    const hint = failedCard + ".lastChild.textContent";
+    await evaluate("window.failureCard = " + failedCard);
+    assert(!await evaluate('document.querySelector("main").textContent.includes("result reported, run completing")'));
+    assert.equal(await evaluate(hint),"↳ from Building · needs review");
+    for (const [key,singular,plural] of [["waiting","waits for a dependency","wait for dependencies"],
+            ["active","holds a slot on GitHub","hold one slot each on GitHub"],
+            ["failed","↳ from Building · needs review","↳ from Building · need review"]]) {
+        const sample = await evaluate(`rows.find(i => category(i) === ${JSON.stringify(key)})`);
+        assert(sample,key);
+        for (const [n,words] of [[1,singular],[2,plural]]) {
+            const hint = await evaluate(`(() => {
+                const before = rows;
+                rows = Array(${n}).fill(${JSON.stringify(sample)});
+                renderMetrics();
+                const value = document.querySelector("[data-filter=${key}] small").textContent;
+                rows = before;
+                renderMetrics();
+                return value;
+            })()`);
+            assert.equal(hint,words);
+        }
+    }
+    assert.equal(await evaluate('Number(document.querySelector("[data-filter=active] strong").textContent) + snapshot.slots.filter(s => s.kind !== "build").length'),3);
+    for (const [durations, expected] of [[[10, 100], "next slot in ~1m"], [[10, 12], "next slot any moment"], [[10,null], ""]]) {
+        const estimate = await evaluate(`(() => {
+            const saved = snapshot;
+            snapshot = {...saved, paused:false, capacity:2, slots:${JSON.stringify(durations)}.map(d => ({
+                kind:"build", stage:"running", since:currentTime()-30, previous_seconds:d
+            }))};
+            const hint = slotEstimate(1);
+            snapshot = saved;
+            return hint;
+        })()`);
+        assert.equal(estimate,expected);
+    }
+    await evaluate(failedCard + ".click()");
+    assert.equal(await evaluate('$("list-title").textContent'),"Failed");
+    assert(await evaluate('Boolean(document.querySelector(".release-links a")) && !document.querySelector(".build-matrix")'));
+    await evaluate('$("attention").querySelector("a.review").click()');
+    await waitFor('location.search === "?view=failed" && $("list-title").textContent === "Failed"');
+    await evaluate("history.back()");
+    await waitFor('$("list-title").textContent.startsWith("Active jobs")');
     const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
-    await waitFor(`Boolean(${failureGroup})`);
-    assert(await evaluate(`${failureGroup}.open`));
-    assert(await evaluate('$("connection").closest("header").contains($("stamp")) && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(102, 239, 158)"'));
-    assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
-    assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
+    assert.equal(await evaluate('$("attention").querySelector("details,button")'),null);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
-    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 builds · 0 more in the next publication/);
-    const queued = 'Array.from(document.querySelectorAll("#table tr")).find(tr => tr.innerText.includes("Queued on GitHub"))';
+    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication 1 · 1 build · 0 more in the next publication/);
+    const queued = `[...document.querySelectorAll("#table tr")].find(tr => tr.querySelector(".dot.active") && tr.querySelector('a[href*="/actions/runs/"]'))`;
     await waitFor(`Boolean(${queued}?.querySelector("a[href*='/actions/runs/']"))`);
     const duration = `${queued}.querySelector("time")`;
     const before = await evaluate(`${duration}.textContent`);
@@ -149,12 +204,9 @@ try {
     const cell = `document.querySelector('[data-item="${id}"]')`;
     const params = new URLSearchParams({repository:"owner/a"});
     await evaluate('Array.from($("metrics").children).find(b => b.textContent.includes("Waiting")).click()');
-    await waitFor('document.querySelector("[data-dependency]")');
-    await evaluate('document.querySelector("[data-dependency] summary").click()');
-    await waitFor('document.querySelector("[data-dependency][open] .state-cell")');
-    assert.match(await evaluate('document.querySelector("[data-dependency][open]").innerText'),/holds up/);
-    assert.match(await evaluate('document.querySelector(".waiting-consumers").innerText'),/Held up/);
-    assert.equal(await evaluate('document.querySelectorAll(".waiting-consumers .family").length'),0);
+    await waitFor('document.querySelector(".release-links a[href*=ready], .release-links a[href*=waiting]")');
+    assert(await evaluate('[...document.querySelectorAll(".release-links a")].every(a => a.pathname === "/repository.html" && a.search.includes("view=waiting"))'));
+    assert.equal(await evaluate('document.querySelector(".build-matrix,.family")'),null);
     await checkScroll("waiting");
     await evaluate('document.querySelector("#repo-nav").click()');
     await waitFor('document.querySelectorAll(".repo-overview").length > 1');
@@ -195,10 +247,16 @@ try {
     })()`);
     assert.deepEqual(filterGeometry.after,filterGeometry.before);
     assert(filterGeometry.long && filterGeometry.short && filterGeometry.restored,JSON.stringify(filterGeometry));
+    await waitFor(`Boolean(${failureGroup})`);
+    assert(await evaluate(`${failureGroup}.open`));
+    assert(await evaluate('$("connection").closest("header").contains($("stamp")) && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(102, 239, 158)"'));
+    assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
+    assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
     await checkScroll("repository");
     await evaluate(`${cell}.click()`);
     await waitFor('document.querySelector("#build-detail details a.external")');
     assert.equal(await evaluate('document.querySelector("#build-detail details h4").textContent'), "Built with");
+    assert.match(await evaluate(`${cell}.textContent`),/Building/);
     await shot("build-detail");
     await evaluate('$("build-detail").close()');
     const failed = 'document.querySelector(".state-cell.failed")';
@@ -211,11 +269,27 @@ try {
     await waitFor('$("build-detail").innerText.toLowerCase().includes("acknowledged")');
     assert.equal(await evaluate('$("attention").textContent.includes("Package tests failed")'),false);
     assert(await evaluate(`Boolean(document.querySelector('[data-item="${failedId}"].failed'))`));
+    const failedRow = await evaluate("({...byId.get("+JSON.stringify(failedId)+")})");
     await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Retry").click()');
     await waitFor(`!document.querySelector('[data-item="${failedId}"].failed')`);
     assert(await evaluate(`window.preserved === ${cell}`));
+    await waitFor(hint+' === "none · branches from Building"');
+    assert(await evaluate("window.failureCard === "+failedCard+" && !window.failureCard.classList.contains('needs-review')"));
+    assert.equal(await evaluate("getComputedStyle(window.failureCard).transitionDuration.split(',')[0]"),"0.4s");
+    await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    assert.equal(await evaluate("getComputedStyle(window.failureCard).transitionDuration"),"0s");
+    assert.equal(await evaluate("getComputedStyle(window.failureCard).backgroundColor"),"rgb(255, 255, 255)");
+    // Replay the captured failed row through EventSource. The gap below reloads the committed snapshot.
+    await evaluate(`events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+1),data:JSON.stringify({
+        version:snapshot.version+1,generated_at:snapshot.generated_at,items:{failed:${JSON.stringify(failedRow)}}})}))`);
+    await waitFor(hint+' === "↳ from Building · needs review"');
+    assert(await evaluate("window.failureCard === "+failedCard+" && window.failureCard.classList.contains('needs-review')"));
+    assert.equal(await evaluate("getComputedStyle(window.failureCard).backgroundColor"),"rgb(255, 241, 241)");
+    await command("Emulation.setEmulatedMedia",{features:[]});
     await evaluate('events.dispatchEvent(new Event("error"))');
-    assert(await evaluate('$("connection").textContent === "Reconnecting" && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(255, 142, 136)"'));
+    assert(await evaluate('document.body.classList.contains("stale") && $("connection").textContent === "Reconnecting…"'));
+    await shot("stale-connection");
+    assert(await evaluate('$("connection").textContent === "Reconnecting…" && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(255, 142, 136)"'));
     await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
     await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${cell}) && $("connection").textContent === "Live"`);
 

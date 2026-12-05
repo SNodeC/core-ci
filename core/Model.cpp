@@ -100,6 +100,11 @@ namespace coreci {
                 auto& doc = s.object<Document>(a.document_id);
                 auto& attempt = s.object<Attempt>(a.id);
                 attempt.document = &doc;
+                if (doc.kind == Kind::Build && a.settled && a.claimed_at && a.completed_at && a.outcome) {
+                    const auto& item = s.get<Item>(s.get<Request>(doc.id).item_id);
+                    auto& last = s.lastBuildDuration[{s.get<Release>(item.release_id).package_id, item.target_id}];
+                    last = std::max(last, std::pair{*a.completed_at, std::max<Time>(0, *a.completed_at - *a.claimed_at)});
+                }
                 if (doc.attempts.size() < a.number) {
                     doc.attempts.resize(a.number);
                 }

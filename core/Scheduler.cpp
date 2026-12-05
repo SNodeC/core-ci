@@ -260,17 +260,21 @@ namespace coreci {
             Pick pick;
             Id revision{};
             const Version *published = nullptr, *pending = nullptr, *idle = nullptr;
-            bool failed = false, unregistered = false;
+            Id pendingItem{}, failed{};
+            bool unregistered = false;
             for (const auto* child : n.dependencies) {
                 const auto& c = s.item(*child);
                 const auto* v = &child->version;
                 if (c.eligible <= cutoff && child->package.name == package) {
                     if ((taken(c) || s.waiting(*child)) && later(v, pending)) {
                         pending = v;
+                        pendingItem = c.id;
                     } else if (c.state == ItemState::Enrolled && c.disposition == Disposition::None && later(v, idle)) {
                         idle = v;
                     }
-                    failed |= c.state == ItemState::Failed || c.disposition == Disposition::Blocked;
+                    if (!failed && (c.state == ItemState::Failed || c.disposition == Disposition::Blocked)) {
+                        failed = c.id;
+                    }
                     auto out = child->outputs.begin();
                     bool chosen = false;
                     while (c.reason != "cycle" && !chosen && out != child->outputs.end() &&
@@ -291,11 +295,11 @@ namespace coreci {
                 }
             }
             if (later(pending, published)) {
-                pick = {Disposition::None, Cause::Waiting};
+                pick = {Disposition::None, Cause::Waiting, pendingItem};
             } else if (later(idle, published)) {
                 pick = {Disposition::None};
             } else if (!best.output) {
-                pick = {Disposition::Blocked, failed ? Cause::Failed : unregistered ? Cause::Unregistered : Cause::Range};
+                pick = {Disposition::Blocked, failed ? Cause::Failed : unregistered ? Cause::Unregistered : Cause::Range, failed};
             }
             return pick;
         }
@@ -335,10 +339,13 @@ namespace coreci {
                     }
                 }
             }
-            if (pick.cause == Cause::Conflict && std::ranges::any_of(n.dependencies, [&](auto* c) {
+            if (pick.cause == Cause::Conflict) {
+                const auto pending = std::ranges::find_if(n.dependencies, [&](auto* c) {
                     return taken(s.item(*c)) || s.waiting(*c);
-                })) {
-                pick = {Disposition::None, Cause::Waiting};
+                });
+                if (pending != n.dependencies.end()) {
+                    pick = {Disposition::None, Cause::Waiting, (*pending)->item.id};
+                }
             }
             return pick;
         }
@@ -421,27 +428,20 @@ namespace coreci {
             }
             return changed;
         }
-        void condition(Changes& s, const Node& n, bool waiting, Disposition disposition) {
-            Id blocker{};
-            if (waiting || disposition == Disposition::Blocked) {
-                const auto cause = std::ranges::find_if(n.dependencies, [&](auto* c) {
-                    return std::ranges::none_of(c->outputs, [&](const auto& output) {
-                        return bindable(s, *output.second);
-                    });
-                });
-                blocker = cause == n.dependencies.end() ? n.item.id : (*cause)->item.id;
-            }
-            s.wait(n, waiting, blocker);
+        Pair queueOrder(const Item& item) {
+            return {item.release_id, item.id};
         }
         void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh) {
             const auto& prior = s.item(n);
-            bool waiting = false;
+            Pick condition{};
             if ((refresh || prior.state == ItemState::Enrolled) && prior.reason != "cycle" &&
                 prior.disposition != Disposition::Unsupported && prior.eligible <= cutoff) {
                 // Y5 proposes enrollment locally. Persist it only if Y4 can bind a different closure.
                 const Item proposal{.id = prior.id, .state = ItemState::Enrolled, .eligible = prior.eligible};
                 const auto pick = select(s, refresh ? proposal : prior, cutoff);
-                waiting = !refresh && (pick.cause == Cause::Waiting);
+                if (!refresh) {
+                    condition = pick;
+                }
                 if (refresh) {
                     if (pick.disposition == Disposition::Queued && s.base.plan.bound != n.current->bound) {
                         auto i = prior;
@@ -456,7 +456,7 @@ namespace coreci {
                     s.put(i);
                 }
             }
-            condition(s, n, waiting, s.item(n).disposition);
+            s.wait(n, condition.cause == Cause::Waiting, condition.blocker);
         }
         Text operation(const Changes& s, const Text& prefix) {
             return prefix + "." + s.get<Control>(controlName).epoch + "." + std::to_string(s.next<Document>());
@@ -487,7 +487,7 @@ namespace coreci {
             auto i = s.item(n);
             const auto pick = select(s, i, s.pass());
             if (pick.disposition != Disposition::Queued) {
-                condition(s, n, pick.cause == Cause::Waiting, pick.disposition);
+                s.wait(n, pick.cause == Cause::Waiting, pick.blocker);
                 i.disposition = pick.disposition;
                 i.reason = pick.reason();
             } else {
@@ -699,6 +699,19 @@ namespace coreci {
                 newAttempt(s, doc, now);
             }
         }
+        void settleBuild(Changes& s, Attempt& attempt, Id item, Time now) {
+            auto build = s.get<Item>(item);
+            build.state = attempt.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
+            if (!attempt.outcome) {
+                attempt.reason = "run ended without final report";
+            }
+            build.reason = attempt.reason;
+            build.eligible = s.pass() + 1;
+            s.put(build);
+            attempt.run_state = RunState::Completed;
+            attempt.completed_at = attempt.completed_at.value_or(now);
+            attempt.settled = true;
+        }
         void settle(Changes& s, const Stored<Attempt>& a, Time now, const Options& opts, Result& result) {
             auto settled = [&] {
                 Attempt update = a;
@@ -706,16 +719,11 @@ namespace coreci {
                 s.put(std::move(update));
             };
             const auto& d = *a.document;
-            if (!a.settled && a.run_state == RunState::Completed) {
-                if (d.kind == Kind::Build) {
-                    if (a.outcome || due(a.completed_at.value() + opts.grace, now, result)) {
-                        auto i = s.get<Item>(d.request->item_id);
-                        i.state = a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
-                        i.eligible = s.pass() + 1;
-                        i.reason = a.outcome ? a.reason : "completed without final report";
-                        s.put(i);
-                        settled();
-                    }
+            if (!a.settled && (a.run_state == RunState::Completed || (d.request && a.outcome))) {
+                if (d.request) {
+                    Attempt terminal = a;
+                    settleBuild(s, terminal, d.request->item_id, now);
+                    s.put(terminal);
                 } else if (due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
                     if (a.outcome && a.number >= 4) {
                         const auto reason = a.reason;
@@ -828,7 +836,7 @@ namespace coreci {
                     }
                     if (!s.paused() && s.slots < config.slots) {
                         std::ranges::sort(ready, {}, [&](const Node* n) {
-                            return Pair{s.item(*n).release_id, n->item.id};
+                            return queueOrder(s.item(*n));
                         });
                         for (auto* n : ready) {
                             if (s.slots < config.slots) {
@@ -1010,19 +1018,19 @@ namespace coreci {
                      {"reason", i.reason},
                      {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}});
             }
+            if (i.disposition == Disposition::Queued) {
+                detail["queue_order"] = queueOrder(i);
+            }
             if (n->blocker) {
                 detail["blocker"] = key(s, s.get<Item>(n->blocker));
             }
             if (i.attempt_id) {
                 const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
                 if (i.state == ItemState::Processing) {
-                    detail["stage"] = a.run_state == RunState::Completed ? "completed_awaiting_report"
-                                      : a.outcome                        ? "report_received_awaiting_completion"
-                                      : a.claimed_at                     ? "build_running"
-                                                                         : "queued_on_github";
+                    detail["stage"] = a.claimed_at ? "build_running" : "queued_on_github";
                 }
                 if (i.state == ItemState::Failed) {
-                    detail.update({{"attempt", a.number}, {"acknowledged", a.acknowledged}});
+                    detail["acknowledged"] = a.acknowledged;
                     s.base.versions(*n, [&](const Node& peer) {
                         const bool newer = peer.version > n->version;
                         if (newer && peer.everPublished) {
@@ -1033,9 +1041,11 @@ namespace coreci {
                         return newer && !peer.everPublished;
                     });
                 }
-                if (full || i.state == ItemState::Failed) {
-                    detail.update(
-                        {{"request", a.document->operation}, {"run", wire(a.run_id)}, {"finished_at", a.completed_at.value_or(0)}});
+                if (full || i.state == ItemState::Failed || i.disposition == Disposition::Blocked) {
+                    detail.update({{"request", a.document->operation},
+                                   {"attempt", a.number},
+                                   {"run", wire(a.run_id)},
+                                   {"finished_at", a.completed_at.value_or(0)}});
                 }
             }
             if (owner) {
@@ -1152,6 +1162,8 @@ namespace coreci {
                 if (a.report_digest == report.digest) {
                     result = {};
                 }
+            } else if (a.settled && found->document->request) {
+                result = {409, "late final report"};
             } else if (!a.settled && a.run_state != RunState::Superseded) {
                 a.outcome = report.outcome;
                 a.report_digest = report.digest;
@@ -1177,6 +1189,9 @@ namespace coreci {
                     finishPublication(s, a, report, now);
                 } else if (a.outcome == Outcome::Restored) {
                     finishRestore(s, a, report);
+                }
+                if (found->document->request) {
+                    settleBuild(s, a, found->document->request->item_id, now);
                 }
                 s.put(a);
                 result = {};
@@ -1215,6 +1230,9 @@ namespace coreci {
                     a.completed_at = now;
                     a.run_state = RunState::Completed;
                     a.conclusion = str(run, "conclusion");
+                    if (const auto* request = s.base.rows<Document>().at(a.document_id).request) {
+                        settleBuild(s, a, request->item_id, now);
+                    }
                 } else if (a.claimed_at && now >= limit) {
                     a.cancel_requested = true;
                 }
@@ -1223,13 +1241,21 @@ namespace coreci {
         }
         return {};
     }
-    Result Scheduler::action(Changes& s, const Text& name, const Json& body) const {
+    Result Scheduler::action(Changes& s, const Text& name, const Json& body, const Text& login) const {
         Result r{400, "invalid owner action"};
         const bool restoring = !s.base.pendingRestores().empty();
-        if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring)) {
-            auto schema = s.get<Control>(controlName);
-            schema.paused = body.at("paused");
-            s.put(schema);
+        auto pause = [&](bool paused, const Text& by) {
+            auto control = s.get<Control>(controlName);
+            if (paused != control.paused) {
+                control.paused = paused;
+                control.paused_at = paused ? std::optional{std::time(nullptr)} : std::nullopt;
+                control.paused_by = paused ? std::optional{by} : std::nullopt;
+                s.put(control);
+            }
+        };
+        if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring) &&
+            (body.at("paused") == false || s.paused() || !login.empty())) {
+            pause(body.at("paused"), login);
             r = {};
         } else if (name == "restore") {
             const auto& target = str(body, "target");
@@ -1243,9 +1269,7 @@ namespace coreci {
             } else if (point != s.base.retained.end()) {
                 auto doc = makeDocument(s, Kind::Restore, "r", {{"target", target}, {"commit", (*point)->target_commit}});
                 s.put(Restore{s.next<Restore>(), doc, (*point)->id, RestoreStatus::Waiting, {}});
-                auto schema = s.get<Control>(controlName);
-                schema.paused = true;
-                s.put(schema);
+                pause(true, "restore");
                 r = {};
             } else {
                 r = {409, "ineligible rollback point"};
@@ -1361,9 +1385,18 @@ namespace coreci {
                 const auto& i = s.get<Item>(d.request->item_id);
                 slot["item"] = key(s, i);
                 slot["revision"] = i.selected_revision;
+                const auto last = s.base.lastBuildDuration.find({d.request->node->package.id, i.target_id});
+                if (last != s.base.lastBuildDuration.end()) {
+                    slot["previous_seconds"] = last->second.second;
+                }
             }
             if (d.kind == Kind::Publish) {
-                slot["item_count"] = d.publication->plan.size();
+                slot["publication"] = d.publication->id;
+                auto& plan = slot["plan"] = Json::array();
+                for (const auto* build : d.publication->plan) {
+                    plan.push_back(key(s, build->document->request->node->item));
+                }
+                slot["item_count"] = plan.size();
                 slot["reconciled"] = d.publication->status == PublicationStatus::Published;
             }
             return slot;
@@ -1380,12 +1413,12 @@ namespace coreci {
                     {"point_id", r.point_id},
                     {"reason", r.reason},
                     {"status", label(r.status)},
-                    {"target", s.get<Point>(r.point_id).name}};
+                    {"publication", wire(s.get<Point>(r.point_id).publication_id)}, {"target", s.get<Point>(r.point_id).name}};
         }
-        Json rollbackPoints(const State& state) {
+        Json rollbackPoints(const State& state, bool dashboard = false) {
             Json points = Json::array();
             for (const Point* point : state.retained) {
-                points.push_back(point->name);
+                points.push_back(dashboard ? Json{{"name", point->name}, {"publication", wire(point->publication_id)}} : Json(point->name));
             }
             return points;
         }
@@ -1500,6 +1533,10 @@ namespace coreci {
                     attempt(*attempts.back());
                 }
             }
+            if (p.status == PublicationStatus::Published && p.settled_at &&
+                (!patch.contains("last_publication") || *p.settled_at >= patch.at("last_publication").at("at").get<Time>())) {
+                patch["last_publication"] = {{"id", p.id}, {"at", *p.settled_at}};
+            }
             if (changes || p.status == PublicationStatus::Failed) {
                 patch["publications"][std::to_string(p.id)] = p.status == PublicationStatus::Failed ? publicationView(s, p) : Json();
             }
@@ -1508,7 +1545,7 @@ namespace coreci {
             patch["restores"][std::to_string(r.id)] = restoreView(s, r);
         });
         if (!changes || !changes->delta<Point>().empty()) {
-            patch["rollback_points"] = rollbackPoints(state);
+            patch["rollback_points"] = rollbackPoints(state, true);
         }
         if (!changes || !changes->delta<Attempt>().empty() || !changes->delta<Restore>().empty() ||
             !changes->delta<Publication>().empty()) {
@@ -1518,7 +1555,10 @@ namespace coreci {
             patch["pass"] = state.pass();
         }
         if (!changes || !changes->delta<Control>().empty()) {
-            patch["paused"] = state.paused();
+            const auto& control = state.get<Control>(controlName);
+            patch["paused"] = control.paused;
+            patch["paused_at"] = wire(control.paused_at);
+            patch["paused_by"] = wire(control.paused_by);
         }
         if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {
             patch["discovery_ready"] = state.recovered && !state.rows<Repository>().empty();

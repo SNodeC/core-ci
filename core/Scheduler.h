@@ -60,7 +60,7 @@ namespace coreci {
         const Options& options() const;
         Result admit(Changes&, const std::string& repo, const std::string& tag, const std::string& commit) const;
         Result declarations(Changes&, const Json& catalog, const Json& declarations, const Json& releases) const;
-        Result action(Changes&, const std::string& action, const Json& body) const;
+        Result action(Changes&, const std::string& action, const Json& body, const Text& login = {}) const;
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;
         Result report(Changes&, const std::string& kind, const std::string& id, const Report& report, Time now) const;

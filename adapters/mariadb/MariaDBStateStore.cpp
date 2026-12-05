@@ -74,7 +74,7 @@ namespace coreci::mariadb {
                     const auto& expected = persistence::tables();
                     if (present.empty()) {
                         createSchema(0, [this, done] {
-                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',15," +
+                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',17," +
                                         std::to_string(initiallyPaused) + ")",
                                     [this, done] {
                                         load(done);
@@ -83,7 +83,16 @@ namespace coreci::mariadb {
                     } else if (present.size() == expected.size() && std::ranges::all_of(expected, [this](const auto& table) {
                                    return present.contains(table.name);
                                })) {
-                        read(std::make_shared<State>(), 0, done);
+                        client.query(
+                            "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
+                            [this, done, version = Text{}](const MYSQL_ROW record) mutable {
+                                if (record) {
+                                    version = record[0];
+                                } else {
+                                    migrate(version, done);
+                                }
+                            },
+                            unavailable);
                     } else {
                         fail({StoreError::Kind::Corrupt, "missing Contract Y tables"});
                     }
@@ -92,32 +101,36 @@ namespace coreci::mariadb {
             unavailable);
     }
 
-    void MariaDBStateStore::read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done) {
-        const auto& tables = persistence::tables();
-        const auto& stamp = state->rows<Control>();
-        const bool valid = stamp.size() == 1 && stamp.contains(controlName) && !stamp.at(controlName).epoch.empty();
-        if (index && tables[index - 1].name == "control" && valid && stamp.at(controlName).version == 13) {
-            execute("ALTER TABLE attempts ADD COLUMN IF NOT EXISTS acknowledged BOOLEAN NOT NULL DEFAULT FALSE", [this, done] {
-                execute("UPDATE control SET version=14 WHERE name='scheduler' AND version=13", [this, done] {
-                    load(done);
-                });
+    void MariaDBStateStore::migrate(const Text& version, std::function<void(std::shared_ptr<State>)> done) {
+        auto advance = [this, done, version] {
+            execute("UPDATE control SET version=version+1 WHERE name='scheduler' AND version=" + version, [this, done] {
+                load(done);
             });
-        } else if (index && tables[index - 1].name == "control" && valid && stamp.at(controlName).version == 14) {
-            execute("ALTER TABLE releases ADD COLUMN IF NOT EXISTS declaration JSON", [this, done] {
+        };
+        if (version == "13") {
+            execute("ALTER TABLE attempts ADD COLUMN IF NOT EXISTS acknowledged BOOLEAN NOT NULL DEFAULT FALSE", advance);
+        } else if (version == "14") {
+            execute("ALTER TABLE releases ADD COLUMN IF NOT EXISTS declaration JSON", [this, advance] {
                 execute("UPDATE releases r JOIN packages p ON p.id=r.package_id JOIN repositories s ON s.id=p.repository_id "
                         "SET r.declaration=s.declaration WHERE r.declaration IS NULL",
-                        [this, done] {
-                            execute("UPDATE control SET version=15 WHERE name='scheduler' AND version=14", [this, done] {
-                                load(done);
-                            });
-                        });
+                        advance);
             });
-        } else if (index == tables.size()) {
-            if (valid && stamp.at(controlName).version == 15) {
-                done(state);
-            } else {
-                fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 15 scheduler control row"});
-            }
+        } else if (version == "15") {
+            execute("ALTER TABLE control ADD COLUMN IF NOT EXISTS paused_at BIGINT, ADD COLUMN IF NOT EXISTS paused_by VARCHAR(255)",
+                    advance);
+        } else if (version == "16") {
+            execute("ALTER TABLE attempts DROP COLUMN IF EXISTS queue_seconds", advance);
+        } else if (version == "17") {
+            read(std::make_shared<State>(), 0, done);
+        } else {
+            fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 17 scheduler control row"});
+        }
+    }
+
+    void MariaDBStateStore::read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done) {
+        const auto& tables = persistence::tables();
+        if (index == tables.size()) {
+            done(state);
         } else {
             const auto& table = tables[index];
             if (table.name == "edges") {
