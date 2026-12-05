@@ -162,6 +162,7 @@ if(CORECI_WITH_SNODEC)
         Http
         Http_Dashboard
         Http_Auth
+        ListenerRecovery
         Http_SseCoalescing
         Http_SseExpiry
         Http_SseRevocation

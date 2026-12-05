@@ -755,10 +755,24 @@ namespace coreci {
     }
     Result Scheduler::turn(Changes& s, Time now) const {
         Result result;
-        if (s.recovered) {
-            for (auto aid : s.base.open) {
-                settle(s, s.base.rows<Attempt>().at(aid), now, config, result);
+        for (auto aid : s.base.open) {
+            const auto& attempt = s.base.rows<Attempt>().at(aid);
+            if (reserved(attempt) && !attempt.claimed_at && due(attempt.dispatched_at + config.queue, now, result)) {
+                Attempt fenced = attempt;
+                fenced.run_state = RunState::Superseded;
+                fenced.settled = true;
+                s.put(fenced);
+                auto next = newAttempt(s, attempt.document_id, now);
+                if (const auto* request = attempt.document->request) {
+                    auto item = s.get<Item>(request->item_id);
+                    item.attempt_id = next;
+                    s.put(item);
+                }
+            } else if (s.recovered) {
+                settle(s, attempt, now, config, result);
             }
+        }
+        if (s.recovered) {
             if (!s.durable()) {
                 auto cutoff = s.pass();
                 if ((!cutoff || s.get<Pass>(cutoff).scanned) && s.base.lastEligible > cutoff) {
@@ -972,6 +986,65 @@ namespace coreci {
             s.put(r);
             attempt.settled = true;
         }
+        Json itemView(const Changes& s, const Node* n, bool full = true, bool owner = true) {
+            const auto& i = n->item;
+            auto condition = n->waiting ? "waiting" : label(i.disposition);
+            Json detail{{"id", key(s, i)}, {"revision", i.selected_revision}, {"stage", condition.empty() ? label(i.state) : condition}};
+            if (full) {
+                detail.update({{"package", n->package.name},
+                               {"repo", repository(s, i).name},
+                               {"version", release(s, i).version},
+                               {"target", s.get<Target>(i.target_id).name},
+                               {"identity", wire(i.identity)},
+                               {"order", i.release_id},
+                               {"eligible", i.eligible},
+                               {"condition", condition}});
+            }
+            if (full || i.state == ItemState::Failed || i.state == ItemState::Built || i.disposition == Disposition::Blocked) {
+                detail.update(
+                    {{"state", label(i.state)},
+                     {"reason", i.reason},
+                     {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}});
+            }
+            if (n->blocker) {
+                detail["blocker"] = key(s, s.get<Item>(n->blocker));
+            }
+            if (i.attempt_id) {
+                const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
+                if (i.state == ItemState::Processing) {
+                    detail["stage"] = a.run_state == RunState::Completed ? "completed_awaiting_report"
+                                      : a.outcome                        ? "report_received_awaiting_completion"
+                                      : a.claimed_at                     ? "build_running"
+                                                                         : "queued_on_github";
+                }
+                if (i.state == ItemState::Failed) {
+                    detail.update({{"attempt", a.number}, {"acknowledged", a.acknowledged}});
+                    s.base.versions(*n, [&](const Node& peer) {
+                        const bool newer = peer.version > n->version;
+                        if (newer && peer.everPublished) {
+                            detail["superseded_by"] = key(s, peer.item);
+                        } else if (newer && !detail.contains("replacement")) {
+                            detail["replacement"] = key(s, peer.item);
+                        }
+                        return newer && !peer.everPublished;
+                    });
+                }
+                if (full || i.state == ItemState::Failed) {
+                    detail.update(
+                        {{"request", a.document->operation}, {"run", wire(a.run_id)}, {"finished_at", a.completed_at.value_or(0)}});
+                }
+            }
+            if (owner) {
+                auto& actions = detail["actions"] = Json::array();
+                if (detail.value("retryable", false)) {
+                    actions.push_back("retry");
+                }
+                if (i.state == ItemState::Failed && i.attempt_id && !detail.value("acknowledged", false) && !detail.contains("superseded_by")) {
+                    actions.push_back("acknowledge");
+                }
+            }
+            return detail;
+        }
     } // namespace
     Result Scheduler::claim(Changes& s, const Text& kind, const Text& op, const Json& who, Time now) const {
         Result result{409, "stale attempt or foreign run"};
@@ -1142,18 +1215,8 @@ namespace coreci {
                     a.completed_at = now;
                     a.run_state = RunState::Completed;
                     a.conclusion = str(run, "conclusion");
-                } else if (now >= limit) {
+                } else if (a.claimed_at && now >= limit) {
                     a.cancel_requested = true;
-                }
-            } else if (run.value("no_live_match", false) && !a.run_id && now >= a.dispatched_at + config.queue) {
-                a.run_state = RunState::Superseded;
-                a.settled = true;
-                s.put(a);
-                auto next = newAttempt(s, a.document_id, now);
-                if (const auto* req = s.base.rows<Attempt>().at(a.id).document->request) {
-                    auto i = s.get<Item>(req->item_id);
-                    i.attempt_id = next;
-                    s.put(i);
                 }
             }
         }
@@ -1217,7 +1280,8 @@ namespace coreci {
                     r = {409, "failure is no longer current"};
                     if (i.state == ItemState::Failed && i.attempt_id) {
                         const auto& attempt = s.base.rows<Attempt>().at(*i.attempt_id);
-                        if (str(body, "request") == attempt.document->operation && body.contains("attempt") &&
+                        if (!itemView(s, s.base.byId.at(id)).contains("superseded_by") &&
+                            str(body, "request") == attempt.document->operation && body.contains("attempt") &&
                             body.at("attempt") == attempt.number) {
                             auto row = s.get<Attempt>(attempt.id);
                             row.acknowledged = true;
@@ -1234,10 +1298,12 @@ namespace coreci {
         }
         return r;
     }
-    Json itemHistory(const State& state, const Text& name) {
+    Json itemHistory(const State& state, const Text& name, bool owner) {
         Json result;
         if (auto id = namedItem(Changes(state), name)) {
             result = {{"attempts", Json::array()}, {"entries", Json::array()}};
+            const auto* node = state.byId.at(id);
+            const auto actions = owner ? itemView(Changes(state), node).at("actions") : Json::array();
             auto belongs = [id](const auto& request) {
                 return request.item_id == id;
             };
@@ -1265,6 +1331,11 @@ namespace coreci {
                                                   {"acknowledged", a.acknowledged},
                                                   {"timings", timings},
                                                   {"bindings", input.at("closure")}});
+                    if (owner) {
+                        auto& entry = result["attempts"].back();
+                        entry["actions"] = node->item.attempt_id == a.id ? actions : Json::array();
+                        entry["request"] = row.document->operation;
+                    }
                 }
                 if (const auto* out = row.output) {
                     result["entries"].push_back(
@@ -1275,56 +1346,6 @@ namespace coreci {
         return result;
     }
     namespace {
-        Json itemView(const Changes& s, const Node* n, bool full = true) {
-            const auto& i = n->item;
-            auto condition = n->waiting ? "waiting" : label(i.disposition);
-            Json detail{{"id", key(s, i)}, {"revision", i.selected_revision}, {"stage", condition.empty() ? label(i.state) : condition}};
-            if (full) {
-                detail.update({{"package", n->package.name},
-                               {"repo", repository(s, i).name},
-                               {"version", release(s, i).version},
-                               {"target", s.get<Target>(i.target_id).name},
-                               {"identity", wire(i.identity)},
-                               {"order", i.release_id},
-                               {"eligible", i.eligible},
-                               {"condition", condition}});
-            }
-            if (full || i.state == ItemState::Failed || i.state == ItemState::Built || i.disposition == Disposition::Blocked) {
-                detail.update(
-                    {{"state", label(i.state)},
-                     {"reason", i.reason},
-                     {"retryable", i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)}});
-            }
-            if (n->blocker) {
-                detail["blocker"] = key(s, s.get<Item>(n->blocker));
-            }
-            if (i.attempt_id) {
-                const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
-                if (i.state == ItemState::Processing) {
-                    detail["stage"] = a.run_state == RunState::Completed ? "completed_awaiting_report"
-                                      : a.outcome                        ? "report_received_awaiting_completion"
-                                      : a.claimed_at                     ? "build_running"
-                                                                         : "queued_on_github";
-                }
-                if (i.state == ItemState::Failed) {
-                    detail.update({{"attempt", a.number}, {"acknowledged", a.acknowledged}});
-                    s.base.versions(*n, [&](const Node& peer) {
-                        const bool newer = peer.version > n->version;
-                        if (newer && peer.everPublished) {
-                            detail["superseded_by"] = key(s, peer.item);
-                        } else if (newer && !detail.contains("replacement")) {
-                            detail["replacement"] = key(s, peer.item);
-                        }
-                        return newer && !peer.everPublished;
-                    });
-                }
-                if (full || i.state == ItemState::Failed) {
-                    detail.update(
-                        {{"request", a.document->operation}, {"run", wire(a.run_id)}, {"finished_at", a.completed_at.value_or(0)}});
-                }
-            }
-            return detail;
-        }
         Json slotView(const Changes& s, const Stored<Attempt>& a) {
             const auto& d = *a.document;
             Json slot{{"kind", d.kind == Kind::Publish ? "publication" : label(d.kind)},
@@ -1507,7 +1528,7 @@ namespace coreci {
         Json reservations{{"slots", options.slots}, {"publication", 0}, {"running", 0}, {"queued", 0}};
         bool built = false;
         for (const auto& n : state.nodes) {
-            auto row = itemView(s, n.get());
+            auto row = itemView(s, n.get(), true, false);
             if (n->item.disposition == Disposition::Queued && !n->waiting) {
                 ready.push_back(row.at("id"));
             }

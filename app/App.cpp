@@ -41,6 +41,8 @@ namespace coreci::app {
             Application()
                 : server("coreci")
                 , config(static_cast<net::config::ConfigInstance&>(*server.getConfig())) {
+                server.getConfig()->setRetry()->setRetryLimit(5);
+                redirect.getConfig()->setRetry()->setRetryLimit(5);
             }
             int start(int argc, char** argv) {
                 const auto startedAt = now();
@@ -225,7 +227,9 @@ namespace coreci::app {
                         busy.clear();
                         const auto state = queue->state();
                         for (auto id : state->open) {
-                            recovering.emplace(id, 0);
+                            if (state->get<Attempt>(id).claimed_at) {
+                                recovering.emplace(id, 0);
+                            }
                         }
                         for (const auto& [id, item] : state->rows<Item>()) {
                             if (item.state == ItemState::Built) {
@@ -233,9 +237,6 @@ namespace coreci::app {
                             }
                         }
                         tick();
-                        if (listening) {
-                            reload();
-                        }
                         if (retry) {
                             retry->cancel();
                         }
@@ -249,11 +250,13 @@ namespace coreci::app {
                                             reload();
                                         },
                                         static_cast<double>(interval)));
-                                } else {
+                                } else if (state == core::socket::State::FATAL) {
                                     fatal = true;
                                     core::SNodeC::stop();
                                 }
                             });
+                        } else {
+                            reload();
                         }
                     },
                     [this](const auto& error) {
@@ -294,7 +297,7 @@ namespace coreci::app {
                             state.recovered = true;
                             return Result{};
                         });
-                    } else if (state->recovered && !passPending) {
+                    } else if (!passPending) {
                         passPending = true;
                         queue->enqueue(
                             [this](Changes& state) {
@@ -327,22 +330,18 @@ namespace coreci::app {
                                                           : record.poll_at;
                                 if (deadline > now()) {
                                     wake(deadline);
-                                } else {
+                                } else if (dispatch || record.run_id) {
                                     busy.insert(key);
                                     if (dispatch) {
                                         send(key, record, doc);
                                     } else {
-                                        observe(key, record, doc);
+                                        observe(key, record);
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            std::string workflow(const Document& record) const {
-                return remote + "/actions/workflows/" + Text(label(record.kind)) + ".yml";
             }
 
             void runRequest(std::string path, gh::Completion done, std::optional<std::string> body = {}) {
@@ -367,7 +366,7 @@ namespace coreci::app {
                         }
                         return pending ? Result{} : Result{409, "dispatch no longer pending"};
                     },
-                    [this, key, number = record.number, kind = Text(label(doc.kind)), operation = doc.operation, endpoint = workflow(doc)](
+                    [this, key, number = record.number, kind = Text(label(doc.kind)), operation = doc.operation, endpoint = remote + "/actions/workflows/" + Text(label(doc.kind)) + ".yml/dispatches"](
                         const auto& result) {
                         if (result.code != 200) {
                             busy.erase(key);
@@ -379,7 +378,7 @@ namespace coreci::app {
                                         {"attempt", std::to_string(number)}};
                             const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
                             runRequest(
-                                endpoint + "/dispatches",
+                                endpoint,
                                 [this, key](int status, std::string body, const auto&) {
                                     busy.erase(key);
                                     const auto run = Json::parse(body, nullptr, false);
@@ -442,49 +441,10 @@ namespace coreci::app {
                     });
             }
 
-            void lookup(Id key, const std::string& page, const std::string& title, Time since, std::set<std::string> visited = {}) {
-                visited.insert(page);
-                runRequest(page, [this, key, title, since, visited = std::move(visited)](int status, std::string body, std::string link) {
-                    const auto data = Json::parse(body, nullptr, false);
-                    std::optional<bool> terminal;
-                    if (status == 200 && data.is_object() && data.contains("workflow_runs") && data.at("workflow_runs").is_array()) {
-                        try {
-                            terminal = std::ranges::none_of(data.at("workflow_runs"), [&](const Json& run) {
-                                return run.at("display_title") == title && gh::isoTime(run.at("created_at").get<std::string>()) >= since &&
-                                       run.at("status") != "completed";
-                            });
-                        } catch (const std::exception&) {
-                            terminal.reset();
-                        }
-                    }
-                    Json observation = Json::object();
-                    std::optional<std::string> nextPage;
-                    if (terminal == true) {
-                        const auto next = gh::nextLink(link, *base);
-                        if (const auto* uri = std::get_if<std::optional<std::string>>(&next)) {
-                            if (uri->has_value()) {
-                                nextPage = gh::httpsUrl(uri->value()).value().path;
-                            } else {
-                                observation["no_live_match"] = true;
-                            }
-                        }
-                    } else if (terminal == false) {
-                        observation["no_live_match"] = false;
-                    }
-                    if (nextPage && !visited.contains(*nextPage)) {
-                        lookup(key, *nextPage, title, since, visited);
-                    } else {
-                        busy.erase(key);
-                        applyObservation(key, std::move(observation));
-                    }
-                });
-            }
-
-            void observe(Id key, const Attempt& record, const Document& doc) {
+            void observe(Id key, const Attempt& record) {
                 if (auto it = recovering.find(key); it != recovering.end()) {
                     it->second = now() + queue->scheduler().options().poll;
                 }
-                if (record.run_id) {
                     runRequest(remote + "/actions/runs/" + std::to_string(*record.run_id) + "/attempts/1",
                                [this, key](int status, std::string body, const auto&) {
                                    busy.erase(key);
@@ -494,12 +454,6 @@ namespace coreci::app {
                                    }
                                    applyObservation(key, std::move(run));
                                });
-                } else {
-                    lookup(key,
-                           workflow(doc) + "/runs?branch=main&event=workflow_dispatch&per_page=100",
-                           Text(label(doc.kind)) + " " + doc.operation + "/" + std::to_string(record.number),
-                           record.dispatched_at);
-                }
             }
 
             void routes() {

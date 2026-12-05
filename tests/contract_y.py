@@ -164,6 +164,56 @@ def check_sse_keepalive(fx, _):
         stream.close()
 
 
+def check_listener_recovery(build):
+    import http.client
+    import socket
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        fx.ready()
+        def redirect():
+            connection = http.client.HTTPConnection('127.0.0.1', fx.redirect_port, timeout=1)
+            try:
+                connection.request('GET', '/test')
+                response = connection.getresponse()
+                result = response.status == 308 and response.getheader('Location') == fx.app + '/test'
+            finally:
+                connection.close()
+            return result
+        for https in (True, False):
+            with socket.socket() as blocker:
+                blocker.bind(('127.0.0.1', 0))
+                blocker.listen()
+                port = blocker.getsockname()[1]
+                if https:
+                    fx.app = 'https://localhost:' + str(port)
+                    fx.settings['coreci']['callback-base-url'] = fx.app
+                else:
+                    fx.redirect_port = port
+                section = 'coreci.local' if https else 'coreci-redirect.local'
+                fx.settings[section]['port'] = port
+                fx.settings['coreci.socket']['reuse-address'] = False
+                fx.write_config()
+                fx.restart()
+                pid = fx.process.pid
+                assert eventually(lambda: any('Address already in use' in line and f':{port} ' in line
+                                              for line in (fx.work/'daemon.log').read_text().splitlines()))
+                assert eventually(redirect if https else lambda: fx.status()['discovery_ready'])
+            assert eventually(lambda: fx.status()['discovery_ready']) and eventually(redirect)
+            assert fx.process.pid == pid and fx.process.poll() is None
+        with socket.socket() as blocker:
+            blocker.bind(('127.0.0.1',0))
+            blocker.listen()
+            fx.settings['coreci.local']['port'] = blocker.getsockname()[1]
+            fx.settings['coreci-redirect'] = {'disabled': True}
+            fx.write_config()
+            fx.restart()
+            assert eventually(lambda: any('Address already in use' in line and f':{blocker.getsockname()[1]} ' in line
+                                          for line in (fx.work/'daemon.log').read_text().splitlines()))
+            with socket.socket() as probe:
+                assert probe.connect_ex(('127.0.0.1',fx.redirect_port)) != 0
+            fx.process.terminate()
+            assert fx.process.wait(timeout=5) == 0
+
+
 def check_dashboard(build):
     assets = Path(__file__).resolve().parents[1] / "app" / "dashboard"
     screenshots = os.environ.get("CORECI_DASHBOARD_SCREENSHOTS")
@@ -456,14 +506,18 @@ def check_recovery(build):
             assert fx.status()["reservations"] == dict(slots=2, queued=1, running=1, publication=0)
             restart(fx, lost, known, replacement)
             assert fx.callback(lost, "claim", attempt=1, run_id=200, run_attempt=1).status == 409
-            assert eventually(lambda: fx.cancellations == [second_run])
-            restart(fx, lost, known, replacement)
-            assert fx.cancellations == [second_run]
-            assert fx.status()["reservations"] == dict(slots=2, queued=1, running=1, publication=0)
-            fx.runs[second_run].update(status="completed", conclusion="cancelled")
-            assert eventually(lambda: item_state(fx, replacement) == "failed")
-            assert fx.status()["reservations"] == dict(slots=2, queued=0, running=1, publication=0)
-            assert fx.dispatches.empty()
+            # Even a known GitHub run must claim before its queue reservation expires.
+            third_run, third = fx.dispatches.get(timeout=15)
+            assert third["request_id"] == lost["request_id"] and third["attempt"] == "3"
+            facts = dict(attempt=3, run_id=third_run, run_attempt=1)
+            assert fx.callback(replacement, "claim", attempt=2, run_id=second_run, run_attempt=1).status == 409
+            assert fx.callback(third, "claim", **facts).status == 200
+            restart(fx, known, third, hard=True)
+            assert fx.callback(third, "claim", **facts).status == 200
+            assert fx.callback(known, "claim", attempt=1, run_id=known_run, run_attempt=1).status == 200
+            assert not fx.cancellations and fx.dispatches.empty()
+            assert fx.status()["reservations"] == dict(slots=2, queued=0, running=2, publication=0)
+
 
 
 class PersistentProvider(Provider):
@@ -601,23 +655,17 @@ def check_pagination(build):
             fx.tags["owner/a"] = {f"v1.{minor}.0": "2" * 40 for minor in range(101)}
             fx.tags["owner/a"]["v2.0.0"] = "3" * 40
             fx.ambiguous_build = True
-            fx.run_list_response.clear()
             fx.ready()
             run, dispatch = fx.dispatches.get(timeout=12)
             assert (tag_path, 1) in fx.page_requests and (tag_path, 2) in fx.page_requests
             assert fx.plan(dispatch)["version"] == "2.0.0"
-            for i in range(201):
-                fx.create_run(f"build unrelated-{i}", status="completed", conclusion="success")
-            fx.foreign_links.add(run_path)
-            fx.run_list_response.set()
-            assert eventually(lambda: fx.page_requests.count((run_path, 1)) >= 2)
-            assert all(page == 1 for path, page in fx.page_requests if path == run_path)
+            # A second delivery may render precisely the same caption.
+            other = fx.create_run(dispatch["title"])
+            restart(fx, dispatch, hard=True)
+            assert run_path not in fx.api_requests
             assert fx.status()["items"][0]["run"] is None
-            fx.foreign_links.remove(run_path)
-            assert eventually(lambda: (run_path, 3) in fx.page_requests)
-            assert fx.status()["items"][0]["run"] is None
-            assert (run_path, 2) in fx.page_requests and (run_path, 3) in fx.page_requests
             assert fx.callback(dispatch, "claim", attempt=1, run_id=run, run_attempt=1).status == 200
+            assert fx.callback(dispatch, "claim", attempt=1, run_id=other, run_attempt=1).status == 409
             assert len(fx.dispatch_posts) == 1
 
 
@@ -675,7 +723,26 @@ def check_rerun(build):
                                          {"Content-Type": "application/json", "Origin": fx.app}, browser=False)
             assert unauthenticated.status == 401
             assert fx.request("/").status == 200
-            assert fx.post("/api/acknowledge", action)[0] == 200
+            route = "/api/dashboard/items/" + quote(item, safe="")
+            public = fx.status()["items"][0]
+            assert "actions" not in public
+            assert "actions" not in json.load(fx.request("/api/v1/items/" + quote(item,safe=""),browser=False))["attempts"][0]
+            stream = Stream(fx)
+            try:
+                def projected(data):
+                    return next(row for row in data["items"].values() if row["id"] == item)
+                allowed = projected(stream.next()[2])["actions"]
+                assert allowed == ["retry","acknowledge"]
+                assert json.load(fx.request(route))["attempts"][0]["actions"] == allowed
+                detail = json.load(fx.request("/api/dashboard/repository/owner%2Fa"))
+                assert detail["items"][0]["actions"] == allowed
+                assert fx.post("/api/acknowledge",dict(action,attempt=2))[0] == 409
+                assert fx.post("/api/acknowledge",action)[0] == 200
+                _, event, delta = stream.next()
+                assert event == "patch" and projected(delta)["actions"] == ["retry"]
+                assert json.load(fx.request(route))["attempts"][0]["actions"] == ["retry"]
+            finally:
+                stream.close()
             restart(fx, values, hard=True)
             assert fx.request("/").status == 200
             with fx.request("/events") as stream:
@@ -823,13 +890,27 @@ def check_pending_publication(build):
 
 
 def check_restore(build):
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
+        def fence(run, values):
+            old = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
+            fx.advance(121)
+            fx.status()
+            new_run, replacement = fx.dispatches.get(timeout=12)
+            assert fx.workflow_path(replacement) == fx.workflow_path(values)
+            assert int(replacement["attempt"]) == old["attempt"] + 1
+            assert fx.plan_bytes(replacement) == fx.plan_bytes(values)
+            for _ in range(2):
+                rejected = fx.callback(values, "claim", **old)
+                assert rejected.status == 409 and b"document" not in rejected.read()
+                assert fx.callback(values, "report", **old, status="finished", outcome="failed").status == 409
+            return new_run, replacement
         fx.sources["owner/a"]["targets"] = ["t1"]
         fx.ready()
         assert fx.webhook("owner/a") == 200
         build1, request1 = fx.dispatches.get(timeout=10)
         finish_build(fx, build1, request1)
         run1, pub1 = fx.dispatches.get(timeout=10)
+        run1, pub1 = fence(run1, pub1)
         first = publication_fields(fx, pub1, run1)
         assert fx.callback(pub1, "report", **first).status == 200
         fx.runs[run1].update(status="completed", conclusion="success")
@@ -850,11 +931,12 @@ def check_restore(build):
             if pub == pub2:
                 assert fx.post("/api/restore", {"target": pub2["publication_id"]})[0] == 200
             run, restore = fx.dispatches.get(timeout=10)
-            assert set(restore) == {"restore_id", "attempt"}
+            assert set(restore) == {"restore_id", "attempt", "title"}
             doc = fx.plan(restore)
             assert doc == dict(target=pub["publication_id"], commit=fields["commit"])
             assert any(r["target"] == doc["target"] and r["status"] == "active" for r in fx.status()["restores"].values())
-            owner = dict(attempt=1, run_id=run, run_attempt=1)
+            run, restore = fence(run, restore)
+            owner = dict(attempt=int(restore["attempt"]), run_id=run, run_attempt=1)
             assert fx.callback(restore, "claim", **owner).status == 200
             report = dict(owner, status="finished", outcome="restored", **doc)
             assert fx.callback(restore, "report", **report).status == 200
@@ -913,6 +995,8 @@ if __name__ == "__main__":
     elif mode == "Http_Auth":
         with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
             auth_checks(fx)
+    elif mode == "ListenerRecovery":
+        check_listener_recovery(build)
     elif mode == "Http_Dashboard":
         check_dashboard(build)
     elif mode in streams:

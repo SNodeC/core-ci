@@ -95,13 +95,8 @@ function needsAttention(item) {
     return category(item) === "failed" && !(item.stage === "failed" && (item.acknowledged || item.superseded_by));
 }
 function failureActions(item) {
-    const controls = [];
-    if (item.retryable) { controls.push(retry(item)); }
-    if (item.stage === "failed" && item.attempt && needsAttention(item)) {
-        const {id, request, attempt} = item;
-        controls.push(button("Acknowledge", () => action("acknowledge", {item:id, request, attempt})));
-    }
-    return controls;
+    const {id, request, attempt} = item;
+    return (item.actions || []).map(name => button(name[0].toUpperCase()+name.slice(1), () => action(name, {item:id, request, attempt})));
 }
 function readable(stage) {
     return stages[stage] || String(stage).replaceAll("_", " ");
@@ -576,7 +571,7 @@ function attention() {
         list.append(container("li",group));
     }
     for (const p of writers) {
-        list.append(container("li","Publication " + p.id + " · " + (p.reason || "Failed") + " ",retry(p,"publication")));
+        list.append(container("li","Publication " + p.id + " · " + (p.reason || "Failed") + " ",button("Retry",() => action("retry",{publication:p.id}))));
     }
     if (failures.length || writers.length) { warning.append(element("h2","Needs attention"),list); }
     else { warning.className = "all-clear"; warning.textContent = "Nothing needs attention"; }
@@ -628,10 +623,6 @@ async function action(name, body) {
     }
 }
 
-function retry(value, key = "item") {
-    return button("Retry", () => action("retry", {[key]: value.id}));
-}
-
 function commit(repo, hash, label, prefix = "commit/") {
     const safe = /^[0-9a-f]{40,64}$/.test(hash || "");
     return safe ? anchor(label + " " + hash.slice(0, 12),github(repo, prefix + hash)) : container("span", label + " unavailable");
@@ -646,6 +637,7 @@ function attemptCard(id, entry) {
     if (entry.run) {
         card.append(runLink(entry.run));
     }
+    card.append(...failureActions({...entry,id}));
     card.id = id + "/" + entry.revision + "#attempt-" + entry.attempt;
     card.open = !["completed", "superseded"].includes(entry.run_state);
     return card;
@@ -655,7 +647,7 @@ async function loadHistory(id, host, filterRevision = 0) {
     const url = new URL(location.href);
     let focused;
     try {
-        const response = await fetch("/api/v1/items/" + encodeURIComponent(id));
+        const response = await fetch("/api/dashboard/items/" + encodeURIComponent(id));
         if (!response.ok && response.status !== 404) {
             throw new Error("History unavailable");
         }
@@ -724,7 +716,7 @@ function storeRow(data,version) {
         const row = {...data, package:pkg, version:v, target, repo:snapshot.packages[pkg], state:data.state || (processing ? "processing" : data.stage)};
         versions.set(row.id,version);
         const current = byId.get(row.id);
-        if (current) { Object.assign(current,row,{blocker:data.blocker,reason:data.reason,retryable:data.retryable,acknowledged:data.acknowledged,superseded_by:data.superseded_by,replacement:data.replacement}); }
+        if (current) { Object.assign(current,row,{blocker:data.blocker,reason:data.reason,acknowledged:data.acknowledged,superseded_by:data.superseded_by,replacement:data.replacement}); }
         else {
             byId.set(row.id,row);
             snapshot.items.push(row);
