@@ -98,7 +98,7 @@ async function checkScroll(view) {
         })()`);
         assert.deepEqual(box,[0,0,height,true,true,width], view+" "+width+" scroll bounds");
         assert(await evaluate('[$("connection"),$("stamp")].every(e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right <= innerWidth)'));
-        if (view === "overview" || view === "repository") {
+        if (view === "repository") {
             assert(await evaluate(`(() => {
                 const b = [...$("attention").querySelectorAll("button")].find(el => el.textContent === "Acknowledge");
                 const r = b.getBoundingClientRect();
@@ -128,17 +128,13 @@ try {
     assert.equal(await evaluate('Number(document.querySelector("[data-filter=active] strong").textContent) + snapshot.slots.filter(s => s.kind !== "build").length'),3);
     await evaluate(failedCard + ".click()");
     assert.equal(await evaluate('$("list-title").textContent'),"Failed");
-    assert.equal(await evaluate('document.querySelectorAll("#table .state-cell:not(.failed)").length'),0);
+    assert(await evaluate('Boolean(document.querySelector(".release-links a")) && !document.querySelector(".build-matrix")'));
     await evaluate('$("attention").querySelector("a.review").click()');
     await waitFor('location.search === "?view=failed" && $("list-title").textContent === "Failed"');
     await evaluate("history.back()");
     await waitFor('$("list-title").textContent.startsWith("Active jobs")');
     const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
-    await waitFor(`Boolean(${failureGroup})`);
-    assert(await evaluate(`${failureGroup}.open`));
-    assert(await evaluate('$("connection").closest("header").contains($("stamp")) && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(102, 239, 158)"'));
-    assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
-    assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
+    assert.equal(await evaluate('$("attention").querySelector("details,button")'),null);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
     assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 builds · 0 more in the next publication/);
     const queued = `[...document.querySelectorAll("#table tr")].find(tr => tr.querySelector(".dot.active") && tr.querySelector('a[href*="/actions/runs/"]'))`;
@@ -165,12 +161,9 @@ try {
     const cell = `document.querySelector('[data-item="${id}"]')`;
     const params = new URLSearchParams({repository:"owner/a"});
     await evaluate('Array.from($("metrics").children).find(b => b.textContent.includes("Waiting")).click()');
-    await waitFor('document.querySelector("[data-dependency]")');
-    await evaluate('document.querySelector("[data-dependency] summary").click()');
-    await waitFor('document.querySelector("[data-dependency][open] .state-cell")');
-    assert.match(await evaluate('document.querySelector("[data-dependency][open]").innerText'),/holds up/);
-    assert.match(await evaluate('document.querySelector(".waiting-consumers").innerText'),/Held up/);
-    assert.equal(await evaluate('document.querySelectorAll(".waiting-consumers .family").length'),0);
+    await waitFor('document.querySelector(".release-links a[href*=ready], .release-links a[href*=waiting]")');
+    assert(await evaluate('[...document.querySelectorAll(".release-links a")].every(a => a.pathname === "/repository.html" && a.search.includes("view=waiting"))'));
+    assert.equal(await evaluate('document.querySelector(".build-matrix,.family")'),null);
     await checkScroll("waiting");
     await evaluate('document.querySelector("#repo-nav").click()');
     await waitFor('document.querySelectorAll(".repo-overview").length > 1');
@@ -211,11 +204,15 @@ try {
     })()`);
     assert.deepEqual(filterGeometry.after,filterGeometry.before);
     assert(filterGeometry.long && filterGeometry.short && filterGeometry.restored,JSON.stringify(filterGeometry));
+    await waitFor(`Boolean(${failureGroup})`);
+    assert(await evaluate(`${failureGroup}.open`));
+    assert(await evaluate('$("connection").closest("header").contains($("stamp")) && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(102, 239, 158)"'));
+    assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
+    assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
     await checkScroll("repository");
     await evaluate(`${cell}.click()`);
     await waitFor('document.querySelector("#build-detail details a.external")');
     assert.equal(await evaluate('document.querySelector("#build-detail details h4").textContent'), "Built with");
-    assert.equal(await evaluate('document.querySelector("#build-detail .detail-reason").textContent'),"result reported, run completing");
     assert.match(await evaluate(`${cell}.textContent`),/Building/);
     await shot("build-detail");
     await evaluate('$("build-detail").close()');

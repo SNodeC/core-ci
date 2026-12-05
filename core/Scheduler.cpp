@@ -703,6 +703,16 @@ namespace coreci {
                 newAttempt(s, doc, now);
             }
         }
+        void settleBuild(Changes& s, Attempt& attempt, Id item, Time now) {
+            auto build = s.get<Item>(item);
+            build.state = attempt.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
+            build.reason = attempt.outcome ? attempt.reason : "completed without final report";
+            build.eligible = s.pass() + 1;
+            s.put(build);
+            attempt.run_state = RunState::Completed;
+            attempt.completed_at = attempt.completed_at.value_or(now);
+            attempt.settled = true;
+        }
         void settle(Changes& s, const Stored<Attempt>& a, Time now, const Options& opts, Result& result) {
             auto settled = [&] {
                 Attempt update = a;
@@ -710,15 +720,12 @@ namespace coreci {
                 s.put(std::move(update));
             };
             const auto& d = *a.document;
-            if (!a.settled && a.run_state == RunState::Completed) {
-                if (d.kind == Kind::Build) {
-                    if (a.outcome || due(a.completed_at.value() + opts.grace, now, result)) {
-                        auto i = s.get<Item>(d.request->item_id);
-                        i.state = a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
-                        i.eligible = s.pass() + 1;
-                        i.reason = a.outcome ? a.reason : "completed without final report";
-                        s.put(i);
-                        settled();
+            if (!a.settled && (a.run_state == RunState::Completed || (d.request && a.outcome))) {
+                if (d.request) {
+                    if (a.outcome || due(*a.completed_at + opts.grace, now, result)) {
+                        Attempt terminal = a;
+                        settleBuild(s, terminal, d.request->item_id, now);
+                        s.put(terminal);
                     }
                 } else if (due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
                     if (a.outcome && a.number >= 4) {
@@ -1107,6 +1114,9 @@ namespace coreci {
                 } else if (a.outcome == Outcome::Restored) {
                     finishRestore(s, a, report);
                 }
+                if (found->document->request) {
+                    settleBuild(s, a, found->document->request->item_id, now);
+                }
                 s.put(a);
                 result = {};
             }
@@ -1161,8 +1171,8 @@ namespace coreci {
                     s.put(i);
                 }
             }
+            s.put(a);
         }
-        s.put(a);
         return {};
     }
     Result Scheduler::action(Changes& s, const Text& name, const Json& body) const {
@@ -1307,7 +1317,6 @@ namespace coreci {
                 const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
                 if (i.state == ItemState::Processing) {
                     detail["stage"] = a.run_state == RunState::Completed ? "completed_awaiting_report"
-                                      : a.outcome                        ? "report_received_awaiting_completion"
                                       : a.claimed_at                     ? "build_running"
                                                                          : "queued_on_github";
                 }

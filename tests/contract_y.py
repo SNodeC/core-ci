@@ -250,10 +250,6 @@ def check_dashboard(build):
                                       for row in fx.status()["items"]))
             assert fx.webhook("owner/a", "v1.1.0") == 200
             assert eventually(lambda: any(i["repo"] == "owner/a" and i["version"] == "1.1.0" for i in fx.status()["items"]))
-            assert fx.callback(values, "report", attempt=1, run_id=run, run_attempt=1,
-                               status="finished", outcome="failed", reason="Reported before run completion").status == 200
-            assert eventually(lambda: next(i for i in fx.status()["items"] if i["id"] == item["id"])["stage"]
-                              == "report_received_awaiting_completion")
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
                             fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
                            check=True, timeout=40)
@@ -332,12 +328,15 @@ def check(build):
             payload = stream.readline()
             model = json.loads(payload.removeprefix(b"data: "))
             assert any(slot and slot["run"] == run and slot["stage"] == "running" for slot in model["attempts"].values())
+        assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
         assert fx.callback(values, "report", **facts, status="finished", outcome="built", artifact_id=5,
                            artifact_digest="a" * 64, inventory=native_inventory(fx, values)).status == 200
         assert fx.callback(values, "report", **dict(facts, run_id=run + 1000), status="finished", outcome="failed").status == 409
         assert fx.callback(values, "report", **facts, status="finished", outcome="failed").status == 409
         assert fx.callback(values, "report", **facts, status="started").status == 400
-        assert any(item["request"] == request and item["state"] == "processing" for item in fx.status()["items"])
+        status = fx.status()
+        assert next(i for i in status["items"] if i.get("request") == request)["state"] == "built"
+        assert not any(slot.get("run") == run for slot in status["slots"])
         fx.restart()
         assert eventually(lambda: fx.request("/api/v1/status.json", browser=False).status == 200)
         assert fx.plan_bytes(values) == frozen
@@ -542,8 +541,8 @@ def check_claimed_cancellation(build):
             fx.runs[run]["status"] = "in_progress"
             assert eventually(lambda: run in fx.cancellations)
             assert fx.callback(values, "report", **facts, status="finished", outcome="failed", reason="cancelled").status == 200
-            assert item_state(fx, values) == "processing"
-            assert fx.status()["reservations"]["running"] == 1
+            assert item_state(fx, values) == "failed"
+            assert fx.status()["reservations"]["running"] == 0
             fx.runs[run].update(status="completed", conclusion="cancelled")
             assert eventually(lambda: item_state(fx, values) == "failed")
             before = fx.status()

@@ -225,11 +225,9 @@ namespace coreci::app {
                         busy.clear();
                         const auto state = queue->state();
                         for (auto id : state->open) {
-                            recovering.emplace(id, 0);
-                        }
-                        for (const auto& [id, item] : state->rows<Item>()) {
-                            if (item.state == ItemState::Built) {
-                                recovering.emplace(*item.attempt_id, 0);
+                            const auto& a = state->rows<Attempt>().at(id);
+                            if (reserved(a) && !(a.document->request && a.outcome)) {
+                                recovering.emplace(id, 0);
                             }
                         }
                         tick();

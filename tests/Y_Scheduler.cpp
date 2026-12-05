@@ -266,6 +266,15 @@ namespace {
                          return scheduler.report(tx, doc.at("kind"), doc.at("operation"), Report(fields), now++);
                      }).code,
                      200);
+            const auto& a = state.rows<Attempt>().at(aid);
+            if (const auto* request = a.document->request) {
+                CHECK(a.settled && !reserved(a));
+                Changes late(state);
+                CHECK_EQ(scheduler.observed(late, aid, {{"id", *a.run_id}, {"status", "completed"}, {"conclusion", "success"}}, now).code,
+                         200);
+                CHECK(!late.durable());
+                CHECK_EQ(state.get<Item>(request->item_id).state, a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed);
+            }
             turn();
             CHECK_EQ(apply([&](Changes& tx) {
                          return scheduler.report(tx, doc.at("kind"), doc.at("operation"), Report(fields), now++);

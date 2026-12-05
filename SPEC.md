@@ -210,10 +210,11 @@ Y4 Items, outputs, reservations, selection.
  - Availability of an output = member of the current effective feed membership in
    MariaDB and not pending retirement.
  - Attempt kinds: build, publication, restore. Run state: dispatched → claimed →
-   completed | superseded. Execution slots = attempts whose run is not observed
-   completed or superseded <= github_slots. A slot is released at observed
-   completion; a publication or restore remains the unsettled writer until its result
-   is applied. When a slot frees, pending writer work takes it before builds.
+   completed | superseded. Dispatched and claimed attempts occupy execution slots
+   up to github_slots. A build's accepted final report completes its attempt and frees
+   its slot. Without a report, observed run completion frees the slot. A publication
+   or restore releases its slot at observed run completion and remains the unsettled
+   writer until its result is applied. When a slot frees, pending writer work takes it before builds.
  - Selection per depends_on, same target: if a newer eligible version in range is in
    progress → waiting. Otherwise bind the highest available output in range (highest
    revision) whose complete frozen closure is available. For ipk/apk only outputs whose
@@ -407,9 +408,17 @@ Keep the card frame and heading outside the scrollable build content.
 Owner amendment (5 December 2026): Use Waiting → Queued → Building → To publish
 → Published in the cards, group summaries, matrix legends and phone rows. Waiting
 means a dependency is unpublished. Queued builds can start when a slot is free.
-Building covers each occupied build slot until GitHub completes the run. Show
-“result reported, run completing” only in its cell detail. To publish means the
-build was checked and awaits publication. Published means available in the feed.
+Building covers a reserved build until its accepted final report. In the same
+MariaDB transaction, commit the result, validated artifacts or failure, terminal
+attempt, item state and slot release. An identical report is idempotent. Ignore
+later run completion and cancellation for a settled build. Without a report,
+observed run completion releases the slot and starts the existing callback grace.
+Settle previously reported builds encountered during startup without polling.
+Publication and restore retain their writer fences. To publish means the checked
+build awaits publication. Published means available in the feed.
+The overview presents cross-repository totals, status, active jobs, slots and
+repository links. Its state filters link to the matching repository releases.
+Render release matrices and individual failure actions on repository pages.
 Count each occupied build or writer slot once. Keep narrow arrow separators and
 unwrapped state labels on phones.
 Always show Failed after Published, outside the chain, as a branch from Building.
