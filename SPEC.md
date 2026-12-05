@@ -557,6 +557,11 @@ Owner amendment: Debian upgrades restart an active coreci.service after package
 configuration, respecting system service policy. Fresh installs and upgrades
 of stopped instances leave service activation to the operator. Existing Y
 databases gain per-attempt acknowledgements in place and preserve their epoch.
+Owner amendment: core-ci owns database initialization and schema migrations on
+every distribution. At startup it applies the required migration using its
+configured database account. If MariaDB denies a required table operation,
+core-ci reports the denied privilege and table and retries. Granting the
+permission allows the running daemon to complete recovery.
 
 ## 8. Acceptance and rollout
 

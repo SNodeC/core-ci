@@ -3,6 +3,7 @@
 
 #include <database/mariadb/MariaDBClient.h>
 #include <memory>
+#include <mysqld_error.h>
 
 namespace coreci::mariadb {
     struct StoreError {
@@ -26,8 +27,8 @@ namespace coreci::mariadb {
         void read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done);
         std::set<std::string> present;
         const bool initiallyPaused;
-        const std::function<void(const std::string&, unsigned)> unavailable = [this](const auto& message, unsigned) {
-            fail({StoreError::Kind::Unavailable, message});
+        const std::function<void(const std::string&, unsigned)> unavailable = [this](const auto& message, unsigned code) {
+            fail({StoreError::Kind::Unavailable, code == ER_TABLEACCESS_DENIED_ERROR ? message : "MariaDB error " + std::to_string(code)});
         };
         database::mariadb::MariaDBClient client;
         std::function<void(const StoreError&)> onFailure;

@@ -29,7 +29,15 @@ Consumers that previously used the readiness boolean should use
 `discovery_ready`. Fetch attempt history and published outputs from
 `GET /api/v1/items/<percent-encoded-item-id>` when needed.
 
-Use a fresh database for the original X-to-Y cutover. Debian upgrades from Y schema 13 preserve the existing database. Seed revision high-water marks from
+core-ci creates and upgrades its MariaDB schema on startup on every distribution.
+Provision its account with SELECT, INSERT, UPDATE and DELETE on the configured
+database, CREATE for initial setup, and ALTER for migrations. To upgrade an
+existing schema 13 database with a restricted account, ALTER on the
+`attempts` table alone suffices in addition to the normal data privileges.
+If MariaDB denies the operation, the daemon logs the missing table permission.
+After the DBA grants it, the same process retries and completes the migration.
+
+Use a fresh database for the original X-to-Y cutover. Seed revision high-water marks from
 the verified production database backup. `tests/revision_floor.py --dump BACKUP --dump-sha256 DIGEST --sql` emits the transaction for the paused Y database. Floors for future admissions remain in `revision_seeds` until the enrollment transaction transfers them to the item. Record the pre-x rollback point
 with empty Y membership. Keep the daemon paused during cutover. The initial
 `dispatch-paused` option applies only when creating the database. Pause and

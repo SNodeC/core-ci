@@ -648,7 +648,15 @@ def check_rerun(build):
             fx.process.wait(timeout=10)
             epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
             subprocess.run([*cli, "probe", "-e", "ALTER TABLE attempts DROP COLUMN acknowledged; UPDATE control SET version=13"], check=True)
+            # The deployed daemon can write scheduler data but cannot alter its schema.
+            subprocess.run([*cli, "-e", "REVOKE ALL PRIVILEGES ON probe.* FROM 'coreci_test'@'localhost'; "
+                            "GRANT SELECT, INSERT, UPDATE, DELETE ON probe.* TO 'coreci_test'@'localhost'"], check=True)
             fx.restart()
+            assert eventually(lambda: any(line.startswith("ALTER command denied") and "attempts" in line
+                                          for line in (fx.work / "daemon.log").read_text(errors="replace").splitlines()))
+            assert fx.process.poll() is None
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=13"], text=True) == epoch
+            subprocess.run([*cli, "-e", "GRANT ALTER ON probe.attempts TO 'coreci_test'@'localhost'"], check=True)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=14"], text=True) == epoch
             assert fx.status()["items"] == before
