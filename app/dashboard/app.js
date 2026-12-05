@@ -251,7 +251,7 @@ function grouped(values, key) {
     return groups;
 }
 function stateSummary(builds) {
-    return stateCounts(key => count(builds,key));
+    return stateCounts(key => builds.filter(i => category(i) === key).length);
 }
 function stateCounts(total) {
     const parts = [];
@@ -437,12 +437,13 @@ function renderDirectory(affected) {
             versions.forEach(([id,size],index) => {
                 const [pkg,v] = id.split("/"), items = releaseBuilds.get(JSON.stringify([name,pkg,v])) || [];
                 const pending = items.filter(i => category(i) !== "published");
-                problem ||= pending.some(i => i.attention);
-                if (!index || pending.some(i => category(i) !== "unsupported" && (!["failed","blocked"].includes(category(i)) || i.attention))) {
+                const current = pending.filter(i => i.attention || !["failed","blocked"].includes(category(i)));
+                problem ||= current.some(i => i.attention);
+                if (!index || current.some(i => category(i) !== "unsupported")) {
                     total += size;
                     counts.published = (counts.published || 0) + size - pending.length;
                     if (index) { older.push(v); }
-                    for (const i of pending) {
+                    for (const i of current) {
                         const k = category(i);
                         counts[k] = (counts[k] || 0) + 1;
                         if (k === "waiting" && i.blocker) { waits.add(i.blocker.split("/").slice(0,2).join(" ")); }
