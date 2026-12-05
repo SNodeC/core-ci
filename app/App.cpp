@@ -11,7 +11,6 @@
 #include "persistence/StateSession.h"
 
 #include <algorithm>
-#include <map>
 #include <core/SNodeC.h>
 #include <core/timer/Timer.h>
 #include <csignal>
@@ -21,6 +20,7 @@
 #include <iostream>
 #include <log/LogScopeOwner.h>
 #include <log/Logger.h>
+#include <map>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -41,7 +41,8 @@ namespace coreci::app {
             Text caption = doc.request ? "Build package" : doc.publication ? "Publish packages" : "Restore package feed";
             if (doc.restore) {
                 const auto& point = state.get<Point>(doc.restore->point_id);
-                caption += sep + feed + sep + "feed to " + (point.publication_id ? "publication " + std::to_string(*point.publication_id) : point.name);
+                caption += sep + feed + sep + "feed to " +
+                           (point.publication_id ? "publication " + std::to_string(*point.publication_id) : point.name);
             } else {
                 std::map<Text, std::size_t> releases;
                 std::map<Text, std::set<Text>> platforms;
@@ -61,13 +62,16 @@ namespace coreci::app {
                 if (omitted != 1) {
                     caption += sep + (builds ? std::to_string(builds) + " builds" : "retire packages");
                 }
-                auto tail = [](auto n, auto m) { return n ? " +" + std::to_string(n) + " releases (" + std::to_string(m) + " builds)" : ""; };
+                auto tail = [](auto n, auto m) {
+                    return n ? " +" + std::to_string(n) + " releases (" + std::to_string(m) + " builds)" : "";
+                };
                 for (const auto& [name, count] : releases) {
                     auto candidate = caption + (omitted == releases.size() ? sep : ", ") + name;
                     if (releases.size() > 1) {
                         candidate += " ×" + std::to_string(count);
                     }
-                    if (releases.size() == 1 || (releases.size() - omitted < 3 && candidate.size() + tail(omitted - 1, builds - count).size() <= budget)) {
+                    if (releases.size() == 1 ||
+                        (releases.size() - omitted < 3 && candidate.size() + tail(omitted - 1, builds - count).size() <= budget)) {
                         caption = std::move(candidate);
                         --omitted;
                         builds -= count;
@@ -415,7 +419,10 @@ namespace coreci::app {
 
             void send(const Stored<Attempt>& record) {
                 const auto& doc = *record.document;
-                const Json inputs{{doc.request ? "request_id" : doc.publication ? "publication_id" : "restore_id", doc.operation},
+                const Json inputs{{doc.request       ? "request_id"
+                                   : doc.publication ? "publication_id"
+                                                     : "restore_id",
+                                   doc.operation},
                                   {"attempt", std::to_string(record.number)},
                                   {"title", dispatchTitle(*queue->state(), doc, record.number, config.get("workflow-repository"))}};
                 const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};

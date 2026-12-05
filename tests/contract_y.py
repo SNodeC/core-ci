@@ -520,6 +520,40 @@ def check_recovery(build):
 
 
 
+def check_titles(build):
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, virtual_clock=True, coreci_options={"github_slots": "10", "batch-delay": "40"}) as fx:
+        fx.catalog["distribution_labels"] = {"test": "Test Linux"}
+        names = ["alpha","beta","gamma","delta","epsilon"]
+        fx.registry["repositories"] = ["owner/"+name for name in names]
+        for name in names:
+            repo = "owner/"+name
+            fx.sources[repo] = dict(fx.sources["owner/a"], package=name, depends_on=[],targets=["t1","t2"] if name=="beta" else ["t1"])
+            fx.tags[repo] = {"v1.0.0": "a"*40}
+        fx.ready()
+        completed = []
+        for _ in range(6):
+            run, request = fx.dispatches.get(timeout=12)
+            wire = fx.plan(request)
+            name = wire["repository"].split("/")[1]
+            assert request["title"] == f"Build package · {name} 1.0.0 · Test Linux stable · test · attempt 1"
+            finish_build(fx,run,request)
+            completed.append(request)
+        assert eventually(lambda: all(item_state(fx,r)=="built" for r in completed))
+        assert fx.request("/").status == 200
+        fx.advance(45)
+        assert fx.post("/api/reconcile",{})[0] == 200
+        _, publication = fx.dispatches.get(timeout=12)
+        plan = fx.plan(publication)["items"]
+        assert {row["repository"] for row in plan} == set(fx.registry["repositories"]) and len(plan) == 6
+        title = publication["title"]
+        assert title.startswith("Publish packages · 6 builds · ") and title.endswith(" · attempt 1")
+        shown = [name for name in names if name+" 1.0.0" in title]
+        hidden = [row for row in plan if row["repository"].split("/")[1] not in shown]
+        assert 0 < len(shown) <= 3 and f"+{len(names)-len(shown)} releases ({len(hidden)} builds)" in title
+        assert len(title.encode()) <= 120
+
+
 def check_deadline_race(build):
     with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={"queue-deadline": "6"}) as fx:
@@ -775,6 +809,7 @@ def check_rerun(build):
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == allowed
                 detail = json.load(fx.request("/api/dashboard/repository/owner%2Fa"))
                 assert detail["items"][0]["actions"] == allowed
+                assert fx.post("/api/retry",dict(action,attempt=2))[0] == 409
                 assert fx.post("/api/acknowledge",dict(action,attempt=2))[0] == 409
                 assert fx.post("/api/acknowledge",action)[0] == 200
                 _, event, delta = stream.next()
@@ -912,7 +947,8 @@ def check_pending_publication(build):
         assert fx.publication_event(publisher, "failure") == 200
         assert eventually(lambda: fx.status()["publication_awaiting_report"] and fx.status()["reservations"]["publication"] == 0)
         run, retried = fx.dispatches.get(timeout=10)
-        assert retried == dict(publication, attempt="2") and fx.plan_bytes(retried) == frozen
+        assert retried == dict(publication, attempt="2", title=publication["title"].removesuffix("attempt 1")+"attempt 2")
+        assert fx.plan_bytes(retried) == frozen
         assert fx.publication_event(publisher, "failure") in (200, 202)
         assert fx.status()["reservations"]["publication"] == 1
         fields = publication_fields(fx, retried, run, "already published")
@@ -1062,6 +1098,8 @@ if __name__ == "__main__":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":
         check_repository_policy(build)
+    elif mode == "DispatchTitles":
+        check_titles(build)
     elif mode == "ClaimDeadline":
         check_deadline_race(build)
     elif mode == "Http_Restore":

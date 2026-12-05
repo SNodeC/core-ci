@@ -1038,7 +1038,8 @@ namespace coreci {
             if (owner) {
                 auto& actions = detail["actions"];
                 actions = detail.value("retryable", false) ? Json::array({"retry"}) : Json::array();
-                if (i.state == ItemState::Failed && i.attempt_id && !detail.value("acknowledged", false) && !detail.contains("superseded_by")) {
+                if (i.state == ItemState::Failed && i.attempt_id && !detail.value("acknowledged", false) &&
+                    !detail.contains("superseded_by")) {
                     actions.push_back("acknowledge");
                 }
             }
@@ -1275,20 +1276,22 @@ namespace coreci {
         } else if ((name == "retry" || name == "acknowledge") && body.contains("item")) {
             if (auto id = namedItem(s, str(body, "item"))) {
                 auto i = s.get<Item>(id);
-                if (name == "acknowledge") {
+                const auto detail = itemView(s, s.base.byId.at(id));
+                const bool targeted = body.contains("request") || body.contains("attempt") || name == "acknowledge";
+                const bool current = i.attempt_id && detail.contains("request") && detail.contains("attempt") &&
+                                     detail.at("request") == body.value("request", Text{}) &&
+                                     detail.at("attempt") == body.value("attempt", Id{});
+                if (targeted && !current) {
+                    r = {409, "attempt is no longer current"};
+                } else if (name == "acknowledge") {
                     r = {409, "failure is no longer current"};
-                    if (i.state == ItemState::Failed && i.attempt_id) {
-                        const auto& attempt = s.base.rows<Attempt>().at(*i.attempt_id);
-                        if (!itemView(s, s.base.byId.at(id)).contains("superseded_by") &&
-                            str(body, "request") == attempt.document->operation && body.contains("attempt") &&
-                            body.at("attempt") == attempt.number) {
-                            auto row = s.get<Attempt>(attempt.id);
-                            row.acknowledged = true;
-                            s.put(row);
-                            r = {};
-                        }
+                    if (i.state == ItemState::Failed && !detail.contains("superseded_by")) {
+                        auto row = s.get<Attempt>(*i.attempt_id);
+                        row.acknowledged = true;
+                        s.put(row);
+                        r = {};
                     }
-                } else if (i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)) {
+                } else if (detail.value("retryable", false)) {
                     reset(i, s.pass() + 1);
                     s.put(i);
                     r = {};
