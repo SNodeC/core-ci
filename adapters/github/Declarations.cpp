@@ -155,17 +155,13 @@ namespace coreci::github {
                             for (const auto& target : catalog.at("targets")) {
                                 const auto idValue = target.at("id").get<Text>();
                                 const auto family = target.at("family").get<Text>();
-                                const auto& runner = catalog.at("runners").at(target.at("runner").get<Text>());
-                                require(
-                                    id(idValue) && !self->loaded.catalog.contains(idValue) &&
-                                        std::regex_match(runner.at("request_prefix").get<Text>(), std::regex("[a-z0-9][a-z0-9-]{0,23}")) &&
-                                        (family == "deb" || family == "rpm" || family == "ipk" || family == "apk"),
-                                    "invalid catalog target");
+                                require(id(idValue) && !self->loaded.catalog.contains(idValue) &&
+                                            (family == "deb" || family == "rpm" || family == "ipk" || family == "apk"),
+                                        "invalid catalog target");
                                 self->loaded.catalog[idValue] = target;
                                 if (const auto label = labels.find(target.value("distribution", Text{})); label != labels.end()) {
                                     self->loaded.catalog[idValue]["distribution_label"] = *label;
                                 }
-                                self->loaded.catalog[idValue]["runner_prefix"] = runner.at("request_prefix");
                             }
                             self->left = registry.at("repositories").size();
                             if (self->left == 0) {

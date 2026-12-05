@@ -189,7 +189,7 @@ class Provider(BaseHTTPRequestHandler):
             identity = {'build': 'request_id', 'publish': 'publication_id', 'restore': 'restore_id'}[kind]
             publication = kind == 'publish'
             assert json.loads(raw)['ref'] == 'main' and json.loads(raw)['return_run_details'] is True
-            assert set(values) == {identity, 'attempt', 'title'}
+            assert set(values) == {identity, 'attempt', 'title'} | ({'target'} if kind == 'build' else set())
             assert values[identity] not in values['title']
             assert all(isinstance(value, str) for value in values.values())
             with state.run_lock:

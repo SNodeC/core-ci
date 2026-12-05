@@ -265,11 +265,14 @@ try {
     await waitFor('document.querySelector("#build-detail details")');
     assert(await evaluate('!document.querySelector("#build-detail details").open'));
     await evaluate(`window.preserved = ${cell}`);
+    const failedRow = await evaluate("({...byId.get("+JSON.stringify(failedId)+")})");
     await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Acknowledge").click()');
     await waitFor('$("build-detail").innerText.toLowerCase().includes("acknowledged")');
     assert.equal(await evaluate('$("attention").textContent.includes("Package tests failed")'),false);
     assert(await evaluate(`Boolean(document.querySelector('[data-item="${failedId}"].failed'))`));
-    const failedRow = await evaluate("({...byId.get("+JSON.stringify(failedId)+")})");
+    assert.equal(await evaluate(hint),"none · branches from Building");
+    assert.equal(await evaluate(failedCard+".classList.contains('needs-review')"),false);
+    assert.equal(await evaluate('$("attention").querySelector(".review")'),null);
     await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Retry").click()');
     await waitFor(`!document.querySelector('[data-item="${failedId}"].failed')`);
     assert(await evaluate(`window.preserved === ${cell}`));
