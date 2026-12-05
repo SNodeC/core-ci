@@ -126,11 +126,7 @@ class Provider(BaseHTTPRequestHandler):
                     result = None
             self.respond(200 if result else 404, result)
         elif '/actions/workflows/' in path and path.endswith('/runs'):
-            kind = path.split('/actions/workflows/', 1)[1].removesuffix('.yml/runs') + ' '
-            assert state.run_list_response.wait(20), 'run list fixture not released'
-            with state.run_lock:
-                records = [dict(run) for run in reversed(list(state.runs.values())) if run['display_title'].startswith(kind)]
-            self.page(path, urllib.parse.parse_qs(query.query), records, "workflow_runs")
+            self.respond(410)  # Recovery must use a dispatch receipt or signed claim.
         elif path.startswith('/repos/'):
             repo = path.removeprefix('/repos/')
             self.respond(200, dict(full_name=repo, default_branch='master' if repo in ('SNodeC/snode.c', 'SNodeC/mqttsuite') else 'main'))
@@ -193,7 +189,8 @@ class Provider(BaseHTTPRequestHandler):
             identity = {'build': 'request_id', 'publish': 'publication_id', 'restore': 'restore_id'}[kind]
             publication = kind == 'publish'
             assert json.loads(raw)['ref'] == 'main' and json.loads(raw)['return_run_details'] is True
-            assert set(values) == {identity, 'attempt'}
+            assert set(values) == {identity, 'attempt', 'title'}
+            assert values[identity] not in values['title']
             assert all(isinstance(value, str) for value in values.values())
             with state.run_lock:
                 state.dispatch_posts.append((values, time.monotonic()))
@@ -212,8 +209,7 @@ class Provider(BaseHTTPRequestHandler):
                 state.dropped.put(values)
                 self.respond(204)
             else:
-                title = f"{kind} {values[identity]}/{values['attempt']}"
-                rid = state.create_run(title)
+                rid = state.create_run(values["title"])
                 state.dispatches.put((rid, values))
                 assert state.dispatch_response.wait(20), 'dispatch response fixture not released'
                 if (publication and state.ambiguous_publication) or (not publication and state.ambiguous_build):
@@ -246,8 +242,6 @@ class Fixture:
         self.run_jobs = {}
         self.pending_groups = {}
         self.run_lock = threading.Lock()
-        self.allowed_duplicate_titles = set()
-        self.duplicate_titles = []
         self.dispatch_posts = []
         self.dispatch_status = 200
         self.dispatch_responses = deque()
@@ -255,8 +249,6 @@ class Fixture:
         self.ambiguous_build = False
         self.page_requests = []
         self.foreign_links = set()
-        self.run_list_response = threading.Event()
-        self.run_list_response.set()
         self.revisions = {}
         self.tag_responses = {}
         self.tags, self.contents, self.api_requests, self.mints = {}, [], [], 0
@@ -363,8 +355,6 @@ class Fixture:
 
     def create_run(self, title, status='queued', conclusion=None, group=None):
         with self.run_lock:
-            if title not in self.allowed_duplicate_titles and any(run['display_title'] == title for run in self.runs.values()):
-                self.duplicate_titles.append(title)
             identity = self.next_run
             self.next_run += 1
             self.runs[identity] = dict(id=identity, status=status, conclusion=conclusion, display_title=title, run_attempt=1,
@@ -470,7 +460,6 @@ class Fixture:
     def close(self):
         self.release.set()
         self.dispatch_response.set()
-        self.run_list_response.set()
         self.process.terminate()
         self.process.wait(timeout=10)
         self.log.close()
@@ -483,7 +472,6 @@ class Fixture:
         assert not any(token in log for token in self.tokens), 'credential appeared in fixture log'
         assert not any(cookie.value in log for cookie in getattr(self, 'jar', ()) if cookie.value), 'browser credential appeared in fixture log'
         assert not any(secret in log for secret in ('fixture-installation', 'fixture-webhook', 'fixture-callback')), 'credential appeared in fixture log'
-        assert not self.duplicate_titles, self.duplicate_titles
 
 
 @contextmanager

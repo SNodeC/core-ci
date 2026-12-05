@@ -7,6 +7,8 @@ namespace coreci {
         : releases(data ? data->at("releases").get_ref<const Text&>() : "") {
         if (data) {
             package = data->at("package");
+            ciCommit = data->value("ci_commit", Text{});
+            ciTree = data->value("tree", Text{});
             targets = data->at("targets").get<std::vector<Text>>();
             const auto& build = data->at("build");
             deb = build.contains("deb");
@@ -39,11 +41,11 @@ namespace coreci {
         , version(v)
         , declaration(decl) {
     }
-    void Node::configure(const Target& target) {
+    void Node::configure(const Target& target, bool registered) {
         support = {};
         const auto family = target.environment ? target.environment->at("family").get<std::string_view>() : std::string_view{};
         openwrt = family == "apk" || family == "ipk";
-        if (declaration.package.empty() || !target.environment) {
+        if (!registered || declaration.package.empty() || !target.environment) {
             support = {Disposition::Blocked, Cause::Missing};
         } else if (!declaration.releases.contains(version)) {
             support = {Disposition::Unsupported, Cause::OutsideRange};
@@ -68,6 +70,13 @@ namespace coreci {
         }
     }
     namespace {
+        void attach(State& s, const Release& r) {
+            auto& parsed = s.object<Release>(r.id).parsed;
+            parsed = Declaration(r.declaration);
+            for (const auto& requirement : parsed.requirements) {
+                s.consumerReleases[requirement.package].insert(r.id);
+            }
+        }
         void attach(State& s, const Item& r) {
             s.lastEligible = std::max(s.lastEligible, r.eligible);
             auto [it, inserted] = s.byId.try_emplace(r.id);
@@ -77,8 +86,8 @@ namespace coreci {
                 const auto& package = s.get<Package>(release.package_id);
                 const auto version = std::get<Unique<Release>>(s.catalog).find(catalogKey<Release>(release));
                 auto& repository = s.object<Repository>(package.repository_id);
-                auto node = std::make_unique<Node>(r, package, version->first.second.value(), repository.parsed);
-                node->configure(s.get<Target>(r.target_id));
+                auto node = std::make_unique<Node>(r, package, version->first.second.value(), release.parsed);
+                node->configure(s.get<Target>(r.target_id), repository.declaration.has_value());
                 it->second = node.get();
                 s.object<Target>(r.target_id).nodes.push_back(node.get());
                 repository.nodes.push_back(node.get());
@@ -260,24 +269,7 @@ namespace coreci {
             std::erase(p->dependents, c);
         }
     }
-    void State::declare(Id repository, Declaration value) {
-        auto& old = object<Repository>(repository).parsed;
-        for (const auto& requirement : old.requirements) {
-            auto& consumers = consumerRepositories.at(requirement.package);
-            consumers.erase(repository);
-            if (consumers.empty()) {
-                consumerRepositories.erase(requirement.package);
-            }
-        }
-        for (const auto& requirement : value.requirements) {
-            consumerRepositories[requirement.package].insert(repository);
-        }
-        old = std::move(value);
-    }
     void State::index() {
-        for (const auto& [id, r] : rows<Repository>()) {
-            declare(id, Declaration(r.declaration));
-        }
         std::apply(
             [&](const auto&... tables) {
                 auto load = [&](const auto& rows) {
@@ -343,21 +335,19 @@ namespace coreci {
                 (applyRows(state, rows), ...);
             },
             edits);
-        for (auto& [id, decl] : declarations) {
-            state.declare(id, std::move(decl));
-        }
         auto configureNodes = [&](const auto& changes, const auto& rows) {
-            for (const auto& [id, edit] : changes) {
+            for (auto id : changes) {
                 for (auto* node : rows.at(id).nodes) {
-                    node->configure(state.get<Target>(node->item.target_id));
+                    node->configure(state.get<Target>(node->item.target_id),
+                                    state.get<Repository>(node->package.repository_id).declaration.has_value());
                     if (!delta<Item>().contains(node->item.id)) {
                         state.checkRetry(*node);
                     }
                 }
             }
         };
-        configureNodes(delta<Repository>(), state.rows<Repository>());
-        configureNodes(delta<Target>(), state.rows<Target>());
+        configureNodes(registrationChanges, state.rows<Repository>());
+        configureNodes(delta<Target>() | std::views::keys, state.rows<Target>());
         for (const auto& [id, edit] : delta<Item>()) {
             state.checkRetry(*state.byId.at(id));
         }
@@ -382,49 +372,28 @@ namespace coreci {
             }
         };
         auto dependencies = [&](const Item& consumer, const Declaration& decl) {
-            std::set<Id> desired;
             for (const auto& requirement : decl.requirements) {
                 group<Release>(lookup<Package>(requirement.package), [&](const Release& release) {
                     const auto id = lookup<Item>({release.id, consumer.target_id});
                     if (id && requirement.range.contains(Version::parse(release.version).value())) {
-                        desired.insert(id);
+                        connect(consumer, id);
                     }
                 });
             }
-            if (auto node = base.byId.find(consumer.id); node != base.byId.end()) {
-                for (const auto* dep : node->second->dependencies) {
-                    if (!desired.erase(dep->item.id)) {
-                        links[{consumer.id, dep->item.id}] = false;
-                    }
-                }
-            }
-            for (auto producer : desired) {
-                connect(consumer, producer);
-            }
         };
-        for (const auto& [id, decl] : declarations) {
-            if (auto repo = base.rows<Repository>().find(id); repo != base.rows<Repository>().end()) {
-                for (const auto* node : repo->second.nodes) {
-                    dependencies(item(*node), decl);
-                }
-            }
-        }
         for (const auto& [key, id] : std::get<Unique<Item>>(catalog)) {
             const auto& enrolled = get<Item>(id);
             const auto& release = get<Release>(enrolled.release_id);
             const auto& package = get<Package>(release.package_id);
-            dependencies(enrolled, declaration(package.repository_id));
-            if (auto users = base.consumerRepositories.find(package.name); users != base.consumerRepositories.end()) {
+            dependencies(enrolled, declaration(release.id));
+            if (auto users = base.consumerReleases.find(package.name); users != base.consumerReleases.end()) {
                 const auto version = Version::parse(release.version).value();
-                for (auto repo : users->second) {
-                    if (!declarations.contains(repo) && std::ranges::any_of(declaration(repo).requirements, [&](const auto& dep) {
+                for (auto consumer : users->second) {
+                    const auto itemId = lookup<Item>({consumer, enrolled.target_id});
+                    if (itemId && std::ranges::any_of(declaration(consumer).requirements, [&](const auto& dep) {
                             return dep.package == package.name && dep.range.contains(version);
                         })) {
-                        for (const auto* node : base.rows<Repository>().at(repo).nodes) {
-                            if (node->item.target_id == enrolled.target_id) {
-                                connect(item(*node), id);
-                            }
-                        }
+                        connect(get<Item>(itemId), id);
                     }
                 }
             }

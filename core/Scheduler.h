@@ -8,7 +8,7 @@ namespace coreci {
     struct Options {
         std::string workflowRepository;
         unsigned slots = 20;
-        Time batch = 120, queue = 7200, execution = 21600, grace = 900, poll = 300;
+        Time batch = 120, queue = 1800, execution = 21600, grace = 900, poll = 300;
         Time runDeadline(const Attempt& a) const {
             return a.claimed_at ? *a.claimed_at + execution : a.dispatched_at + queue;
         }
@@ -17,6 +17,7 @@ namespace coreci {
         int code = 200;
         std::string text;
         Time deadline = std::numeric_limits<Time>::max();
+        std::vector<Id> fencedRuns{};
     };
     std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);
@@ -24,7 +25,7 @@ namespace coreci {
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     void dashboardRows(Json& patch, const State& state, const Changes* changes);
     Json repositoryPage(const State& state, const Text& name);
-    Json itemHistory(const State& state, const std::string& id);
+    Json itemHistory(const State& state, const std::string& id, bool owner = false);
     constexpr Time retentionWindow = 7 * 86400;
     using Plan = std::vector<const Stored<Attempt>*>;
     using Retirements = std::vector<const Stored<Output>*>;
