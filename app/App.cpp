@@ -257,12 +257,11 @@ namespace coreci::app {
                         }
                     },
                     [this](const auto& error) {
+                        std::cerr << error.message << '\n';
                         if (error.kind == ps::StoreError::Kind::Corrupt) {
-                            std::cerr << error.message << '\n';
                             fatal = true;
                             core::SNodeC::stop();
                         } else {
-                            std::cerr << "store unavailable; recovering\n";
                             retry = std::make_unique<core::timer::Timer>(core::timer::Timer::singleshotTimer(
                                 [this] {
                                     connectStore();
