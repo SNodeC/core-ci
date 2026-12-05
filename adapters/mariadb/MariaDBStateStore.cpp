@@ -94,7 +94,7 @@ namespace coreci::mariadb {
                             },
                             unavailable);
                     } else {
-                        fail({StoreError::Kind::Corrupt, "missing Contract Y tables"});
+                        fail({StoreError::Kind::Corrupt, "missing scheduler database tables"});
                     }
                 }
             },
@@ -135,7 +135,7 @@ namespace coreci::mariadb {
         } else if (version == "18") {
             read(std::make_shared<State>(), 0, done);
         } else {
-            fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 18 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "scheduler database requires one schema 18 scheduler control row"});
         }
     }
 

@@ -1,7 +1,7 @@
 # core-ci package operations
 
 The package installs the core-ci daemon, its service unit, dashboard assets,
-Contract Y schema, and an example configuration. Operators start the service after initial configuration. On a Debian package
+scheduler database schema, and an example configuration. Operators start the service after initial configuration. On a Debian package
 upgrade, an active coreci.service restarts through the system service policy.
 A stopped service stays stopped. The daemon preserves its database epoch,
 dispatch setting, and failure acknowledgements through the restart. See §8 of SPEC.md for the review, cutover and unpause gates.
