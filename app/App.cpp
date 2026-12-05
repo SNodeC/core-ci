@@ -350,6 +350,9 @@ namespace coreci::app {
 
             void tick() {
                 if (const auto state = queue->state()) {
+                    std::erase_if(recovering, [&](const auto& entry) {
+                        return !reserved(state->get<Attempt>(entry.first));
+                    });
                     if (!state->recovered && recovering.empty()) {
                         queue->enqueue([](Changes& state) {
                             state.cycles();
@@ -373,13 +376,9 @@ namespace coreci::app {
                             });
                     }
                     if (const auto snapshot = queue->state()) {
-                        auto open = snapshot->open;
-                        for (const auto& [id, deadline] : recovering) {
-                            open.insert(id);
-                        }
-                        for (auto key : open) {
+                        for (auto key : snapshot->open) {
                             const auto& record = snapshot->rows<Attempt>().at(key);
-                            if (!busy.contains(key) && (recovering.contains(key) || (snapshot->recovered && reserved(record)))) {
+                            if (reserved(record) && !busy.contains(key) && (snapshot->recovered || recovering.contains(key))) {
                                 const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
                                 const auto deadline = recovering.contains(key) ? recovering.at(key)
                                                       : dispatch               ? record.retry_at.value_or(0)
@@ -478,8 +477,7 @@ namespace coreci::app {
                             if (r.code == 200 && (confirmed || !reserved(record)) && recovering.erase(key)) {
                                 wake(now());
                             }
-                            if (record.cancel_requested && !record.cancel_sent && record.run_state != RunState::Completed &&
-                                !busy.contains(key)) {
+                            if (reserved(record) && record.cancel_requested && !record.cancel_sent && !busy.contains(key)) {
                                 busy.insert(key);
                                 runRequest(
                                     remote + "/actions/runs/" + std::to_string(*record.run_id) + "/cancel",

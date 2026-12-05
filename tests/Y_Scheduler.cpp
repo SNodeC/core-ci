@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 15, "fixture", false});
+            initial.put(Control{controlName, 16, "fixture", false});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -332,6 +332,26 @@ namespace {
             }
         }
     };
+    void completedBuildWithoutReport() {
+        Scenario s(1, 0);
+        s.add("pkg", {});
+        s.load();
+        s.claim(1);
+        const auto item = s.state.rows<Attempt>().at(1).document->request->item_id;
+        const auto op = s.op(1);
+        s.apply([&](Changes& tx) {
+            return s.scheduler.observed(tx, 1, {{"id", 101}, {"status", "completed"}, {"conclusion", "failure"}}, s.now++);
+        });
+        CHECK_EQ(s.state.slots, 0U);
+        CHECK(s.state.get<Attempt>(1).settled);
+        CHECK(s.state.get<Item>(item).state == ItemState::Failed);
+        CHECK_EQ(s.state.get<Item>(item).reason, "run ended without final report");
+        auto fields = s.owner(1);
+        fields.update({{"status", "finished"}, {"outcome", "failed"}, {"reason", "late result"}});
+        Changes late(s.state);
+        CHECK_EQ(s.scheduler.report(late, "build", op.at("operation"), Report(fields), s.now++).code, 409);
+        CHECK(!late.durable());
+    }
     void failureAttention() {
         Scenario s(2, 0);
         s.add("pkg", {});
@@ -801,7 +821,7 @@ namespace {
         }
         auto pause = [&](bool paused) {
             CHECK_EQ(s.apply([&](Changes& tx) {
-                          return s.scheduler.action(tx, "dispatch-paused", {{"paused", paused}});
+                          return s.scheduler.action(tx, "dispatch-paused", {{"paused", paused}}, "operator");
                       }).code,
                      200);
         };
@@ -969,6 +989,7 @@ int main() {
                                        return item.reason == "cycle";
                                    }),
              3);
+    completedBuildWithoutReport();
     failureAttention();
     replacementPublication();
     writerFence();

@@ -114,7 +114,7 @@ and enabled redirect bind failures. Ship reuse-address=false. Preserve fatal
 configuration diagnostics and recover in the same process after a port is released.
 Read secrets from operator-owned files. Preserve the 20-slot default, 2-minute
 publication batching, 5-minute build and restore run polling, configurable unclaimed queue deadline, 6-hour
-execution deadline and 15-minute callback grace. Workflows take the service
+execution deadline and 15-minute publication/restore callback grace. Workflows take the service
 origin from CORECI_ORIGIN. Persist pause and allow the current writer to settle.
 
 ### Dashboard
@@ -422,7 +422,9 @@ Building covers a reserved build until its accepted final report. In the same
 MariaDB transaction, commit the result, validated artifacts or failure, terminal
 attempt, item state and slot release. An identical report is idempotent. Ignore
 later run completion and cancellation for a settled build. Without a report,
-observed run completion releases the slot and starts the existing callback grace.
+observed completion without a final report settles the build Failed and releases
+its slot in the same commit, with reason “run ended without final report”. A late
+report receives 409 and leaves that attempt unchanged.
 Settle previously reported builds encountered during startup without polling.
 Publication and restore retain their writer fences. To publish means the checked
 build awaits publication. Published means available in the feed.
@@ -437,7 +439,32 @@ At zero show a white card, normal border, grey count and dot and the hint
 red border, count and dot, and “↳ from Building · needs review”, with no accent bar.
 One class change at the zero boundary transitions background, border and colour
 over 0.4 seconds in either direction. Respect reduced motion. The Failed card
-and Review link select failed builds. The Waiting hint is “dependency unpublished”.
+and Review link select failed builds. At two or more failures the hint reads
+“↳ from Building · need review”.
+
+Owner amendment (5 December 2026). Every non-final dashboard row explains its
+present condition, next event and known timing. Keep every jobs-table column
+readable at desktop, tablet and phone widths.
+ - Waiting identifies the first unpublished dependency selected during the
+   scheduler pass, with its repository, version, distribution, arch and stage.
+   Retain one blocker per node during existing selection. The card reads
+   “waits for a dependency” for one build and “wait for dependencies” otherwise.
+ - Queued gives the position in scheduler selection order. Estimate the next slot
+   from elapsed time and the previous duration of the same package target among
+   running builds. Omit the estimate without history.
+ - Building shows time waiting for a GitHub runner before claim, then elapsed time
+   and the previous duration where known. Count occupied slots on the
+   card. Its hints are “holds a slot on GitHub” and “hold one slot each on GitHub”.
+ - For To publish, distinguish members of the running publication's frozen plan
+   from builds eligible for the next publication. Show the plan's serial and
+   size, both counts, and a pulsing publishing dot with reduced-motion support.
+ - Failed and Blocked carry reasons and applicable actions. Name the blocking
+   dependency when one failed. At idle, show “Dispatch paused since <time> by <operator>” or the most recent
+   publication and its time when everything is published. Store paused_at and
+   paused_by atomically on transitions into pause, using the authenticated login
+   or “restore” for a restore-triggered pause. Without historical provenance
+   show “Dispatch paused · time and operator unavailable”.
+   Mark disconnected data stale and show “Reconnecting…” until a fresh event.
 Serve the styles from the dashboard CSS file.
 The authenticated /repository.html directory orders repositories by attention
 (failed or blocked first), then by least published progress. List the current
@@ -472,8 +499,9 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    Set the default from measured attempts.queue_seconds, at least twice p99
    overall and for each runner architecture, with a 30-minute minimum.
  - Claimed runs retain the execution deadline (claim + 6 h), cancellation and
-   observation until completion, then a 15-minute callback grace. A missing
-   report fails a build or leads to another attempt of the same writer document.
+   observation until completion. Observed build completion without an accepted
+   final report settles Failed immediately. Publication and restore retain their
+   15-minute callback grace and retry timing on the frozen writer document.
  - A definitive 4xx with no prior uncertain dispatch receives bounded retries,
    then fails. A 5xx or transport failure retries the same attempt with backoff
    until the queue deadline. A later 4xx cannot remove earlier uncertainty.
@@ -648,7 +676,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,395
 including signed publication-completion events. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.

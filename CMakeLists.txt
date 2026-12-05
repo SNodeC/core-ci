@@ -165,6 +165,7 @@ if(CORECI_WITH_SNODEC)
         ListenerRecovery
         ClaimDeadline
         DispatchTitles
+        DashboardGuidance
         Http_SseCoalescing
         Http_SseExpiry
         Http_SseRevocation

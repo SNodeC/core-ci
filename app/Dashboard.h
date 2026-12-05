@@ -26,7 +26,7 @@ namespace coreci::app {
 
     private:
         struct UserContext {
-            std::string email, credential;
+            std::string email, login, credential;
             std::chrono::system_clock::time_point expiresAt;
             bool bearer;
         };

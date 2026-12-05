@@ -133,7 +133,7 @@ namespace coreci::app {
                 client->authenticate(token, bearer, [this, req, res, next, token, bearer](Auth status, const auto& claims) {
                     if (status == Auth::Accepted && claims.expiresAt > WallClock::now()) {
                         if (users.contains(claims.subject)) {
-                            req->setAttribute<UserContext>({claims.email, token, claims.expiresAt, bearer});
+                            req->setAttribute<UserContext>({claims.email, claims.username, token, claims.expiresAt, bearer});
                             next();
                         } else {
                             res->status(403).send("Forbidden");
@@ -178,7 +178,8 @@ namespace coreci::app {
                 const auto name = github::decodePath(req->param("name")).value_or("");
                 const auto resource = req->param("resource");
                 const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
-                                  : resource == "items" ? itemHistory(*state, name, true) : Json();
+                                    : resource == "items"    ? itemHistory(*state, name, true)
+                                                             : Json();
                 res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store").json(detail);
             } else {
                 answer(res, 503, "unavailable");
@@ -228,11 +229,13 @@ namespace coreci::app {
                     if (operation == "admit-tag") {
                         admit(body, std::move(reply));
                     } else {
-                        queue.enqueue(
-                            [this, operation, body](auto& state) {
-                                return queue.scheduler().action(state, operation, body);
-                            },
-                            std::move(reply));
+                        req->template getAttribute<UserContext>([&](const auto& user) {
+                            queue.enqueue(
+                                [this, operation, body, login = user.login](auto& state) {
+                                    return queue.scheduler().action(state, operation, body, login);
+                                },
+                                std::move(reply));
+                        });
                     }
                 } catch (const std::exception&) {
                     result(res, 400, "invalid dashboard request");

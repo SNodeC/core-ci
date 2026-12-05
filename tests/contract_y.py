@@ -417,7 +417,7 @@ def check(build):
         assert fx.callback(second, "claim", **second_fact).status == 200
         fx.runs[second_run].update(status="completed", conclusion="cancelled")
         assert eventually(lambda: any(item["request"] == second["request_id"] and
-                                      item["reason"] == "completed without final report" for item in fx.status()["items"]))
+                                      item["reason"] == "run ended without final report" for item in fx.status()["items"]))
         retry = next(item for item in fx.status()["items"] if item["request"] == second["request_id"])
         assert fx.request("/").status == 200
         assert fx.post("/api/retry", {"item": retry["id"]})[0] == 200
@@ -521,6 +521,114 @@ def check_recovery(build):
             assert not fx.cancellations and fx.dispatches.empty()
             assert fx.status()["reservations"] == dict(slots=2, queued=0, running=2, publication=0)
 
+
+
+def check_dashboard_guidance(build):
+
+    def snapshot(fx):
+        stream = Stream(fx)
+        try:
+            _, kind, model = stream.next()
+            assert kind == 'snapshot'
+        finally:
+            stream.close()
+        return model
+
+    def setup(fx, dependencies):
+        fx.registry['repositories'] = ['owner/' + publication for publication in dependencies]
+        for name, depends in dependencies.items():
+            fx.sources['owner/' + name].update(targets=['t1'], depends_on=depends)
+        fx.ready()
+        assert fx.request('/').status == 200
+
+    def claim(fx, run, dispatch):
+        facts = dict(attempt=int(dispatch['attempt']), run_id=run, run_attempt=1)
+        assert fx.callback(dispatch, 'claim', **facts).status == 200
+        return facts
+    options = {'github_slots': '1', 'batch-delay': '0', 'callback-grace': '900'}
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, virtual_clock=True, coreci_options=options) as fx:
+        setup(fx, {'a': []})
+        assert fx.webhook('owner/a') == 200
+        run, dispatch = fx.dispatches.get(timeout=12)
+        owner = claim(fx, run, dispatch)
+        fx.advance(130)
+        assert fx.callback(dispatch, 'report', **owner, status='finished', outcome='built', artifact_id=11, artifact_digest='a' * 64, inventory=native_inventory(fx, dispatch)).status == 200
+        settled_run = f'/repos/Fixture/Workflows/actions/runs/{run}/attempts/1'
+        observations = fx.api_requests.count(settled_run)
+        assert item_state(fx, dispatch) == 'built'
+        assert all(slot['item'] != 'a/1.0.0/t1' for slot in fx.status()['slots'])
+        fx.runs[run].update(status='completed', conclusion='success')
+        publisher, publication = fx.dispatches.get(timeout=12)
+        assert fx.callback(publication, 'report', **publication_fields(fx, publication, publisher)).status == 200
+        assert fx.publication_event(publisher) == 200
+        assert eventually(lambda: not fx.status()['slots'] and item_state(fx, dispatch) == 'published')
+        last = snapshot(fx)['last_publication']
+        assert last['id'] == publication['publication_id'] and last['at'] > 0
+        assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()['discovery_ready'])
+        assert fx.request('/').status == 200
+        paused = snapshot(fx)
+        assert paused['paused'] and paused['paused_by'] == 'Fixture' and paused['paused_at'] > 0
+        assert fx.post('/api/dispatch-paused', {'paused': True, 'paused_by': 'forged', 'paused_at': 1})[0] == 200
+        assert snapshot(fx)['paused_at'] == paused['paused_at']
+        assert fx.api_requests.count(settled_run) == observations
+        assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
+        assert fx.webhook('owner/a', 'v1.1.0') == 200
+        run, dispatch = fx.dispatches.get(timeout=12)
+        assert fx.webhook('owner/a', 'v1.2.0') == 200
+        assert fx.webhook('owner/a', 'v1.3.0') == 200
+        assert eventually(lambda: len(fx.status()['ready']) == 2)
+        model = snapshot(fx)
+        queued = sorted((i for i in model['items'].values() if i['stage'] == 'queued'), key=lambda i: i['queue_order'])
+        assert [i['id'] for i in queued] == ['a/1.2.0/t1', 'a/1.3.0/t1']
+        pending = next((first for first in model['attempts'].values() if first and first['item'] == 'a/1.1.0/t1'))
+        assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= 130
+        owner = claim(fx, run, dispatch)
+        fx.advance(37)
+        assert fx.post('/api/reconcile', {})[0] == 200
+        model = snapshot(fx)
+        current = next((first for first in model['attempts'].values() if first and first['item'] == 'a/1.1.0/t1'))
+        assert current['stage'] == 'running' and current['previous_seconds'] == pending['previous_seconds']
+        assert 37 <= model['generated_at'] - current['since'] < current['previous_seconds']
+        fx.runs[run].update(status='completed', conclusion='failure')
+        assert eventually(lambda: item_state(fx, dispatch) == 'failed')
+        first = next(i for i in fx.status()['items'] if i.get('request') == dispatch['request_id'])
+        assert first['reason'] == 'run ended without final report'
+        assert fx.callback(dispatch,'report',**owner,status='finished',outcome='built',artifact_id=9,
+                           artifact_digest='a'*64,inventory=native_inventory(fx,dispatch)).status == 409
+        assert next(i for i in fx.status()['items'] if i.get('request') == dispatch['request_id']) == first
+        next_run, next_build = fx.dispatches.get(timeout=12)
+        assert fx.plan(next_build)['version'] == '1.2.0'
+        assert all(not job or job['item'] != first['id'] for job in snapshot(fx)['attempts'].values())
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, coreci_options={'github_slots': '3', 'batch-delay': '0'}) as fx:
+        setup(fx, {'a': [], 'b': [], 'c': ['a'], 'd': [], 'e': ['d']})
+        for name in ['a', 'b', 'c']:
+            assert fx.webhook('owner/' + name) == 200
+        pending = [fx.dispatches.get(timeout=12) for _ in range(2)]
+        (first_run, first), (second_run, second) = sorted(pending, key=lambda pair: fx.plan(pair[1])['package'])
+        finish_build(fx, first_run, first)
+        pubrun, publication = fx.dispatches.get(timeout=12)
+        claim(fx, pubrun, publication)
+        finish_build(fx, second_run, second)
+        for name in ['d', 'e']:
+            assert fx.webhook('owner/' + name) == 200
+        run, dispatch = fx.dispatches.get(timeout=12)
+        assert fx.plan(dispatch)['package'] == 'd'
+        owner = claim(fx, run, dispatch)
+        assert fx.callback(dispatch, 'report', **owner, status='finished', outcome='failed', reason='Package tests failed').status == 200
+        assert eventually(lambda: any((i['stage'] == 'blocked' for i in fx.status()['items'])))
+        model = snapshot(fx)
+        rows = {i['id']: i for i in model['items'].values()}
+        slot = next((first for first in model['attempts'].values() if first and first['kind'] == 'publication'))
+        assert slot['plan'] == ['a/1.0.0/t1'] and slot['item_count'] == 1
+        assert rows['b/1.0.0/t1']['stage'] == 'built'
+        assert rows['c/1.0.0/t1']['blocker'] == 'a/1.0.0/t1'
+        assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
+        assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
+        assert rows['e/1.0.0/t1']['actions'] == ['retry']
 
 
 def check_titles(build):
@@ -759,7 +867,7 @@ def check_rerun(build):
                 fx.runs[run].update(run_attempt=2, status="in_progress")
             assert eventually(lambda: item_state(fx, values) == "failed", seconds=8)
             before = fx.status()["items"]
-            assert before[0]["reason"] == "completed without final report"
+            assert before[0]["reason"] == "run ended without final report"
             assert fx.status()["reservations"]["running"] == 0
             assert fx.callback(values, "claim", **dict(facts, run_attempt=2)).status == 409
             fx.runs[run].update(status="completed", conclusion="success")
@@ -771,7 +879,7 @@ def check_rerun(build):
             fx.process.wait(timeout=10)
             epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
             subprocess.run([*cli, "probe", "-e", "ALTER TABLE releases DROP COLUMN declaration; "
-                            "ALTER TABLE attempts DROP COLUMN acknowledged; UPDATE control SET version=13"], check=True)
+                            "ALTER TABLE attempts DROP COLUMN acknowledged; ALTER TABLE control DROP COLUMN paused_at, DROP COLUMN paused_by; UPDATE control SET version=13,paused=1"], check=True)
             # Exercise each table-scoped grant independently across recovery.
             subprocess.run([*cli, "-e", "REVOKE ALL PRIVILEGES ON probe.* FROM 'coreci_test'@'localhost'; "
                             "GRANT SELECT, INSERT, UPDATE, DELETE ON probe.* TO 'coreci_test'@'localhost'"], check=True)
@@ -790,9 +898,20 @@ def check_rerun(build):
             subprocess.run([*cli, "probe", "-e", "ALTER TABLE releases ADD COLUMN declaration JSON"], check=True)
             subprocess.run([*cli, "-e", "GRANT ALTER ON probe.releases TO 'coreci_test'@'localhost'"], check=True)
             fx.restart()
+            assert eventually(lambda: any(line.startswith("ALTER command denied") and "control" in line
+                                          for line in (fx.work / "daemon.log").read_text(errors="replace").splitlines()))
+            subprocess.run([*cli, "-e", "GRANT ALTER ON probe.control TO 'coreci_test'@'localhost'"], check=True)
+            fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=15"], text=True) == epoch
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=16"], text=True) == epoch
             assert fx.status()["items"] == before
+            assert fx.request("/").status == 200
+            stream = Stream(fx)
+            try:
+                legacy = stream.next()[2]
+                assert legacy["paused"] and legacy["paused_at"] is None and legacy["paused_by"] is None
+            finally:
+                stream.close()
             item = before[0]["id"]
             action = {"item": item, "request": values["request_id"], "attempt": 1}
             unauthenticated = fx.request("/api/acknowledge", json.dumps(action).encode(),
@@ -1002,6 +1121,12 @@ def check_restore(build):
         assert fx.post("/api/restore", {"target": "unknown"})[0] == 409
         assert fx.post("/api/restore", {"target": pub1["publication_id"]})[0] == 200
         assert fx.status()["paused"] and fx.dispatches.empty()
+        stream = Stream(fx)
+        try:
+            paused = stream.next()[2]
+            assert paused["paused_by"] == "restore" and paused["paused_at"] > 0
+        finally:
+            stream.close()
         assert fx.callback(pub2, "report", **second).status == 200
         fx.runs[run2].update(status="completed", conclusion="success")
         assert fx.publication_event(run2, "success") == 200
@@ -1101,6 +1226,8 @@ if __name__ == "__main__":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":
         check_repository_policy(build)
+    elif mode == "DashboardGuidance":
+        check_dashboard_guidance(build)
     elif mode == "DispatchTitles":
         check_titles(build)
     elif mode == "ClaimDeadline":

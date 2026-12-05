@@ -74,14 +74,22 @@ async function checkWheel() {
         pane.scrollTop=0; return [r.left+r.width/2,r.top+r.height/2,pane.scrollHeight>pane.clientHeight];
     })()`);
     await command("Input.dispatchMouseEvent",{type:"mouseWheel",x,y,deltaX:0,deltaY:360});
-    if (overflow) { await waitFor('document.querySelector(".activity").scrollTop > 0'); }
+    if (overflow) {
+        try { await waitFor('document.querySelector(".activity").scrollTop > 0'); }
+        catch (error) {
+            const hit = await evaluate(`[innerWidth, innerHeight, document.elementFromPoint(${x},${y})?.outerHTML.slice(0,200),document.querySelector(".activity").getBoundingClientRect().toJSON()]`);
+            throw new Error(JSON.stringify(hit), {cause:error});
+        }
+    }
     await delay(120);
     assert.deepEqual(await bounds(),before,"wheel moved the card frame, controls, header or footer");
     await evaluate('document.querySelector(".activity").scrollTop=0');
 }
 
 async function checkScroll(view) {
-    for (const [width,height] of [[1440,960],[760,1024],[390,844]]) {
+    const reviewSizes = [[1440,960],[760,1024],[390,844]];
+    const sizes = view === "overview" ? [...reviewSizes,[701,900],[601,900],[600,900],[320,760]] : reviewSizes;
+    for (const [width,height] of sizes) {
         await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
         await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",true);
         const box = await evaluate(`(() => {
@@ -105,8 +113,14 @@ async function checkScroll(view) {
                 return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === b;
             })()`), view+" "+width+" Acknowledge must be visible and clickable");
         }
+        if (view === "overview") {
+            assert(await evaluate(`[...document.querySelectorAll("#table td")].every(cell => {
+                const r=cell.getBoundingClientRect(), container=cell.closest(".activity").getBoundingClientRect();
+                return !r.width || (r.left>=container.left-1 && r.right<=container.right+1 && cell.scrollWidth <= cell.clientWidth+1);
+            })`),view+" "+width+" visible job columns");
+        }
         await checkWheel();
-        await shot(view+"-"+width);
+        if (reviewSizes.some(size => size[0] === width)) { await shot(view+"-"+width); }
     }
     await command("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
 }
@@ -124,7 +138,24 @@ try {
     await evaluate("window.failureCard = " + failedCard);
     assert(!await evaluate('document.querySelector("main").textContent.includes("result reported, run completing")'));
     assert.equal(await evaluate(hint),"↳ from Building · needs review");
-    assert.equal(await evaluate('document.querySelector("[data-filter=waiting] small").textContent'),"dependency unpublished");
+    for (const [key,singular,plural] of [["waiting","waits for a dependency","wait for dependencies"],
+            ["active","holds a slot on GitHub","hold one slot each on GitHub"],
+            ["failed","↳ from Building · needs review","↳ from Building · need review"]]) {
+        const sample = await evaluate(`rows.find(i => category(i) === ${JSON.stringify(key)})`);
+        assert(sample,key);
+        for (const [n,words] of [[1,singular],[2,plural]]) {
+            const hint = await evaluate(`(() => {
+                const before = rows;
+                rows = Array(${n}).fill(${JSON.stringify(sample)});
+                renderMetrics();
+                const value = document.querySelector("[data-filter=${key}] small").textContent;
+                rows = before;
+                renderMetrics();
+                return value;
+            })()`);
+            assert.equal(hint,words);
+        }
+    }
     assert.equal(await evaluate('Number(document.querySelector("[data-filter=active] strong").textContent) + snapshot.slots.filter(s => s.kind !== "build").length'),3);
     await evaluate(failedCard + ".click()");
     assert.equal(await evaluate('$("list-title").textContent'),"Failed");
@@ -136,7 +167,7 @@ try {
     const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
     assert.equal(await evaluate('$("attention").querySelector("details,button")'),null);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
-    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 builds · 0 more in the next publication/);
+    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 build · 0 more in the next publication/);
     const queued = `[...document.querySelectorAll("#table tr")].find(tr => tr.querySelector(".dot.active") && tr.querySelector('a[href*="/actions/runs/"]'))`;
     await waitFor(`Boolean(${queued}?.querySelector("a[href*='/actions/runs/']"))`);
     const duration = `${queued}.querySelector("time")`;
@@ -244,7 +275,9 @@ try {
     assert.equal(await evaluate("getComputedStyle(window.failureCard).backgroundColor"),"rgb(255, 241, 241)");
     await command("Emulation.setEmulatedMedia",{features:[]});
     await evaluate('events.dispatchEvent(new Event("error"))');
-    assert(await evaluate('$("connection").textContent === "Reconnecting" && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(255, 142, 136)"'));
+    assert(await evaluate('document.body.classList.contains("stale") && $("connection").textContent === "Reconnecting…"'));
+    await shot("stale-connection");
+    assert(await evaluate('$("connection").textContent === "Reconnecting…" && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(255, 142, 136)"'));
     await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
     await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${cell}) && $("connection").textContent === "Live"`);
 

@@ -91,6 +91,7 @@ namespace coreci {
     struct Pick {
         Disposition disposition = Disposition::Queued;
         Cause cause{};
+        Id blocker{};
         std::string_view reason() const;
     };
     struct Node;
