@@ -1133,7 +1133,9 @@ namespace coreci {
     }
     Result Scheduler::observed(Changes& s, Id aid, const Json& run, Time now) const {
         auto a = s.get<Attempt>(aid);
-        a.poll_at = now + config.poll;
+        const auto limit = config.runDeadline(a);
+        const bool awaitingWebhook = s.get<Document>(a.document_id).kind == Kind::Publish && now < limit;
+        a.poll_at = awaitingWebhook ? now : now + config.poll;
         if (reserved(a)) {
             if (run.contains("id") && (!a.run_id || *a.run_id == run.at("id"))) {
                 a.run_id = run.at("id").get<Id>();
@@ -1145,7 +1147,7 @@ namespace coreci {
                     a.completed_at = now;
                     a.run_state = RunState::Completed;
                     a.conclusion = str(run, "conclusion");
-                } else if (now >= (a.claimed_at ? *a.claimed_at + config.execution : a.dispatched_at + config.queue)) {
+                } else if (now >= limit) {
                     a.cancel_requested = true;
                 }
             } else if (run.value("no_live_match", false) && !a.run_id && now >= a.dispatched_at + config.queue) {

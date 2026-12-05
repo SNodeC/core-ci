@@ -320,13 +320,15 @@ namespace coreci::app {
                             const auto& record = snapshot->get<Attempt>(key);
                             if (!busy.contains(key) && (recovering.contains(key) || (snapshot->recovered && reserved(record)))) {
                                 const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
+                                const auto& doc = snapshot->get<Document>(record.document_id);
                                 const auto deadline = recovering.contains(key) ? recovering.at(key)
                                                       : dispatch               ? record.retry_at.value_or(0)
-                                                                               : record.poll_at;
+                                                      : doc.kind == Kind::Publish
+                                                          ? std::max(record.poll_at, queue->scheduler().options().runDeadline(record))
+                                                          : record.poll_at;
                                 if (deadline > now()) {
                                     wake(deadline);
                                 } else {
-                                    const auto& doc = snapshot->get<Document>(record.document_id);
                                     busy.insert(key);
                                     if (dispatch) {
                                         send(key, record, doc);

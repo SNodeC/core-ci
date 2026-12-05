@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import hashes, serialization
 
@@ -417,11 +418,18 @@ class Fixture:
         payload = dict(ref='refs/tags/' + tag, created=True, deleted=False, after='a' * 40, repository=dict(full_name=repo))
         return self.push(payload, repo + tag)
 
-    def push(self, payload, delivery):
+    def push(self, payload, delivery, event='push'):
         raw = json.dumps(payload).encode()
-        response = self.request('/api/v1/github/webhook', raw, {'Content-Type': 'application/json', 'X-GitHub-Event': 'push',
+        response = self.request('/api/v1/github/webhook', raw, {'Content-Type': 'application/json', 'X-GitHub-Event': event,
             'X-GitHub-Delivery': delivery, 'X-Hub-Signature-256': 'sha256=' + hmac.new(b'fixture-webhook', raw, hashlib.sha256).hexdigest()})
         return response.status
+
+    def publication_event(self, run, conclusion='success', repo='Fixture/Workflows', **overrides):
+        record = dict(self.runs[run], status='completed', conclusion=conclusion,
+                      path='.github/workflows/publish.yml', event='workflow_dispatch')
+        record.update(overrides)
+        payload = dict(action='completed', repository=dict(full_name=repo), workflow_run=record)
+        return self.push(payload, str(uuid.uuid4()), 'workflow_run')
 
     def workflow_path(self, values):
         return ('/api/v1/publications/' + values['publication_id'] if 'publication_id' in values

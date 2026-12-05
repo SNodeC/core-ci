@@ -9,6 +9,12 @@ settings belong to the coreci and coreci-redirect WebApp instances. Use the
 instance selections in the supplied systemd unit. Application settings and
 secret-file paths come from the SNode.C configuration.
 
+Subscribe the GitHub App to the **Workflow run** event for the configured
+workflow repository. Use its existing signed webhook endpoint,
+`POST /api/v1/github/webhook`. A publication's final report records the feed
+result. GitHub's completion delivery releases its run slot. A missed delivery
+is reconciled on restart or at the queue or execution deadline.
+
 Set `dashboard-assets` in the coreci section to use a directory containing
 `index.html`, `style.css`, and `app.js`. Additional files with simple filenames
 are served at `/dashboard-assets/<filename>` after dashboard authentication.
