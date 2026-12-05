@@ -641,6 +641,23 @@ def check_rerun(build):
             restart(fx, values, hard=True)
             assert fx.status()["items"] == before
             assert len(fx.dispatch_posts) == 1
+            item = before[0]["id"]
+            action = {"item": item, "request": values["request_id"], "attempt": 1}
+            unauthenticated = fx.request("/api/acknowledge", json.dumps(action).encode(),
+                                         {"Content-Type": "application/json", "Origin": fx.app}, browser=False)
+            assert unauthenticated.status == 401
+            assert fx.request("/").status == 200
+            assert fx.post("/api/acknowledge", action)[0] == 200
+            restart(fx, values, hard=True)
+            assert fx.request("/").status == 200
+            with fx.request("/events") as stream:
+                assert stream.readline().strip() == b"event: snapshot"
+                snapshot = json.loads(stream.readline().removeprefix(b"data: "))
+                failure = next(row for row in snapshot["items"].values() if row["id"] == item)
+                assert failure["stage"] == "failed" and failure["acknowledged"]
+            history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
+            assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
+            assert len(fx.dispatch_posts) == 1
 
 
 def native_inventory(fx, values):

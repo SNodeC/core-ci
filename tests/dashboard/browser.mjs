@@ -109,8 +109,11 @@ try {
     await mkdir(screenshots, {recursive: true});
     await command("Page.navigate", {url: origin + "/"});
     await waitFor('document.querySelector("#connection").textContent === "Live" && document.querySelectorAll(".metric").length === 6');
-    assert.match(await evaluate('$("attention").innerText'),/Package tests failed/);
-    assert.equal(await evaluate('$("attention").querySelector("button").textContent'),"Retry");
+    const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
+    await waitFor(`Boolean(${failureGroup})`);
+    await evaluate(`${failureGroup}.querySelector("summary").click()`);
+    assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
+    assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
     assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 builds · 0 more in the next publication/);
     const queued = 'Array.from(document.querySelectorAll("#table tr")).find(tr => tr.innerText.includes("Queued on GitHub"))';
@@ -194,6 +197,10 @@ try {
     await waitFor('document.querySelector("#build-detail details")');
     assert(await evaluate('!document.querySelector("#build-detail details").open'));
     await evaluate(`window.preserved = ${cell}`);
+    await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Acknowledge").click()');
+    await waitFor('$("build-detail").innerText.toLowerCase().includes("acknowledged")');
+    assert.equal(await evaluate('$("attention").textContent.includes("Package tests failed")'),false);
+    assert(await evaluate(`Boolean(document.querySelector('[data-item="${failedId}"].failed'))`));
     await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Retry").click()');
     await waitFor(`!document.querySelector('[data-item="${failedId}"].failed')`);
     assert(await evaluate(`window.preserved === ${cell}`));
