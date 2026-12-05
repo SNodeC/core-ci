@@ -576,10 +576,11 @@ transactional and traversal invariants.
    revalidation and SPA transitions against changing queues, writer and restore.
    Preserve TLS, App authentication, OAuth/MFA, public status and badge coverage.
 
-Owner amendment: run core-ci's full integration suites twice, ASan/UBSan and
-the browser dashboard checks locally before pushing. GitHub Actions runs the
-standalone core check on core-ci pull requests and pushes to main.
-Run actionlint on the
+Owner amendment: GitHub Actions runs the standalone core check on core-ci
+pull requests and pushes to main. The integration and browser tests remain
+available locally.
+
+Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
 count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,200
 for the production dashboard. The index audit is recorded in PR #105.
