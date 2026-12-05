@@ -3,4 +3,7 @@ set -e
 systemd-sysusers /usr/lib/sysusers.d/core-ci.conf
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
+    if [ "${1:-}" = configure ] && [ -n "${2:-}" ] && systemctl is-active --quiet coreci.service; then
+        deb-systemd-invoke restart coreci.service
+    fi
 fi

@@ -51,6 +51,10 @@ target_link_libraries(coreci_persistence PUBLIC coreci_core)
 add_executable(Y_Scheduler tests/Y_Scheduler.cpp)
 target_link_libraries(Y_Scheduler PRIVATE coreci_persistence)
 add_test(NAME Y_Scheduler COMMAND Y_Scheduler)
+add_test(NAME Package_Upgrade
+         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_upgrade.sh
+                 ${CMAKE_CURRENT_SOURCE_DIR}/ci/package/postinst
+)
 add_test(NAME Y_SchemaRows
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_rows.py

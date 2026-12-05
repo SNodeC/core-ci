@@ -97,6 +97,14 @@ async function checkScroll(view) {
             return result;
         })()`);
         assert.deepEqual(box,[0,0,height,true,true,width], view+" "+width+" scroll bounds");
+        assert(await evaluate('[$("connection"),$("stamp")].every(e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right <= innerWidth)'));
+        if (view === "overview" || view === "repository") {
+            assert(await evaluate(`(() => {
+                const b = [...$("attention").querySelectorAll("button")].find(el => el.textContent === "Acknowledge");
+                const r = b.getBoundingClientRect();
+                return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === b;
+            })()`), view+" "+width+" Acknowledge must be visible and clickable");
+        }
         await checkWheel();
         await shot(view+"-"+width);
     }
@@ -109,8 +117,12 @@ try {
     await mkdir(screenshots, {recursive: true});
     await command("Page.navigate", {url: origin + "/"});
     await waitFor('document.querySelector("#connection").textContent === "Live" && document.querySelectorAll(".metric").length === 6');
-    assert.match(await evaluate('$("attention").innerText'),/Package tests failed/);
-    assert.equal(await evaluate('$("attention").querySelector("button").textContent'),"Retry");
+    const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
+    await waitFor(`Boolean(${failureGroup})`);
+    assert(await evaluate(`${failureGroup}.open`));
+    assert(await evaluate('$("connection").closest("header").contains($("stamp")) && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(102, 239, 158)"'));
+    assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
+    assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
     assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 builds · 0 more in the next publication/);
     const queued = 'Array.from(document.querySelectorAll("#table tr")).find(tr => tr.innerText.includes("Queued on GitHub"))';
@@ -186,6 +198,7 @@ try {
     await checkScroll("repository");
     await evaluate(`${cell}.click()`);
     await waitFor('document.querySelector("#build-detail details a.external")');
+    assert.equal(await evaluate('document.querySelector("#build-detail details h4").textContent'), "Built with");
     await shot("build-detail");
     await evaluate('$("build-detail").close()');
     const failed = 'document.querySelector(".state-cell.failed")';
@@ -194,9 +207,15 @@ try {
     await waitFor('document.querySelector("#build-detail details")');
     assert(await evaluate('!document.querySelector("#build-detail details").open'));
     await evaluate(`window.preserved = ${cell}`);
+    await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Acknowledge").click()');
+    await waitFor('$("build-detail").innerText.toLowerCase().includes("acknowledged")');
+    assert.equal(await evaluate('$("attention").textContent.includes("Package tests failed")'),false);
+    assert(await evaluate(`Boolean(document.querySelector('[data-item="${failedId}"].failed'))`));
     await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Retry").click()');
     await waitFor(`!document.querySelector('[data-item="${failedId}"].failed')`);
     assert(await evaluate(`window.preserved === ${cell}`));
+    await evaluate('events.dispatchEvent(new Event("error"))');
+    assert(await evaluate('$("connection").textContent === "Reconnecting" && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(255, 142, 136)"'));
     await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
     await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${cell}) && $("connection").textContent === "Live"`);
 

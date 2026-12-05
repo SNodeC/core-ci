@@ -15,6 +15,7 @@ namespace {
         Options options;
         Scheduler scheduler;
         State state;
+        Json* dashboardChanges{};
         Time now = 123456;
         Json declarations = Json::object(), tags = Json::array();
         Json target{{"id", "native"},
@@ -33,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 13, "fixture", false});
+            initial.put(Control{controlName, 14, "fixture", false});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -47,6 +48,13 @@ namespace {
                     change.graph();
                 }
                 change.apply(state);
+                if (dashboardChanges && change.changed()) {
+                    Json patch;
+                    dashboardRows(patch, state, &change);
+                    if (patch.contains("items")) {
+                        dashboardChanges->update(patch.at("items"));
+                    }
+                }
             }
             return result;
         }
@@ -316,6 +324,101 @@ namespace {
             }
         }
     };
+    void failureAttention() {
+        Scenario s(2, 0);
+        s.add("pkg", {});
+        s.add("consumer", {"pkg"});
+        s.load();
+        const Text item = "pkg/1.0.0/native";
+        const auto acknowledge = [&](Id attempt) {
+            const Json body{{"item", item}, {"request", s.op(attempt).at("operation")}, {"attempt", s.owner(attempt).at("attempt")}};
+            return s.apply([&](Changes& tx) {
+                return s.scheduler.action(tx, "acknowledge", body);
+            }).code;
+        };
+        const auto failBuild = [&](Id attempt) {
+            s.claim(attempt);
+            s.report(attempt, {{"outcome", "failed"}, {"reason", "compile error"}});
+            s.complete(attempt);
+        };
+        CHECK_EQ(acknowledge(1), 409);
+        failBuild(1);
+        const auto dependent = repositoryPage(s.state, "example/consumer").at(0);
+        CHECK_EQ(dependent.at("stage"), "blocked");
+        const auto before = s.state.rows<Item>();
+        CHECK_EQ(acknowledge(1), 200);
+        CHECK_EQ(acknowledge(1), 200);
+        CHECK_EQ(s.state.rows<Item>(), before);
+        CHECK_EQ(repositoryPage(s.state, "example/consumer").at(0), dependent);
+        CHECK(itemHistory(s.state, item).at("attempts").at(0).value("acknowledged", false));
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                     return s.scheduler.action(tx, "retry", {{"item", item}});
+                 }).code,
+                 200);
+        s.turn();
+        failBuild(2);
+        CHECK_EQ(acknowledge(1), 409);
+        const auto history = itemHistory(s.state, item).at("attempts");
+        CHECK_EQ(history.size(), 2U);
+        CHECK_EQ(std::ranges::count_if(history, [](const Json& attempt) {
+                     return attempt.value("acknowledged", false);
+                 }), 1);
+    }
+    void replacementPublication() {
+        Scenario s(2, 0);
+        s.add("pkg", {});
+        s.tags.at(0)["tag"] = "v1.9.0";
+        s.declarations["example/pkg"]["targets"].push_back("other");
+        auto other = s.target;
+        other["id"] = "other";
+        const Json platforms{{"native", s.target}, {"other", other}};
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                     return s.scheduler.declarations(tx, platforms, s.declarations, s.tags);
+                 }).code,
+                 200);
+        s.turn();
+        for (Id attempt : {1, 2}) {
+            s.claim(attempt);
+            s.report(attempt, {{"outcome", "failed"}, {"reason", "compile error"}});
+            s.complete(attempt);
+        }
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                     return s.scheduler.admit(tx, "example/pkg", "v1.10.0", std::string(40, 'b'));
+                 }).code,
+                 200);
+        s.turn();
+        const Id native = Json::parse(s.op(3).at("body").get<Text>()).at("target").at("id") == "native" ? 3 : 4;
+        const auto checkFailures = [&](bool published) {
+            Json snapshot;
+            dashboardRows(snapshot, s.state, nullptr);
+            unsigned failed{};
+            for (const auto& row : snapshot.at("items")) {
+                if (row.at("stage") == "failed") {
+                    ++failed;
+                    if (published && row.at("id") == "pkg/1.9.0/native") {
+                        CHECK_EQ(row.value("superseded_by", Text()), "pkg/1.10.0/native");
+                    } else {
+                        CHECK(!row.contains("superseded_by"));
+                    }
+                }
+            }
+            CHECK_EQ(failed, 2U);
+        };
+        checkFailures(false);
+        s.build(native);
+        checkFailures(false);
+        Json changed = Json::object();
+        s.dashboardChanges = &changed;
+        s.publish(5);
+        s.dashboardChanges = nullptr;
+        checkFailures(true);
+        CHECK(std::ranges::any_of(changed, [](const Json& row) {
+            return row.at("id") == "pkg/1.9.0/native" && row.value("superseded_by", Text()) == "pkg/1.10.0/native";
+        }));
+        CHECK(std::ranges::none_of(changed, [](const Json& row) {
+            return row.at("id") == "pkg/1.9.0/other";
+        }));
+    }
     void writerFence() {
         Scenario s(3, 0);
         s.add("a", {});
@@ -784,6 +887,14 @@ int main() {
     CHECK_EQ(graph.state.rows<Request>().size(), 3U);
     graph.build(5);
     graph.publish(6);
+    const auto history = itemHistory(graph.state, "consumer/1.0.0/native").at("attempts");
+    CHECK_EQ(history.size(), 1U);
+    std::set<Text> inputs;
+    for (const auto& bound : history.at(0).at("bindings")) {
+        inputs.insert(bound.at("package").get<Text>());
+        CHECK_EQ(bound.at("revision"), 1);
+    }
+    CHECK_EQ(inputs, (std::set<Text>{"left", "right"}));
     const auto committed = graph.state.tables;
     graph.turn();
     graph.turn();
@@ -830,6 +941,8 @@ int main() {
     cycles.load();
     CHECK_EQ(cycles.state.rows<Request>().size(), 1U);
     CHECK_EQ(cycles.waiting().size(), 2U);
+    failureAttention();
+    replacementPublication();
     writerFence();
     unavailableMembership(true);
     unavailableMembership(false);

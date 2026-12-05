@@ -182,7 +182,7 @@ namespace coreci {
         const Output* newest{};
         const Stored<Request>* current{};
         std::vector<Node*> dependencies;
-        bool waiting{};
+        bool waiting{}, everPublished{};
         Id blocker{};
         const Package& package;
         const Version& version;
@@ -236,7 +236,7 @@ namespace coreci {
         std::multiset<std::span<const Stored<Output>* const>, decltype(std::ranges::lexicographical_compare)> failedRetirements;
         std::set<std::pair<Time, Id>> ages;
         std::map<std::pair<Id, std::string_view>, std::set<Id>> runtimeConsumers;
-        void ranked(const Node& node, auto visit) const {
+        void versions(const Node& node, auto visit) const {
             const auto& releases = std::get<Unique<Release>>(catalog);
             const auto& items = std::get<Unique<Item>>(catalog);
             auto it = releases.lower_bound({node.package.id + 1, {}});
@@ -244,12 +244,16 @@ namespace coreci {
             while (more && it != releases.begin() && (--it)->first.first == node.package.id) {
                 const auto enrolled = items.find({it->second, node.item.target_id});
                 if (enrolled != items.end()) {
-                    const auto* owner = byId.at(enrolled->second);
-                    for (auto out = owner->outputs.begin(); more && out != owner->outputs.end(); ++out) {
-                        more = visit(*owner, *out->second);
-                    }
+                    more = visit(*byId.at(enrolled->second));
                 }
             }
+        }
+        void ranked(const Node& node, auto visit) const {
+            versions(node, [&](const Node& owner) {
+                return std::ranges::all_of(owner.outputs, [&](const auto& out) {
+                    return visit(owner, *out.second);
+                });
+            });
         }
         void eachEffective(auto visit) const {
             for (const auto& node : nodes) {

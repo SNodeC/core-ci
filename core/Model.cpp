@@ -161,6 +161,7 @@ namespace coreci {
             if (add) {
                 auto& request = s.object<Request>(o.request_id);
                 request.output = &output;
+                request.node->everPublished = true;
                 output.request = &request;
             }
             if (o.effective) {

@@ -78,6 +78,14 @@ Owner amendment: serve dashboard HTML, CSS and JavaScript from disk on request.
 The dashboard-assets option defaults to the CMake installation data directory's
 core-ci/dashboard subdirectory. Missing required assets prevent startup. A file
 removed at runtime returns 404. Ship one installed copy without embedding.
+Owner amendment: the dashboard offers Retry and Acknowledge beside a failed build.
+Acknowledging an exact request and attempt persists in MariaDB and removes it
+from Needs attention. Retry and dependency blocking retain their meanings. A
+newer published version of the same package on the same target automatically
+clears the older failure from attention. History retains the failure, its
+acknowledgement and its frozen inputs under Built with. Group outstanding
+failures by release and platform family/release. Show the stream connection
+status and last update time in the header.
 Known routes reject unsupported methods with 405. Unknown resources return 404.
 Use no-store for dynamic responses and 503 while authoritative state is unavailable.
 Retain the optional HTTP 308 redirect to the configured HTTPS origin.
@@ -545,6 +553,11 @@ Y14 (owner amendment): a single vector scan after committed changes.
 
 ---
 
+Owner amendment: Debian upgrades restart an active coreci.service after package
+configuration, respecting system service policy. Fresh installs and upgrades
+of stopped instances leave service activation to the operator. Existing Y
+databases gain per-attempt acknowledgements in place and preserve their epoch.
+
 ## 8. Acceptance and rollout
 
 Exercise the following through public interfaces and add focused tests for the
@@ -590,7 +603,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,240
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
 including signed publication-completion events. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.

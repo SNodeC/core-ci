@@ -74,7 +74,8 @@ namespace coreci::mariadb {
                     const auto& expected = persistence::tables();
                     if (present.empty()) {
                         createSchema(0, [this, done] {
-                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',13," + std::to_string(initiallyPaused) + ")",
+                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',14," +
+                                        std::to_string(initiallyPaused) + ")",
                                     [this, done] {
                                         load(done);
                                     });
@@ -93,12 +94,19 @@ namespace coreci::mariadb {
 
     void MariaDBStateStore::read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done) {
         const auto& tables = persistence::tables();
-        if (index == tables.size()) {
-            const auto& stamp = state->rows<Control>();
-            if (stamp.size() == 1 && stamp.contains(controlName) && stamp.at(controlName).version == 13 && !stamp.at(controlName).epoch.empty()) {
+        const auto& stamp = state->rows<Control>();
+        const bool valid = stamp.size() == 1 && stamp.contains(controlName) && !stamp.at(controlName).epoch.empty();
+        if (index && tables[index - 1].name == "control" && valid && stamp.at(controlName).version == 13) {
+            execute("ALTER TABLE attempts ADD COLUMN IF NOT EXISTS acknowledged BOOLEAN NOT NULL DEFAULT FALSE", [this, done] {
+                execute("UPDATE control SET version=14 WHERE name='scheduler' AND version=13", [this, done] {
+                    load(done);
+                });
+            });
+        } else if (index == tables.size()) {
+            if (valid && stamp.at(controlName).version == 14) {
                 done(state);
             } else {
-                fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 13 scheduler control row"});
+                fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 14 scheduler control row"});
             }
         } else {
             const auto& table = tables[index];

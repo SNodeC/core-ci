@@ -1,8 +1,10 @@
 # core-ci package operations
 
 The package installs the core-ci daemon, its service unit, dashboard assets,
-Contract Y schema, and an example configuration. Service activation is an
-operator action. See §8 of SPEC.md for the review, cutover and unpause gates.
+Contract Y schema, and an example configuration. Operators start the service after initial configuration. On a Debian package
+upgrade, an active coreci.service restarts through the system service policy.
+A stopped service stays stopped. The daemon preserves its database epoch,
+dispatch setting, and failure acknowledgements through the restart. See §8 of SPEC.md for the review, cutover and unpause gates.
 
 SNode.C reads application settings from the coreci section. Listener and TLS
 settings belong to the coreci and coreci-redirect WebApp instances. Use the
@@ -27,7 +29,7 @@ Consumers that previously used the readiness boolean should use
 `discovery_ready`. Fetch attempt history and published outputs from
 `GET /api/v1/items/<percent-encoded-item-id>` when needed.
 
-Use a fresh schema 13 database at cutover. Seed revision high-water marks from
+Use a fresh database for the original X-to-Y cutover. Debian upgrades from Y schema 13 preserve the existing database. Seed revision high-water marks from
 the verified production database backup. `tests/revision_floor.py --dump BACKUP --dump-sha256 DIGEST --sql` emits the transaction for the paused Y database. Floors for future admissions remain in `revision_seeds` until the enrollment transaction transfers them to the item. Record the pre-x rollback point
 with empty Y membership. Keep the daemon paused during cutover. The initial
 `dispatch-paused` option applies only when creating the database. Pause and

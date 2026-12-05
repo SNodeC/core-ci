@@ -623,7 +623,7 @@ def check_pagination(build):
 
 
 def check_rerun(build):
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
             fx.ready()
@@ -642,6 +642,32 @@ def check_rerun(build):
             fx.runs[run].update(status="completed", conclusion="success")
             restart(fx, values, hard=True)
             assert fx.status()["items"] == before
+            assert len(fx.dispatch_posts) == 1
+            # Reopen the populated database as it would be left by the previous release.
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
+            subprocess.run([*cli, "probe", "-e", "ALTER TABLE attempts DROP COLUMN acknowledged; UPDATE control SET version=13"], check=True)
+            fx.restart()
+            assert eventually(lambda: fx.status()["discovery_ready"])
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=14"], text=True) == epoch
+            assert fx.status()["items"] == before
+            item = before[0]["id"]
+            action = {"item": item, "request": values["request_id"], "attempt": 1}
+            unauthenticated = fx.request("/api/acknowledge", json.dumps(action).encode(),
+                                         {"Content-Type": "application/json", "Origin": fx.app}, browser=False)
+            assert unauthenticated.status == 401
+            assert fx.request("/").status == 200
+            assert fx.post("/api/acknowledge", action)[0] == 200
+            restart(fx, values, hard=True)
+            assert fx.request("/").status == 200
+            with fx.request("/events") as stream:
+                assert stream.readline().strip() == b"event: snapshot"
+                snapshot = json.loads(stream.readline().removeprefix(b"data: "))
+                failure = next(row for row in snapshot["items"].values() if row["id"] == item)
+                assert failure["stage"] == "failed" and failure["acknowledged"]
+            history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
+            assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
             assert len(fx.dispatch_posts) == 1
 
 
