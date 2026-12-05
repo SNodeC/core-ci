@@ -15,6 +15,7 @@ namespace {
         Options options;
         Scheduler scheduler;
         State state;
+        Json* dashboardChanges{};
         Time now = 123456;
         Json declarations = Json::object(), tags = Json::array();
         Json target{{"id", "native"},
@@ -47,6 +48,13 @@ namespace {
                     change.graph();
                 }
                 change.apply(state);
+                if (dashboardChanges && change.changed()) {
+                    Json patch;
+                    dashboardRows(patch, state, &change);
+                    if (patch.contains("items")) {
+                        dashboardChanges->update(patch.at("items"));
+                    }
+                }
             }
             return result;
         }
@@ -399,8 +407,17 @@ namespace {
         checkFailures(false);
         s.build(native);
         checkFailures(false);
+        Json changed = Json::object();
+        s.dashboardChanges = &changed;
         s.publish(5);
+        s.dashboardChanges = nullptr;
         checkFailures(true);
+        CHECK(std::ranges::any_of(changed, [](const Json& row) {
+            return row.at("id") == "pkg/1.9.0/native" && row.value("superseded_by", Text()) == "pkg/1.10.0/native";
+        }));
+        CHECK(std::ranges::none_of(changed, [](const Json& row) {
+            return row.at("id") == "pkg/1.9.0/other";
+        }));
     }
     void writerFence() {
         Scenario s(3, 0);
@@ -870,6 +887,14 @@ int main() {
     CHECK_EQ(graph.state.rows<Request>().size(), 3U);
     graph.build(5);
     graph.publish(6);
+    const auto history = itemHistory(graph.state, "consumer/1.0.0/native").at("attempts");
+    CHECK_EQ(history.size(), 1U);
+    std::set<Text> inputs;
+    for (const auto& bound : history.at(0).at("bindings")) {
+        inputs.insert(bound.at("package").get<Text>());
+        CHECK_EQ(bound.at("revision"), 1);
+    }
+    CHECK_EQ(inputs, (std::set<Text>{"left", "right"}));
     const auto committed = graph.state.tables;
     graph.turn();
     graph.turn();

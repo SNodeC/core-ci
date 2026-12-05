@@ -623,7 +623,7 @@ def check_pagination(build):
 
 
 def check_rerun(build):
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
             fx.ready()
@@ -643,6 +643,15 @@ def check_rerun(build):
             restart(fx, values, hard=True)
             assert fx.status()["items"] == before
             assert len(fx.dispatch_posts) == 1
+            # Reopen the populated database as it would be left by the previous release.
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
+            subprocess.run([*cli, "probe", "-e", "ALTER TABLE attempts DROP COLUMN acknowledged; UPDATE control SET version=13"], check=True)
+            fx.restart()
+            assert eventually(lambda: fx.status()["discovery_ready"])
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=14"], text=True) == epoch
+            assert fx.status()["items"] == before
             item = before[0]["id"]
             action = {"item": item, "request": values["request_id"], "attempt": 1}
             unauthenticated = fx.request("/api/acknowledge", json.dumps(action).encode(),
