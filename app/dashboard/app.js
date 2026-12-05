@@ -91,6 +91,18 @@ function category(item) {
     else if (item.stage === "unsupported") { key = "unsupported"; }
     return key;
 }
+function needsAttention(item) {
+    return category(item) === "failed" && !(item.stage === "failed" && (item.acknowledged || item.superseded_by));
+}
+function failureActions(item) {
+    const controls = [];
+    if (item.retryable) { controls.push(retry(item)); }
+    if (item.stage === "failed" && item.attempt && needsAttention(item)) {
+        const {id, request, attempt} = item;
+        controls.push(button("Acknowledge", () => action("acknowledge", {item:id, request, attempt})));
+    }
+    return controls;
+}
 function readable(stage) {
     return stages[stage] || String(stage).replaceAll("_", " ");
 }
@@ -184,7 +196,7 @@ function renderJobs() {
         const name = writer && job.stage === "running" ? "Publishing" : readable(item?.stage || job.stage);
         addRow(t.body,[detail,element("span",item?.target || ""),badge(writer ? "writer" : category(item || {}),name),
             jobDuration(job.since),runLink(job.run)]);
-        if (item) { phoneIdentity(t.body.lastChild,item,false); }
+        if (item) { phoneIdentity(t.body.lastChild,item); }
         if (writer) {
             const row = t.body.lastChild;
             row.className = "writer-row";
@@ -209,9 +221,9 @@ function footer(total,unit) {
         box.append(body);
     }
 }
-function phoneIdentity(row,item,repository) {
+function phoneIdentity(row,item) {
     const build = item.package + " " + item.version;
-    row.cells[0].dataset[repository ? "build" : "target"] = repository ? build : item.target;
+    row.cells[0].dataset.target = item.target;
     row.cells[0].classList.toggle("long-name",build.length + item.target.length > 39);
 }
 function matchesSearch(item) {
@@ -271,7 +283,12 @@ function showDetail(item) {
         const dep = byId.get(item.blocker);
         dialog.append(targetLink(dep,"View dependency · " + dep.package + " " + dep.version + " · " + dep.target));
     }
-    if (item.retryable) { dialog.append(retry(item)); }
+    if (item.acknowledged) { description.append(" · Acknowledged"); }
+    if (item.superseded_by) {
+        const [pkg,v,target] = item.superseded_by.split("/");
+        dialog.append(anchor("Superseded by "+pkg+" "+v+" · "+target,relativeRepo(item.repo,v,item.superseded_by)));
+    }
+    dialog.append(...failureActions(item));
     if (item.run) { dialog.append(container("p",runLink(item.run))); }
     const host = element("div");
     dialog.append(element("h3","Attempt history"),host);
@@ -463,11 +480,12 @@ function renderDirectory(affected) {
         if (!existing.has(name) || !affected || affected.has(name)) {
             const versions = (releases.get(name) || []).sort(([a],[b]) => sortName.compare(b.split("/")[1],a.split("/")[1]));
             const counts = {}, waits = new Set(), older = [];
-            let total = 0;
+            let total = 0, problem = false;
             versions.forEach(([id,size],index) => {
                 const [pkg,v] = id.split("/"), items = releaseBuilds.get(JSON.stringify([name,pkg,v])) || [];
                 const pending = items.filter(i => category(i) !== "published");
-                if (!index || pending.some(i => category(i) !== "unsupported")) {
+                problem ||= pending.some(needsAttention);
+                if (!index || pending.some(i => category(i) !== "unsupported" && (category(i) !== "failed" || needsAttention(i)))) {
                     total += size;
                     counts.published = (counts.published || 0) + size - pending.length;
                     if (index) { older.push(v); }
@@ -496,7 +514,7 @@ function renderDirectory(affected) {
             if (impact) { detail.append(element("small","holds up "+impact+(impact === 1 ? " build" : " builds"))); }
             row.append(identity,progress,detail);
             row.dataset.repo = name;
-            row.dataset.problem = counts.failed || counts.blocked ? "1" : "0";
+            row.dataset.problem = problem ? "1" : "0";
             row.dataset.progress = total ? done/total : 1;
             existing.get(name)?.replaceWith(row);
             existing.set(name,row);
@@ -529,11 +547,33 @@ function selector(label, values, current, action, format) {
     return field;
 }
 function attention() {
-    const failures = rows.filter(i => category(i) === "failed");
+    const failures = rows.filter(needsAttention);
     const writers = onRepo ? [] : snapshot.publications.filter(p => p.status === "failed");
     const list = element("ul"), warning = element("section",undefined,"alert");
-    for (const i of failures) {
-        list.append(container("li",targetLink(i,i.package + " " + i.version + " · " + i.target)," — " + (i.reason || readable(i.stage)),...(i.retryable ? [" ",retry(i)] : [])));
+    const previous = new Map([...$("attention").querySelectorAll("details")].map(d => [d.dataset.group,d.open]));
+    const groups = grouped(failures,i => {
+        const target = catalog.get(i.target);
+        return JSON.stringify([i.package,i.version,distributionLabels.get(target?.distribution) ?? target?.distribution ?? i.target,target?.release]);
+    });
+    for (const [key,items] of groups) {
+        const group = details(JSON.parse(key).filter(Boolean).join(" · ")+" · "+items.length+(items.length === 1 ? " build" : " builds"));
+        group.dataset.group = key;
+        group.open = previous.get(key) ?? true;
+        const members = element("ul");
+        for (const i of items) {
+            const row = container("li",targetLink(i,i.target));
+            for (const control of failureActions(i)) { row.append(" ",control); }
+            row.append(" — "+(i.reason || readable(i.stage)));
+            const replacement = byId.get(i.replacement);
+            if (replacement && !i.superseded_by) {
+                row.dataset.replacement = replacement.id;
+                row.append(" · Replacement ",targetLink(replacement,replacement.version+" · "+readable(replacement.stage)));
+            }
+            if (i.run) { row.append(" ",runLink(i.run)); }
+            members.append(row);
+        }
+        group.append(members);
+        list.append(container("li",group));
     }
     for (const p of writers) {
         list.append(container("li","Publication " + p.id + " · " + (p.reason || "Failed") + " ",retry(p,"publication")));
@@ -599,7 +639,7 @@ function commit(repo, hash, label, prefix = "commit/") {
 
 function attemptCard(id, entry) {
     const timing = Object.entries(entry.timings).map(([key, value]) => title(key) + " " + (key.endsWith("_at") ? stamp(value) : value + "s"));
-    const card = details("Revision " + entry.revision + " · attempt " + entry.attempt + " · " + (entry.outcome || entry.run_state),
+    const card = details("Revision " + entry.revision + " · attempt " + entry.attempt + " · " + (entry.outcome || entry.run_state) + (entry.acknowledged ? " · Acknowledged" : ""),
         container("p", entry.reason), container("p", timing.join(" · ")), container("h4", "Built with"),
         list(entry.bindings.map(binding => [itemLink(binding, binding.revision, null, true,
             binding.package + " " + binding.version + "-" + binding.revision)]), "No bound outputs."));
@@ -684,7 +724,7 @@ function storeRow(data,version) {
         const row = {...data, package:pkg, version:v, target, repo:snapshot.packages[pkg], state:data.state || (processing ? "processing" : data.stage)};
         versions.set(row.id,version);
         const current = byId.get(row.id);
-        if (current) { Object.assign(current,row,{blocker:data.blocker,reason:data.reason,retryable:data.retryable}); }
+        if (current) { Object.assign(current,row,{blocker:data.blocker,reason:data.reason,retryable:data.retryable,acknowledged:data.acknowledged,superseded_by:data.superseded_by,replacement:data.replacement}); }
         else {
             byId.set(row.id,row);
             snapshot.items.push(row);
@@ -864,7 +904,7 @@ function receive(event) {
         }
         $("stamp").textContent = clock(delta.generated_at);
         $("stamp").dateTime = new Date(delta.generated_at*1000).toISOString();
-        $("connection").textContent = snapshot.load_error || (snapshot.discovery_ready ? "Live" : "Recovering state");
+        setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering state", snapshot.load_error);
         operations(delta);
         if (initial) {
             $("daemon-version").textContent = snapshot.daemon_version;
@@ -880,7 +920,10 @@ function receive(event) {
             const finishingChanged = local.some(i => (i.stage === "report_received_awaiting_completion") !== (previous.get(i.id)?.stage === "report_received_awaiting_completion"));
             if (!onRepo && (delta.attempts || finishingChanged)) { $("side").firstChild?.replaceWith(capacityCard()); }
             if (!onRepo && (delta.packages || sizesChanged)) { $("side").lastChild?.replaceWith(repositoryDirectory()); }
-            if (delta.publications || local.some(i => category(i)==="failed" || category(previous.get(i.id) || {})==="failed")) { attention(); }
+            const changedFailure = local.some(i => category(i) === "failed" || category(previous.get(i.id) || {}) === "failed");
+            if (delta.publications || changedFailure || touched.some(i => $("attention").querySelector('[data-replacement="'+CSS.escape(i.id)+'"]'))) {
+                attention();
+            }
             const matrix = onRepo && choice === "all" && !phone.matches && !search && !delta.platforms;
             if (directoryPage) {
                 const dirty = new Set(touched.map(i => i.repo));
@@ -918,13 +961,20 @@ function receive(event) {
         tick();
     }
 }
+function setConnection(label, reason = "") {
+    const status = $("connection");
+    if (status.textContent !== label) { status.textContent = label; }
+    status.className = label === "Live" ? "live" : ["Reconnecting","Error"].includes(label) ? "offline" : "";
+    status.title = reason || label;
+}
 function connect() {
+    setConnection(events ? "Reconnecting" : "Connecting");
     events?.close();
     sequence = 0;
     events = new EventSource("/events");
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
-    events.onerror = () => { $("connection").textContent = "Reconnecting"; };
+    events.onerror = () => setConnection("Reconnecting");
 }
 document.addEventListener("click",event => {
     const a = event.target.closest("a");

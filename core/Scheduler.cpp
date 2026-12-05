@@ -1215,10 +1215,22 @@ namespace coreci {
                 s.put(pub);
                 r = {};
             }
-        } else if (name == "retry" && body.contains("item")) {
+        } else if ((name == "retry" || name == "acknowledge") && body.contains("item")) {
             if (auto id = namedItem(s, str(body, "item"))) {
                 auto i = s.get<Item>(id);
-                if (i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)) {
+                if (name == "acknowledge") {
+                    r = {409, "failure is no longer current"};
+                    if (i.state == ItemState::Failed && i.attempt_id) {
+                        const auto& attempt = s.base.rows<Attempt>().at(*i.attempt_id);
+                        if (str(body, "request") == attempt.document->operation && body.contains("attempt") &&
+                            body.at("attempt") == attempt.number) {
+                            auto row = s.get<Attempt>(attempt.id);
+                            row.acknowledged = true;
+                            s.put(row);
+                            r = {};
+                        }
+                    }
+                } else if (i.reason != "cycle" && (i.state == ItemState::Failed || i.disposition == Disposition::Blocked)) {
                     reset(i, s.pass() + 1);
                     s.put(i);
                     r = {};
@@ -1255,6 +1267,7 @@ namespace coreci {
                                                   {"run_state", label(a.run_state)},
                                                   {"outcome", a.outcome ? label(*a.outcome) : ""},
                                                   {"reason", a.reason},
+                                                  {"acknowledged", a.acknowledged},
                                                   {"timings", timings},
                                                   {"bindings", input.at("closure")}});
                 }
@@ -1297,6 +1310,18 @@ namespace coreci {
                                       : a.outcome                        ? "report_received_awaiting_completion"
                                       : a.claimed_at                     ? "build_running"
                                                                          : "queued_on_github";
+                }
+                if (i.state == ItemState::Failed) {
+                    detail.update({{"attempt", a.number}, {"acknowledged", a.acknowledged}});
+                    s.base.versions(*n, [&](const Node& peer) {
+                        const bool newer = peer.version > n->version;
+                        if (newer && peer.everPublished) {
+                            detail["superseded_by"] = key(s, peer.item);
+                        } else if (newer && !detail.contains("replacement")) {
+                            detail["replacement"] = key(s, peer.item);
+                        }
+                        return newer && !peer.everPublished;
+                    });
                 }
                 if (full || i.state == ItemState::Failed) {
                     detail.update(
@@ -1391,6 +1416,22 @@ namespace coreci {
         visit.template operator()<Item>([&](const Item& i) {
             node(i.id);
         });
+        if (changes) {
+            auto updateOlderFailures = [&](const Node& candidate) {
+                state.versions(candidate, [&](const Node& peer) {
+                    if (peer.item.state == ItemState::Failed && peer.version < candidate.version) {
+                        node(peer.item.id);
+                    }
+                    return true;
+                });
+            };
+            for (const auto& [id, edit] : changes->delta<Output>()) {
+                updateOlderFailures(*state.rows<Output>().at(id).request->node);
+            }
+            for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {
+                updateOlderFailures(*state.byId.at(id));
+            }
+        }
         auto attempt = [&](const Stored<Attempt>& a) {
             const auto kind = a.document->kind;
             patch["attempts"][std::to_string(a.id)] = reserved(a) || (!a.settled && kind != Kind::Build) ? slotView(s, a) : Json();

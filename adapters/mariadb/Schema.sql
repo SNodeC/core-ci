@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     settled BOOLEAN NOT NULL DEFAULT FALSE,
     conclusion VARCHAR(40), outcome ENUM('built','failed','published','restored'), reason TEXT NOT NULL,
     report_digest CHAR(64), artifact_id BIGINT UNSIGNED, artifact_digest CHAR(64),
+    acknowledged BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (document_id,number), INDEX (run_state,poll_at)
 ) ENGINE=InnoDB;
 

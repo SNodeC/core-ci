@@ -97,6 +97,14 @@ async function checkScroll(view) {
             return result;
         })()`);
         assert.deepEqual(box,[0,0,height,true,true,width], view+" "+width+" scroll bounds");
+        assert(await evaluate('[$("connection"),$("stamp")].every(e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right <= innerWidth)'));
+        if (view === "overview" || view === "repository") {
+            assert(await evaluate(`(() => {
+                const b = [...$("attention").querySelectorAll("button")].find(el => el.textContent === "Acknowledge");
+                const r = b.getBoundingClientRect();
+                return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === b;
+            })()`), view+" "+width+" Acknowledge must be visible and clickable");
+        }
         await checkWheel();
         await shot(view+"-"+width);
     }
@@ -111,7 +119,8 @@ try {
     await waitFor('document.querySelector("#connection").textContent === "Live" && document.querySelectorAll(".metric").length === 6');
     const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
     await waitFor(`Boolean(${failureGroup})`);
-    await evaluate(`${failureGroup}.querySelector("summary").click()`);
+    assert(await evaluate(`${failureGroup}.open`));
+    assert(await evaluate('$("connection").closest("header").contains($("stamp")) && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(102, 239, 158)"'));
     assert.match(await evaluate(`${failureGroup}.innerText`),/Package tests failed/);
     assert.deepEqual(await evaluate(`Array.from(${failureGroup}.querySelectorAll("button"), b => b.textContent)`),["Retry","Acknowledge"]);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
@@ -205,6 +214,8 @@ try {
     await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Retry").click()');
     await waitFor(`!document.querySelector('[data-item="${failedId}"].failed')`);
     assert(await evaluate(`window.preserved === ${cell}`));
+    await evaluate('events.dispatchEvent(new Event("error"))');
+    assert(await evaluate('$("connection").textContent === "Reconnecting" && getComputedStyle($("connection"),"::before").backgroundColor === "rgb(255, 142, 136)"'));
     await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
     await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${cell}) && $("connection").textContent === "Live"`);
 

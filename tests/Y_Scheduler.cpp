@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 13, "fixture", false});
+            initial.put(Control{controlName, 14, "fixture", false});
             initial.recovered = true;
             initial.apply(state);
         }
