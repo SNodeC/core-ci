@@ -601,6 +601,8 @@ def check_dashboard_guidance(build):
         assert next(i for i in fx.status()['items'] if i.get('request') == dispatch['request_id']) == first
         next_run, next_build = fx.dispatches.get(timeout=12)
         assert fx.plan(next_build)['version'] == '1.2.0'
+        next_slot = next(a for a in snapshot(fx)['attempts'].values() if a and a['item'] == 'a/1.2.0/t1')
+        assert next_slot['previous_seconds'] == pending['previous_seconds']
         assert all(not job or job['item'] != first['id'] for job in snapshot(fx)['attempts'].values())
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={'github_slots': '3', 'batch-delay': '0'}) as fx:
@@ -660,7 +662,7 @@ def check_titles(build, names, omitted):
         assert title.startswith("Publish packages · publication 1 · ") and title.endswith(" · attempt 1")
         shown = [name for name in names if name+" 1.0.0" in title]
         assert len(shown) == 3 and omitted in title
-        assert "Test Linux stable" in title
+        assert "Test Linux stable" not in title
 
 
 def check_deadline_race(build):
@@ -925,7 +927,7 @@ def check_rerun(build):
                 def projected(data):
                     return next(row for row in data["items"].values() if row["id"] == item)
                 allowed = projected(stream.next()[2])["actions"]
-                assert allowed == ["retry","acknowledge"]
+                assert allowed == ["retry","acknowledge"] and public["attention"]
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == allowed
                 detail = json.load(fx.request("/api/dashboard/repository/owner%2Fa"))
                 assert detail["items"][0]["actions"] == allowed
@@ -933,7 +935,7 @@ def check_rerun(build):
                 assert fx.post("/api/acknowledge",dict(action,attempt=2))[0] == 409
                 assert fx.post("/api/acknowledge",action)[0] == 200
                 _, event, delta = stream.next()
-                assert event == "patch" and projected(delta)["actions"] == ["retry"]
+                assert event == "patch" and projected(delta)["actions"] == ["retry"] and not projected(delta)["attention"]
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == ["retry"]
             finally:
                 stream.close()
@@ -943,7 +945,7 @@ def check_rerun(build):
                 assert stream.readline().strip() == b"event: snapshot"
                 snapshot = json.loads(stream.readline().removeprefix(b"data: "))
                 failure = next(row for row in snapshot["items"].values() if row["id"] == item)
-                assert failure["stage"] == "failed" and failure["acknowledged"]
+                assert failure["stage"] == "failed" and failure["acknowledged"] and not failure["attention"]
             history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
             assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
             assert len(fx.dispatch_posts) == 1
@@ -1153,6 +1155,47 @@ def check_restore(build):
         assert [int(dispatch["attempt"]) for dispatch, _ in fx.dispatch_posts] == [1,1,2,1,1,1,2,1,2]
 
 
+def check_legacy_retry_placement(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        fx.registry["repositories"] = ["owner/a"]
+        fx.sources["owner/a"]["targets"] = ["t1"]
+        fx.ready()
+        assert fx.webhook("owner/a") == 200
+        run, first = fx.dispatches.get(timeout=12)
+        owner = dict(attempt=1, run_id=run, run_attempt=1)
+        assert fx.callback(first, "claim", **owner).status == 200
+        assert fx.callback(first, "report", **owner, status="finished", outcome="failed", reason="compiler failure").status == 200
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        # Reconstruct a post-migration legacy row: old placement survives in the signed document.
+        old = "arm." + first["request_id"].split(".", 1)[1]
+        stored = dict(fx.plan(first), target=dict(fx.plan(first)["target"], runner="legacy-arm", emulated=False))
+        frozen = json.dumps(stored, separators=(",", ":")).encode()
+        sql = ("UPDATE documents SET operation=UNHEX('%s'),body=UNHEX('%s') WHERE operation=UNHEX('%s')"
+               % (old.encode().hex(), frozen.hex(), first["request_id"].encode().hex()))
+        subprocess.run([*cli, "probe", "-e", sql], check=True)
+        fx.restart()
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert fx.request("/").status == 200
+        target = fx.catalog["targets"][0]
+        fx.catalog["runners"]["new-x64"] = dict(runner_arch="X64")
+        for field, value in (("runner","new-x64"), ("emulated",True)):
+            target[field] = value
+            assert fx.post("/api/reconcile", {})[0] == 200
+            assert len(fx.dispatch_posts) == 1
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert fx.request("/").status == 200
+        item = fx.status()["items"][0]
+        assert item["request"] == old and item["state"] == "failed"
+        assert len(fx.dispatch_posts) == 1 and fx.status()["reservations"]["queued"] == 0
+        assert fx.post("/api/retry", dict(item=item["id"], request=old, attempt=1))[0] == 200
+        run, retry = fx.dispatches.get(timeout=12)
+        assert (retry["request_id"], retry["attempt"], retry["target"]) == (old, "2", target["id"])
+        assert fx.plan_bytes(retry) == frozen and fx.status()["items"][0]["revision"] == stored["revision"]
+        assert fx.callback(retry, "claim", attempt=2, run_id=run, run_attempt=1).status == 200
+
+
 def check_repository_policy(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
@@ -1167,10 +1210,10 @@ def check_repository_policy(build):
             fx.tags[repo] = {"v1.2.3": "a" * 40}
             fx.ready()
             _, request = fx.dispatches.get(timeout=12)
-            assert request["request_id"].startswith("fixture.")
+            assert request["target"] == "deb" and request["request_id"].startswith("b.")
             inputs = fx.plan(request)
             assert inputs["repository"] == repo and inputs["version"] == "1.2.3" and inputs["target"]["family"] == "deb"
-            assert inputs["target"]["runner"] == "fixture-native" and "runner_prefix" not in inputs["target"]
+            assert {"runner", "runner_prefix", "emulated"}.isdisjoint(inputs["target"])
             statuses = {item["target"]: item for item in fx.status()["items"]}
             for family in ("rpm", "ipk", "apk"):
                 item = statuses[family]
@@ -1225,6 +1268,7 @@ if __name__ == "__main__":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":
         check_repository_policy(build)
+        check_legacy_retry_placement(build)
     elif mode == "DashboardGuidance":
         check_dashboard_guidance(build)
     elif mode == "DispatchTitles":
