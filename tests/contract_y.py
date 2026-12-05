@@ -254,6 +254,7 @@ def check_dashboard(build):
                             fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
                            check=True, timeout=40)
             fx.runs[publication_run].update(status="completed", conclusion="success")
+            assert fx.publication_event(publication_run, "success") == 200
             pending = eventually(lambda: fx.status()["publication_awaiting_report"])
             assert pending and pending["stage"] == "awaiting_report" and pending["item"] == publication_id
             assert pending["run"] == publication_run and pending["item_count"] == 1
@@ -349,7 +350,7 @@ def check(build):
         assert eventually(lambda: fx.status()["reservations"]["publication"] == 1)
         publication_run, publication = fx.dispatches.get(timeout=16)
         assert publication["attempt"] == "1"
-        assert eventually(lambda: any(path.endswith("/actions/workflows/publish.yml/runs") for path in fx.api_requests))
+        assert not any(path.endswith("/actions/workflows/publish.yml/runs") for path in fx.api_requests)
         assert fx.plan(publication)["items"][0]["request"] == request
         fields = publication_fields(fx, publication, publication_run)
         restart(fx, values, second, publication)
@@ -357,6 +358,7 @@ def check(build):
         assert fx.callback(publication, "report", **fields).status == 200
         assert fx.callback(publication, "report", **dict(fields, commit="9" * 40)).status == 409
         fx.runs[publication_run].update(status="completed", conclusion="success")
+        assert fx.publication_event(publication_run, "success") == 200
         assert eventually(lambda: item_state(fx, values) == "published")
         second_fact = dict(attempt=int(second["attempt"]), run_id=second_run, run_attempt=1)
         assert fx.callback(second, "claim", **second_fact).status == 200
@@ -745,15 +747,26 @@ def check_atomic_publication(build, apply_failure=False):
         assert eventually(lambda: fx.status()["discovery_ready"])
         assert fx.callback(publication, "report", **fields).status == 200
         assert facts() == ["1", "1", "1"]
+        probes_before = len(fx.api_requests)
+        for invalid in ({"repo": "another/Workflows"}, {"id": publisher + 1}, {"run_attempt": 2},
+                        {"path": ".github/workflows/build.yml"}):
+            assert fx.publication_event(publisher, **invalid) in (200, 202)
+        time.sleep(2.1)  # The fixture's normal run-poll interval is one second.
+        assert fx.status()["reservations"]["publication"] == 1
+        assert not any(f"/actions/runs/{publisher}/" in path for path in fx.api_requests[probes_before:])
+        assert fx.publication_event(publisher) == 200
+        assert fx.status()["reservations"]["publication"] == 0
+        assert fx.publication_event(publisher) in (200, 202)
         fx.runs[publisher].update(status="completed", conclusion="success")
-        assert eventually(lambda: fx.status()["reservations"]["publication"] == 0)
+        assert not any(f"/actions/runs/{publisher}/" in path for path in fx.api_requests[probes_before:])
         restart(fx, request, publication, hard=True)
         assert facts() == ["1", "1", "1"] and item_state(fx, request) == "published"
         assert len(fx.dispatch_posts) == 2
 
 
 def check_pending_publication(build):
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, coreci_options={"execution-deadline": "6"}) as fx:
         fx.sources["owner/a"]["targets"] = ["t1"]
         fx.ready()
         assert fx.webhook("owner/a") == 200
@@ -764,12 +777,22 @@ def check_pending_publication(build):
         assert fx.callback(publication, "claim", attempt=1, run_id=publisher, run_attempt=1).status == 200
         assert fx.callback(publication, "claim", attempt=1, run_id=publisher + 10, run_attempt=1).status == 409
         fx.runs[publisher].update(status="completed", conclusion="failure")
+        assert fx.publication_event(publisher, "failure") == 200
         assert eventually(lambda: fx.status()["publication_awaiting_report"] and fx.status()["reservations"]["publication"] == 0)
         run, retried = fx.dispatches.get(timeout=10)
         assert retried == dict(publication, attempt="2") and fx.plan_bytes(retried) == frozen
+        assert fx.publication_event(publisher, "failure") in (200, 202)
+        assert fx.status()["reservations"]["publication"] == 1
         fields = publication_fields(fx, retried, run, "already published")
         assert fx.callback(retried, "report", **fields).status == 200
         assert item_state(fx, request) == "published"
+        # Lose the completion webhook for the retry. Only the execution deadline
+        # should consult Actions and release the slot once the run has finished.
+        path = f"/repos/Fixture/Workflows/actions/runs/{run}/attempts/1"
+        assert path not in fx.api_requests
+        fx.runs[run].update(status="completed", conclusion="success")
+        assert eventually(lambda: fx.status()["reservations"]["publication"] == 0, seconds=12)
+        assert fx.api_requests.count(path) == 1
         assert len(fx.dispatch_posts) == 3
 
 
@@ -784,6 +807,7 @@ def check_restore(build):
         first = publication_fields(fx, pub1, run1)
         assert fx.callback(pub1, "report", **first).status == 200
         fx.runs[run1].update(status="completed", conclusion="success")
+        assert fx.publication_event(run1, "success") == 200
         assert fx.webhook("owner/a", "v2.0.0") == 200
         build2, request2 = fx.dispatches.get(timeout=10)
         finish_build(fx, build2, request2)
@@ -795,6 +819,7 @@ def check_restore(build):
         assert fx.status()["paused"] and fx.dispatches.empty()
         assert fx.callback(pub2, "report", **second).status == 200
         fx.runs[run2].update(status="completed", conclusion="success")
+        assert fx.publication_event(run2, "success") == 200
         for pub, fields, state in ((pub1, first, "built"), (pub2, second, "published")):
             if pub == pub2:
                 assert fx.post("/api/restore", {"target": pub2["publication_id"]})[0] == 200
