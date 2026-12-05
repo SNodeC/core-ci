@@ -92,17 +92,6 @@ if(CORECI_WITH_SNODEC)
                              snodec::net-in-stream-tls OpenSSL::SSL
     )
 
-    set_property(
-        DIRECTORY
-        APPEND
-        PROPERTY CMAKE_CONFIGURE_DEPENDS app/dashboard/index.html
-                 app/dashboard/style.css app/dashboard/app.js
-    )
-    file(READ app/dashboard/index.html DASHBOARD_HTML)
-    file(READ app/dashboard/style.css DASHBOARD_CSS)
-    file(READ app/dashboard/app.js DASHBOARD_JS)
-    configure_file(app/DashboardAssets.h.in generated/DashboardAssets.h @ONLY)
-
     add_library(coreci_mariadb adapters/mariadb/MariaDBStateStore.cpp)
     target_include_directories(
         coreci_mariadb PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -113,6 +102,12 @@ if(CORECI_WITH_SNODEC)
     add_library(
         coreci_app persistence/StateSession.cpp app/App.cpp app/Config.cpp
                    app/ApiRouter.cpp app/WebhookRouter.cpp app/Dashboard.cpp
+    )
+    target_compile_definitions(
+        coreci_app
+        PRIVATE
+            CORECI_RELEASE_VERSION="${PROJECT_VERSION}"
+            CORECI_DASHBOARD_DIR="${CMAKE_INSTALL_FULL_DATADIR}/core-ci/dashboard"
     )
     target_include_directories(
         coreci_app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated

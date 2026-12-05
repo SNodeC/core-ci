@@ -74,6 +74,10 @@ Public status and badges use GET /api/v1/status.json and
 /api/v1/badge/{package}/{target}.svg. Authenticated dashboard assets and events
 use /, /style.css, /app.js and /events. Preserve /auth/callback and the owner
 actions for retry, admit tag, reconcile and pause. Provide owner restore under Y9.
+Owner amendment: serve dashboard HTML, CSS and JavaScript from disk on request.
+The dashboard-assets option defaults to the CMake installation data directory's
+core-ci/dashboard subdirectory. Missing required assets prevent startup. A file
+removed at runtime returns 404. Ship one installed copy without embedding.
 Known routes reject unsupported methods with 405. Unknown resources return 404.
 Use no-store for dynamic responses and 503 while authoritative state is unavailable.
 Retain the optional HTTP 308 redirect to the configured HTTPS origin.
@@ -383,7 +387,22 @@ overview snapshot and load repository details on demand. After commit, project
 the changed rows (nodes, attempts, publications, restores, slots and writer)
 into patches. Merge patches within 250 ms and send event: patch to each stream.
 Number events per stream. On a gap the browser requests a fresh snapshot.
-Apply patches locally and render the affected parts. Preserve session
+Apply patches locally and render the affected parts. Group builds by catalog
+distribution, release and architecture. Use distribution_labels for display,
+falling back to the catalog ID. Show each producer's impact as "holds up N",
+including collapsed release rows. Keep historical detail scoped and on demand.
+Send daemon release and start time in the snapshot; elapsed time advances locally.
+Overview, filtered views and repository pages scroll their activity inside the
+viewport, keeping the header and service footer visible. Reserve the scrollbar
+gutter so switching between long and short lists does not shift the layout.
+Keep the card frame and heading outside the scrollable build content.
+The authenticated /repository.html directory orders repositories by attention
+(failed or blocked first), then by least published progress. List the current
+release and older unfinished releases, their combined progress, state counts,
+dependency waits and producer impact. Link each release to its detail page.
+Use one row per repository on desktop and a stacked card on phones. Dismissing a
+build detail clears its selection from the URL and preserves the release, so a
+reload stays on that release with the detail closed. Preserve session
 revalidation, expiry and idle keep-alives. At Gate 1 compare one-tab CPU under
 load, SSE bytes per minute and the ten hottest functions in GitHubSim.
 
@@ -557,10 +576,14 @@ transactional and traversal invariants.
    revalidation and SPA transitions against changing queues, writer and restore.
    Preserve TLS, App authentication, OAuth/MFA, public status and badge coverage.
 
+Owner amendment: GitHub Actions runs the standalone core check on core-ci
+pull requests and pushes to main. The integration and browser tests remain
+available locally.
+
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the daemon + DDL ceiling is 6,400,
-set after the index audit; every retained structure justified in PR #105.
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,200
+for the production dashboard. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

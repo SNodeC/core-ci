@@ -72,9 +72,10 @@ namespace coreci {
             s.lastEligible = std::max(s.lastEligible, r.eligible);
             auto [it, inserted] = s.byId.try_emplace(r.id);
             if (inserted) {
-                const auto& release = s.get<Release>(r.release_id);
+                auto& release = s.object<Release>(r.release_id);
+                ++release.builds;
                 const auto& package = s.get<Package>(release.package_id);
-                const auto version = std::get<Unique<Release>>(s.catalog).find(catalogKey(release));
+                const auto version = std::get<Unique<Release>>(s.catalog).find(catalogKey<Release>(release));
                 auto& repository = s.object<Repository>(package.repository_id);
                 auto node = std::make_unique<Node>(r, package, version->first.second.value(), repository.parsed);
                 node->configure(s.get<Target>(r.target_id));

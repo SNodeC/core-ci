@@ -63,11 +63,16 @@ def check_sse_coalescing(fx, cli):
     try:
         with sse_clock(fx) as (freeze, wall):
             freeze()
+            started = []
             for _ in range(2):
                 start = time.monotonic()
                 streams.append(Stream(fx))
-                assert streams[-1].next()[1] == "snapshot"
+                _, kind, model = streams[-1].next()
+                assert kind == "snapshot" and model["daemon_version"] == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
+                assert 0 < model["daemon_started_at"] <= model["generated_at"]
+                started.append(model["daemon_started_at"])
                 assert time.monotonic() - start < .750
+            assert started[0] == started[1]
             paused = fx.status()["paused"]
             for _ in range(100):
                 paused = not paused
@@ -80,6 +85,7 @@ def check_sse_coalescing(fx, cli):
             for stream in streams:
                 _, kind, model = stream.next()
                 assert kind == "patch" and model["paused"] == paused
+                assert {"daemon_version", "daemon_started_at"}.isdisjoint(model)
                 assert not {"items", "publications", "attempts", "packages", "rollback_points"} & model.keys()
             freeze(wall + 1_000_000_000)
             assert all(stream.messages.empty() for stream in streams)
@@ -165,11 +171,14 @@ def check_dashboard(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options=options) as fx:
         if screenshots:
+            fx.catalog["distribution_labels"] = {"test": "Test Linux"}
             fx.catalog["targets"].extend(dict(fx.catalog["targets"][0], id=f"t{index}") for index in range(3, 13))
+            for target in fx.catalog["targets"]:
+                target["arch"] = target["id"]
             for package in ("owner/a", "owner/b", "owner/c"):
                 fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
         fx.ready()
-        assert b'id="work"' in fx.request("/").read()
+        assert b'id="metrics"' in fx.request("/").read()
         assert fx.request("/style.css").headers.get_content_type() == "text/css"
         assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
         assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
@@ -239,6 +248,8 @@ def check_dashboard(build):
                               and item_state(fx, failed_values) == "failed"
                               and any(row["version"] == "0.9.0" and row.get("condition") == "unsupported"
                                       for row in fx.status()["items"]))
+            assert fx.webhook("owner/a", "v1.1.0") == 200
+            assert eventually(lambda: any(i["repo"] == "owner/a" and i["version"] == "1.1.0" for i in fx.status()["items"]))
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
                             fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
                            check=True, timeout=40)
@@ -271,6 +282,8 @@ def check_dashboard(build):
         assert fx.request("/").status == 404
         assert fx.request(path, browser=False).status == 200
         assert eventually(lambda: fx.status()["discovery_ready"])
+        rejected = subprocess.run(fx.command, env=fx.env, capture_output=True, text=True, timeout=10)
+        assert rejected.returncode and "dashboard-assets" in rejected.stdout + rejected.stderr
 
 
 def check(build):

@@ -93,6 +93,10 @@ namespace coreci {
                 }
             }
         }
+        Json buildEnvironment(Json target) {
+            target.erase("distribution_label");
+            return target;
+        }
         void reset(Item& item, Id eligible) {
             item.state = ItemState::Enrolled;
             item.disposition = Disposition::None;
@@ -125,12 +129,15 @@ namespace coreci {
         std::set<Id> targets, repos;
         for (const auto& [name, env] : catalog.items()) {
             auto id = s.lookup<Target>(name);
-            if (!id || !s.get<Target>(id).environment || *s.get<Target>(id).environment != env) {
+            const auto* prior = id ? &s.get<Target>(id) : nullptr;
+            if (!prior || !prior->environment || *prior->environment != env) {
                 if (!id) {
                     id = s.next<Target>();
                 }
+                if (!prior || !prior->environment || buildEnvironment(*prior->environment) != buildEnvironment(env)) {
+                    targets.insert(id);
+                }
                 s.put(Target{id, name, std::optional{env}});
-                targets.insert(id);
             }
         }
         for (const auto& [name, id] : std::get<Unique<Target>>(s.base.catalog)) {
@@ -338,7 +345,7 @@ namespace coreci {
         }
         // Frozen wire identity uses package-name order, independent of post-order binding positions.
         Json environment(const State& state, const Node& n) {
-            auto env = *state.get<Target>(n.item.target_id).environment;
+            auto env = buildEnvironment(*state.get<Target>(n.item.target_id).environment);
             env.erase("runner_prefix");
             return env;
         }
@@ -1272,7 +1279,7 @@ namespace coreci {
                                {"eligible", i.eligible},
                                {"condition", condition}});
             }
-            if (full || i.state == ItemState::Failed || i.state == ItemState::Built) {
+            if (full || i.state == ItemState::Failed || i.state == ItemState::Built || i.disposition == Disposition::Blocked) {
                 detail.update(
                     {{"state", label(i.state)},
                      {"reason", i.reason},
@@ -1312,6 +1319,7 @@ namespace coreci {
             }
             if (d.kind == Kind::Publish) {
                 slot["item_count"] = d.publication->plan.size();
+                slot["reconciled"] = d.publication->status == PublicationStatus::Published;
             }
             return slot;
         }
@@ -1360,10 +1368,21 @@ namespace coreci {
                 }
             }
         };
+        auto size = [&](const Release& release) {
+            const auto& pkg = state.get<Package>(release.package_id);
+            const auto& repo = state.rows<Repository>().at(pkg.repository_id);
+            patch["repo_sizes"][repo.name] = repo.nodes.size();
+            patch["release_sizes"][pkg.name + "/" + release.version] = state.rows<Release>().at(release.id).builds;
+        };
+        visit.template operator()<Release>(size);
+        if (changes) {
+            for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {
+                size(state.get<Release>(key.first));
+            }
+        }
         auto node = [&](Id id) {
             const auto* n = state.byId.at(id);
-            if (changes || n->waiting || n->item.disposition == Disposition::Blocked || n->item.disposition == Disposition::Queued ||
-                n->item.state == ItemState::Failed || n->item.state == ItemState::Built || n->item.state == ItemState::Processing) {
+            if (changes || n->item.state != ItemState::Published || n->waiting || n->item.disposition != Disposition::None) {
                 patch["items"][std::to_string(id)] = itemView(s, n, changes != nullptr);
             }
         };
@@ -1400,10 +1419,26 @@ namespace coreci {
                 attempt(state.rows<Attempt>().at(id));
             }
         }
+        visit.template operator()<Target>([&](const Target& t) {
+            const auto& env = t.environment;
+            auto& platform = patch["platforms"][t.name];
+            platform = {{"distribution", env ? env->value("distribution", t.name) : t.name},
+                        {"release", env ? env->value("release", t.name) : t.name},
+                        {"arch", env ? env->value("arch", t.name) : t.name}};
+            if (env && env->contains("distribution_label")) {
+                platform["distribution_label"] = env->at("distribution_label");
+            }
+        });
         visit.template operator()<Package>([&](const Package& p) {
             patch["packages"][p.name] = state.get<Repository>(p.repository_id).name;
         });
         visit.template operator()<Publication>([&](const Publication& p) {
+            if (changes) {
+                const auto& attempts = state.rows<Document>().at(p.document_id).attempts;
+                if (!attempts.empty() && reserved(*attempts.back())) {
+                    attempt(*attempts.back());
+                }
+            }
             if (changes || p.status == PublicationStatus::Failed) {
                 patch["publications"][std::to_string(p.id)] = p.status == PublicationStatus::Failed ? publicationView(s, p) : Json();
             }

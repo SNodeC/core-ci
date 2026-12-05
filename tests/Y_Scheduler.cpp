@@ -772,7 +772,9 @@ int main() {
     graph.add("consumer", {"left", "right"});
     graph.add("left", {});
     graph.add("right", {});
+    graph.target["distribution_label"] = "Example Linux";
     graph.load();
+    CHECK(!Json::parse(graph.op(1).at("body").get<Text>()).at("target").contains("distribution_label"));
     CHECK_EQ(graph.state.rows<Request>().size(), 2U);
     graph.build(1);
     graph.publish(3);
@@ -786,6 +788,15 @@ int main() {
     graph.turn();
     graph.turn();
     CHECK_EQ(graph.state.tables, committed);
+    graph.target["distribution_label"] = "Renamed distribution";
+    graph.load();
+    CHECK_EQ(graph.state.rows<Item>(), std::get<Rows<Item>>(committed));
+    CHECK_EQ(graph.state.rows<Request>().size(), 3U);
+    Json snapshot;
+    dashboardRows(snapshot, graph.state, nullptr);
+    CHECK_EQ(snapshot.at("release_sizes").at("consumer/1.0.0"), 1);
+    CHECK_EQ(snapshot.at("repo_sizes").at("example/consumer"), 1);
+    CHECK_EQ(snapshot.at("platforms").at("native").at("distribution_label"), "Renamed distribution");
     Scenario chain(1, 0);
     chain.add("a", {"b"});
     chain.add("b", {"c"});

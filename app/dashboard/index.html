@@ -1,36 +1,21 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>core-ci</title>
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
-</head>
-<body>
-  <header>
-    <div class="bar">
-      <a class="brand" href="/">core-ci</a>
-      <span id="connection" role="status">Connecting</span>
-      <span id="session"></span>
-      <label>Rollback point <select id="point"></select></label><button id="restore" disabled>Restore</button>
-      <button id="pause" disabled>Pause</button>
-      <button id="reconcile" disabled>Reconcile</button>
-    </div>
-    <nav id="repositories" aria-label="Repositories"></nav>
-  </header>
-  <main>
-    <h1 id="title">Overview</h1>
-    <p id="context"></p>
-    <div id="work"></div>
-    <details id="admission">
-      <summary>Admit a release tag</summary>
-      <form id="admit">
-        <label>Repository <input name="repo" required placeholder="owner/repository"></label>
-        <label>Stable tag <input name="tag" required placeholder="v1.2.3"></label>
-        <button type="submit">Admit tag</button>
-      </form>
-    </details>
-  </main>
-</body>
-</html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build overview · core-ci</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body data-page="index"><a class="skip" href="#main">Skip to content</a>
+<header><div class="top wrap"><a class="brand" href="/"><i class="mark" aria-hidden="true"><b></b><b></b><b></b></i>core-ci</a>
+<nav aria-label="Dashboard"><a href="/" aria-current="page">Overview</a><a id="repo-nav" href="/repository.html">Repositories</a></nav>
+<span class="capture"><i></i>Snapshot <time id="stamp"></time></span></div></header>
+<main id="main" class="wrap"><div class="intro"><div><p class="crumb" id="crumb"></p><div class="release-heading"><h1 id="page-title">Build overview</h1><div id="progress"></div></div><div class="subline"><p class="subtitle" id="subtitle"></p><span id="dispatch"></span></div></div><div class="intro-tools" id="tools"></div></div>
+<div id="attention"></div>
+<div class="metrics" id="metrics" aria-label="Filter builds by status"></div>
+<div class="layout"><div class="primary"><section class="card"><div class="card-head"><div><h2 id="list-title"></h2><p id="list-note"></p></div><div id="list-control"></div></div>
+<div class="activity" role="region" aria-label="Build activity" tabindex="0"><div id="table"></div><div id="foot"></div></div></section></div><aside id="side"></aside></div>
+<details id="operations"><summary>Operator actions</summary>
+<div class="commands"><span id="session"></span><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button>
+<label>Rollback point <select id="point"></select></label><button id="restore" disabled>Restore</button></div>
+<form id="admit"><label>Repository <input name="repo" required placeholder="owner/repository"></label>
+<label>Stable tag <input name="tag" required placeholder="v1.2.3"></label><button>Admit tag</button></form>
+<div id="restores"></div></details><p id="connection" role="status">Connecting</p><p class="notice" role="status" id="notice"></p></main>
+<dialog id="build-detail" aria-labelledby="detail-title"></dialog>
+<footer class="service"><div>© Volker Christian <span>|</span> core-ci · v<strong id="daemon-version">—</strong> · Powered by SNode.C</div>
+<div>Online since: <time id="online">—</time> <span>|</span> Elapsed: <time id="uptime">—</time></div></footer></body></html>

@@ -36,7 +36,7 @@ namespace coreci::app {
                                                           {"idp-client-id", ""},
                                                           {"idp-public-key-path", ""},
                                                           {"dashboard-users", ""},
-                                                          {"dashboard-assets", ""}};
+                                                          {"dashboard-assets", CORECI_DASHBOARD_DIR}};
         for (const auto& [name, value] : defaults) {
             options[name] = section.addOption("--" + name, name, "value", value, CLI::Validator());
         }

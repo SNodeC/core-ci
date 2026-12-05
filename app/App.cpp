@@ -43,6 +43,7 @@ namespace coreci::app {
                 , config(static_cast<net::config::ConfigInstance&>(*server.getConfig())) {
             }
             int start(int argc, char** argv) {
+                const auto startedAt = now();
                 core::SNodeC::init(argc, argv);
                 // HTTP diagnostics can render Authorization headers; never enable them for this daemon.
                 logger::LogManager::setComponentLevel("web.http.client", logger::LogLevel::Warn);
@@ -110,6 +111,9 @@ namespace coreci::app {
                 if (!config.get("dispatch-paused").empty() && config.get("dispatch-paused") != "true" &&
                     config.get("dispatch-paused") != "false") {
                     Config::invalid("dispatch-paused", valid);
+                }
+                if (!Dashboard::assetsAvailable(config.get("dashboard-assets"))) {
+                    Config::invalid("dashboard-assets (" + config.get("dashboard-assets") + ")", valid);
                 }
                 Options scheduling;
                 scheduling.slots = static_cast<unsigned>(config.number("github_slots", 1, 1000, valid));
@@ -181,6 +185,7 @@ namespace coreci::app {
                     dashboard = std::make_unique<Dashboard>(
                         auth,
                         users,
+                        startedAt,
                         config.get("dashboard-assets"),
                         *queue,
                         [this](auto done) {
