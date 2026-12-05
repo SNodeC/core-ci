@@ -48,9 +48,9 @@ target_link_libraries(
 add_library(coreci_persistence persistence/StateSql.cpp)
 target_link_libraries(coreci_persistence PUBLIC coreci_core)
 
-add_executable(Y_Scheduler tests/Y_Scheduler.cpp)
-target_link_libraries(Y_Scheduler PRIVATE coreci_persistence)
-add_test(NAME Y_Scheduler COMMAND Y_Scheduler)
+add_executable(SchedulerTests tests/SchedulerTests.cpp)
+target_link_libraries(SchedulerTests PRIVATE coreci_persistence)
+add_test(NAME SchedulerTests COMMAND SchedulerTests)
 add_test(NAME Package_Upgrade
          COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_upgrade.sh
                  ${CMAKE_CURRENT_SOURCE_DIR}/ci/package/postinst
@@ -192,7 +192,7 @@ if(CORECI_WITH_SNODEC)
             NAME Y_${mode}
             COMMAND
                 ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract_y.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/scheduler_http.py
                 ${CMAKE_BINARY_DIR} ${mode}
         )
     endforeach()
