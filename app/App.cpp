@@ -40,25 +40,23 @@ namespace coreci::app {
             Text caption = doc.request ? "Build package" : doc.publication ? "Publish packages" : "Restore package feed";
             if (doc.restore) {
                 const auto& point = state.get<Point>(doc.restore->point_id);
-                caption += sep + feed + sep + "to " +
-                           (point.publication_id ? "publication " + std::to_string(*point.publication_id) : point.name);
+                caption +=
+                    sep + feed + sep + "to " + (point.publication_id ? "publication " + std::to_string(*point.publication_id) : point.name);
+            } else if (doc.request) {
+                const auto input = Json::parse(doc.body);
+                const auto& target = input.at("target");
+                const Text repo = input.at("repository"), dist = target.at("distribution");
+                const auto& env = state.get<Target>(doc.request->node->item.target_id).environment;
+                const auto label = env && env->value("distribution", "") == dist ? env->value("distribution_label", dist) : dist;
+                caption += sep + repo.substr(repo.find('/') + 1) + " " + input.at("version").get<Text>() + sep + label + " " +
+                           target.at("release").get<Text>() + sep + target.at("arch").get<Text>();
             } else {
+                caption += sep + "publication " + std::to_string(doc.publication->id);
                 std::map<Text, std::size_t> releases;
-                std::map<Text, std::set<Text>> platforms;
-                std::size_t builds = doc.request ? 1 : doc.publication->plan.size();
-                for (std::size_t i = 0; i < builds; ++i) {
-                    const auto& request = doc.request ? *doc.request : *doc.publication->plan[i]->document->request;
-                    const auto input = Json::parse(request.document->body);
-                    const auto& target = input.at("target");
-                    const auto repo = input.at("repository").get<Text>();
+                for (const auto* attempt : doc.publication->plan) {
+                    const auto input = Json::parse(attempt->document->body);
+                    const Text repo = input.at("repository");
                     ++releases[repo.substr(repo.find('/') + 1) + " " + input.at("version").get<Text>()];
-                    const Text dist = target.at("distribution");
-                    const auto& env = state.get<Target>(request.node->item.target_id).environment;
-                    const auto label = env && env->value("distribution", "") == dist ? env->value("distribution_label", dist) : dist;
-                    platforms[label + " " + target.at("release").get<Text>()].insert(target.at("arch").get<Text>());
-                }
-                if (doc.publication) {
-                    caption += sep + "publication " + std::to_string(doc.publication->id);
                 }
                 std::size_t shown = 0, hiddenBuilds = 0;
                 for (const auto& [name, count] : releases) {
@@ -71,14 +69,8 @@ namespace coreci::app {
                 }
                 const auto hidden = releases.size() - shown;
                 if (hidden) {
-                    caption += " +" + std::to_string(hidden) + (hidden == 1 ? " release (" : " releases (") +
-                               std::to_string(hiddenBuilds) + (hiddenBuilds == 1 ? " build)" : " builds)");
-                }
-                for (const auto& [platform, arches] : platforms) {
-                    caption += sep + platform;
-                    for (const auto& arch : arches) {
-                        caption += (arch == *arches.begin() ? sep : " + ") + arch;
-                    }
+                    caption += " +" + std::to_string(hidden) + (hidden == 1 ? " release (" : " releases (") + std::to_string(hiddenBuilds) +
+                               (hiddenBuilds == 1 ? " build)" : " builds)");
                 }
             }
             return caption + suffix;
@@ -276,7 +268,7 @@ namespace coreci::app {
                         const auto state = queue->state();
                         for (auto id : state->open) {
                             const auto& a = state->rows<Attempt>().at(id);
-                            if (a.claimed_at && reserved(a) && !(a.document->request && a.outcome)) {
+                            if (a.claimed_at && reserved(a)) {
                                 recovering.emplace(id, 0);
                             }
                         }
@@ -402,12 +394,15 @@ namespace coreci::app {
 
             void send(const Stored<Attempt>& record) {
                 const auto& doc = *record.document;
-                const Json inputs{{doc.request       ? "request_id"
-                                   : doc.publication ? "publication_id"
-                                                     : "restore_id",
-                                   doc.operation},
-                                  {"attempt", std::to_string(record.number)},
-                                  {"title", dispatchTitle(*queue->state(), doc, record.number, config.get("workflow-repository"))}};
+                Json inputs{{doc.request       ? "request_id"
+                             : doc.publication ? "publication_id"
+                                               : "restore_id",
+                             doc.operation},
+                            {"attempt", std::to_string(record.number)},
+                            {"title", dispatchTitle(*queue->state(), doc, record.number, config.get("workflow-repository"))}};
+                if (doc.request) {
+                    inputs["target"] = queue->state()->get<Target>(doc.request->node->item.target_id).name;
+                }
                 const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
                 queue->enqueue(
                     [key = record.id](auto& state) {

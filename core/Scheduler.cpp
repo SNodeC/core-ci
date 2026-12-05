@@ -95,6 +95,9 @@ namespace coreci {
         }
         Json buildEnvironment(Json target) {
             target.erase("distribution_label");
+            target.erase("runner_prefix");
+            target.erase("runner");
+            target.erase("emulated");
             return target;
         }
         void reset(Item& item, Id eligible) {
@@ -350,12 +353,8 @@ namespace coreci {
             return pick;
         }
         // Frozen wire identity uses package-name order, independent of post-order binding positions.
-        Json environment(const State& state, const Node& n) {
-            auto env = buildEnvironment(*state.get<Target>(n.item.target_id).environment);
-            env.erase("runner_prefix");
-            return env;
-        }
-        Text identity(const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings) {
+        Text identity(
+            const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings, const Changes* migration = nullptr) {
             Json identities = Json::array();
             std::map<Text, Json> byPackage;
             for (auto [out, producer] : bindings) {
@@ -364,7 +363,8 @@ namespace coreci {
                 for (const auto* split : out->inventory) {
                     bytes.emplace(split->path, split->served_sha256);
                 }
-                byPackage.emplace(producer->package.name, Json::array({r.identity, r.revision, bytes}));
+                const auto& hash = migration ? migration->get<Request>(r.document_id).identity : r.identity;
+                byPackage.emplace(producer->package.name, Json::array({hash, r.revision, bytes}));
             }
             for (auto& [name, value] : byPackage) {
                 identities.push_back(std::move(value));
@@ -375,7 +375,7 @@ namespace coreci {
         std::pair<Text, Json> freeze(const Changes& s, const Node& n) {
             const auto& repo = repository(s, n.item);
             const auto& tag = release(s, n.item);
-            const auto env = environment(s.base, n);
+            const auto env = buildEnvironment(*s.get<Target>(n.item.target_id).environment);
             Json closure = Json::array();
             for (auto b : s.base.plan.bound) {
                 closure.push_back(binding(s, b.output->id));
@@ -496,7 +496,7 @@ namespace coreci {
                 if (!doc || i.identity != identity || n.current->output) {
                     inputs["revision"] = i.next_revision;
                     const auto& env = *s.get<Target>(i.target_id).environment;
-                    doc = makeDocument(s, Kind::Build, str(env, "runner_prefix"), inputs);
+                    doc = makeDocument(s, Kind::Build, "b", inputs);
                     i.selected_revision = i.next_revision++;
                     i.identity = identity;
                     s.put(Request{doc, i.id, i.selected_revision, identity, space(inputs), str(env, "family"), n.openwrt});
@@ -719,48 +719,87 @@ namespace coreci {
                 s.put(std::move(update));
             };
             const auto& d = *a.document;
-            if (!a.settled && (a.run_state == RunState::Completed || (d.request && a.outcome))) {
-                if (d.request) {
-                    Attempt terminal = a;
-                    settleBuild(s, terminal, d.request->item_id, now);
-                    s.put(terminal);
-                } else if (due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
-                    if (a.outcome && a.number >= 4) {
-                        const auto reason = a.reason;
-                        if (d.kind == Kind::Publish) {
-                            auto pub = s.get<Publication>(d.publication->id);
-                            pub.status = PublicationStatus::Failed;
-                            pub.reason = reason;
-                            s.put(pub);
-                            const auto* frozen = d.publication;
-                            for (const auto* build : frozen->plan) {
-                                auto i = s.get<Item>(build->document->request->item_id);
-                                i.disposition = Disposition::PublicationFailed;
-                                s.put(i);
-                            }
-                            for (const auto* out : frozen->retirements) {
-                                s.erase<Mark>(out->id);
-                            }
-                        } else {
-                            auto r = s.get<Restore>(d.restore->id);
-                            r.status = RestoreStatus::Failed;
-                            r.reason = reason;
-                            s.put(r);
+            if (!a.settled && !d.request && a.run_state == RunState::Completed &&
+                due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
+                if (a.outcome && a.number >= 4) {
+                    const auto reason = a.reason;
+                    if (d.kind == Kind::Publish) {
+                        auto pub = s.get<Publication>(d.publication->id);
+                        pub.status = PublicationStatus::Failed;
+                        pub.reason = reason;
+                        s.put(pub);
+                        const auto* frozen = d.publication;
+                        for (const auto* build : frozen->plan) {
+                            auto i = s.get<Item>(build->document->request->item_id);
+                            i.disposition = Disposition::PublicationFailed;
+                            s.put(i);
                         }
-                        settled();
-                    } else if (s.slots < opts.slots) {
-                        settled();
-                        newAttempt(s, d.id, now);
+                        for (const auto* out : frozen->retirements) {
+                            s.erase<Mark>(out->id);
+                        }
+                    } else {
+                        auto r = s.get<Restore>(d.restore->id);
+                        r.status = RestoreStatus::Failed;
+                        r.reason = reason;
+                        s.put(r);
                     }
+                    settled();
+                } else if (s.slots < opts.slots) {
+                    settled();
+                    newAttempt(s, d.id, now);
                 }
             }
         }
     } // namespace
+    // Schema 17 -> 18. Remove after the placement migration has been deployed.
+    void migratePlacementIdentities(Changes& s) {
+        std::set<Id> required;
+        for (const auto& node : s.base.nodes) {
+            if (node->item.identity) {
+                const auto* request = node->current;
+                require(request && request->item_id == node->item.id && request->revision == node->item.selected_revision &&
+                            request->identity == node->item.identity,
+                        "selected request identity mismatch during migration");
+                required.insert(request->document_id);
+            }
+        }
+        // A producer was published before its consumer request was created.
+        const auto& requests = s.base.rows<Request>();
+        for (auto it = requests.rbegin(); it != requests.rend(); ++it) {
+            if (required.contains(it->first)) {
+                for (const auto& bound : it->second.bound) {
+                    require(bound.output->request_id < it->first, "invalid frozen dependency order during migration");
+                    required.insert(bound.output->request_id);
+                }
+            }
+        }
+        for (Id id : required) {
+            const auto& stored = requests.at(id);
+            const auto& node = *stored.node;
+            const auto wire = Json::parse(stored.document->body);
+            const auto& env = wire.at("target");
+            require(wire.at("commit") == s.get<Release>(node.item.release_id).source_commit &&
+                        identity(s.base, node, env, stored.bound) == stored.identity,
+                    "cannot reproduce frozen identity for " + stored.document->operation);
+            Request request = stored;
+            request.identity = identity(s.base, node, buildEnvironment(env), stored.bound, &s);
+            s.put(request);
+            if (node.item.identity && node.current == &stored) {
+                Item item = node.item;
+                item.identity = request.identity;
+                s.put(item);
+            }
+        }
+        auto control = s.get<Control>(controlName);
+        control.version = 18;
+        s.put(control);
+    }
     void State::checkRetry(Node& n) const {
         n.current = n.item.attempt_id ? rows<Attempt>().at(*n.item.attempt_id).document->request : nullptr;
-        n.retryConfigMatches = n.current && n.support.disposition == Disposition::Queued &&
-                               (n.item.state == ItemState::Failed || n.item.state == ItemState::Enrolled) &&
-                               identity(*this, n, environment(*this, n), n.current->bound) == n.item.identity;
+        n.retryConfigMatches =
+            n.current && n.support.disposition == Disposition::Queued &&
+            (n.item.state == ItemState::Failed || n.item.state == ItemState::Enrolled) &&
+            identity(*this, n, buildEnvironment(*get<Target>(n.item.target_id).environment), n.current->bound) == n.item.identity;
     }
     Result Scheduler::turn(Changes& s, Time now) const {
         Result result;
@@ -998,6 +1037,9 @@ namespace coreci {
             s.put(r);
             attempt.settled = true;
         }
+        bool failure(const Item& i) {
+            return i.state == ItemState::Failed || i.disposition == Disposition::Blocked || i.disposition == Disposition::PublicationFailed;
+        }
         Json itemView(const Changes& s, const Node* n, bool full = true, bool owner = true) {
             const auto& i = n->item;
             auto condition = n->waiting ? "waiting" : label(i.disposition);
@@ -1031,15 +1073,6 @@ namespace coreci {
                 }
                 if (i.state == ItemState::Failed) {
                     detail["acknowledged"] = a.acknowledged;
-                    s.base.versions(*n, [&](const Node& peer) {
-                        const bool newer = peer.version > n->version;
-                        if (newer && peer.everPublished) {
-                            detail["superseded_by"] = key(s, peer.item);
-                        } else if (newer && !detail.contains("replacement")) {
-                            detail["replacement"] = key(s, peer.item);
-                        }
-                        return newer && !peer.everPublished;
-                    });
                 }
                 if (full || i.state == ItemState::Failed || i.disposition == Disposition::Blocked) {
                     detail.update({{"request", a.document->operation},
@@ -1048,11 +1081,23 @@ namespace coreci {
                                    {"finished_at", a.completed_at.value_or(0)}});
                 }
             }
+            detail["attention"] = false;
+            if (failure(i)) {
+                s.base.versions(*n, [&](const Node& peer) {
+                    const bool newer = peer.version > n->version;
+                    if (newer && peer.everPublished) {
+                        detail["superseded_by"] = key(s, peer.item);
+                    } else if (newer && !detail.contains("replacement")) {
+                        detail["replacement"] = key(s, peer.item);
+                    }
+                    return newer && !peer.everPublished;
+                });
+                detail["attention"] = !detail.value("acknowledged", false) && !detail.contains("superseded_by");
+            }
             if (owner) {
                 auto& actions = detail["actions"];
                 actions = detail.value("retryable", false) ? Json::array({"retry"}) : Json::array();
-                if (i.state == ItemState::Failed && i.attempt_id && !detail.value("acknowledged", false) &&
-                    !detail.contains("superseded_by")) {
+                if (i.state == ItemState::Failed && i.attempt_id && detail.at("attention") == true) {
                     actions.push_back("acknowledge");
                 }
             }
@@ -1209,6 +1254,9 @@ namespace coreci {
                 a.completed_at = now;
                 a.outcome = Outcome::Failed;
                 a.reason = "dispatch rejected " + std::to_string(status);
+                if (const auto* request = s.base.rows<Document>().at(a.document_id).request) {
+                    settleBuild(s, a, request->item_id, now);
+                }
             } else if (now < a.dispatched_at + config.queue) {
                 a.dispatch_state = Dispatch::Pending;
                 a.retry_at = now + (1 << std::min<Id>(a.dispatch_failures, 6));
@@ -1470,7 +1518,7 @@ namespace coreci {
         if (changes) {
             auto updateOlderFailures = [&](const Node& candidate) {
                 state.versions(candidate, [&](const Node& peer) {
-                    if (peer.item.state == ItemState::Failed && peer.version < candidate.version) {
+                    if (failure(peer.item) && peer.version < candidate.version) {
                         node(peer.item.id);
                     }
                     return true;

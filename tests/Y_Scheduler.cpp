@@ -373,10 +373,13 @@ namespace {
         failBuild(1);
         const auto dependent = repositoryPage(s.state, "example/consumer").at(0);
         CHECK_EQ(dependent.at("stage"), "blocked");
+        CHECK(dependent.at("attention").get<bool>());
+        CHECK(repositoryPage(s.state, "example/pkg").at(0).at("attention").get<bool>());
         const auto before = s.state.rows<Item>();
         CHECK_EQ(acknowledge(1), 200);
         CHECK_EQ(acknowledge(1), 200);
         CHECK_EQ(s.state.rows<Item>(), before);
+        CHECK(!repositoryPage(s.state, "example/pkg").at(0).at("attention").get<bool>());
         CHECK_EQ(repositoryPage(s.state, "example/consumer").at(0), dependent);
         CHECK(itemHistory(s.state, item).at("attempts").at(0).value("acknowledged", false));
         CHECK_EQ(s.apply([&](Changes& tx) {
@@ -423,6 +426,7 @@ namespace {
             for (const auto& row : snapshot.at("items")) {
                 if (row.at("stage") == "failed") {
                     ++failed;
+                    CHECK_EQ(row.at("attention"), !published || row.at("id") != "pkg/1.9.0/native");
                     if (published && row.at("id") == "pkg/1.9.0/native") {
                         CHECK_EQ(row.value("superseded_by", Text()), "pkg/1.10.0/native");
                     } else {
@@ -445,6 +449,39 @@ namespace {
         }));
         CHECK(std::ranges::none_of(changed, [](const Json& row) {
             return row.at("id") == "pkg/1.9.0/other";
+        }));
+    }
+    void newerPublicationSupersedesBlockedItem() {
+        Scenario s(2, 0);
+        s.add("dependency", {});
+        s.add("consumer", {"dependency"});
+        s.load();
+        s.claim(1);
+        s.report(1, {{"outcome", "failed"}, {"reason", "compile error"}});
+        s.turn();
+        const auto older = [&] {
+            auto items = repositoryPage(s.state, "example/consumer");
+            return *std::ranges::find_if(items, [](const Json& item) {
+                return item.at("version") == "1.0.0";
+            });
+        };
+        CHECK_EQ(older().at("stage"), "blocked");
+        CHECK_EQ(older().at("attention"), true);
+        auto& next = s.declarations.at("example/consumer");
+        next["tree"] = std::string(40, 'e');
+        next["depends_on"] = Json::array();
+        s.tags.push_back({{"repo", "example/consumer"}, {"tag", "v2.0.0"}, {"commit", std::string(40, 'c')}});
+        s.load();
+        s.build(2);
+        CHECK_EQ(older().at("attention"), true);
+        Json changed = Json::object();
+        s.dashboardChanges = &changed;
+        s.publish(3);
+        CHECK_EQ(older().at("stage"), "blocked");
+        CHECK_EQ(older().at("superseded_by"), "consumer/2.0.0/native");
+        CHECK_EQ(older().at("attention"), false);
+        CHECK(std::ranges::any_of(changed, [](const Json& row) {
+            return row.at("id") == "consumer/1.0.0/native" && !row.at("attention").get<bool>();
         }));
     }
     void writerFence() {
@@ -951,6 +988,14 @@ int main() {
     CHECK_EQ(snapshot.at("release_sizes").at("consumer/1.0.0"), 1);
     CHECK_EQ(snapshot.at("repo_sizes").at("example/consumer"), 1);
     CHECK_EQ(snapshot.at("platforms").at("native").at("distribution_label"), "Renamed distribution");
+    graph.target["runner"] = "new-host";
+    graph.load();
+    CHECK_EQ(graph.state.rows<Item>(), std::get<Rows<Item>>(committed));
+    graph.target["emulated"] = true;
+    graph.load();
+    CHECK_EQ(graph.state.rows<Attempt>(), std::get<Rows<Attempt>>(committed));
+    CHECK_EQ(graph.state.rows<Request>(), std::get<Rows<Request>>(committed));
+
     Scenario chain(1, 0);
     chain.add("a", {"b"});
     chain.add("b", {"c"});
@@ -992,6 +1037,7 @@ int main() {
     completedBuildWithoutReport();
     failureAttention();
     replacementPublication();
+    newerPublicationSupersedesBlockedItem();
     writerFence();
     unavailableMembership(true);
     unavailableMembership(false);

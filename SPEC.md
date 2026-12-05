@@ -86,7 +86,9 @@ Owner amendment: the dashboard offers Retry and Acknowledge beside a failed buil
 Acknowledging an exact request and attempt persists in MariaDB and removes it
 from Needs attention. Retry and dependency blocking retain their meanings. A
 newer published version of the same package on the same target automatically
-clears the older failure from attention. History retains the failure, its
+clears the older failure from attention. The server projects attention once for failed,
+blocked and publication-failed items. The Failed card, Review and Needs attention
+use that field. A newer built version alone leaves attention open. History retains the failure, its
 acknowledgement and its frozen inputs under Built with. Group outstanding
 failures by release and platform family/release. Show the stream connection
 status and last update time in the header.
@@ -156,7 +158,7 @@ Y1 Roles.
    pinned feed revisions), runners.
  - Owner amendment: OpenWrt SDKs are listed by digest only. Their feed revisions come
    from feeds.conf.default shipped in the digest-verified SDK. The catalog carries no commit SHA.
- - Packages owns the workflows build.yml, publish.yml, restore.yml and smoke.yml.
+ - Packages owns the workflows build.yml, publish.yml and restore.yml.
  - core-ci owns admission, selection, revisions, retention, dispatch and recovery.
 
 Y2 Admission.
@@ -238,7 +240,13 @@ Y4 Items, outputs, reservations, selection.
 
 Y5 Identity, revisions, retry.
  - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
-   contract version, identities of the bound outputs).
+   contract version, identities of the bound outputs). The product environment excludes
+   the display label, runner and emulation. Packages selects placement for each run.
+   At startup, schema 17 to 18 migrates each selected request and the producers
+   in its frozen closure, in dependency order. Verify each original product hash
+   before changing it. Preserve all other historical hashes, request IDs, revisions
+   and frozen documents. Commit the new identities and schema version together
+   before scheduling or serving state. Remove this one-time step after deployment.
  - Owner amendment: Each bound output contributes to the consumer identity hash as
    (producer identity, producer revision, sorted (namespace path, served sha256) pairs
    of its inventory). Fresh selection, retry and refresh use this same rule.
@@ -280,10 +288,12 @@ Y6 Retention (decided by core-ci from MariaDB at plan freeze; executed by the pu
  - Retention is evaluated on every scheduler turn, including idle turns. A non-empty
    retirement set is publication work on its own; an empty set creates no attempt.
 
-Y7 build.yml (workflow_dispatch; inputs request_id, attempt, title; run-name from title; core-ci URLs only from the Actions variable
-   CORECI_ORIGIN).
+Y7 build.yml (workflow_dispatch; inputs request_id, target, attempt, title; run-name from title; core-ci URLs only from the Actions variable
+   CORECI_ORIGIN). The workflow selects its runner from the current catalog by target ID.
+   The worker checks that ID against the signed claim and uses the catalog for QEMU.
+   Build request IDs carry no routing meaning, including on Retry of an existing document.
  - Request document (immutable per attempt): package, repository, commit, ci_commit,
-   version, revision, target (catalog entry), closure (each bound output: package,
+   version, revision, target (frozen product environment), closure (each bound output: package,
    repository, version, revision, identity, commit, ci_commit, inventory), contract.
  - Job: claim → catalog setup → declared build dependencies → download the exact
    closure inventory by namespace path from `feed`, verify each served sha256, install,
@@ -425,7 +435,6 @@ later run completion and cancellation for a settled build. Without a report,
 observed completion without a final report settles the build Failed and releases
 its slot in the same commit, with reason “run ended without final report”. A late
 report receives 409 and leaves that attempt unchanged.
-Settle previously reported builds encountered during startup without polling.
 Publication and restore retain their writer fences. To publish means the checked
 build awaits publication. Published means available in the feed.
 The overview presents cross-repository totals, status, active jobs, slots and
@@ -450,11 +459,11 @@ readable at desktop, tablet and phone widths.
    Retain one blocker per node during existing selection. The card reads
    “waits for a dependency” for one build and “wait for dependencies” otherwise.
  - Queued gives the position in scheduler selection order. Estimate the next slot
-   from elapsed time and the previous duration of the same package target among
+   from elapsed time and the last successful duration of the same package target among
    running builds. Use the earliest future finish. When all running builds exceed
    their known durations, show “next slot any moment”. Omit the estimate without history.
  - Building shows time waiting for a GitHub runner before claim, then elapsed time
-   and the previous duration where known. Count occupied slots on the
+   and the last successful duration where known. Count occupied slots on the
    card. Its hints are “holds a slot on GitHub” and “hold one slot each on GitHub”.
  - For To publish, distinguish members of the running publication's frozen plan
    from builds eligible for the next publication. Show the plan's serial and
@@ -509,7 +518,7 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    until the queue deadline. A later 4xx cannot remove earlier uncertainty.
  - Owner amendment: core-ci supplies one display-only title input to build.yml,
    publish.yml and restore.yml. The workflow renders it with inputs.title.
-   Identify workflow, up to three releases, platform coverage and attempt.
+   Identify workflow, up to three releases and attempt. Build titles include their single platform.
    Display the publications.id serial for publications and their restore points. Count omitted publication scope as "+k releases (m builds)".
    Restore names the feed and rollback point. All identity, validation, publishing
    and recovery use the machine fields. The simulator only renders the title.
@@ -524,11 +533,6 @@ Y12 Versions and feed layout.
    SNodeC/Packages, Label SNode.C, Acquire-By-Hash, SHA256 only, InRelease +
    Release.gpg. The ledger publications.json is written by the publisher for humans
    and for its own immutability and replay checks.
-
-Y13 smoke.yml (manual; no core-ci, no secrets, never writes the feed).
- - Input: family or target id, optional repositories and refs. Builds all selected
-   repositories in dependency order in one job with the same catalog, hooks and
-   build.py functions; uploads an artifact with packages and a summary.
 
 Y14 (owner amendment): a single vector scan after committed changes.
  - All nodes are owned by one vector in any order (std::vector<std::unique_ptr<Node>>
@@ -661,7 +665,7 @@ transactional and traversal invariants.
    SDK digests and equivalent shipped feed resolutions, artifact provenance,
    byte immutability, signing, native versions, indices and by-hash retention.
    Exercise mixed per-item failures, uncertain push and same-plan replay,
-   rollback ref rotation and legacy retention and removal. Exercise manual smoke.
+   rollback ref rotation and legacy retention and removal.
 7. Restore backwards and forwards with active builds, an unsettled writer,
    available and expired artifacts. Check exact point membership, preserved
    publication history and revision maxima, idempotent restore and owner resume.
@@ -679,7 +683,9 @@ available locally.
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
 count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
-including signed publication-completion events. The index audit is recorded in PR #105.
+including signed publication-completion events. The schema 17 to 18 startup
+migration has a temporary allowance of 50 additional lines. Remove that allowance
+with the migration after deployment. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests
@@ -697,8 +703,7 @@ tag of each dependency. For release builds and deployment, each package's
 canonical checkout must be clean and on its merged default branch. The local
 HEAD, the remote default-branch head and the commit of the latest stable
 release tag must match. Bootstrap snode.c, snodec-idp, mqttsuite and core-ci
-on Debian trixie amd64 in dependency order with the manual smoke workflow,
-passing those exact tags. Verify the artifact versions and dependencies and
+on Debian trixie amd64 in dependency order using those exact tags. Verify the artifact versions and dependencies and
 recheck the tags and heads before installation. Simulate the complete APT
 transaction on vchrist with zero removals. Stop for owner approval before
 installation. Rollback uses core-ci 1.1.4-2~trixie with coreci_x_staging and
