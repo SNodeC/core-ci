@@ -163,6 +163,7 @@ if(CORECI_WITH_SNODEC)
         Http_Dashboard
         Http_Auth
         ListenerRecovery
+        ClaimDeadline
         Http_SseCoalescing
         Http_SseExpiry
         Http_SseRevocation

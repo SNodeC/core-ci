@@ -520,6 +520,45 @@ def check_recovery(build):
 
 
 
+def check_deadline_race(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
+            fixture(build, small=True, coreci_options={"queue-deadline": "6"}) as fx:
+        fx.sources["owner/a"]["targets"] = ["t1"]
+        fx.ready()
+        fx.dispatch_response.clear()
+        assert fx.webhook("owner/a") == 200
+        old_run, old = fx.dispatches.get(timeout=10)
+        try:
+            def generations():
+                return subprocess.check_output([*cli, "probe", "-e",
+                    "SELECT number,run_state FROM attempts ORDER BY number"], text=True).splitlines()
+            assert eventually(lambda: len(generations()) == 2)
+            assert generations()[0] == "1\tsuperseded"
+            for _ in range(2):
+                rejected = fx.callback(old, "claim", attempt=1, run_id=old_run, run_attempt=1)
+                assert rejected.status == 409 and b"document" not in rejected.read()
+        finally:
+            fx.dispatch_response.set()
+        run, replacement = fx.dispatches.get(timeout=10)
+        assert old["request_id"] == replacement["request_id"] and replacement["attempt"] == "2"
+        assert fx.plan_bytes(old) == fx.plan_bytes(replacement)
+        facts = dict(attempt=2, run_id=run, run_attempt=1)
+        assert fx.callback(replacement, "claim", **facts).status == 200
+        restart(fx, replacement, hard=True)
+        assert fx.callback(replacement, "claim", **facts).status == 200
+        assert fx.callback(replacement, "claim", **dict(facts,run_id=old_run)).status == 409
+        time.sleep(6)
+        assert len(generations()) == 2 and fx.status()["reservations"]["running"] == 1
+        finish_build(fx, run, replacement)
+        writer_run, publication = fx.dispatches.get(timeout=12)
+        report = publication_fields(fx, publication, writer_run)
+        assert fx.callback(publication, "report", **report).status == 200
+        fx.runs[writer_run].update(status="completed", conclusion="success")
+        assert fx.publication_event(writer_run, "success") == 200
+        assert eventually(lambda: fx.status()["slots"] == [] and item_state(fx,replacement) == "published")
+        assert len(fx.dispatch_posts) == 3 and fx.dispatches.empty()
+
+
 class PersistentProvider(Provider):
     protocol_version = "HTTP/1.1"
 
@@ -947,7 +986,8 @@ def check_restore(build):
         restart(fx, pub1, pub2, request2, hard=True)
         assert fx.request("/").status == 200
         assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
-        assert not fx.status()["paused"] and len(fx.dispatch_posts) == 6
+        assert not fx.status()["paused"] and fx.status()["slots"] == []
+        assert [int(dispatch["attempt"]) for dispatch, _ in fx.dispatch_posts] == [1,1,2,1,1,1,2,1,2]
 
 
 def check_repository_policy(build):
@@ -1022,6 +1062,8 @@ if __name__ == "__main__":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":
         check_repository_policy(build)
+    elif mode == "ClaimDeadline":
+        check_deadline_race(build)
     elif mode == "Http_Restore":
         check_restore(build)
     else:

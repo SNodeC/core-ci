@@ -520,6 +520,7 @@ namespace coreci {
                        {"run_id", *a.run_id},
                        {"identity", req.identity},
                        {"revision", req.revision},
+                       {"repository", wire.at("repository")},
                        {"package", wire.at("package")},
                        {"version", wire.at("version")},
                        {"target", wire.at("target")},
@@ -1035,10 +1036,8 @@ namespace coreci {
                 }
             }
             if (owner) {
-                auto& actions = detail["actions"] = Json::array();
-                if (detail.value("retryable", false)) {
-                    actions.push_back("retry");
-                }
+                auto& actions = detail["actions"];
+                actions = detail.value("retryable", false) ? Json::array({"retry"}) : Json::array();
                 if (i.state == ItemState::Failed && i.attempt_id && !detail.value("acknowledged", false) && !detail.contains("superseded_by")) {
                     actions.push_back("acknowledge");
                 }
@@ -1201,10 +1200,10 @@ namespace coreci {
     }
     Result Scheduler::observed(Changes& s, Id aid, const Json& run, Time now) const {
         auto a = s.get<Attempt>(aid);
-        const auto limit = config.runDeadline(a);
-        const bool awaitingWebhook = s.get<Document>(a.document_id).kind == Kind::Publish && now < limit;
-        a.poll_at = awaitingWebhook ? now : now + config.poll;
         if (reserved(a)) {
+            const auto limit = config.runDeadline(a);
+            const bool awaitingWebhook = s.get<Document>(a.document_id).kind == Kind::Publish && now < limit;
+            a.poll_at = awaitingWebhook ? now : now + config.poll;
             if (run.contains("id") && (!a.run_id || *a.run_id == run.at("id"))) {
                 a.run_id = run.at("id").get<Id>();
                 a.dispatch_state = Dispatch::Sent;
@@ -1219,8 +1218,8 @@ namespace coreci {
                     a.cancel_requested = true;
                 }
             }
+            s.put(a);
         }
-        s.put(a);
         return {};
     }
     Result Scheduler::action(Changes& s, const Text& name, const Json& body) const {

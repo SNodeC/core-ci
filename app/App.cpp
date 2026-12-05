@@ -11,7 +11,7 @@
 #include "persistence/StateSession.h"
 
 #include <algorithm>
-#include <charconv>
+#include <map>
 #include <core/SNodeC.h>
 #include <core/timer/Timer.h>
 #include <csignal>
@@ -35,6 +35,65 @@ namespace coreci::app {
                                                               .maximumHeaderBytes = 64U * 1024U,
                                                               .maximumHeaderFields = 100,
                                                               .maximumBodyBytes = 25U * 1024U * 1024U};
+        Text dispatchTitle(const State& state, const Stored<Document>& doc, Id number, const Text& feed) {
+            const Text sep = " · ", suffix = sep + "attempt " + std::to_string(number);
+            const auto budget = 120 - suffix.size();
+            Text caption = doc.request ? "Build package" : doc.publication ? "Publish packages" : "Restore package feed";
+            if (doc.restore) {
+                const auto& point = state.get<Point>(doc.restore->point_id);
+                caption += sep + feed + sep + "feed to " + (point.publication_id ? "publication " + std::to_string(*point.publication_id) : point.name);
+            } else {
+                std::map<Text, std::size_t> releases;
+                std::map<Text, std::set<Text>> platforms;
+                std::size_t builds = doc.request ? 1 : doc.publication->plan.size();
+                for (std::size_t i = 0; i < builds; ++i) {
+                    const auto& request = doc.request ? *doc.request : *doc.publication->plan[i]->document->request;
+                    const auto input = Json::parse(request.document->body);
+                    const auto& target = input.at("target");
+                    const auto repo = input.at("repository").get<Text>();
+                    ++releases[repo.substr(repo.find('/') + 1) + " " + input.at("version").get<Text>()];
+                    const Text dist = target.at("distribution");
+                    const auto& env = state.get<Target>(request.node->item.target_id).environment;
+                    const auto label = env && env->value("distribution", "") == dist ? env->value("distribution_label", dist) : dist;
+                    platforms[label + " " + target.at("release").get<Text>()].insert(target.at("arch").get<Text>());
+                }
+                std::size_t omitted = releases.size();
+                if (omitted != 1) {
+                    caption += sep + (builds ? std::to_string(builds) + " builds" : "retire packages");
+                }
+                auto tail = [](auto n, auto m) { return n ? " +" + std::to_string(n) + " releases (" + std::to_string(m) + " builds)" : ""; };
+                for (const auto& [name, count] : releases) {
+                    auto candidate = caption + (omitted == releases.size() ? sep : ", ") + name;
+                    if (releases.size() > 1) {
+                        candidate += " ×" + std::to_string(count);
+                    }
+                    if (releases.size() == 1 || (releases.size() - omitted < 3 && candidate.size() + tail(omitted - 1, builds - count).size() <= budget)) {
+                        caption = std::move(candidate);
+                        --omitted;
+                        builds -= count;
+                    }
+                }
+                caption += tail(omitted, builds);
+                Text coverage;
+                for (const auto& [platform, arches] : platforms) {
+                    coverage += (coverage.empty() ? sep : ", ") + platform;
+                    for (const auto& arch : arches) {
+                        coverage += (arch == *arches.begin() ? sep : " + ") + arch;
+                    }
+                }
+                if (caption.size() + coverage.size() <= budget) {
+                    caption += coverage;
+                }
+            }
+            if (caption.size() > budget) {
+                auto end = budget - Text("…").size();
+                while ((static_cast<unsigned char>(caption[end]) & 0xC0) == 0x80) {
+                    --end;
+                }
+                caption = caption.substr(0, end) + "…";
+            }
+            return caption + suffix;
+        }
         using Server = express::tls::in::WebApp;
         class Application {
         public:
@@ -319,13 +378,12 @@ namespace coreci::app {
                             open.insert(id);
                         }
                         for (auto key : open) {
-                            const auto& record = snapshot->get<Attempt>(key);
+                            const auto& record = snapshot->rows<Attempt>().at(key);
                             if (!busy.contains(key) && (recovering.contains(key) || (snapshot->recovered && reserved(record)))) {
                                 const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
-                                const auto& doc = snapshot->get<Document>(record.document_id);
                                 const auto deadline = recovering.contains(key) ? recovering.at(key)
                                                       : dispatch               ? record.retry_at.value_or(0)
-                                                      : doc.kind == Kind::Publish
+                                                      : record.document->kind == Kind::Publish
                                                           ? std::max(record.poll_at, queue->scheduler().options().runDeadline(record))
                                                           : record.poll_at;
                                 if (deadline > now()) {
@@ -333,7 +391,7 @@ namespace coreci::app {
                                 } else if (dispatch || record.run_id) {
                                     busy.insert(key);
                                     if (dispatch) {
-                                        send(key, record, doc);
+                                        send(record);
                                     } else {
                                         observe(key, record);
                                     }
@@ -355,9 +413,14 @@ namespace coreci::app {
                     std::move(body));
             }
 
-            void send(Id key, const Attempt& record, const Document& doc) {
+            void send(const Stored<Attempt>& record) {
+                const auto& doc = *record.document;
+                const Json inputs{{doc.request ? "request_id" : doc.publication ? "publication_id" : "restore_id", doc.operation},
+                                  {"attempt", std::to_string(record.number)},
+                                  {"title", dispatchTitle(*queue->state(), doc, record.number, config.get("workflow-repository"))}};
+                const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
                 queue->enqueue(
-                    [key](auto& state) {
+                    [key = record.id](auto& state) {
                         auto current = state.template get<Attempt>(key);
                         const bool pending = current.dispatch_state == Dispatch::Pending && !current.run_id && reserved(current);
                         if (pending) {
@@ -366,19 +429,12 @@ namespace coreci::app {
                         }
                         return pending ? Result{} : Result{409, "dispatch no longer pending"};
                     },
-                    [this, key, number = record.number, kind = Text(label(doc.kind)), operation = doc.operation, endpoint = remote + "/actions/workflows/" + Text(label(doc.kind)) + ".yml/dispatches"](
-                        const auto& result) {
+                    [this, key = record.id, kind = Text(label(doc.kind)), request = request.dump()](const auto& result) {
                         if (result.code != 200) {
                             busy.erase(key);
                         } else {
-                            Json inputs{{kind == "build"     ? "request_id"
-                                         : kind == "publish" ? "publication_id"
-                                                             : "restore_id",
-                                         operation},
-                                        {"attempt", std::to_string(number)}};
-                            const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
                             runRequest(
-                                endpoint,
+                                remote + "/actions/workflows/" + kind + ".yml/dispatches",
                                 [this, key](int status, std::string body, const auto&) {
                                     busy.erase(key);
                                     const auto run = Json::parse(body, nullptr, false);
@@ -392,7 +448,7 @@ namespace coreci::app {
                                         wake(now());
                                     }
                                 },
-                                request.dump());
+                                request);
                         }
                     });
             }
@@ -445,15 +501,15 @@ namespace coreci::app {
                 if (auto it = recovering.find(key); it != recovering.end()) {
                     it->second = now() + queue->scheduler().options().poll;
                 }
-                    runRequest(remote + "/actions/runs/" + std::to_string(*record.run_id) + "/attempts/1",
-                               [this, key](int status, std::string body, const auto&) {
-                                   busy.erase(key);
-                                   auto run = Json::parse(body, nullptr, false);
-                                   if (status != 200 || !run.is_object() || run.value("run_attempt", 0U) != 1) {
-                                       run = Json::object();
-                                   }
-                                   applyObservation(key, std::move(run));
-                               });
+                runRequest(remote + "/actions/runs/" + std::to_string(*record.run_id) + "/attempts/1",
+                           [this, key](int status, std::string body, const auto&) {
+                               busy.erase(key);
+                               auto run = Json::parse(body, nullptr, false);
+                               if (status != 200 || !run.is_object() || run.value("run_attempt", 0U) != 1) {
+                                   run = Json::object();
+                               }
+                               applyObservation(key, std::move(run));
+                           });
             }
 
             void routes() {
