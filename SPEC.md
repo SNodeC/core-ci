@@ -444,7 +444,8 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    claim commits first, its owner keeps the attempt. Duplicate deliveries,
    delayed responses and restart cannot reopen or reassign a fenced attempt.
    Apply this to builds, publications and restores. Recovery never searches titles.
-   Set the default from measured attempts.queue_seconds, at least twice p99
+   Request cancellation once for a fenced known run. The committed fence decides ownership.
+   Set the default from measured claimed_at minus dispatched_at, at least twice p99
    overall and for each runner architecture, with a 30-minute minimum.
  - Claimed runs retain the execution deadline (claim + 6 h), cancellation and
    observation until completion, then a 15-minute callback grace. A missing
@@ -454,8 +455,8 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    until the queue deadline. A later 4xx cannot remove earlier uncertainty.
  - Owner amendment: core-ci supplies one display-only title input to build.yml,
    publish.yml and restore.yml. The workflow renders it with inputs.title.
-   Identify workflow, releases, platform coverage and attempt within about
-   120 characters. Count omitted publication scope as "+k releases (m builds)".
+   Identify workflow, up to three releases, platform coverage and attempt.
+   Display the publications.id serial for publications and their restore points. Count omitted publication scope as "+k releases (m builds)".
    Restore names the feed and rollback point. All identity, validation, publishing
    and recovery use the machine fields. The simulator only renders the title.
  - Pause stops new builds and publications; observation, settling the current writer

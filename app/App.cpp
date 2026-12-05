@@ -37,11 +37,10 @@ namespace coreci::app {
                                                               .maximumBodyBytes = 25U * 1024U * 1024U};
         Text dispatchTitle(const State& state, const Stored<Document>& doc, Id number, const Text& feed) {
             const Text sep = " · ", suffix = sep + "attempt " + std::to_string(number);
-            const auto budget = 120 - suffix.size();
             Text caption = doc.request ? "Build package" : doc.publication ? "Publish packages" : "Restore package feed";
             if (doc.restore) {
                 const auto& point = state.get<Point>(doc.restore->point_id);
-                caption += sep + feed + sep + "feed to " +
+                caption += sep + feed + sep + "to " +
                            (point.publication_id ? "publication " + std::to_string(*point.publication_id) : point.name);
             } else {
                 std::map<Text, std::size_t> releases;
@@ -58,43 +57,29 @@ namespace coreci::app {
                     const auto label = env && env->value("distribution", "") == dist ? env->value("distribution_label", dist) : dist;
                     platforms[label + " " + target.at("release").get<Text>()].insert(target.at("arch").get<Text>());
                 }
-                std::size_t omitted = releases.size();
-                if (omitted != 1) {
-                    caption += sep + (builds ? std::to_string(builds) + " builds" : "retire packages");
+                if (doc.publication) {
+                    caption += sep + "publication " + std::to_string(doc.publication->id);
                 }
-                auto tail = [](auto n, auto m) {
-                    return n ? " +" + std::to_string(n) + " releases (" + std::to_string(m) + " builds)" : "";
-                };
+                std::size_t shown = 0, hiddenBuilds = 0;
                 for (const auto& [name, count] : releases) {
-                    auto candidate = caption + (omitted == releases.size() ? sep : ", ") + name;
-                    if (releases.size() > 1) {
-                        candidate += " ×" + std::to_string(count);
-                    }
-                    if (releases.size() == 1 ||
-                        (releases.size() - omitted < 3 && candidate.size() + tail(omitted - 1, builds - count).size() <= budget)) {
-                        caption = std::move(candidate);
-                        --omitted;
-                        builds -= count;
+                    if (shown < 3) {
+                        caption += (shown == 0 ? sep : ", ") + name;
+                        ++shown;
+                    } else {
+                        hiddenBuilds += count;
                     }
                 }
-                caption += tail(omitted, builds);
-                Text coverage;
+                const auto hidden = releases.size() - shown;
+                if (hidden) {
+                    caption += " +" + std::to_string(hidden) + (hidden == 1 ? " release (" : " releases (") +
+                               std::to_string(hiddenBuilds) + (hiddenBuilds == 1 ? " build)" : " builds)");
+                }
                 for (const auto& [platform, arches] : platforms) {
-                    coverage += (coverage.empty() ? sep : ", ") + platform;
+                    caption += sep + platform;
                     for (const auto& arch : arches) {
-                        coverage += (arch == *arches.begin() ? sep : " + ") + arch;
+                        caption += (arch == *arches.begin() ? sep : " + ") + arch;
                     }
                 }
-                if (caption.size() + coverage.size() <= budget) {
-                    caption += coverage;
-                }
-            }
-            if (caption.size() > budget) {
-                auto end = budget - Text("…").size();
-                while ((static_cast<unsigned char>(caption[end]) & 0xC0) == 0x80) {
-                    --end;
-                }
-                caption = caption.substr(0, end) + "…";
             }
             return caption + suffix;
         }
@@ -373,6 +358,9 @@ namespace coreci::app {
                             },
                             [this](const Result& pass) {
                                 passPending = false;
+                                for (Id run : pass.fencedRuns) {
+                                    cancelRun(run, [](int, const auto&, const auto&) {});
+                                }
                                 wake(pass.deadline);
                             });
                     }
@@ -460,17 +448,11 @@ namespace coreci::app {
                     });
             }
 
+            void cancelRun(Id run, gh::Completion done) {
+                runRequest(remote + "/actions/runs/" + std::to_string(run) + "/cancel", std::move(done), "{}");
+            }
+
             void applyObservation(Id key, Json run) {
-                const auto status = run.value("status", "");
-                if ((status == "in_progress" || status == "completed") && run.contains("created_at") && run.contains("run_started_at")) {
-                    try {
-                        run["queue_seconds"] = std::max<Time>(0,
-                                                              gh::isoTime(run.at("run_started_at").get<std::string>()) -
-                                                                  gh::isoTime(run.at("created_at").get<std::string>()));
-                    } catch (const std::exception&) {
-                        // An absent timing does not prevent observing completion.
-                    }
-                }
                 const bool confirmed = !run.empty();
                 queue->enqueue(
                     [this, key, run = std::move(run)](auto& state) {
@@ -485,8 +467,8 @@ namespace coreci::app {
                             if (record.cancel_requested && !record.cancel_sent && record.run_state != RunState::Completed &&
                                 !busy.contains(key)) {
                                 busy.insert(key);
-                                runRequest(
-                                    remote + "/actions/runs/" + std::to_string(*record.run_id) + "/cancel",
+                                cancelRun(
+                                    *record.run_id,
                                     [this, key](int status, const auto&, const auto&) {
                                         busy.erase(key);
                                         if (status == 202 || status == 409) {
@@ -497,8 +479,7 @@ namespace coreci::app {
                                                 return Result{};
                                             });
                                         }
-                                    },
-                                    "{}");
+                                    });
                             }
                         }
                     });

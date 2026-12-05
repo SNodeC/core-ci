@@ -515,7 +515,7 @@ def check_recovery(build):
             restart(fx, known, third, hard=True)
             assert fx.callback(third, "claim", **facts).status == 200
             assert fx.callback(known, "claim", attempt=1, run_id=known_run, run_attempt=1).status == 200
-            assert not fx.cancellations and fx.dispatches.empty()
+            assert fx.cancellations == [second_run] and fx.dispatches.empty()
             assert fx.status()["reservations"] == dict(slots=2, queued=0, running=2, publication=0)
 
 
@@ -547,11 +547,11 @@ def check_titles(build):
         plan = fx.plan(publication)["items"]
         assert {row["repository"] for row in plan} == set(fx.registry["repositories"]) and len(plan) == 6
         title = publication["title"]
-        assert title.startswith("Publish packages · 6 builds · ") and title.endswith(" · attempt 1")
+        assert title.startswith("Publish packages · publication 1 · ") and title.endswith(" · attempt 1")
         shown = [name for name in names if name+" 1.0.0" in title]
         hidden = [row for row in plan if row["repository"].split("/")[1] not in shown]
         assert 0 < len(shown) <= 3 and f"+{len(names)-len(shown)} releases ({len(hidden)} builds)" in title
-        assert len(title.encode()) <= 120
+        assert "Test Linux stable" in title
 
 
 def check_deadline_race(build):
