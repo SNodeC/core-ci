@@ -171,11 +171,14 @@ def check_dashboard(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options=options) as fx:
         if screenshots:
+            fx.catalog["distribution_labels"] = {"test": "Test Linux"}
             fx.catalog["targets"].extend(dict(fx.catalog["targets"][0], id=f"t{index}") for index in range(3, 13))
+            for target in fx.catalog["targets"]:
+                target["arch"] = target["id"]
             for package in ("owner/a", "owner/b", "owner/c"):
                 fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
         fx.ready()
-        assert b'id="work"' in fx.request("/").read()
+        assert b'id="metrics"' in fx.request("/").read()
         assert fx.request("/style.css").headers.get_content_type() == "text/css"
         assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
         assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
@@ -277,6 +280,8 @@ def check_dashboard(build):
         assert fx.request("/").status == 404
         assert fx.request(path, browser=False).status == 200
         assert eventually(lambda: fx.status()["discovery_ready"])
+        rejected = subprocess.run(fx.command, env=fx.env, capture_output=True, text=True, timeout=10)
+        assert rejected.returncode and "dashboard-assets" in rejected.stdout + rejected.stderr
 
 
 def check(build):

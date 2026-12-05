@@ -112,6 +112,9 @@ namespace coreci::app {
                     config.get("dispatch-paused") != "false") {
                     Config::invalid("dispatch-paused", valid);
                 }
+                if (!Dashboard::assetsAvailable(config.get("dashboard-assets"))) {
+                    Config::invalid("dashboard-assets (" + config.get("dashboard-assets") + ")", valid);
+                }
                 Options scheduling;
                 scheduling.slots = static_cast<unsigned>(config.number("github_slots", 1, 1000, valid));
                 scheduling.batch = config.number("batch-delay", 0, 86400, valid);

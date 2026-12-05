@@ -1,6 +1,5 @@
 #include "Dashboard.h"
 
-#include "DashboardAssets.h"
 #include "Http.h"
 #include "auth/OAuth2CallbackHandler.h"
 #include "core/file/FileReader.h"
@@ -21,17 +20,23 @@ namespace coreci::app {
             res->status(status).set("Cache-Control", "no-store").json({{"message", message}, {"error", status >= 400}});
         }
 
+        int openAsset(const std::string& directory, const std::string& name, struct stat& file) {
+            int fd = open((directory + "/" + name).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+            if (fd >= 0 && (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode))) {
+                close(fd);
+                fd = -1;
+            }
+            return fd;
+        }
+        constexpr const char* files[] = {"index.html", "style.css", "app.js"};
         void asset(const Dashboard::Res& res, const std::string& directory, const std::string& name, const std::string& type) {
             const auto allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
             if (directory.empty() || name.empty() || name.front() == '.' || name.find_first_not_of(allowed) != std::string::npos) {
                 answer(res, 404, "not found");
             } else {
-                const int fd = open((directory + "/" + name).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
                 struct stat file{};
-                if (fd < 0 || fstat(fd, &file) != 0 || !S_ISREG(file.st_mode)) {
-                    if (fd >= 0) {
-                        close(fd);
-                    }
+                const int fd = openAsset(directory, name, file);
+                if (fd < 0) {
                     answer(res, 404, "not found");
                 } else {
                     res->set("Content-Type", type).set("Content-Length", std::to_string(file.st_size)).set("Cache-Control", "no-cache");
@@ -68,6 +73,19 @@ namespace coreci::app {
         for (const auto& stream : streams) {
             stream->expiry.cancel();
         }
+    }
+    bool Dashboard::assetsAvailable(const std::string& directory) {
+        bool valid = !directory.empty();
+        for (const auto name : files) {
+            struct stat file{};
+            const int fd = openAsset(directory, name, file);
+            if (fd >= 0) {
+                close(fd);
+            } else {
+                valid = false;
+            }
+        }
+        return valid;
     }
     void Dashboard::failed(const std::string& message) {
         if (loadError != message) {
@@ -137,13 +155,10 @@ namespace coreci::app {
             }
         };
         router.get("/auth/callback", snodec::auth::callback::OAuth2CallbackHandler(client));
-        for (const auto& [path, type, bytes] : assets) {
-            router.get(path, auth, [this, path, type, bytes](const auto&, const Res& res) {
-                if (assetDirectory.empty()) {
-                    res->set("Content-Type", type).set("Cache-Control", "no-cache").send(bytes);
-                } else {
-                    asset(res, assetDirectory, path == "/" ? "index.html" : path.substr(1), type);
-                }
+        for (const std::string name : files) {
+            const auto path = name == "index.html" ? "/" : "/" + name;
+            router.get(path, auth, [this, name](const auto&, const Res& res) {
+                asset(res, assetDirectory, name, name == "app.js" ? "application/javascript" : web::http::MimeTypes::contentType(name));
             });
             router.all(path, auth, method);
         }

@@ -12,9 +12,9 @@ secret-file paths come from the SNode.C configuration.
 Set `dashboard-assets` in the coreci section to use a directory containing
 `index.html`, `style.css`, and `app.js`. Additional files with simple filenames
 are served at `/dashboard-assets/<filename>` after dashboard authentication.
-Use the files in `/usr/share/core-ci/dashboard` as a starting point for custom sets.
-Leave the setting empty for the compiled-in dashboard. The daemon must be able
-to read the selected asset files.
+The package defaults to `/usr/share/core-ci/dashboard`. Development builds can
+select the source directory `app/dashboard`. Required files must be readable at
+startup. Replacing a file takes effect on its next request.
 
 The status and SSE models expose scheduler-ordered item IDs in `ready`.
 Consumers that previously used the readiness boolean should use

@@ -64,34 +64,47 @@ async function shot(name) {
     await writeFile(join(screenshots, name + ".png"), Buffer.from(data, "base64"));
 }
 
+async function checkScroll(view) {
+    for (const [width,height] of [[1440,960],[760,1024],[390,844]]) {
+        await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+        await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",true);
+        const box = await evaluate(`(() => {
+            const pane = document.querySelector(".layout"), head = document.querySelector("body > header"), foot = document.querySelector(".service");
+            const width = pane.clientWidth;
+            pane.style.overflowY = "scroll";
+            const sameWidth = width === pane.clientWidth;
+            pane.style.overflowY = "";
+            pane.scrollTop = pane.scrollHeight;
+            const result = [window.scrollY,head.getBoundingClientRect().top,foot.getBoundingClientRect().bottom,sameWidth,
+                pane.scrollTop === pane.scrollHeight-pane.clientHeight,document.documentElement.scrollWidth];
+            pane.scrollTop = 0;
+            return result;
+        })()`);
+        assert.deepEqual(box,[0,0,height,true,true,width], view+" "+width+" scroll bounds");
+        await shot(view+"-"+width);
+    }
+    await command("Emulation.setDeviceMetricsOverride",{width:1440,height:960,deviceScaleFactor:1,mobile:false});
+}
+
 try {
     const {targetId} = await command("Target.createTarget", {url: "about:blank"});
     ({sessionId} = await command("Target.attachToTarget", {targetId, flatten: true}));
     await mkdir(screenshots, {recursive: true});
     await command("Page.navigate", {url: origin + "/"});
-    await waitFor('document.querySelectorAll(".overview > section").length === 3');
-    assert(await evaluate('document.querySelector(".overview").innerText.includes("Ready now, as of")'));
-    assert(await evaluate('document.querySelector(".overview").innerText.includes("No publication waiting")'));
-    assert(await evaluate('document.querySelector(".overview button").textContent === "Retry"'));
-    assert(await evaluate('document.querySelector(".overview").innerText.includes("Package tests failed")'));
-    assert.equal(await evaluate('getComputedStyle(document.querySelector("header")).backgroundColor'), "rgb(20, 35, 57)");
-    const queued = 'Array.from(document.querySelectorAll(".overview section:first-child li")).find(row => row.textContent.includes("queued on GitHub"))';
+    await waitFor('document.querySelector("#connection").textContent === "Live" && document.querySelectorAll(".metric").length === 6');
+    assert.match(await evaluate('$("attention").innerText'),/Package tests failed/);
+    assert.equal(await evaluate('$("attention").querySelector("button").textContent'),"Retry");
+    const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
+    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 builds · 0 more in the next publication/);
+    const queued = 'Array.from(document.querySelectorAll("#table tr")).find(tr => tr.innerText.includes("Queued on GitHub"))';
     await waitFor(`Boolean(${queued}?.querySelector("a[href*='/actions/runs/']"))`);
     const duration = `${queued}.querySelector("time")`;
     const before = await evaluate(`${duration}.textContent`);
-    assert.match(before, /\d+s$/);
-    assert.match(await evaluate(`${duration}.title`), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/);
+    assert.match(before,/\d+s$/);
+    assert.match(await evaluate(`${duration}.title`),/ UTC$/);
     await waitFor(`${duration}.textContent !== ${JSON.stringify(before)}`);
-    const publication = `document.querySelector('.overview section:first-child a[href$="/actions/runs/${publicationRun}"]')`;
-    assert.equal(await evaluate(`${publication}.textContent`), "Publication " + publicationId);
-    assert.match(await evaluate(`${publication}.closest("li").textContent`), / · running · 1 item · \d+s$/);
-    const blockerRows = await evaluate(`Array.from(document.querySelectorAll(".overview section:last-child > ul:first-of-type > li"),
-        row => [row.textContent, row.querySelectorAll("a").length])`);
-    assert.equal(blockerRows.length, 11);
-    assert.deepEqual(blockerRows.at(-1), ["2 more", 0]);
-    assert.deepEqual(blockerRows.slice(0, 10).map(([, links]) => links), Array(10).fill(3));
-    assert(blockerRows.some(([row]) => row === "a/1.0.0/t1 · build running → b/1.0.0/t1, c/1.0.0/t1"));
-    await shot("overview");
+    assert.equal(await evaluate('$("list-title").textContent'),"Active jobs · 3");
+    await checkScroll("overview");
 
     const firstSnapshot = () => evaluate(`new Promise((resolve, reject) => {
         const stream = new EventSource("/events");
@@ -104,38 +117,58 @@ try {
     await firstSnapshot();
     assert(await firstSnapshot() < 750, "initial snapshot waited for the one-second update timer");
     await evaluate("window.initialStream = events");
-    const target = JSON.stringify(id);
-    const targetRow = `document.getElementById(${target})`;
-    const params = new URLSearchParams({repository: "owner/a"});
-    await evaluate('document.querySelector(\'nav a[href="/?' + params + '"]\').click()');
-    await waitFor(`Boolean(${targetRow})`);
+    const cell = `document.querySelector('[data-item="${id}"]')`;
+    const params = new URLSearchParams({repository:"owner/a"});
+    await evaluate('Array.from($("metrics").children).find(b => b.textContent.includes("Waiting")).click()');
+    await waitFor('document.querySelector("[data-dependency]")');
+    await evaluate('document.querySelector("[data-dependency] summary").click()');
+    await waitFor('document.querySelector("[data-dependency][open] .state-cell")');
+    assert.match(await evaluate('document.querySelector("[data-dependency][open]").innerText'),/holds up/);
+    assert.match(await evaluate('document.querySelector(".waiting-consumers").innerText'),/Held up/);
+    assert.equal(await evaluate('document.querySelectorAll(".waiting-consumers .family").length'),0);
+    await checkScroll("waiting");
+    await evaluate('document.querySelector("#repo-nav").click()');
+    await waitFor(`Boolean(${cell})`);
     assert(await evaluate("events === window.initialStream"));
     await evaluate("window.history.back()");
-    await waitFor('document.querySelector(".overview") !== null');
+    await waitFor('document.body.dataset.page === "index"');
     await evaluate("window.history.forward()");
-    await waitFor(`Boolean(${targetRow})`);
+    await waitFor(`Boolean(${cell})`);
     assert(await evaluate("events === window.initialStream"));
-    assert(await evaluate('!document.getElementById("release-0.9.0").open'));
-    assert(await evaluate(`!${targetRow}.querySelector("details").open`));
-    await evaluate(`${targetRow}.querySelector("summary").click()`);
-    await waitFor(`Boolean(${targetRow}.querySelector("details details a[href*='/actions/runs/']"))`);
-    await shot("repository");
-    const failed = 'document.querySelector(".repository article:has(button)")';
-    const failedId = await evaluate(`${failed}.id`);
-    const rowAfter = `document.getElementById(${JSON.stringify(failedId)})`;
-    await evaluate(`${failed}.querySelector("summary").click()`);
-    const completed = `${failed}.querySelector(":scope > details > div > details")`;
-    await waitFor(`Boolean(${completed})`);
-    assert(await evaluate(`!${completed}.open`));
-    const original = await evaluate(`${failed}.querySelector("h3 a").href`);
-    await evaluate(`window.preserved = ${targetRow}.querySelector("details");`);
-    await evaluate(`${failed}.querySelector("button").click()`);
-    await waitFor(`${rowAfter} && !${rowAfter}.querySelector("button")`);
-    assert(await evaluate(`${rowAfter}.querySelector("h3 a").href`) === original);
-
-    assert(await evaluate(`${targetRow}.querySelector("details") === window.preserved && window.preserved.open`));
+    assert.equal(await evaluate('document.querySelector(".family h3").textContent'),"Test Linux");
+    const filterGeometry = await evaluate(`(() => {
+        const pane = document.querySelector(".layout"), geometry = () => [pane.clientWidth,$("metrics").getBoundingClientRect().left,$("stamp").getBoundingClientRect().right];
+        const originalHeight = pane.clientHeight, card = pane.querySelector(".primary .card");
+        const longHeight = card.offsetHeight, filter = document.querySelector('[data-filter="published"]');
+        filter.click();
+        const shortHeight = card.offsetHeight;
+        filter.click();
+        pane.style.flex = "0 0 "+Math.ceil((shortHeight+longHeight)/2)+"px";
+        const before = geometry(), long = pane.scrollHeight > pane.clientHeight;
+        filter.click();
+        const after = geometry(), short = pane.scrollHeight <= pane.clientHeight;
+        filter.click();
+        pane.style.flex = "";
+        return {before,after,long,short,restored:pane.clientHeight===originalHeight};
+    })()`);
+    assert.deepEqual(filterGeometry.after,filterGeometry.before);
+    assert(filterGeometry.long && filterGeometry.short && filterGeometry.restored,JSON.stringify(filterGeometry));
+    await checkScroll("repository");
+    await evaluate(`${cell}.click()`);
+    await waitFor('document.querySelector("#build-detail details a.external")');
+    await shot("build-detail");
+    await evaluate('$("build-detail").close()');
+    const failed = 'document.querySelector(".state-cell.failed")';
+    await evaluate(`${failed}.click()`);
+    const failedId = await evaluate('$("build-detail").dataset.item');
+    await waitFor('document.querySelector("#build-detail details")');
+    assert(await evaluate('!document.querySelector("#build-detail details").open'));
+    await evaluate(`window.preserved = ${cell}`);
+    await evaluate('[...$("build-detail").querySelectorAll("button")].find(b => b.textContent === "Retry").click()');
+    await waitFor(`!document.querySelector('[data-item="${failedId}"].failed')`);
+    assert(await evaluate(`window.preserved === ${cell}`));
     await evaluate(`events.dispatchEvent(new MessageEvent("patch", {data:'{}', lastEventId:String(sequence + 2)}))`);
-    await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${targetRow}) && document.querySelector("#connection").textContent === "Live"`);
+    await waitFor(`events !== window.initialStream && sequence > 0 && Boolean(${cell}) && $("connection").textContent === "Live"`);
 
     const item = id.split("/");
     for (const [key, value] of Object.entries({package: item[0], version: item[1], target: item[2], revision: "1"})) {
@@ -147,8 +180,8 @@ try {
     params.set("ci_commit", "a".repeat(40));
     params.set("identity", "c".repeat(64));
     await command("Page.navigate", {url: origin + "/?" + params});
-    await waitFor('document.querySelector("#work h2")?.textContent === "Historical output, no longer retained"');
-    const card = 'document.querySelector("#work > div section")';
+    await waitFor('Array.from(document.querySelectorAll("#build-detail h2")).some(h => h.textContent === "Historical output, no longer retained")');
+    const card = 'document.querySelector("#build-detail section")';
     assert(await evaluate(`${card}.innerText.includes("1.0.0-99") && ${card}.innerText.includes("${"c".repeat(64)}")`));
     assert(await evaluate(`${card}.querySelector('a[href$="/commit/${"a".repeat(40)}"]') !== null`));
     console.log("Dashboard overview, publication run link, elapsed time, repository and historical fallback passed");

@@ -19,6 +19,7 @@ namespace coreci::app {
                   std::function<void(std::function<void(bool)>)> reload,
                   std::function<void(const Json&, persistence::StateSession::Reply)> admit);
         ~Dashboard();
+        static bool assetsAvailable(const std::string& directory);
         void routes(const express::Router& router);
         void changed(const Changes* changes = nullptr);
         void failed(const std::string& message);
