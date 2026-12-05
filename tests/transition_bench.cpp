@@ -59,7 +59,7 @@ namespace {
             }
             c.put(Repository{item, name, "main", release.source_commit, release.source_commit, std::optional{declaration}});
             c.put(Package{item, name, item});
-            c.put(Release{item, item, "1.0.0", release.source_commit});
+            c.put(Release{item, item, "1.0.0", release.source_commit, declaration});
             c.put(Item{.id = item,
                        .release_id = item,
                        .target_id = target.id,

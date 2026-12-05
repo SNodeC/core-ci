@@ -110,14 +110,14 @@ namespace coreci {
         if (!id || !stableTag(tag) || !s.get<Repository>(id).declaration) {
             r = {400, "invalid release or repository"};
         } else {
-            const auto& decl = s.declaration(id);
-            auto pkg = s.lookup<Package>(decl.package);
+            const auto& data = s.get<Repository>(id).declaration;
+            auto pkg = s.lookup<Package>(data->at("package"));
             auto version = tag.substr(1);
             auto prior = s.lookup<Release>({pkg, Version::parse(version)});
             if (!prior) {
                 auto rid = s.next<Release>();
-                s.put(Release{rid, pkg, version, commit});
-                enroll(s, rid, decl);
+                s.put(Release{rid, pkg, version, commit, data});
+                enroll(s, rid, s.declaration(rid));
             } else if (s.get<Release>(prior).source_commit != commit) {
                 r = {409, "retag conflict"};
             }
@@ -126,7 +126,7 @@ namespace coreci {
     }
     Result Scheduler::declarations(Changes& s, const Json& catalog, const Json& decls, const Json& releases) const {
         Result result;
-        std::set<Id> targets, repos;
+        std::set<Id> targets;
         for (const auto& [name, env] : catalog.items()) {
             auto id = s.lookup<Target>(name);
             const auto* prior = id ? &s.get<Target>(id) : nullptr;
@@ -153,7 +153,7 @@ namespace coreci {
                 auto repo = s.get<Repository>(id);
                 repo.declaration.reset();
                 s.put(repo);
-                repos.insert(id);
+                s.registrationChanges.insert(id);
             }
         }
         for (const auto& [name, data] : decls.items()) {
@@ -162,7 +162,9 @@ namespace coreci {
                 if (!id) {
                     id = s.next<Repository>();
                 }
-                repos.insert(id);
+                if (auto* prior = s.find<Repository>(id); prior && !prior->declaration) {
+                    s.registrationChanges.insert(id);
+                }
                 s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}});
             }
             auto pkg = s.lookup<Package>(data.at("package"));
@@ -173,12 +175,9 @@ namespace coreci {
                 result = {409, "package already owned"};
             }
             const auto highest = s.highestRelease(pkg);
-            const auto& decl = s.declaration(id);
-            if (repos.contains(id) || std::ranges::any_of(decl.targets, [&](const Text& t) {
-                    return targets.contains(s.lookup<Target>(t));
-                })) {
+            if (!targets.empty()) {
                 s.group<Release>(pkg, [&](const Release& release) {
-                    enroll(s, release.id, decl);
+                    enroll(s, release.id, s.declaration(release.id));
                 });
             }
             std::vector<const Json*> tags;
@@ -199,7 +198,7 @@ namespace coreci {
                 }
             }
         }
-        if (!targets.empty() || !repos.empty()) {
+        if (!targets.empty() || !s.registrationChanges.empty()) {
             auto resetNodes = [&](const auto& ids, const auto& rows) {
                 for (auto id : ids) {
                     if (auto row = rows.find(id); row != rows.end()) {
@@ -214,7 +213,7 @@ namespace coreci {
                 }
             };
             resetNodes(targets, s.base.rows<Target>());
-            resetNodes(repos, s.base.rows<Repository>());
+            resetNodes(s.registrationChanges, s.base.rows<Repository>());
             s.graphChanged = true;
         }
         return result;
@@ -363,12 +362,8 @@ namespace coreci {
             for (auto& [name, value] : byPackage) {
                 identities.push_back(std::move(value));
             }
-            return sha256(Json::array({state.get<Release>(n.item.release_id).source_commit,
-                                       state.get<Repository>(n.package.repository_id).ci_tree,
-                                       env,
-                                       "Y",
-                                       identities})
-                              .dump());
+            return sha256(
+                Json::array({state.get<Release>(n.item.release_id).source_commit, n.declaration.ciTree, env, "Y", identities}).dump());
         }
         std::pair<Text, Json> freeze(const Changes& s, const Node& n) {
             const auto& repo = repository(s, n.item);
@@ -381,7 +376,7 @@ namespace coreci {
             Json inputs{{"package", n.package.name},
                         {"repository", repo.name},
                         {"commit", tag.source_commit},
-                        {"ci_commit", repo.ci_commit},
+                        {"ci_commit", n.declaration.ciCommit},
                         {"version", tag.version},
                         {"target", env},
                         {"closure", std::move(closure)},

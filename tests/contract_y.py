@@ -428,14 +428,13 @@ def check_arrivals(fx, active_run, active, published):
     fx.revisions["owner/a"] = ("5" * 40, "6" * 40)
     branch_push = dict(ref="refs/heads/main", deleted=False, repository=dict(full_name="owner/a", default_branch="main"))
     assert fx.push(branch_push, "owner/a main changed ci tree") == 200
-    assert eventually(lambda: item_state(fx, published) == "enrolled")
+    assert item_state(fx, published) == "published"
     assert ("owner/a", "5" * 40) in fx.contents
     assert fx.callback(values, "report", attempt=1, run_id=run, run_attempt=1, status="finished", outcome="failed").status == 200
     fx.runs[run].update(status="completed", conclusion="failure")
-    _, rebuilt = fx.dispatches.get(timeout=12)
-    new = fx.plan(rebuilt)
-    assert (new["commit"], new["version"], new["target"]) == (old["commit"], old["version"], old["target"])
-    assert new["revision"] == old["revision"] + 1 and new["ci_commit"] == "5" * 40
+    _, queued = fx.dispatches.get(timeout=12)
+    assert fx.plan(queued)["ci_commit"] == old["ci_commit"]
+    assert item_state(fx, published) == "published"
     assert fx.plan_bytes(active) == frozen
 
 
@@ -647,8 +646,9 @@ def check_rerun(build):
             fx.process.terminate()
             fx.process.wait(timeout=10)
             epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
-            subprocess.run([*cli, "probe", "-e", "ALTER TABLE attempts DROP COLUMN acknowledged; UPDATE control SET version=13"], check=True)
-            # The deployed daemon can write scheduler data but cannot alter its schema.
+            subprocess.run([*cli, "probe", "-e", "ALTER TABLE releases DROP COLUMN declaration; "
+                            "ALTER TABLE attempts DROP COLUMN acknowledged; UPDATE control SET version=13"], check=True)
+            # Exercise each table-scoped grant independently across recovery.
             subprocess.run([*cli, "-e", "REVOKE ALL PRIVILEGES ON probe.* FROM 'coreci_test'@'localhost'; "
                             "GRANT SELECT, INSERT, UPDATE, DELETE ON probe.* TO 'coreci_test'@'localhost'"], check=True)
             fx.restart()
@@ -657,8 +657,17 @@ def check_rerun(build):
             assert fx.process.poll() is None
             assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=13"], text=True) == epoch
             subprocess.run([*cli, "-e", "GRANT ALTER ON probe.attempts TO 'coreci_test'@'localhost'"], check=True)
+            assert eventually(lambda: any(line.startswith("ALTER command denied") and "releases" in line
+                                          for line in (fx.work / "daemon.log").read_text(errors="replace").splitlines()))
+            assert fx.process.poll() is None
+            fx.process.kill()
+            fx.process.wait(timeout=10)
+            # A stop after DDL, before the backfill and schema stamp, leaves version 14.
+            subprocess.run([*cli, "probe", "-e", "ALTER TABLE releases ADD COLUMN declaration JSON"], check=True)
+            subprocess.run([*cli, "-e", "GRANT ALTER ON probe.releases TO 'coreci_test'@'localhost'"], check=True)
+            fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=14"], text=True) == epoch
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=15"], text=True) == epoch
             assert fx.status()["items"] == before
             item = before[0]["id"]
             action = {"item": item, "request": values["request_id"], "attempt": 1}

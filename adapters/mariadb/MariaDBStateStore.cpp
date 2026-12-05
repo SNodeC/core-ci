@@ -74,7 +74,7 @@ namespace coreci::mariadb {
                     const auto& expected = persistence::tables();
                     if (present.empty()) {
                         createSchema(0, [this, done] {
-                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',14," +
+                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',15," +
                                         std::to_string(initiallyPaused) + ")",
                                     [this, done] {
                                         load(done);
@@ -102,11 +102,21 @@ namespace coreci::mariadb {
                     load(done);
                 });
             });
+        } else if (index && tables[index - 1].name == "control" && valid && stamp.at(controlName).version == 14) {
+            execute("ALTER TABLE releases ADD COLUMN IF NOT EXISTS declaration JSON", [this, done] {
+                execute("UPDATE releases r JOIN packages p ON p.id=r.package_id JOIN repositories s ON s.id=p.repository_id "
+                        "SET r.declaration=s.declaration WHERE r.declaration IS NULL",
+                        [this, done] {
+                            execute("UPDATE control SET version=15 WHERE name='scheduler' AND version=14", [this, done] {
+                                load(done);
+                            });
+                        });
+            });
         } else if (index == tables.size()) {
-            if (valid && stamp.at(controlName).version == 14) {
+            if (valid && stamp.at(controlName).version == 15) {
                 done(state);
             } else {
-                fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 14 scheduler control row"});
+                fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 15 scheduler control row"});
             }
         } else {
             const auto& table = tables[index];
