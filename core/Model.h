@@ -80,7 +80,7 @@ namespace coreci {
             Text package;
             VersionRange range;
         };
-        Text package, openwrtRegister;
+        Text package, openwrtRegister, ciCommit, ciTree;
         VersionRange releases;
         std::vector<Text> targets;
         std::vector<Requirement> requirements;
@@ -127,11 +127,11 @@ namespace coreci {
     using Rows = std::map<Key<R>, Stored<R>>;
     template <>
     struct Stored<Repository> : Repository {
-        Declaration parsed{std::nullopt};
         std::vector<Node*> nodes;
     };
     template <>
     struct Stored<Release> : Release {
+        Declaration parsed{std::nullopt};
         std::size_t builds{};
     };
     template <>
@@ -192,7 +192,7 @@ namespace coreci {
         Pick support;
         bool openwrt{}, retryConfigMatches{};
         Node(const Item& item, const Package& package, const Version& version, const Declaration& declaration);
-        void configure(const Target& target);
+        void configure(const Target& target, bool registered);
     };
     struct Reservations {
         std::size_t slots{};
@@ -222,8 +222,7 @@ namespace coreci {
         auto& object(const Key<R>& key) {
             return std::get<Rows<R>>(tables).at(key);
         }
-        std::map<Text, std::set<Id>> consumerRepositories;
-        void declare(Id repository, Declaration value);
+        std::map<Text, std::set<Id>> consumerReleases;
         struct Planning {
             std::vector<Bound> bound;
             std::vector<const Node*> ready;
@@ -298,10 +297,11 @@ namespace coreci {
         const State& base;
         Relations<Edits> edits;
         Catalog catalog;
+        std::set<Id> registrationChanges;
         std::map<Id, Declaration> declarations;
         const Declaration& declaration(Id id) const {
             auto staged = declarations.find(id);
-            return staged == declarations.end() ? base.rows<Repository>().at(id).parsed : staged->second;
+            return staged == declarations.end() ? base.rows<Release>().at(id).parsed : staged->second;
         }
         std::map<Pair, bool> links;
         std::map<Id, std::pair<bool, Id>> waits;
@@ -341,7 +341,7 @@ namespace coreci {
         template <class R>
         void put(R value) {
             auto key = value.key();
-            if constexpr (std::is_same_v<R, Repository>) {
+            if constexpr (std::is_same_v<R, Release>) {
                 declarations.insert_or_assign(key, Declaration(value.declaration));
             }
             if constexpr (std::is_same_v<R, Attempt>) {

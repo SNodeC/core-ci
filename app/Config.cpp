@@ -23,7 +23,7 @@ namespace coreci::app {
                                                           {"db-name", ""},
                                                           {"github_slots", "20"},
                                                           {"batch-delay", "120"},
-                                                          {"queue-deadline", "7200"},
+                                                          {"queue-deadline", "1800"},
                                                           {"execution-deadline", "21600"},
                                                           {"callback-grace", "900"},
                                                           {"run-poll", "300"},

@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS releases (
     package_id BIGINT UNSIGNED NOT NULL REFERENCES packages(id),
     version VARCHAR(100) NOT NULL,
     source_commit CHAR(40) NOT NULL,
+    declaration JSON,
     UNIQUE (package_id,version)
 ) ENGINE=InnoDB;
 

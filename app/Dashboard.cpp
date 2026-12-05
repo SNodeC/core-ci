@@ -173,10 +173,13 @@ namespace coreci::app {
         });
         router.all(assetPath, auth, method);
 
-        router.get("/api/dashboard/repository/:name", auth, [this](const Req& req, const Res& res) {
+        router.get("/api/dashboard/:resource/:name", auth, [this](const Req& req, const Res& res) {
             if (const auto state = queue.state()) {
-                const auto repo = github::decodePath(req->param("name"));
-                res->set("Cache-Control", "no-store").json({{"version", version}, {"items", repositoryPage(*state, repo.value_or(""))}});
+                const auto name = github::decodePath(req->param("name")).value_or("");
+                const auto resource = req->param("resource");
+                const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
+                                  : resource == "items" ? itemHistory(*state, name, true) : Json();
+                res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store").json(detail);
             } else {
                 answer(res, 503, "unavailable");
             }

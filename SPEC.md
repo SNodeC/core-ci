@@ -78,6 +78,10 @@ Owner amendment: serve dashboard HTML, CSS and JavaScript from disk on request.
 The dashboard-assets option defaults to the CMake installation data directory's
 core-ci/dashboard subdirectory. Missing required assets prevent startup. A file
 removed at runtime returns 404. Ship one installed copy without embedding.
+Owner amendment (5 December 2026): The daemon declares applicable owner actions,
+starting with Acknowledge, in dashboard snapshots, patches and on-demand details.
+An empty list clears earlier controls. Validate session and exact attempt at
+execution and restrict coalesced patches to currently authorized streams.
 Owner amendment: the dashboard offers Retry and Acknowledge beside a failed build.
 Acknowledging an exact request and attempt persists in MariaDB and removes it
 from Needs attention. Retry and dependency blocking retain their meanings. A
@@ -105,8 +109,11 @@ Use the SNode.C coreci configuration and the coreci and optional coreci-redirect
 WebApp instances. The service runs /usr/bin/core-ci with --config-file
 /etc/coreci/coreci.conf. Configure registry, catalog, workflow repository, App,
 API, CA, HTTPS origin, HMAC files, IDP, subjects, database and reconciliation.
+Owner amendment (5 December 2026): Use SNode.C listen retry for recoverable HTTPS
+and enabled redirect bind failures. Ship reuse-address=false. Preserve fatal
+configuration diagnostics and recover in the same process after a port is released.
 Read secrets from operator-owned files. Preserve the 20-slot default, 2-minute
-publication batching, 5-minute build and restore run polling, 2-hour queue deadline, 6-hour
+publication batching, 5-minute build and restore run polling, configurable unclaimed queue deadline, 6-hour
 execution deadline and 15-minute callback grace. Workflows take the service
 origin from CORECI_ORIGIN. Persist pause and allow the current writer to settle.
 
@@ -159,14 +166,19 @@ Y2 Admission.
    discovery admits the highest stable tag.
  - Every admitted release yields one item per declared target. A tag outside the
    declaration's "releases" range → item unsupported.
- - Every admission, declaration change, retry and committed outcome gets eligibility
+ - Every admission, target change, retry and committed outcome gets eligibility
    N+1, where N is the last opened pass. A scheduler turn that finds such entries opens
    pass N+1 and commits it as the cutoff; it then considers everything with
    eligibility <= the newly opened pass. Mutations after the cutoff wait for the next
    turn.
  - One queue per repository (admission order, tie-break SemVer, then item id); fill
    order = oldest ready item across all queues.
- - A default-branch push with a changed ci/ tree hash re-reads the declaration.
+ - Owner amendment (5 December 2026): On first admission pin the complete validated
+   repository declaration on the release, including CI commit, tree, ranges and hooks.
+   All selection, retries, dependency refresh and restart use the pin. A changed
+   default-branch declaration applies to future admissions. Re-admission keeps the
+   original pin. Schema 14 migration seeds releases from their repository's last
+   stored declaration, preserving missing declarations and all existing identities.
 
 Y3 Declaration, schema 2 (read at the default-branch tip = ci_commit):
    {"schema":2,"package","title","releases":range,
@@ -268,8 +280,7 @@ Y6 Retention (decided by core-ci from MariaDB at plan freeze; executed by the pu
  - Retention is evaluated on every scheduler turn, including idle turns. A non-empty
    retirement set is publication work on its own; an empty set creates no attempt.
 
-Y7 build.yml (workflow_dispatch; inputs request_id, attempt; run-name
-   "build <request>/<attempt>"; core-ci URLs only from the Actions variable
+Y7 build.yml (workflow_dispatch; inputs request_id, attempt, title; run-name from title; core-ci URLs only from the Actions variable
    CORECI_ORIGIN).
  - Request document (immutable per attempt): package, repository, commit, ci_commit,
    version, revision, target (catalog entry), closure (each bound output: package,
@@ -285,8 +296,7 @@ Y7 build.yml (workflow_dispatch; inputs request_id, attempt; run-name
    the same SDK (staging only); only the requested item is uploaded.
  - No signing keys; never writes the feed.
 
-Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-name
-   "publish <publication>/<attempt>").
+Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-name from title).
  - Plan document: stored once per publication id, byte-identical for every attempt.
    Contents: items (request, attempt, run, artifact id, artifact sha256, package,
    version, revision, target, identity, inventory), retirements (namespace paths).
@@ -346,7 +356,7 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
    cleanup, the publisher removes their index entries and reclaims payloads once
    no kept entry or retained by-hash generation needs them.
 
-Y9 restore.yml (environment publish; run-name "restore <restore>/<attempt>").
+Y9 restore.yml (environment publish; run-name from title).
  - Owner action "restore to <rollback point>" (a point known to MariaDB: one of the 3
    newest publications or pre-x). core-ci persists the restore intent, pauses new
    picks, waits until the current writer is settled and no build is processing, then
@@ -451,23 +461,28 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    result. Either delivery may arrive first. Publications have no periodic run
    polling; restart reconciliation and overdue queue or execution recovery use
    the Actions API. The repository discovery interval is independent.
- - Build and restore runs are observed by polling (default 5 min); unknown run
-   ids are looked up by run-name among runs created after the attempt was dispatched,
-   and adopted only if the claim owner matches. Runs of an earlier database are never
-   adopted.
- - Deadlines: queue 2 h, execution claim + 6 h, callback grace 15 min after observed
-   completion. Overdue known runs: request cancellation, observe completion, then
-   replace. Completed without a final report → failed (builds) or next attempt of the
-   same document (publications, restores).
- - Dispatch failure: 4xx with no earlier uncertain dispatch of the same attempt →
-   bounded retries, then failed "dispatch rejected <status>"; 5xx/transport error →
-   re-dispatch the same attempt with backoff (the claim fences duplicates); an earlier
-   uncertain dispatch stays uncertain despite a later 4xx. Absence is established only
-   by an exhaustive run lookup plus no claim past the queue deadline → superseded, and
-   the slot passes to the next attempt. After the queue deadline, if an exhaustive
-   lookup finds only terminal matching runs and no claim exists, the unclaimed attempt
-   is fenced (later claims get 409) and superseded the same way. A non-terminal match
-   or an inconclusive lookup stays under observation.
+ - Owner amendment (5 December 2026): Poll a known build or restore run by ID
+   (default 5 min). A signed claim supplies the run ID after a lost response.
+   At the configurable queue deadline fence a still-unclaimed reserved attempt
+   in MariaDB and replace its reservation in the same commit, even if dispatch
+   is in flight. A fence wins against later claims (409, no document). If the
+   claim commits first, its owner keeps the attempt. Duplicate deliveries,
+   delayed responses and restart cannot reopen or reassign a fenced attempt.
+   Apply this to builds, publications and restores. Recovery never searches titles.
+   Set the default from measured attempts.queue_seconds, at least twice p99
+   overall and for each runner architecture, with a 30-minute minimum.
+ - Claimed runs retain the execution deadline (claim + 6 h), cancellation and
+   observation until completion, then a 15-minute callback grace. A missing
+   report fails a build or leads to another attempt of the same writer document.
+ - A definitive 4xx with no prior uncertain dispatch receives bounded retries,
+   then fails. A 5xx or transport failure retries the same attempt with backoff
+   until the queue deadline. A later 4xx cannot remove earlier uncertainty.
+ - Owner amendment: core-ci supplies one display-only title input to build.yml,
+   publish.yml and restore.yml. The workflow renders it with inputs.title.
+   Identify workflow, releases, platform coverage and attempt within about
+   120 characters. Count omitted publication scope as "+k releases (m builds)".
+   Restore names the feed and rollback point. All identity, validation, publishing
+   and recovery use the machine fields. The simulator only renders the title.
  - Pause stops new builds and publications; observation, settling the current writer
    and an owner restore continue.
 
@@ -520,7 +535,7 @@ Y14 (owner amendment): a single vector scan after committed changes.
  - Owner amendment: Mirror database unique keys for catalog names, releases and
    enrollments. Connect each newly enrolled consumer to matching producers on
    its target, and each new producer to existing consumers whose range admits it.
-   Re-evaluate the affected consumers on declaration change. Store both
+   Resolve dependencies using each consumer release’s pinned declaration. Store both
    directions as node pointers. Compare JSON columns by value in change sets.
    An unchanged declaration reload produces an empty change set. At Gate 1
    measure two idle minutes and verify that an unchanged reconcile commits nothing.

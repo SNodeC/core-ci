@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 14, "fixture", false});
+            initial.put(Control{controlName, 15, "fixture", false});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -76,8 +76,7 @@ namespace {
             }
             for (const auto& item : (state.rows<Item>() | std::views::values)) {
                 const auto& rel = state.get<Release>(item.release_id);
-                const auto& pkg = state.get<Package>(rel.package_id);
-                const auto& declaration = declarations.at(state.get<Repository>(pkg.repository_id).name);
+                const auto& declaration = rel.declaration.value();
                 const Id id = item.id;
                 if (item.state == ItemState::Processing || item.state == ItemState::Built || item.disposition == Disposition::Queued) {
                     active.insert(id);
@@ -499,7 +498,13 @@ namespace {
                      200);
             s.turn();
         };
+        auto& nextCI = s.declarations["example/client"];
+        nextCI["ci_commit"] = std::string(40, 'e');
+        nextCI["tree"] = std::string(40, 'f');
+        s.load();
+        CHECK_EQ(s.state.rows<Attempt>().size(), 4U);
         admit("client");
+        CHECK_EQ(Json::parse(s.op(5).at("body").get<Text>()).at("ci_commit"), nextCI.at("ci_commit"));
         s.build(5);
         s.publish(6);
         Changes retired(s.state);
@@ -513,6 +518,7 @@ namespace {
         s.publish(8);
         const auto refreshed = s.claim(9);
         CHECK_EQ(refreshed.at("version"), "1.0.0");
+        CHECK_EQ(refreshed.at("ci_commit"), std::string(40, 'a'));
         CHECK_EQ(refreshed.at("revision"), 2);
         CHECK_EQ(refreshed.at("closure").at(0).at("version"), "2.0.0");
         const auto history = itemHistory(s.state, "client/1.0.0/native");
@@ -542,8 +548,16 @@ namespace {
         s.declarations["example/sdk"]["releases"] = ">=0";
         s.declarations["example/sdk"]["tree"] = std::string(40, 'c');
         s.load();
-        CHECK_EQ(Json::parse(s.op(2).at("body").get<std::string>()).at("revision"), 9);
-        CHECK_EQ(s.state.get<Item>(2).next_revision, 10U);
+        CHECK_EQ(s.state.get<Item>(2).next_revision, 9U);
+        CHECK_EQ(s.state.get<Item>(2).disposition, Disposition::Unsupported);
+        CHECK_EQ(s.state.rows<Request>().size(), 1U);
+        s.declarations["example/sdk"]["ci_commit"] = std::string(40, 'e');
+        s.declarations["example/sdk"]["tree"] = std::string(40, 'f');
+        s.tags.at(0)["tag"] = "v2.0.0";
+        s.load();
+        const auto request = Json::parse(s.op(2).at("body").get<std::string>());
+        CHECK_EQ(request.at("version"), "2.0.0");
+        CHECK_EQ(request.at("ci_commit"), std::string(40, 'e'));
     }
     void admissionCutoff() {
         Scenario s(2, 0);
@@ -587,7 +601,7 @@ namespace {
         for (const auto* package : {"base", "alternate", "runtime", "unused"}) {
             ++item;
             initial.put(Package{item, package, 1});
-            initial.put(Release{item, item, "1.0.0", ""});
+            initial.put(Release{item, item, "1.0.0", "", {}});
             initial.put(Item{.id = item, .release_id = item, .target_id = 1});
             for (Id rev = 1; rev <= 3; ++rev) {
                 ++id;
@@ -948,8 +962,13 @@ int main() {
     cycles.declarations["example/right"]["tree"] = std::string(40, 'c');
     cycles.declarations["example/right"]["depends_on"] = Json::array();
     cycles.load();
-    CHECK_EQ(cycles.state.rows<Request>().size(), 1U);
-    CHECK_EQ(cycles.waiting().size(), 2U);
+    CHECK(cycles.state.rows<Request>().empty());
+    CHECK_EQ(cycles.state.byId.size(), 4U);
+    CHECK_EQ(std::ranges::count_if(cycles.state.rows<Item>() | std::views::values,
+                                   [](const Item& item) {
+                                       return item.reason == "cycle";
+                                   }),
+             3);
     failureAttention();
     replacementPublication();
     writerFence();
