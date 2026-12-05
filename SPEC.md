@@ -1,6 +1,6 @@
 # core-ci — state and publication specification
 
-Section 7 defines Contract Y. Its marked owner amendments are authoritative.
+Section 7 defines the scheduling and publication contract. Its marked owner amendments are authoritative.
 
 ## 0. Goal
 
@@ -133,9 +133,9 @@ timings. Public status and badges use the same committed facts.
 
 ---
 
-## 7. Contract Y — scheduling, execution, publication (authoritative)
+## 7. Scheduling, execution and publication (authoritative)
 
-Contract Y replaces Contract X v2 completely. Where §0–§6 or §8 still describe feed
+The scheduling and publication contract replaces Contract X v2 completely. Where §0–§6 or §8 still describe feed
 reading, snapshots, receipts, staging feeds, feed_branch inputs, restore evidence or
 the X rollout, they are superseded. The Y implementation rewrites §0–§6 and §8 to
 match this section and removes IMPLEMENTATION-X.md in the same change.
@@ -409,7 +409,7 @@ Y10 Callbacks and claims (owner amendment, HMAC with CORECI_CALLBACK_SECRET).
    returns 503 and the job retries with backoff. Item history uses claimed_at.
    An uncertain writer push follows the existing recovery and replay rules.
 
-Owner amendment to the Contract Y dashboard. On connect, send one committed
+Owner amendment to the operator dashboard. On connect, send one committed
 overview snapshot and load repository details on demand. After commit, project
 the changed rows (nodes, attempts, publications, restores, slots and writer)
 into patches. Merge patches within 250 ms and send event: patch to each stream.

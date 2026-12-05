@@ -6,7 +6,7 @@ reservations, attempts, and validated publication results in MariaDB. GitHub Act
 executes the claimed requests. The dashboard uses IDP OAuth with MFA and
 shows the committed repository queues and package states.
 
-See [SPEC.md](SPEC.md) for Contract Y and [packaging/README.md](packaging/README.md)
+See [SPEC.md](SPEC.md) for the scheduling and publication contract and [packaging/README.md](packaging/README.md)
 for configuration and installation. Section 8 of the specification defines qualification and rollout.
 
 Build and test the standalone scheduler with CMake and CTest. Set

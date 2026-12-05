@@ -1,4 +1,4 @@
-"""Generate C++ row values and column bindings for the Contract Y DDL dialect."""
+"""Generate C++ row values and column bindings for the scheduler DDL dialect."""
 import re
 import sys
 from pathlib import Path
