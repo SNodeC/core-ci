@@ -21,6 +21,7 @@ namespace coreci {
     };
     std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);
+    void migratePlacementIdentities(Changes&);
     bool stableTag(const std::string& tag);
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     void dashboardRows(Json& patch, const State& state, const Changes* changes);

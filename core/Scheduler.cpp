@@ -353,7 +353,8 @@ namespace coreci {
             return pick;
         }
         // Frozen wire identity uses package-name order, independent of post-order binding positions.
-        Text identity(const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings) {
+        Text identity(
+            const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings, const Changes* migration = nullptr) {
             Json identities = Json::array();
             std::map<Text, Json> byPackage;
             for (auto [out, producer] : bindings) {
@@ -362,7 +363,8 @@ namespace coreci {
                 for (const auto* split : out->inventory) {
                     bytes.emplace(split->path, split->served_sha256);
                 }
-                byPackage.emplace(producer->package.name, Json::array({r.identity, r.revision, bytes}));
+                const auto& hash = migration ? migration->get<Request>(r.document_id).identity : r.identity;
+                byPackage.emplace(producer->package.name, Json::array({hash, r.revision, bytes}));
             }
             for (auto& [name, value] : byPackage) {
                 identities.push_back(std::move(value));
@@ -749,6 +751,49 @@ namespace coreci {
             }
         }
     } // namespace
+    // Schema 17 -> 18. Remove after the placement migration has been deployed.
+    void migratePlacementIdentities(Changes& s) {
+        std::set<Id> required;
+        for (const auto& node : s.base.nodes) {
+            if (node->item.identity) {
+                const auto* request = node->current;
+                require(request && request->item_id == node->item.id && request->revision == node->item.selected_revision &&
+                            request->identity == node->item.identity,
+                        "selected request identity mismatch during migration");
+                required.insert(request->document_id);
+            }
+        }
+        // A producer was published before its consumer request was created.
+        const auto& requests = s.base.rows<Request>();
+        for (auto it = requests.rbegin(); it != requests.rend(); ++it) {
+            if (required.contains(it->first)) {
+                for (const auto& bound : it->second.bound) {
+                    require(bound.output->request_id < it->first, "invalid frozen dependency order during migration");
+                    required.insert(bound.output->request_id);
+                }
+            }
+        }
+        for (Id id : required) {
+            const auto& stored = requests.at(id);
+            const auto& node = *stored.node;
+            const auto wire = Json::parse(stored.document->body);
+            const auto& env = wire.at("target");
+            require(wire.at("commit") == s.get<Release>(node.item.release_id).source_commit &&
+                        identity(s.base, node, env, stored.bound) == stored.identity,
+                    "cannot reproduce frozen identity for " + stored.document->operation);
+            Request request = stored;
+            request.identity = identity(s.base, node, buildEnvironment(env), stored.bound, &s);
+            s.put(request);
+            if (node.item.identity && node.current == &stored) {
+                Item item = node.item;
+                item.identity = request.identity;
+                s.put(item);
+            }
+        }
+        auto control = s.get<Control>(controlName);
+        control.version = 18;
+        s.put(control);
+    }
     void State::checkRetry(Node& n) const {
         n.current = n.item.attempt_id ? rows<Attempt>().at(*n.item.attempt_id).document->request : nullptr;
         n.retryConfigMatches =

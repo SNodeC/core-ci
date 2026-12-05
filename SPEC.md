@@ -242,9 +242,11 @@ Y5 Identity, revisions, retry.
  - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
    contract version, identities of the bound outputs). The product environment excludes
    the display label, runner and emulation. Packages selects placement for each run.
-   During upgrade, recompute stored identities from frozen inputs in dependency order,
-   preserving request IDs, revisions and documents without scheduling builds. Remove
-   this one-time migration after deployment.
+   At startup, schema 17 to 18 migrates each selected request and the producers
+   in its frozen closure, in dependency order. Verify each original product hash
+   before changing it. Preserve all other historical hashes, request IDs, revisions
+   and frozen documents. Commit the new identities and schema version together
+   before scheduling or serving state. Remove this one-time step after deployment.
  - Owner amendment: Each bound output contributes to the consumer identity hash as
    (producer identity, producer revision, sorted (namespace path, served sha256) pairs
    of its inventory). Fresh selection, retry and refresh use this same rule.
@@ -681,7 +683,9 @@ available locally.
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
 count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
-including signed publication-completion events. The index audit is recorded in PR #105.
+including signed publication-completion events. The schema 17 to 18 startup
+migration has a temporary allowance of 50 additional lines. Remove that allowance
+with the migration after deployment. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

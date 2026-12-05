@@ -903,7 +903,7 @@ def check_rerun(build):
             subprocess.run([*cli, "-e", "GRANT ALTER ON probe.control TO 'coreci_test'@'localhost'"], check=True)
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=17"], text=True) == epoch
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=18"], text=True) == epoch
             assert fx.status()["items"] == before
             assert fx.request("/").status == 200
             stream = Stream(fx)
@@ -1156,7 +1156,7 @@ def check_restore(build):
 
 
 def check_legacy_retry_placement(build):
-    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+    with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
         fx.registry["repositories"] = ["owner/a"]
         fx.sources["owner/a"]["targets"] = ["t1"]
         fx.ready()
@@ -1165,17 +1165,39 @@ def check_legacy_retry_placement(build):
         owner = dict(attempt=1, run_id=run, run_attempt=1)
         assert fx.callback(first, "claim", **owner).status == 200
         assert fx.callback(first, "report", **owner, status="finished", outcome="failed", reason="compiler failure").status == 200
+        product = fx.status()["items"][0]["identity"]
         fx.process.terminate()
         fx.process.wait(timeout=10)
-        # Reconstruct a post-migration legacy row: old placement survives in the signed document.
+        # Schema 17 froze placement in both the request body and the product identity.
         old = "arm." + first["request_id"].split(".", 1)[1]
         stored = dict(fx.plan(first), target=dict(fx.plan(first)["target"], runner="legacy-arm", emulated=False))
         frozen = json.dumps(stored, separators=(",", ":")).encode()
         sql = ("UPDATE documents SET operation=UNHEX('%s'),body=UNHEX('%s') WHERE operation=UNHEX('%s')"
                % (old.encode().hex(), frozen.hex(), first["request_id"].encode().hex()))
-        subprocess.run([*cli, "probe", "-e", sql], check=True)
+        old_inputs = [stored["commit"], fx.ci_tree, stored["target"], "Y", []]
+        previous = hashlib.sha256(json.dumps(old_inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        assert product != previous
+        readback = "SELECT version,i.identity,q.identity FROM control JOIN items i JOIN requests q ON q.item_id=i.id"
+
+        def persisted():
+            return subprocess.check_output([*cli, "probe", "-e", readback], text=True).split()
+
+        def seed(value):
+            legacy = (sql + f"; UPDATE items SET identity='{value}'; UPDATE requests SET identity='{value}'; "
+                      "UPDATE control SET version=17")
+            subprocess.run([*cli, "probe", "-e", legacy], check=True)
+
+        seed("0" * 64)
         fx.restart()
+        assert eventually(lambda: fx.process.poll() is not None)
+        assert "cannot reproduce frozen identity" in (fx.work / "daemon.log").read_text()
+        assert persisted() == ["17", "0" * 64, "0" * 64] and len(fx.dispatch_posts) == 1
+        seed(previous)
+        proxy.arm("=COMMIT", "before")
+        fx.restart()
+        assert proxy.fired.wait(8) and persisted() == ["17", previous, previous]
         assert eventually(lambda: fx.status()["discovery_ready"])
+        assert persisted() == ["18", product, product]
         assert fx.request("/").status == 200
         target = fx.catalog["targets"][0]
         fx.catalog["runners"]["new-x64"] = dict(runner_arch="X64")
