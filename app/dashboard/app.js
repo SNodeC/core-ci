@@ -2,14 +2,11 @@
 
 const $ = id => document.getElementById(id);
 let onRepo, directoryPage, params;
-const labels = {
-    active: "Building", finishing: "Finishing", ready: "Ready", waiting: "Waiting", built: "To publish", published: "Published",
-    failed: "Needs attention", unsupported: "Unsupported", other: "Other builds"
-};
+const lifecycle = {waiting:"Waiting", ready:"Queued", active:"Building", built:"To publish", published:"Published"};
+const labels = {...lifecycle, failed:"Failed", blocked:"Blocked", unsupported:"Unsupported", other:"Other builds"};
 const stages = {
-    build_running: "Building", queued_on_github: "Queued on GitHub",
-    report_received_awaiting_completion: "Finishing", completed_awaiting_report: "Awaiting final report",
-    queued: "Ready", waiting: "Waiting", built: "Built, waiting for publication",
+    build_running: "Building", queued_on_github: "Building", report_received_awaiting_completion: "Building",
+    completed_awaiting_report: "Awaiting final report", queued: "Queued", waiting: "Waiting", built: "To publish",
     published: "Published", failed: "Failed", blocked: "Blocked", unsupported: "Unsupported",
     "publication failed": "Publication failed"
 };
@@ -81,9 +78,8 @@ function badge(key, text) {
 }
 function category(item) {
     let key = "other";
-    if (["blocked","failed","publication failed"].includes(item.stage)) { key = "failed"; }
-    else if (item.stage === "report_received_awaiting_completion" && slotsByItem.has(item.id)) { key = "finishing"; }
-    else if (item.state === "processing" && slotsByItem.has(item.id)) { key = "active"; }
+    if (slotsByItem.has(item.id)) { key = "active"; }
+    else if (item.stage === "failed" || item.stage === "blocked") { key = item.stage; }
     else if (item.stage === "queued") { key = "ready"; }
     else if (item.stage === "waiting") { key = "waiting"; }
     else if (item.state === "built") { key = "built"; }
@@ -92,7 +88,7 @@ function category(item) {
     return key;
 }
 function needsAttention(item) {
-    return category(item) === "failed" && !(item.stage === "failed" && (item.acknowledged || item.superseded_by));
+    return item.stage === "blocked" || item.stage === "publication failed" || (item.stage === "failed" && !item.acknowledged && !item.superseded_by);
 }
 function failureActions(item) {
     const controls = [];
@@ -134,23 +130,23 @@ function choose(next) {
     render();
 }
 function renderMetrics() {
-    for (const [key,label] of Object.entries(labels)) {
+    for (const [key,label] of Object.entries({...lifecycle,failed:labels.failed})) {
         const total = key === "published" && !onRepo ? totalBuilds() - rows.filter(i => category(i) !== "published").length : count(rows,key);
-        if (["active","finishing","ready","waiting","built","published"].includes(key)) {
-            let b = $("metrics").querySelector('[data-filter="'+key+'"]');
-            if (!b) {
-                b = button("", () => choose(choice === key ? (onRepo ? "all" : "jobs") : key), "metric");
-                b.dataset.filter = key;
-                const name = element("span",undefined,"label");
-                name.append(dot(key), label);
-                b.append(name, element("strong"), element("span",undefined,"filter-icon"));
-                $("metrics").append(b);
-            }
-            b.children[1].textContent = String(total);
-            b.lastChild.textContent = choice === key ? "✓" : "›";
-            b.setAttribute("aria-pressed", String(choice === key));
-            b.setAttribute("aria-label", label + ", " + total + " builds. Filter list.");
+        let card = $("metrics").querySelector('[data-filter="'+key+'"]');
+        if (!card) {
+            card = button("", () => choose(key === choice && key !== "failed" ? (onRepo ? "all" : "jobs") : key), "metric");
+            card.dataset.filter = key;
+            const name = container("span",dot(key),label);
+            name.className = "label";
+            card.append(name,element("strong"),element("small",key === "waiting" ? "dependency unpublished" : ""));
+            $("metrics").append(card);
         }
+        card.children[1].textContent = String(total);
+        if (key === "failed") {
+            card.classList.toggle("needs-review",total > 0);
+            card.lastChild.textContent = total ? "↳ from Building · needs review" : "none · branches from Building";
+        }
+        card.setAttribute("aria-pressed",String(choice === key));
     }
 }
 function elapsed(since) {
@@ -161,18 +157,17 @@ function elapsed(since) {
 function explain(item) {
     const key = category(item);
     let text = item.reason || readable(item.stage);
-    if (key === "finishing") { text = "Final report received · waiting for the GitHub run to complete and release its slot."; }
-    else if (key === "ready") {
+    if (key === "ready") {
         const busy = snapshot.slots.length, slots = snapshot.capacity;
         const capacity = busy + "/" + slots + " busy";
-        text = snapshot.paused ? "Ready · dispatch paused" : busy >= slots
-            ? "Ready · waiting for a free slot (" + capacity + ")" : "Ready · awaiting dispatch (" + capacity + ")";
+        text = snapshot.paused ? "Queued · dispatch paused" : busy >= slots
+            ? "Queued · waiting for a free slot (" + capacity + ")" : "Queued · awaiting dispatch (" + capacity + ")";
     } else if (key === "waiting") {
         const dep = byId.get(item.blocker);
         if (dep) {
             const state = category(dep), since = slotsByItem.get(dep.id)?.since;
             const phrase = state === "active" && dep.stage === "build_running" ? "building" + (since ? " (" + elapsed(since) + ")" : "")
-                : ({built:"built",finishing:"finishing",ready:"ready",waiting:"waiting"})[state] || readable(dep.stage).toLowerCase();
+                : ({built:"built",ready:"queued",waiting:"waiting"})[state] || readable(dep.stage).toLowerCase();
             text = dep.package + " " + dep.version + " " + phrase + " → " +
                 (state === "failed" ? "needs resolution" : "starts on publish");
         } else { text = "Waiting for dependency publication"; }
@@ -231,7 +226,7 @@ function matchesSearch(item) {
 }
 const phone = matchMedia("(max-width:600px)");
 const byRelease = item => JSON.stringify([item.repo, item.package, item.version]);
-const markers = {active:"▶", finishing:"◐", ready:"◇", waiting:"◷", built:"↑", published:"✓", failed:"!", unsupported:"–", other:"·"};
+const markers = {active:"▶", blocked:"!", ready:"◇", waiting:"◷", built:"↑", published:"✓", failed:"!", unsupported:"–", other:"·"};
 
 function grouped(values, key) {
     const groups = new Map();
@@ -243,12 +238,22 @@ function grouped(values, key) {
     return groups;
 }
 function stateSummary(builds) {
-    return Object.keys(labels).filter(key => count(builds,key)).map(key => count(builds,key) + " " + labels[key]).join(" · ");
+    return stateCounts(key => count(builds,key));
+}
+function stateCounts(total) {
+    const parts = [];
+    for (const [key,label] of Object.entries(labels)) {
+        const n = total(key);
+        if (n) {
+            if (parts.length) { parts.push(key in lifecycle ? " → " : " · "); }
+            parts.push(n + " " + label);
+        }
+    }
+    return parts.join("");
 }
 function stateCell(item, waiting = 0) {
     const key = category(item), since = slotsByItem.get(item.id)?.since;
-    const caption = key === "failed" && item.stage === "blocked" ? "Blocked" : key === "failed" ? "Failed" : labels[key];
-    const label = caption + (key === "active" && since ? " " + elapsed(since) : "");
+    const label = labels[key] + (key === "active" && since ? " " + elapsed(since) : "");
     const cell = button("", () => showDetail(byId.get(item.id)), "state-cell " + key);
     const mark = element("span", markers[key], "state-mark");
     mark.setAttribute("aria-hidden","true");
@@ -276,7 +281,7 @@ function showDetail(item) {
     const heading = container("div",title,close);
     heading.className = "detail-heading";
     const platform = catalog.get(item.target) || {distribution:item.target};
-    const description = element("p",explain(item),"detail-reason");
+    const description = element("p",item.stage === "report_received_awaiting_completion" ? "result reported, run completing" : explain(item),"detail-reason");
     dialog.dataset.item = item.id;
     dialog.replaceChildren(heading,element("p",[platform.distribution,platform.release,platform.arch].filter(Boolean).join(" · "),"detail-platform"),description);
     if (item.blocker && byId.has(item.blocker)) {
@@ -434,7 +439,7 @@ function waitingGroups(opened) {
 function buildView() {
     const filtered = rows.filter(i => (choice === "all" || category(i) === choice) && matchesSearch(i));
     $("list-title").textContent = choice === "all" ? "Release builds" : labels[choice];
-    $("list-note").textContent = "Select a build for its dependencies and attempt history.";
+    $("list-note").textContent = Object.values(lifecycle).join(" → ") + " · Failed branches from Building";
     $("table").replaceChildren(filtered.length ? (onRepo ? matrices(rows,filtered) : consumerMatrices(filtered))
         : element("p","No matching builds.","empty"));
     $("foot").replaceChildren();
@@ -446,17 +451,16 @@ function sideCard(title) {
 }
 function capacityCard() {
     const box = sideCard("Execution slots");
-    const slots = snapshot.slots.filter(s => s.stage !== "awaiting_report");
+    const slots = snapshot.slots;
     const builds = slots.filter(s => s.kind === "build").length;
     const restores = slots.filter(s => s.kind === "restore").length, pubs = slots.length-builds-restores;
-    const finishing = count(snapshot.items,"finishing"), building = builds-finishing;
     const total = snapshot.capacity;
     const metric = container("div",element("strong",String(slots.length)),element("small","/ " + total + " occupied"));
     metric.className = "capacity";
     const meter = element("div",undefined,"meter");
     meter.setAttribute("aria-hidden","true");
-    for (let n=0; n<total; n++) { meter.append(element("i",undefined,n < building ? "active" : n < builds ? "finishing" : n < slots.length ? "writer" : "")); }
-    const legend = container("div",badge("active", building + " building"),badge("finishing",finishing + " finishing"),badge("writer",pubs + (pubs === 1 ? " publication" : " publications")));
+    for (let n=0; n<total; n++) { meter.append(element("i",undefined,n < builds ? "active" : n < slots.length ? "writer" : "")); }
+    const legend = container("div",badge("active", builds + " Building"),badge("writer",pubs + (pubs === 1 ? " publication" : " publications")));
     if (restores) { legend.append(badge("writer",restores + (restores === 1 ? " restore" : " restores"))); }
     legend.className = "legend";
     box.append(metric,meter,legend);
@@ -490,7 +494,7 @@ function renderDirectory(affected) {
                     counts.published = (counts.published || 0) + size - pending.length;
                     if (index) { older.push(v); }
                     for (const i of pending) {
-                        const k = i.stage === "blocked" ? "blocked" : category(i);
+                        const k = category(i);
                         counts[k] = (counts[k] || 0) + 1;
                         if (k === "waiting" && i.blocker) { waits.add(i.blocker.split("/").slice(0,2).join(" ")); }
                     }
@@ -503,12 +507,7 @@ function renderDirectory(affected) {
             const bar = element("progress"); bar.max = total || 1; bar.value = done; bar.setAttribute("aria-label","Publication progress");
             const progress = container("div",element("strong",done+" / "+total+" Published"),bar);
             const states = element("div",undefined,"repo-states");
-            for (const k of ["active","finishing","ready","waiting","built","published","failed","blocked","unsupported","other"]) {
-                if (counts[k]) {
-                    const caption = k === "failed" ? "Failed" : k === "blocked" ? "Blocked" : labels[k];
-                    states.append(element("span", (markers[k] || "!")+" "+counts[k]+" "+caption,"summary-state "+k));
-                }
-            }
+            states.textContent = stateCounts(key => counts[key]);
             const detail = container("div",states), impact = held.get(name)?.length || 0;
             if (waits.size) { detail.append(element("small","waiting on "+[...waits].sort(sortName.compare).join(", "))); }
             if (impact) { detail.append(element("small","holds up "+impact+(impact === 1 ? " build" : " builds"))); }
@@ -580,7 +579,10 @@ function attention() {
     }
     if (failures.length || writers.length) { warning.append(element("h2","Needs attention"),list); }
     else { warning.className = "all-clear"; warning.textContent = "Nothing needs attention"; }
-    $("attention").replaceChildren(...(onRepo && !failures.length ? [] : [warning]));
+    if (count(rows,"failed")) {
+        warning.prepend(anchor("Review",onRepo ? relativeRepo(repo,release)+"&view=failed" : "/?view=failed","review"));
+    }
+    $("attention").replaceChildren(warning);
 }
 function render(opened = new Set()) {
     document.body.classList.toggle("wide-view",directoryPage || onRepo || choice !== "jobs");
@@ -796,7 +798,7 @@ async function navigate() {
     search = "";
     pageSize = onRepo ? 50 : 8;
     limit = pageSize;
-    choice = onRepo ? (params.get("view")==="published" ? "published" : "all") : params.get("view")==="waiting" ? "waiting" : "jobs";
+    choice = params.get("view") === "failed" ? "failed" : onRepo ? (params.get("view")==="published" ? "published" : "all") : params.get("view")==="waiting" ? "waiting" : "jobs";
     $("list-control").replaceChildren();
     $("crumb").replaceChildren(...(onRepo ? [anchor("Overview","/")," / Repository"] : []));
     const available = !onRepo || await repository(repo);
@@ -917,10 +919,9 @@ function receive(event) {
             const local = onRepo ? touched.filter(i => i.repo === repo && i.version === release) : touched;
             if (sizesChanged || delta.paused !== undefined || onRepo && local.length) { updateHeader(); }
             if (delta.packages || onRepo && touched.some(i => !previous.get(i.id) && i.repo === repo)) { selectors(); }
-            const finishingChanged = local.some(i => (i.stage === "report_received_awaiting_completion") !== (previous.get(i.id)?.stage === "report_received_awaiting_completion"));
-            if (!onRepo && (delta.attempts || finishingChanged)) { $("side").firstChild?.replaceWith(capacityCard()); }
+            if (!onRepo && delta.attempts) { $("side").firstChild?.replaceWith(capacityCard()); }
             if (!onRepo && (delta.packages || sizesChanged)) { $("side").lastChild?.replaceWith(repositoryDirectory()); }
-            const changedFailure = local.some(i => category(i) === "failed" || category(previous.get(i.id) || {}) === "failed");
+            const changedFailure = local.some(i => ["failed","blocked","publication failed"].some(stage => i.stage === stage || previous.get(i.id)?.stage === stage));
             if (delta.publications || changedFailure || touched.some(i => $("attention").querySelector('[data-replacement="'+CSS.escape(i.id)+'"]'))) {
                 attention();
             }
@@ -982,6 +983,7 @@ document.addEventListener("click",event => {
         !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && snapshot) {
         event.preventDefault();
         if (a.href !== location.href) { navigateTo(a.href); }
+        else if (a.classList.contains("review")) { choose("failed"); }
     }
 });
 window.addEventListener("popstate",() => { if (snapshot) { navigate(); } });

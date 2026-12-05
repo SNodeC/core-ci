@@ -404,6 +404,22 @@ Overview, filtered views and repository pages scroll their activity inside the
 viewport, keeping the header and service footer visible. Reserve the scrollbar
 gutter so switching between long and short lists does not shift the layout.
 Keep the card frame and heading outside the scrollable build content.
+Owner amendment (5 December 2026): Use Waiting → Queued → Building → To publish
+→ Published in the cards, group summaries, matrix legends and phone rows. Waiting
+means a dependency is unpublished. Queued builds can start when a slot is free.
+Building covers each occupied build slot until GitHub completes the run. Show
+“result reported, run completing” only in its cell detail. To publish means the
+build was checked and awaits publication. Published means available in the feed.
+Count each occupied build or writer slot once. Keep narrow arrow separators and
+unwrapped state labels on phones.
+Always show Failed after Published, outside the chain, as a branch from Building.
+At zero show a white card, normal border, grey count and dot and the hint
+“none · branches from Building”. At any positive count use a light red background,
+red border, count and dot, and “↳ from Building · needs review”, with no accent bar.
+One class change at the zero boundary transitions background, border and colour
+over 0.4 seconds in either direction. Respect reduced motion. The Failed card
+and Review link select failed builds. The Waiting hint is “dependency unpublished”.
+Serve the styles from the dashboard CSS file.
 The authenticated /repository.html directory orders repositories by attention
 (failed or blocked first), then by least published progress. List the current
 release and older unfinished releases, their combined progress, state counts,

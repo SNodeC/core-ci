@@ -250,6 +250,10 @@ def check_dashboard(build):
                                       for row in fx.status()["items"]))
             assert fx.webhook("owner/a", "v1.1.0") == 200
             assert eventually(lambda: any(i["repo"] == "owner/a" and i["version"] == "1.1.0" for i in fx.status()["items"]))
+            assert fx.callback(values, "report", attempt=1, run_id=run, run_attempt=1,
+                               status="finished", outcome="failed", reason="Reported before run completion").status == 200
+            assert eventually(lambda: next(i for i in fx.status()["items"] if i["id"] == item["id"])["stage"]
+                              == "report_received_awaiting_completion")
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
                             fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
                            check=True, timeout=40)
