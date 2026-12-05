@@ -564,7 +564,7 @@ def check_dashboard_guidance(build):
         assert fx.publication_event(publisher) == 200
         assert eventually(lambda: not fx.status()['slots'] and item_state(fx, dispatch) == 'published')
         last = snapshot(fx)['last_publication']
-        assert last['id'] == publication['publication_id'] and last['at'] > 0
+        assert last['id'] == 1 and ' · publication 1 · ' in publication['title'] and last['at'] > 0
         assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
         fx.restart(hard=True)
         assert eventually(lambda: fx.status()['discovery_ready'])
@@ -631,11 +631,10 @@ def check_dashboard_guidance(build):
         assert rows['e/1.0.0/t1']['actions'] == ['retry']
 
 
-def check_titles(build):
+def check_titles(build, names, omitted):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, virtual_clock=True, coreci_options={"github_slots": "10", "batch-delay": "40"}) as fx:
         fx.catalog["distribution_labels"] = {"test": "Test Linux"}
-        names = ["alpha","beta","gamma","delta","epsilon"]
         fx.registry["repositories"] = ["owner/"+name for name in names]
         for name in names:
             repo = "owner/"+name
@@ -643,7 +642,7 @@ def check_titles(build):
             fx.tags[repo] = {"v1.0.0": "a"*40}
         fx.ready()
         completed = []
-        for _ in range(6):
+        for _ in range(len(names)+1):
             run, request = fx.dispatches.get(timeout=12)
             wire = fx.plan(request)
             name = wire["repository"].split("/")[1]
@@ -656,12 +655,11 @@ def check_titles(build):
         assert fx.post("/api/reconcile",{})[0] == 200
         _, publication = fx.dispatches.get(timeout=12)
         plan = fx.plan(publication)["items"]
-        assert {row["repository"] for row in plan} == set(fx.registry["repositories"]) and len(plan) == 6
+        assert {row["repository"] for row in plan} == set(fx.registry["repositories"]) and len(plan) == len(names)+1
         title = publication["title"]
         assert title.startswith("Publish packages · publication 1 · ") and title.endswith(" · attempt 1")
         shown = [name for name in names if name+" 1.0.0" in title]
-        hidden = [row for row in plan if row["repository"].split("/")[1] not in shown]
-        assert 0 < len(shown) <= 3 and f"+{len(names)-len(shown)} releases ({len(hidden)} builds)" in title
+        assert len(shown) == 3 and omitted in title
         assert "Test Linux stable" in title
 
 
@@ -878,7 +876,7 @@ def check_rerun(build):
             fx.process.terminate()
             fx.process.wait(timeout=10)
             epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
-            subprocess.run([*cli, "probe", "-e", "ALTER TABLE releases DROP COLUMN declaration; "
+            subprocess.run([*cli, "probe", "-e", "ALTER TABLE attempts ADD COLUMN queue_seconds BIGINT; ALTER TABLE releases DROP COLUMN declaration; "
                             "ALTER TABLE attempts DROP COLUMN acknowledged; ALTER TABLE control DROP COLUMN paused_at, DROP COLUMN paused_by; UPDATE control SET version=13,paused=1"], check=True)
             # Exercise each table-scoped grant independently across recovery.
             subprocess.run([*cli, "-e", "REVOKE ALL PRIVILEGES ON probe.* FROM 'coreci_test'@'localhost'; "
@@ -903,7 +901,7 @@ def check_rerun(build):
             subprocess.run([*cli, "-e", "GRANT ALTER ON probe.control TO 'coreci_test'@'localhost'"], check=True)
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=16"], text=True) == epoch
+            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=17"], text=True) == epoch
             assert fx.status()["items"] == before
             assert fx.request("/").status == 200
             stream = Stream(fx)
@@ -1135,6 +1133,7 @@ def check_restore(build):
                 assert fx.post("/api/restore", {"target": pub2["publication_id"]})[0] == 200
             run, restore = fx.dispatches.get(timeout=10)
             assert set(restore) == {"restore_id", "attempt", "title"}
+            assert f" · to publication {1 if pub == pub1 else 2} · attempt 1" in restore["title"]
             doc = fx.plan(restore)
             assert doc == dict(target=pub["publication_id"], commit=fields["commit"])
             assert any(r["target"] == doc["target"] and r["status"] == "active" for r in fx.status()["restores"].values())
@@ -1229,7 +1228,8 @@ if __name__ == "__main__":
     elif mode == "DashboardGuidance":
         check_dashboard_guidance(build)
     elif mode == "DispatchTitles":
-        check_titles(build)
+        check_titles(build, ["alpha","beta","gamma","delta"], "+1 release (1 build)")
+        check_titles(build, ["alpha","beta","gamma","delta","epsilon"], "+2 releases (2 builds)")
     elif mode == "ClaimDeadline":
         check_deadline_race(build)
     elif mode == "Http_Restore":

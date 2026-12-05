@@ -159,12 +159,11 @@ function duration(seconds) {
 }
 const elapsed = since => duration(currentTime()-since);
 function slotEstimate(queued) {
-    const running = snapshot.slots.filter(job => job.kind === "build" && job.stage === "running" && job.previous_seconds != null);
-    const finish = Math.min(...running.map(job => job.since + job.previous_seconds));
-    return queued && !snapshot.paused && snapshot.slots.length >= snapshot.capacity && Number.isFinite(finish)
-        ? "next slot in ~" + duration(finish-currentTime()) : "";
+    const running = snapshot.slots.filter(job => job.kind === "build" && job.stage === "running");
+    const now = currentTime(), finish = Math.min(...running.map(job => job.previous_seconds == null ? 0 : job.since + job.previous_seconds).filter(t => t > now));
+    return queued && !snapshot.paused && snapshot.slots.length >= snapshot.capacity && running.length
+        ? (Number.isFinite(finish) ? "next slot in ~" + duration(finish-now) : running.every(job => job.previous_seconds != null) ? "next slot any moment" : "") : "";
 }
-const publicationNumber = operation => "p." + operation.split(".").at(-1);
 function explain(item) {
     const key = category(item), dep = byId.get(item.blocker), job = slotsByItem.get(item.id);
     let text = item.reason || readable(item.stage);
@@ -185,7 +184,7 @@ function explain(item) {
 }
 function publicationName(job) {
     const next = snapshot.items.filter(i => category(i) === "built" && !publishing.has(i.id)).length;
-    return "Publication " + publicationNumber(job.item) + " · " + job.item_count + (job.item_count === 1 ? " build · " : " builds · ") + next + " more in the next publication";
+    return "Publication " + job.publication + " · " + job.item_count + (job.item_count === 1 ? " build · " : " builds · ") + next + " more in the next publication";
 }
 function renderJobs() {
     const jobs = [...snapshot.slots];
@@ -524,20 +523,20 @@ function failureList(failures) {
     return list;
 }
 function attention() {
-    const failures = rows.filter(needsAttention), writers = onRepo ? [] : snapshot.publications.filter(p => p.status === "failed");
+    const failures = rows.filter(needsAttention), writers = onRepo ? [] : Object.entries(snapshot.publications);
     const warning = element("section",undefined,failures.length || writers.length ? "alert" : "all-clear");
     if (onRepo && failures.length) { warning.append(element("h2","Needs attention"),failureList(failures)); }
     else if (failures.length || writers.length) {
         warning.textContent = [failures.length && failures.length+(failures.length === 1 ? " build needs attention" : " builds need attention"),writers.length && writers.length+(writers.length === 1 ? " failed publication" : " failed publications")].filter(Boolean).join(" · ");
     } else if (!snapshot.paused && !snapshot.slots.length && totalBuilds() && snapshot.last_publication && snapshot.items.every(i => category(i) === "published")) {
-        warning.textContent = "All published · last publication " + publicationNumber(snapshot.last_publication.id) + " at " + clock(snapshot.last_publication.at);
+        warning.textContent = "All published · last publication " + snapshot.last_publication.id + " at " + clock(snapshot.last_publication.at);
     } else { warning.textContent = "Nothing needs attention"; }
     if (!snapshot.slots.length && snapshot.paused) {
         const cause = snapshot.paused_at && snapshot.paused_by ? "Dispatch paused since " + clock(snapshot.paused_at) + " by " + snapshot.paused_by
             : "Dispatch paused · time and operator unavailable";
         if (failures.length || writers.length) { warning.prepend(element("strong",cause)); } else { warning.textContent = cause; }
     }
-    $("failed-publications").replaceChildren(...writers.map(p => container("p","Publication "+p.id+" · "+p.reason+" ",button("Retry",() => action("retry",{publication:p.id})))));
+    $("failed-publications").replaceChildren(...writers.map(([serial,p]) => container("p","Publication "+serial+" · "+p.reason+" ",button("Retry",() => action("retry",{publication:p.id})))));
     if (count(rows,"failed")) {
         warning.prepend(anchor("Review",onRepo ? relativeRepo(repo,release)+"&view=failed" : "/?view=failed","review"));
     }
@@ -798,12 +797,12 @@ function operations(delta) {
     if ("paused" in delta) { $("pause").textContent = snapshot.paused ? "Resume" : "Pause"; }
     if (delta.rollback_points) {
         const point = $("point"), selected = point.value;
-        point.replaceChildren(...delta.rollback_points.map(id => new Option(id,id)));
-        if (delta.rollback_points.includes(selected)) { point.value = selected; }
+        point.replaceChildren(...delta.rollback_points.map(id => new Option(id.publication ? "Publication " + id.publication : id.name,id.name)));
+        if (delta.rollback_points.some(p => p.name === selected)) { point.value = selected; }
         $("restore").disabled = !point.value;
     }
     if (delta.restores) {
-        $("restores").replaceChildren(...Object.values(snapshot.restores).map(r => element("p","Restore to " + r.target + " · " + r.status + (r.reason ? " · " + r.reason : ""))));
+        $("restores").replaceChildren(...Object.values(snapshot.restores).map(r => element("p","Restore to " + (r.publication ? "publication " + r.publication : r.target) + " · " + r.status + (r.reason ? " · " + r.reason : ""))));
     }
 }
 function refreshList() {
@@ -828,21 +827,16 @@ function receive(event) {
             pages.clear(); versions.clear();
             byId = new Map();
             releaseBuilds = new Map();
-            snapshot = {items:[],packages:{},release_sizes:{},repo_sizes:{},attempts:{},restores:{},publications:[],platforms:{}};
+            snapshot = {items:[],packages:{},release_sizes:{},repo_sizes:{},attempts:{},restores:{},publications:{},platforms:{}};
             $("notice").textContent = "";
         }
         const previous = new Map();
         const sizesChanged = Object.entries(delta.repo_sizes || {}).some(([name,total]) => snapshot.repo_sizes[name] !== total);
         const slotsBefore = snapshot.slots?.length;
         for (const [field,value] of Object.entries(delta)) {
-            if (["packages","release_sizes","repo_sizes","attempts","restores","platforms"].includes(field)) {
+            if (["packages","release_sizes","repo_sizes","attempts","restores","publications","platforms"].includes(field)) {
                 for (const [key,row] of Object.entries(value)) {
                     if (row === null) { delete snapshot[field][key]; } else { snapshot[field][key] = row; }
-                }
-            } else if (field === "publications") {
-                for (const [key,row] of Object.entries(value)) {
-                    snapshot.publications = snapshot.publications.filter(p => p.serial !== key);
-                    if (row) { snapshot.publications.push({...row,serial:key}); }
                 }
             } else if (field !== "items") { snapshot[field] = value; }
         }
@@ -866,7 +860,7 @@ function receive(event) {
             snapshot.publication_awaiting_report = open.find(a => a.kind === "publication" && a.stage === "awaiting_report");
             slotsByItem = new Map(snapshot.slots.map(a => [a.item,a]));
             const writer = snapshot.slots.find(a => a.kind === "publication" && !a.reconciled);
-            publishing = new Map((writer?.plan || []).map(id => [id,publicationNumber(writer.item)]));
+            publishing = new Map((writer?.plan || []).map(id => [id,"p." + writer.publication]));
         }
         if (initial || delta.packages) { repos = [...new Set(Object.values(snapshot.packages))].sort(sortName.compare); }
         if (initial || onRepo && [...previous.values()].includes(undefined)) {

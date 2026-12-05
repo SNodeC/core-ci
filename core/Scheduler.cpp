@@ -1385,19 +1385,13 @@ namespace coreci {
                 const auto& i = s.get<Item>(d.request->item_id);
                 slot["item"] = key(s, i);
                 slot["revision"] = i.selected_revision;
-                const auto& attempts = s.base.rows<Attempt>();
-                auto previous = std::make_reverse_iterator(attempts.lower_bound(a.id));
-                while (previous != attempts.rend() && !slot.contains("previous_seconds")) {
-                    const auto& candidate = previous->second;
-                    const auto* request = candidate.document->request;
-                    if (request && candidate.claimed_at && candidate.completed_at && candidate.outcome &&
-                        request->node->package.id == d.request->node->package.id && request->node->item.target_id == i.target_id) {
-                        slot["previous_seconds"] = std::max<Time>(0, *candidate.completed_at - *candidate.claimed_at);
-                    }
-                    ++previous;
+                const auto last = s.base.lastBuildDuration.find({d.request->node->package.id, i.target_id});
+                if (last != s.base.lastBuildDuration.end()) {
+                    slot["previous_seconds"] = last->second.second;
                 }
             }
             if (d.kind == Kind::Publish) {
+                slot["publication"] = d.publication->id;
                 auto& plan = slot["plan"] = Json::array();
                 for (const auto* build : d.publication->plan) {
                     plan.push_back(key(s, build->document->request->node->item));
@@ -1419,12 +1413,12 @@ namespace coreci {
                     {"point_id", r.point_id},
                     {"reason", r.reason},
                     {"status", label(r.status)},
-                    {"target", s.get<Point>(r.point_id).name}};
+                    {"publication", wire(s.get<Point>(r.point_id).publication_id)}, {"target", s.get<Point>(r.point_id).name}};
         }
-        Json rollbackPoints(const State& state) {
+        Json rollbackPoints(const State& state, bool dashboard = false) {
             Json points = Json::array();
             for (const Point* point : state.retained) {
-                points.push_back(point->name);
+                points.push_back(dashboard ? Json{{"name", point->name}, {"publication", wire(point->publication_id)}} : Json(point->name));
             }
             return points;
         }
@@ -1541,7 +1535,7 @@ namespace coreci {
             }
             if (p.status == PublicationStatus::Published && p.settled_at &&
                 (!patch.contains("last_publication") || *p.settled_at >= patch.at("last_publication").at("at").get<Time>())) {
-                patch["last_publication"] = {{"id", state.get<Document>(p.document_id).operation}, {"at", *p.settled_at}};
+                patch["last_publication"] = {{"id", p.id}, {"at", *p.settled_at}};
             }
             if (changes || p.status == PublicationStatus::Failed) {
                 patch["publications"][std::to_string(p.id)] = p.status == PublicationStatus::Failed ? publicationView(s, p) : Json();
@@ -1551,7 +1545,7 @@ namespace coreci {
             patch["restores"][std::to_string(r.id)] = restoreView(s, r);
         });
         if (!changes || !changes->delta<Point>().empty()) {
-            patch["rollback_points"] = rollbackPoints(state);
+            patch["rollback_points"] = rollbackPoints(state, true);
         }
         if (!changes || !changes->delta<Attempt>().empty() || !changes->delta<Restore>().empty() ||
             !changes->delta<Publication>().empty()) {

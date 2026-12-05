@@ -74,7 +74,7 @@ namespace coreci::mariadb {
                     const auto& expected = persistence::tables();
                     if (present.empty()) {
                         createSchema(0, [this, done] {
-                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',16," +
+                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',17," +
                                         std::to_string(initiallyPaused) + ")",
                                     [this, done] {
                                         load(done);
@@ -119,9 +119,11 @@ namespace coreci::mariadb {
             execute("ALTER TABLE control ADD COLUMN IF NOT EXISTS paused_at BIGINT, ADD COLUMN IF NOT EXISTS paused_by VARCHAR(255)",
                     advance);
         } else if (version == "16") {
+            execute("ALTER TABLE attempts DROP COLUMN IF EXISTS queue_seconds", advance);
+        } else if (version == "17") {
             read(std::make_shared<State>(), 0, done);
         } else {
-            fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 16 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "Contract Y requires one schema 17 scheduler control row"});
         }
     }
 

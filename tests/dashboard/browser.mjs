@@ -157,6 +157,18 @@ try {
         }
     }
     assert.equal(await evaluate('Number(document.querySelector("[data-filter=active] strong").textContent) + snapshot.slots.filter(s => s.kind !== "build").length'),3);
+    for (const [durations, expected] of [[[10, 100], "next slot in ~1m"], [[10, 12], "next slot any moment"], [[10,null], ""]]) {
+        const estimate = await evaluate(`(() => {
+            const saved = snapshot;
+            snapshot = {...saved, paused:false, capacity:2, slots:${JSON.stringify(durations)}.map(d => ({
+                kind:"build", stage:"running", since:currentTime()-30, previous_seconds:d
+            }))};
+            const hint = slotEstimate(1);
+            snapshot = saved;
+            return hint;
+        })()`);
+        assert.equal(estimate,expected);
+    }
     await evaluate(failedCard + ".click()");
     assert.equal(await evaluate('$("list-title").textContent'),"Failed");
     assert(await evaluate('Boolean(document.querySelector(".release-links a")) && !document.querySelector(".build-matrix")'));
@@ -167,7 +179,7 @@ try {
     const failureGroup = '[...$("attention").querySelectorAll("details")].find(d => d.textContent.includes("Package tests failed"))';
     assert.equal(await evaluate('$("attention").querySelector("details,button")'),null);
     const publication = `document.querySelector('a[href$="/actions/runs/${publicationRun}"]')`;
-    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication p\.\d+ · 1 build · 0 more in the next publication/);
+    assert.match(await evaluate(`${publication}.closest("tr").textContent`),/Publication 1 · 1 build · 0 more in the next publication/);
     const queued = `[...document.querySelectorAll("#table tr")].find(tr => tr.querySelector(".dot.active") && tr.querySelector('a[href*="/actions/runs/"]'))`;
     await waitFor(`Boolean(${queued}?.querySelector("a[href*='/actions/runs/']"))`);
     const duration = `${queued}.querySelector("time")`;

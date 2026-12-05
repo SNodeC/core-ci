@@ -451,7 +451,8 @@ readable at desktop, tablet and phone widths.
    “waits for a dependency” for one build and “wait for dependencies” otherwise.
  - Queued gives the position in scheduler selection order. Estimate the next slot
    from elapsed time and the previous duration of the same package target among
-   running builds. Omit the estimate without history.
+   running builds. Use the earliest future finish. When all running builds exceed
+   their known durations, show “next slot any moment”. Omit the estimate without history.
  - Building shows time waiting for a GitHub runner before claim, then elapsed time
    and the previous duration where known. Count occupied slots on the
    card. Its hints are “holds a slot on GitHub” and “hold one slot each on GitHub”.
@@ -677,7 +678,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,395
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
 including signed publication-completion events. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.

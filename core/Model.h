@@ -231,6 +231,7 @@ namespace coreci {
             void reserve(std::size_t count);
         };
         mutable Planning plan;
+        std::map<Pair, std::pair<Time, Time>> lastBuildDuration; // completion time and duration by package and target
         std::set<Id> open, writers;
         std::vector<const Point*> retained;
         std::multiset<std::span<const Stored<Output>* const>, decltype(std::ranges::lexicographical_compare)> failedRetirements;
