@@ -1209,6 +1209,9 @@ namespace coreci {
                 a.completed_at = now;
                 a.outcome = Outcome::Failed;
                 a.reason = "dispatch rejected " + std::to_string(status);
+                if (const auto* request = s.base.rows<Document>().at(a.document_id).request) {
+                    settleBuild(s, a, request->item_id, now);
+                }
             } else if (now < a.dispatched_at + config.queue) {
                 a.dispatch_state = Dispatch::Pending;
                 a.retry_at = now + (1 << std::min<Id>(a.dispatch_failures, 6));

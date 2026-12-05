@@ -1155,6 +1155,47 @@ def check_restore(build):
         assert [int(dispatch["attempt"]) for dispatch, _ in fx.dispatch_posts] == [1,1,2,1,1,1,2,1,2]
 
 
+def check_legacy_retry_placement(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        fx.registry["repositories"] = ["owner/a"]
+        fx.sources["owner/a"]["targets"] = ["t1"]
+        fx.ready()
+        assert fx.webhook("owner/a") == 200
+        run, first = fx.dispatches.get(timeout=12)
+        owner = dict(attempt=1, run_id=run, run_attempt=1)
+        assert fx.callback(first, "claim", **owner).status == 200
+        assert fx.callback(first, "report", **owner, status="finished", outcome="failed", reason="compiler failure").status == 200
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        # Reconstruct a post-migration legacy row: old placement survives in the signed document.
+        old = "arm." + first["request_id"].split(".", 1)[1]
+        stored = dict(fx.plan(first), target=dict(fx.plan(first)["target"], runner="legacy-arm", emulated=False))
+        frozen = json.dumps(stored, separators=(",", ":")).encode()
+        sql = ("UPDATE documents SET operation=UNHEX('%s'),body=UNHEX('%s') WHERE operation=UNHEX('%s')"
+               % (old.encode().hex(), frozen.hex(), first["request_id"].encode().hex()))
+        subprocess.run([*cli, "probe", "-e", sql], check=True)
+        fx.restart()
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert fx.request("/").status == 200
+        target = fx.catalog["targets"][0]
+        fx.catalog["runners"]["new-x64"] = dict(runner_arch="X64")
+        for field, value in (("runner","new-x64"), ("emulated",True)):
+            target[field] = value
+            assert fx.post("/api/reconcile", {})[0] == 200
+            assert len(fx.dispatch_posts) == 1
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert fx.request("/").status == 200
+        item = fx.status()["items"][0]
+        assert item["request"] == old and item["state"] == "failed"
+        assert len(fx.dispatch_posts) == 1 and fx.status()["reservations"]["queued"] == 0
+        assert fx.post("/api/retry", dict(item=item["id"], request=old, attempt=1))[0] == 200
+        run, retry = fx.dispatches.get(timeout=12)
+        assert (retry["request_id"], retry["attempt"], retry["target"]) == (old, "2", target["id"])
+        assert fx.plan_bytes(retry) == frozen and fx.status()["items"][0]["revision"] == stored["revision"]
+        assert fx.callback(retry, "claim", attempt=2, run_id=run, run_attempt=1).status == 200
+
+
 def check_repository_policy(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
@@ -1227,6 +1268,7 @@ if __name__ == "__main__":
         check_pending_publication(build)
     elif mode == "Http_Repository_Policy":
         check_repository_policy(build)
+        check_legacy_retry_placement(build)
     elif mode == "DashboardGuidance":
         check_dashboard_guidance(build)
     elif mode == "DispatchTitles":
