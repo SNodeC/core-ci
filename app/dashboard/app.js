@@ -589,9 +589,7 @@ async function action(name, body) {
 }
 
 function retry(value, key = "item") {
-    const button = container("button", "Retry");
-    button.onclick = () => action("retry", {[key]: value.id});
-    return button;
+    return button("Retry", () => action("retry", {[key]: value.id}));
 }
 
 function commit(repo, hash, label, prefix = "commit/") {
@@ -602,7 +600,7 @@ function commit(repo, hash, label, prefix = "commit/") {
 function attemptCard(id, entry) {
     const timing = Object.entries(entry.timings).map(([key, value]) => title(key) + " " + (key.endsWith("_at") ? stamp(value) : value + "s"));
     const card = details("Revision " + entry.revision + " · attempt " + entry.attempt + " · " + (entry.outcome || entry.run_state),
-        container("p", entry.reason), container("p", timing.join(" · ")),
+        container("p", entry.reason), container("p", timing.join(" · ")), container("h4", "Built with"),
         list(entry.bindings.map(binding => [itemLink(binding, binding.revision, null, true,
             binding.package + " " + binding.version + "-" + binding.revision)]), "No bound outputs."));
     if (entry.run) {

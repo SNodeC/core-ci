@@ -189,6 +189,7 @@ try {
     await checkScroll("repository");
     await evaluate(`${cell}.click()`);
     await waitFor('document.querySelector("#build-detail details a.external")');
+    assert.equal(await evaluate('document.querySelector("#build-detail details h4").textContent'), "Built with");
     await shot("build-detail");
     await evaluate('$("build-detail").close()');
     const failed = 'document.querySelector(".state-cell.failed")';
