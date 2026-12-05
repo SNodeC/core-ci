@@ -618,11 +618,14 @@ questions. Stop for owner review. The review keyword is `review`.
 
 **Cutover (owner amendment).** Preserve the verified production backup of
 coreci_x_staging. Integration selects the highest stable vMAJOR.MINOR.PATCH
-tag of each dependency. Bootstrap on Debian trixie amd64 with the manual
-smoke workflow, using snode.c v3.3.5, snodec-idp v2.1.0, mqttsuite v1.2.3
-and the core-ci review head, in dependency order. Verify the artifact and
-simulate the complete APT transaction on vchrist. It must preserve every
-installed package and move MQTTsuite to 1.2.3. Stop for owner approval before
+tag of each dependency. For release builds and deployment, each package's
+canonical checkout must be clean and on its merged default branch. The local
+HEAD, the remote default-branch head and the commit of the latest stable
+release tag must match. Bootstrap snode.c, snodec-idp, mqttsuite and core-ci
+on Debian trixie amd64 in dependency order with the manual smoke workflow,
+passing those exact tags. Verify the artifact versions and dependencies and
+recheck the tags and heads before installation. Simulate the complete APT
+transaction on vchrist with zero removals. Stop for owner approval before
 installation. Rollback uses core-ci 1.1.4-2~trixie with coreci_x_staging and
 the prior feed packages for snodec 2.1.2, snodec-idp 2.0.6 and mqttsuite 1.0.3.
 
