@@ -74,14 +74,20 @@ namespace coreci::mariadb {
                     const auto& expected = persistence::tables();
                     if (present.empty()) {
                         createSchema(0, [this, done] {
-                            execute("INSERT INTO control (name,version,paused) VALUES ('" + controlName + "',18," +
-                                        std::to_string(initiallyPaused) + ")",
-                                    [this, done] {
-                                        load(done);
-                                    });
+                            auto initialize = [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',19)", [this, done] {
+                                    load(done);
+                                });
+                            };
+                            if (initiallyPaused) {
+                                execute("INSERT INTO dispatch_changes VALUES (1,UNIX_TIMESTAMP(),'configuration',1)", initialize);
+                            } else {
+                                initialize();
+                            }
                         });
-                    } else if (present.size() == expected.size() && std::ranges::all_of(expected, [this](const auto& table) {
-                                   return present.contains(table.name);
+                    } else if (present.size() + !present.contains(DispatchChange::table) == expected.size() &&
+                               std::ranges::all_of(expected, [this](const auto& table) {
+                                   return table.name == DispatchChange::table || present.contains(table.name);
                                })) {
                         client.query(
                             "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
@@ -102,40 +108,38 @@ namespace coreci::mariadb {
     }
 
     void MariaDBStateStore::migrate(const Text& version, std::function<void(std::shared_ptr<State>)> done) {
-        auto advance = [this, done, version] {
-            execute("UPDATE control SET version=version+1 WHERE name='scheduler' AND version=" + version, [this, done] {
-                load(done);
-            });
-        };
-        if (version == "13") {
-            execute("ALTER TABLE attempts ADD COLUMN IF NOT EXISTS acknowledged BOOLEAN NOT NULL DEFAULT FALSE", advance);
-        } else if (version == "14") {
-            execute("ALTER TABLE releases ADD COLUMN IF NOT EXISTS declaration JSON", [this, advance] {
-                execute("UPDATE releases r JOIN packages p ON p.id=r.package_id JOIN repositories s ON s.id=p.repository_id "
-                        "SET r.declaration=s.declaration WHERE r.declaration IS NULL",
-                        advance);
-            });
-        } else if (version == "15") {
-            execute("ALTER TABLE control ADD COLUMN IF NOT EXISTS paused_at BIGINT, ADD COLUMN IF NOT EXISTS paused_by VARCHAR(255)",
-                    advance);
-        } else if (version == "16") {
-            execute("ALTER TABLE attempts DROP COLUMN IF EXISTS queue_seconds", advance);
-        } else if (version == "17") {
-            read(std::make_shared<State>(), 0, [this, done](const auto& state) {
-                try {
-                    Changes changes(*state);
-                    migratePlacementIdentities(changes);
-                    commit(changes, [this, done] {
-                        load(done);
-                    });
-                } catch (const std::exception& e) {
-                    fail({StoreError::Kind::Corrupt, e.what()});
-                }
-            });
-        } else if (version == "18") {
+        if (version == "18") {
+            auto seed = [this, done] {
+                auto finish = [this, done] {
+                    execute("ALTER TABLE control DROP COLUMN IF EXISTS paused, DROP COLUMN IF EXISTS paused_at, "
+                            "DROP COLUMN IF EXISTS paused_by",
+                            [this, done] {
+                                execute("UPDATE control SET version=19 WHERE name='scheduler' AND version=18", [this, done] {
+                                    load(done);
+                                });
+                            });
+                };
+                client.query(
+                    "SELECT COUNT(*) FROM dispatch_changes",
+                    [this, finish, seeded = false](const MYSQL_ROW row) mutable {
+                        if (row) {
+                            seeded = Text(row[0]) != "0";
+                        } else if (seeded) {
+                            finish();
+                        } else {
+                            execute("INSERT INTO dispatch_changes SELECT 1,paused_at,COALESCE(paused_by,'unavailable'),paused FROM control",
+                                    finish);
+                        }
+                    },
+                    unavailable);
+            };
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS dispatch_changes"), seed);
+        } else if (version == "19" && present.contains(DispatchChange::table)) {
             read(std::make_shared<State>(), 0, done);
+        } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
+            fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 18 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 19 scheduler control row"});
         }
     }
 

@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 16, "fixture", false});
+            initial.put(Control{controlName, 19, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -721,14 +721,14 @@ namespace {
         s.turn();
         const auto point = s.claim(5);
         CHECK(s.apply([&](Changes& tx) {
-                   return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+                   return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}}, "operator");
                }).code >= 400);
         s.turn();
         s.report(5, {{"outcome", "restored"}, {"commit", point.at("commit")}, {"target", "pre-x"}});
         s.complete(5);
         CHECK(s.state.paused());
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}}, "operator");
                   }).code,
                  200);
         s.turn();
@@ -784,7 +784,7 @@ namespace {
         }
         CHECK_EQ(s.state.rows<Attempt>().size(), 13U);
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}});
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}}, "operator");
                   }).code,
                  200);
         s.turn();

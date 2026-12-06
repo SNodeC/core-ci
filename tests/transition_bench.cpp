@@ -223,9 +223,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("expected a published consumer");
     }
     Changes queued(s);
-    auto paused = s.get<Control>(controlName);
-    paused.paused = true;
-    queued.put(paused);
+    queued.put(DispatchChange{queued.next<DispatchChange>(), 1, "operator", true});
     auto item = (*candidate)->item;
     item.state = ItemState::Enrolled;
     item.disposition = Disposition::Queued;

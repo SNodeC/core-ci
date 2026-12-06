@@ -53,6 +53,7 @@ namespace coreci {
     using Edits = std::map<Key<R>, Edit<R>>;
     template <template <class> class T>
     using Relations = std::tuple<T<Control>,
+                                 T<DispatchChange>,
                                  T<Repository>,
                                  T<Package>,
                                  T<Target>,
@@ -282,7 +283,7 @@ namespace coreci {
         void link(Pair ids, bool add);
         const Stored<Attempt>* attempt(const Text& kind, const Text& op, Id number) const;
         bool paused() const {
-            return get<Control>(controlName).paused;
+            return !rows<DispatchChange>().empty() && rows<DispatchChange>().rbegin()->second.paused;
         }
         Id pass() const {
             return rows<Pass>().empty() ? 0 : rows<Pass>().rbegin()->first;
@@ -429,7 +430,8 @@ namespace coreci {
             return next<Pass>() - 1;
         }
         bool paused() const {
-            return get<Control>(controlName).paused;
+            const auto* latest = find<DispatchChange>(next<DispatchChange>() - 1);
+            return latest && latest->paused;
         }
         bool durable() const {
             return !links.empty() || std::apply(
