@@ -362,9 +362,7 @@ namespace coreci::app {
                                 const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
                                 const auto deadline = recovering.contains(key) ? recovering.at(key)
                                                       : dispatch               ? record.retry_at.value_or(0)
-                                                      : record.document->kind == Kind::Publish
-                                                          ? std::max(record.poll_at, queue->scheduler().options().runDeadline(record))
-                                                          : record.poll_at;
+                                                                               : record.poll_at;
                                 if (deadline > now()) {
                                     wake(deadline);
                                 } else if (dispatch || record.run_id) {

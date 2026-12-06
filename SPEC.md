@@ -114,7 +114,7 @@ Owner amendment (5 December 2026): Use SNode.C listen retry for recoverable HTTP
 and enabled redirect bind failures. Ship reuse-address=false. Preserve fatal
 configuration diagnostics and recover in the same process after a port is released.
 Read secrets from operator-owned files. Preserve the 20-slot default, 2-minute
-publication batching, 5-minute build and restore run polling, configurable unclaimed queue deadline, 6-hour
+publication batching, 5-minute run polling for attempts without an accepted final report, configurable unclaimed queue deadline, 6-hour
 execution deadline and 15-minute publication/restore callback grace. Workflows take the service
 origin from CORECI_ORIGIN. Persist pause and allow the current writer to settle.
 
@@ -224,10 +224,12 @@ Y4 Items, outputs, reservations, selection.
    MariaDB and not pending retirement.
  - Attempt kinds: build, publication, restore. Run state: dispatched → claimed →
    completed | superseded. Dispatched and claimed attempts occupy execution slots
-   up to github_slots. A build's accepted final report completes its attempt and frees
-   its slot. Without a report, observed run completion frees the slot. A publication
-   or restore releases its slot at observed run completion and remains the unsettled
-   writer until its result is applied. When a slot frees, pending writer work takes it before builds.
+   up to github_slots. An accepted final report completes its attempt and frees
+   its slot in the same commit that applies the result. A successful publication
+   or restore report also settles the writer. Reported writer failures retain
+   the existing frozen-operation retry and backoff rules. Without a report,
+   observed run completion frees the slot; a writer awaits its report under Y11.
+   When a slot frees, pending writer work takes it before builds.
  - Selection per depends_on, same target: if a newer eligible version in range is in
    progress → waiting. Otherwise bind the highest available output in range (highest
    revision) whose complete frozen closure is available. For ipk/apk only outputs whose
@@ -427,7 +429,9 @@ later run completion and cancellation for a settled build. Without a report,
 observed completion without a final report settles the build Failed and releases
 its slot in the same commit, with reason “run ended without final report”. A late
 report receives 409 and leaves that attempt unchanged.
-Publication and restore retain their writer fences. To publish means the checked
+Publication and restore release execution reservations with their accepted final
+reports; successful reports settle their writer fences in that commit.
+Without a report, writer recovery follows Y11. To publish means the checked
 build awaits publication. Published means available in the feed.
 The desktop-first dashboard uses compact tables, 13px text, tabular numbers and thin rules.
 Every page has its own URL. The core-ci logo links home. The overview status line links
@@ -469,16 +473,13 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
  - Owner amendment: Load items and edges into the vector, reconcile non-terminal
    nodes against the Actions API (never the feed), commit corrections, run one pass.
    At Gate 1 exercise restart with builds and a publication in flight.
- - Owner amendment: subscribe the GitHub App to the Workflow run event on the
-   workflow repository. A signed workflow_run.completed delivery for the matching
-   publish.yml dispatch, run ID and GitHub run attempt 1 commits completion and
-   releases the reserved slot immediately. Duplicate and unrelated deliveries
-   have no effect. Only the publisher's validated final report settles the feed
-   result. Either delivery may arrive first. Publications have no periodic run
-   polling; restart reconciliation and overdue queue or execution recovery use
-   the Actions API. The repository discovery interval is independent.
- - Owner amendment (5 December 2026): Poll a known build or restore run by ID
-   (default 5 min). A signed claim supplies the run ID after a lost response.
+ - Accepted final reports are authoritative for attempt completion. Successful
+   publication and restore reports prove that their leased feed mutation has
+   finished; apply their result and release the writer in the same commit.
+ - Owner amendment (5 December 2026): Poll a known run without an accepted final
+   report by ID (default 5 min), including publications and restores. A signed
+   claim supplies the run ID after a lost response. Observations never replace
+   a final report's feed result. The repository discovery interval is independent.
    At the configurable queue deadline fence a still-unclaimed reserved attempt
    in MariaDB and replace its reservation in the same commit, even if dispatch
    is in flight. A fence wins against later claims (409, no document). If the
@@ -488,8 +489,8 @@ Y11 Recovery (MariaDB plus the GitHub Actions API for runs; never the feed).
    Request cancellation once for a fenced known run. The committed fence decides ownership.
    Set the default from measured claimed_at minus dispatched_at, at least twice p99
    overall and for each runner architecture, with a 30-minute minimum.
- - Claimed runs retain the execution deadline (claim + 6 h), cancellation and
-   observation until completion. Observed build completion without an accepted
+ - Claimed runs without an accepted final report retain the execution deadline
+   (claim + 6 h), cancellation and observation until completion. Observed build completion without an accepted
    final report settles Failed immediately. Publication and restore retain their
    15-minute callback grace and retry timing on the frozen writer document.
  - A definitive 4xx with no prior uncertain dispatch receives bounded retries,
@@ -593,9 +594,11 @@ Y14 (owner amendment): a single vector scan after committed changes.
  - A pass on an unchanged, quiescent model produces an empty ChangeSet. Pass
    opening, cutoffs, retries and condition updates cannot retrigger themselves.
    Every scenario drains to this fixed point; idle periods run zero passes.
- - Fence each writer until the previous publication or restore run is observed
-   completed or superseded as specified in Y11, even after its final report
-   commits. Freeze the expected ledger predecessor from committed publications
+ - Fence each writer until its successful final report commits, applying its
+   result and releasing its execution reservation together. A reported failure
+   follows the existing retry rules; an unreported or uncertain writer follows
+   Y11 recovery. Publishers and restores finish every remote feed mutation before
+   reporting. Freeze the expected ledger predecessor from committed publications
    and restores. Before preparing a fresh publication, the publisher checks the
    publication identity in the current ledger against that predecessor (none on
    the pre-Y tree). Its commit has the observed feed head as its parent. Push
@@ -662,7 +665,7 @@ available locally.
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
 count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
-including signed publication-completion events. The index audit is recorded in PR #105.
+for the production sources and assets. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

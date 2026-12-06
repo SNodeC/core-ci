@@ -232,12 +232,6 @@ namespace coreci::github {
             const auto j = nlohmann::json::parse(body);
             if (!j.is_object()) {
                 output = Error{"expected object"};
-            } else if (event == "workflow_run" && j.at("action") == "completed") {
-                const auto& run = j.at("workflow_run");
-                if (run.at("path") == ".github/workflows/publish.yml" && run.at("event") == "workflow_dispatch" &&
-                    run.at("run_attempt") == 1 && run.at("status") == "completed" && run.at("id").is_number_unsigned()) {
-                    output = PublicationCompleted{j.at("repository").at("full_name"), run.at("conclusion"), run.at("id")};
-                }
             } else if (event == "push") {
                 const auto ref = j.at("ref").get<std::string>();
                 if (ref.starts_with("refs/tags/") && j.at("created").get<bool>() && !j.at("deleted").get<bool>()) {
