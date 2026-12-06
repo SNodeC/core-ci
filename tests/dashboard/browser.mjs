@@ -97,13 +97,13 @@ try {
     await follow(allBuilds,"All builds");
     assert.equal(await evaluate('document.querySelectorAll("main tbody tr").length'),total);
     await follow(".brand","Overview");
-    const scoped = 'td a[href^="#/builds/"]';
+    const scoped = 'td a[href^="#/builds/"][href$="/'+scope+'"]';
     const [stateURL,count,stateLabel] = await evaluate(`Array.from(document.querySelectorAll('${scoped}'),link=>
         [link.hash, Number(link.textContent), link.closest("table").tHead.rows[0].cells[link.parentElement.cellIndex].textContent])
         .find(([,n])=>n>0)`);
     await follow('a[href="'+stateURL+'"]',stateLabel);
     assert.equal(await evaluate('document.querySelectorAll("main tbody tr").length'),count);
-    assert(await evaluate(`Array.from(document.querySelectorAll('tbody a')).every(a=>a.hash.startsWith('#/build/${stateURL.split('/').slice(3).join('/')}/'))`));
+    assert(await evaluate(`Array.from(document.querySelectorAll('tbody a')).every(a=>a.hash.startsWith('#/build/${scope}/'))`));
     await follow(".brand","Overview");
     await follow(repoLink,repo);
     await capture("repository");
