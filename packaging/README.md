@@ -31,11 +31,8 @@ Consumers that previously used the readiness boolean should use
 
 core-ci creates and upgrades its MariaDB schema on startup on every distribution.
 Provision its account with SELECT, INSERT, UPDATE and DELETE on the configured
-database, CREATE for initial setup, and ALTER for migrations. To upgrade an
-existing schema 13 database with a restricted account, ALTER on the
-`attempts` table alone suffices in addition to the normal data privileges.
-If MariaDB denies the operation, the daemon logs the missing table permission.
-After the DBA grants it, the same process retries and completes the migration.
+database, CREATE for initial setup and the dispatch history table, and ALTER on
+control for the schema 18 upgrade. Upgrade schemas 13–17 through core-ci v2.0.6 first.
 
 Use a fresh database for the original X-to-Y cutover. Seed revision high-water marks from
 the verified production database backup. `tests/revision_floor.py --dump BACKUP --dump-sha256 DIGEST --sql` emits the transaction for the paused Y database. Floors for future admissions remain in `revision_seeds` until the enrollment transaction transfers them to the item. Record the pre-x rollback point

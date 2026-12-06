@@ -10,7 +10,7 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
 ROWS = {
-    "control": "Control", "repositories": "Repository", "packages": "Package", "targets": "Target",
+    "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
     "releases": "Release", "passes": "Pass", "documents": "Document", "attempts": "Attempt",
     "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
     "requests": "Request", "publications": "Publication", "rollback_points": "Point", "restores": "Restore",
@@ -33,7 +33,7 @@ def generate(sql):
         if not table:
             raise ValueError(f"unsupported CREATE TABLE: {statement}")
         name, definitions = table.groups()
-        columns, fields, primary = [], [], []
+        columns, fields, primary, bindings = [], [], [], []
         # Consume complete clauses; commas inside index lists and ENUMs are part of the clause.
         while definitions:
             definitions = definitions.lstrip()
@@ -64,6 +64,8 @@ def generate(sql):
                 if "NOT NULL" not in attrs and field not in primary:
                     cpp = f"std::optional<{cpp}>"
                 fields.append(f"    {cpp} {field}{{{'1' if 'DEFAULT 1' in attrs else ''}}};")
+                if name != "edges":
+                    bindings.append(f'        visit({len(columns)}, "{field}", &{ROWS[name]}::{field});')
                 columns.append(field)
         if len(columns) > 64 or not primary or primary != columns[:len(primary)]:
             raise ValueError(f"unsupported primary key in {name}")
@@ -76,7 +78,6 @@ def generate(sql):
             if len(primary) > 1:
                 keys = ("std::pair" if len(primary) == 2 else "std::tuple") + "{" + keys + "}"
             row = ROWS[name]
-            bindings = [f'        visit({i}, "{col}", &{row}::{col});' for i, col in enumerate(columns)]
             result += [f"struct {row} {{", f"    using Row = {row};", *fields, f'    static constexpr char table[] = "{name}";',
                        f"    static constexpr unsigned keySize = {len(primary)};", f"    auto key() const {{ return {keys}; }}",
                        f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]

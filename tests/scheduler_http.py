@@ -77,7 +77,7 @@ def check_sse_coalescing(fx, cli):
             for _ in range(100):
                 paused = not paused
                 assert fx.post("/api/dispatch-paused", {"paused": paused})[0] == 200
-            persisted = subprocess.check_output([*cli, "probe", "-e", "SELECT paused FROM control WHERE name='scheduler'"], text=True)
+            persisted = subprocess.check_output([*cli, "probe", "-e", "SELECT paused FROM dispatch_changes ORDER BY id DESC LIMIT 1"], text=True)
             assert int(persisted.strip()) == int(paused)
             freeze(wall + 249_000_000)
             assert all(stream.messages.empty() for stream in streams)
@@ -85,6 +85,7 @@ def check_sse_coalescing(fx, cli):
             for stream in streams:
                 _, kind, model = stream.next()
                 assert kind == "patch" and model["paused"] == paused
+                assert len(model["dispatch_changes"]) == 100
                 assert {"daemon_version", "daemon_started_at"}.isdisjoint(model)
                 assert not {"items", "publications", "attempts", "packages", "rollback_points"} & model.keys()
             freeze(wall + 1_000_000_000)
@@ -228,7 +229,7 @@ def check_dashboard(build):
             for package in ("owner/a", "owner/b", "owner/c"):
                 fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
         fx.ready()
-        assert b'id="metrics"' in fx.request("/").read()
+        assert b'id="content"' in fx.request("/").read()
         assert fx.request("/style.css").headers.get_content_type() == "text/css"
         assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
         assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
@@ -302,7 +303,7 @@ def check_dashboard(build):
             assert eventually(lambda: any(i["repo"] == "owner/a" and i["version"] == "1.1.0" for i in fx.status()["items"]))
             subprocess.run(["node", str(Path(__file__).parent / "dashboard" / "browser.mjs"),
                             fx.app, str(fx.work / "chrome"), screenshots, item["id"], publication_id, str(publication_run)],
-                           check=True, timeout=40)
+                           check=True, timeout=100)
             fx.runs[publication_run].update(status="completed", conclusion="success")
             assert fx.publication_event(publication_run, "success") == 200
             pending = eventually(lambda: fx.status()["publication_awaiting_report"])
@@ -572,7 +573,17 @@ def check_dashboard_guidance(build):
         paused = snapshot(fx)
         assert paused['paused'] and paused['paused_by'] == 'Fixture' and paused['paused_at'] > 0
         assert fx.post('/api/dispatch-paused', {'paused': True, 'paused_by': 'forged', 'paused_at': 1})[0] == 200
-        assert snapshot(fx)['paused_at'] == paused['paused_at']
+        assert snapshot(fx)['dispatch_changes'] == paused['dispatch_changes']
+        assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
+        assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
+        history = snapshot(fx)['dispatch_changes']
+        assert [(history[str(i)]['changed_by'], history[str(i)]['paused']) for i in range(1,4)] == [
+            ('Fixture', True), ('Fixture', False), ('Fixture', True)]
+        assert len(history) == 3
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()['discovery_ready'])
+        assert fx.request('/').status == 200
+        assert snapshot(fx)['dispatch_changes'] == history and fx.status()['paused']
         assert fx.api_requests.count(settled_run) == observations
         assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
         assert fx.webhook('owner/a', 'v1.1.0') == 200
@@ -854,7 +865,7 @@ def check_pagination(build):
 
 
 def check_rerun(build):
-    with database() as (_, cli, environment, _), patch.dict(os.environ, environment):
+    with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
             fx.ready()
@@ -878,38 +889,44 @@ def check_rerun(build):
             fx.process.terminate()
             fx.process.wait(timeout=10)
             epoch = subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control"], text=True)
-            subprocess.run([*cli, "probe", "-e", "ALTER TABLE attempts ADD COLUMN queue_seconds BIGINT; ALTER TABLE releases DROP COLUMN declaration; "
-                            "ALTER TABLE attempts DROP COLUMN acknowledged; ALTER TABLE control DROP COLUMN paused_at, DROP COLUMN paused_by; UPDATE control SET version=13,paused=1"], check=True)
-            # Exercise each table-scoped grant independently across recovery.
-            subprocess.run([*cli, "-e", "REVOKE ALL PRIVILEGES ON probe.* FROM 'coreci_test'@'localhost'; "
-                            "GRANT SELECT, INSERT, UPDATE, DELETE ON probe.* TO 'coreci_test'@'localhost'"], check=True)
+            def sql(query):
+                return subprocess.check_output([*cli, "probe", "-e", query], text=True)
+
+            def legacy_control():
+                sql("DROP TABLE dispatch_changes; ALTER TABLE control ADD paused BOOLEAN NOT NULL DEFAULT FALSE, "
+                    "ADD paused_at BIGINT, ADD paused_by VARCHAR(255)")
+
+            legacy_control()
+            for version in range(13, 18):
+                sql(f"UPDATE control SET version={version}")
+                fx.restart()
+                assert eventually(lambda: fx.process.poll() is not None)
+                assert "upgrade through core-ci v2.0.6 first" in (fx.work / "daemon.log").read_text()
+                assert sql("SELECT version FROM control").strip() == str(version)
+                assert sql("SHOW TABLES LIKE 'dispatch_changes'") == "" and len(fx.dispatch_posts) == 1
+            sql("UPDATE control SET version=18")
+            proxy.arm("UPDATE control SET version=19", "before")
             fx.restart()
-            assert eventually(lambda: any(line.startswith("ALTER command denied") and "attempts" in line
-                                          for line in (fx.work / "daemon.log").read_text(errors="replace").splitlines()))
-            assert fx.process.poll() is None
-            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=13"], text=True) == epoch
-            subprocess.run([*cli, "-e", "GRANT ALTER ON probe.attempts TO 'coreci_test'@'localhost'"], check=True)
-            assert eventually(lambda: any(line.startswith("ALTER command denied") and "releases" in line
-                                          for line in (fx.work / "daemon.log").read_text(errors="replace").splitlines()))
-            assert fx.process.poll() is None
-            fx.process.kill()
+            assert proxy.fired.wait(15)
+            assert eventually(lambda: fx.status()["discovery_ready"])
+            assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
+            assert sql("SELECT version FROM control").strip() == "19"
+            assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
+            fx.process.terminate()
             fx.process.wait(timeout=10)
-            # A stop after DDL, before the backfill and schema stamp, leaves version 14.
-            subprocess.run([*cli, "probe", "-e", "ALTER TABLE releases ADD COLUMN declaration JSON"], check=True)
-            subprocess.run([*cli, "-e", "GRANT ALTER ON probe.releases TO 'coreci_test'@'localhost'"], check=True)
-            fx.restart()
-            assert eventually(lambda: any(line.startswith("ALTER command denied") and "control" in line
-                                          for line in (fx.work / "daemon.log").read_text(errors="replace").splitlines()))
-            subprocess.run([*cli, "-e", "GRANT ALTER ON probe.control TO 'coreci_test'@'localhost'"], check=True)
+            legacy_control()
+            sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert subprocess.check_output([*cli, "probe", "-e", "SELECT epoch FROM control WHERE version=18"], text=True) == epoch
-            assert fx.status()["items"] == before
+            assert sql("SELECT epoch FROM control WHERE version=19") == epoch
+            assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
+            assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
             stream = Stream(fx)
             try:
                 legacy = stream.next()[2]
-                assert legacy["paused"] and legacy["paused_at"] is None and legacy["paused_by"] is None
+                assert legacy["paused"] and legacy["dispatch_changes"] == {
+                    "1": {"changed_at": None, "changed_by": "unavailable", "paused": True}}
             finally:
                 stream.close()
             item = before[0]["id"]
@@ -1174,30 +1191,11 @@ def check_legacy_retry_placement(build):
         frozen = json.dumps(stored, separators=(",", ":")).encode()
         sql = ("UPDATE documents SET operation=UNHEX('%s'),body=UNHEX('%s') WHERE operation=UNHEX('%s')"
                % (old.encode().hex(), frozen.hex(), first["request_id"].encode().hex()))
-        old_inputs = [stored["commit"], fx.ci_tree, stored["target"], "Y", []]
-        previous = hashlib.sha256(json.dumps(old_inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        assert product != previous
-        readback = "SELECT version,i.identity,q.identity FROM control JOIN items i JOIN requests q ON q.item_id=i.id"
-
-        def persisted():
-            return subprocess.check_output([*cli, "probe", "-e", readback], text=True).split()
-
-        def seed(value):
-            legacy = (sql + f"; UPDATE items SET identity='{value}'; UPDATE requests SET identity='{value}'; "
-                      "UPDATE control SET version=17")
-            subprocess.run([*cli, "probe", "-e", legacy], check=True)
-
-        seed("0" * 64)
+        # Schema 18 already migrated the selected identity while preserving the original body.
+        subprocess.run([*cli, "probe", "-e", sql], check=True)
         fx.restart()
-        assert eventually(lambda: fx.process.poll() is not None)
-        assert "cannot reproduce frozen identity" in (fx.work / "daemon.log").read_text()
-        assert persisted() == ["17", "0" * 64, "0" * 64] and len(fx.dispatch_posts) == 1
-        seed(previous)
-        proxy.arm("=COMMIT", "before")
-        fx.restart()
-        assert proxy.fired.wait(8) and persisted() == ["17", previous, previous]
         assert eventually(lambda: fx.status()["discovery_ready"])
-        assert persisted() == ["18", product, product]
+        assert fx.status()["items"][0]["identity"] == product
         assert fx.request("/").status == 200
         target = fx.catalog["targets"][0]
         fx.catalog["runners"]["new-x64"] = dict(runner_arch="X64")

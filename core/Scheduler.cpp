@@ -353,8 +353,7 @@ namespace coreci {
             return pick;
         }
         // Frozen wire identity uses package-name order, independent of post-order binding positions.
-        Text identity(
-            const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings, const Changes* migration = nullptr) {
+        Text identity(const State& state, const Node& n, const Json& env, const std::vector<Bound>& bindings) {
             Json identities = Json::array();
             std::map<Text, Json> byPackage;
             for (auto [out, producer] : bindings) {
@@ -363,8 +362,7 @@ namespace coreci {
                 for (const auto* split : out->inventory) {
                     bytes.emplace(split->path, split->served_sha256);
                 }
-                const auto& hash = migration ? migration->get<Request>(r.document_id).identity : r.identity;
-                byPackage.emplace(producer->package.name, Json::array({hash, r.revision, bytes}));
+                byPackage.emplace(producer->package.name, Json::array({r.identity, r.revision, bytes}));
             }
             for (auto& [name, value] : byPackage) {
                 identities.push_back(std::move(value));
@@ -751,49 +749,6 @@ namespace coreci {
             }
         }
     } // namespace
-    // Schema 17 -> 18. Remove after the placement migration has been deployed.
-    void migratePlacementIdentities(Changes& s) {
-        std::set<Id> required;
-        for (const auto& node : s.base.nodes) {
-            if (node->item.identity) {
-                const auto* request = node->current;
-                require(request && request->item_id == node->item.id && request->revision == node->item.selected_revision &&
-                            request->identity == node->item.identity,
-                        "selected request identity mismatch during migration");
-                required.insert(request->document_id);
-            }
-        }
-        // A producer was published before its consumer request was created.
-        const auto& requests = s.base.rows<Request>();
-        for (auto it = requests.rbegin(); it != requests.rend(); ++it) {
-            if (required.contains(it->first)) {
-                for (const auto& bound : it->second.bound) {
-                    require(bound.output->request_id < it->first, "invalid frozen dependency order during migration");
-                    required.insert(bound.output->request_id);
-                }
-            }
-        }
-        for (Id id : required) {
-            const auto& stored = requests.at(id);
-            const auto& node = *stored.node;
-            const auto wire = Json::parse(stored.document->body);
-            const auto& env = wire.at("target");
-            require(wire.at("commit") == s.get<Release>(node.item.release_id).source_commit &&
-                        identity(s.base, node, env, stored.bound) == stored.identity,
-                    "cannot reproduce frozen identity for " + stored.document->operation);
-            Request request = stored;
-            request.identity = identity(s.base, node, buildEnvironment(env), stored.bound, &s);
-            s.put(request);
-            if (node.item.identity && node.current == &stored) {
-                Item item = node.item;
-                item.identity = request.identity;
-                s.put(item);
-            }
-        }
-        auto control = s.get<Control>(controlName);
-        control.version = 18;
-        s.put(control);
-    }
     void State::checkRetry(Node& n) const {
         n.current = n.item.attempt_id ? rows<Attempt>().at(*n.item.attempt_id).document->request : nullptr;
         n.retryConfigMatches =
@@ -1293,16 +1248,12 @@ namespace coreci {
         Result r{400, "invalid owner action"};
         const bool restoring = !s.base.pendingRestores().empty();
         auto pause = [&](bool paused, const Text& by) {
-            auto control = s.get<Control>(controlName);
-            if (paused != control.paused) {
-                control.paused = paused;
-                control.paused_at = paused ? std::optional{std::time(nullptr)} : std::nullopt;
-                control.paused_by = paused ? std::optional{by} : std::nullopt;
-                s.put(control);
+            if (paused != s.paused()) {
+                s.put(DispatchChange{s.next<DispatchChange>(), std::time(nullptr), by, paused});
             }
         };
         if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring) &&
-            (body.at("paused") == false || s.paused() || !login.empty())) {
+            (body.at("paused") == s.paused() || !login.empty())) {
             pause(body.at("paused"), login);
             r = {};
         } else if (name == "restore") {
@@ -1377,7 +1328,18 @@ namespace coreci {
         if (auto id = namedItem(Changes(state), name)) {
             result = {{"attempts", Json::array()}, {"entries", Json::array()}};
             const auto* node = state.byId.at(id);
-            const auto actions = owner ? itemView(Changes(state), node).at("actions") : Json::array();
+            Changes current(state);
+            const auto actions = owner ? itemView(current, node).at("actions") : Json::array();
+            if (owner) {
+                auto& dependencies = result["dependencies"] = Json::array();
+                for (const auto* dependency : node->dependencies) {
+                    dependencies.push_back(key(current, dependency->item));
+                }
+                const auto last = state.lastBuildDuration.find({node->package.id, node->item.target_id});
+                if (last != state.lastBuildDuration.end()) {
+                    result["previous_seconds"] = last->second.second;
+                }
+            }
             auto belongs = [id](const auto& request) {
                 return request.item_id == id;
             };
@@ -1408,12 +1370,19 @@ namespace coreci {
                     if (owner) {
                         auto& entry = result["attempts"].back();
                         entry["actions"] = node->item.attempt_id == a.id ? actions : Json::array();
+                        entry["timings"]["dispatched_at"] = a.dispatched_at;
                         entry["request"] = row.document->operation;
+                        entry["identity"] = row.identity;
+                        entry["commit"] = input.at("commit");
+                        entry["ci_commit"] = input.at("ci_commit");
                     }
                 }
                 if (const auto* out = row.output) {
                     result["entries"].push_back(
                         {{"revision", row.revision}, {"identity", row.identity}, {"effective", int(out->effective)}});
+                    if (owner) {
+                        result["entries"].back()["published_at"] = out->published_at;
+                    }
                 }
             }
         }
@@ -1461,7 +1430,8 @@ namespace coreci {
                     {"point_id", r.point_id},
                     {"reason", r.reason},
                     {"status", label(r.status)},
-                    {"publication", wire(s.get<Point>(r.point_id).publication_id)}, {"target", s.get<Point>(r.point_id).name}};
+                    {"publication", wire(s.get<Point>(r.point_id).publication_id)},
+                    {"target", s.get<Point>(r.point_id).name}};
         }
         Json rollbackPoints(const State& state, bool dashboard = false) {
             Json points = Json::array();
@@ -1500,6 +1470,9 @@ namespace coreci {
             patch["repo_sizes"][repo.name] = repo.nodes.size();
             patch["release_sizes"][pkg.name + "/" + release.version] = state.rows<Release>().at(release.id).builds;
         };
+        visit.template operator()<Repository>([&](const Repository& repo) {
+            patch["repo_sizes"][repo.name] = state.rows<Repository>().at(repo.id).nodes.size();
+        });
         visit.template operator()<Release>(size);
         if (changes) {
             for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {
@@ -1602,11 +1575,15 @@ namespace coreci {
         if (!changes || !changes->delta<Pass>().empty()) {
             patch["pass"] = state.pass();
         }
-        if (!changes || !changes->delta<Control>().empty()) {
-            const auto& control = state.get<Control>(controlName);
-            patch["paused"] = control.paused;
-            patch["paused_at"] = wire(control.paused_at);
-            patch["paused_by"] = wire(control.paused_by);
+        visit.template operator()<DispatchChange>([&](const DispatchChange& change) {
+            patch["dispatch_changes"][std::to_string(change.id)] = {
+                {"changed_at", wire(change.changed_at)}, {"changed_by", change.changed_by}, {"paused", change.paused}};
+        });
+        if (!changes || !changes->delta<DispatchChange>().empty()) {
+            const auto* latest = s.find<DispatchChange>(s.next<DispatchChange>() - 1);
+            patch["paused"] = s.paused();
+            patch["paused_at"] = latest && latest->paused ? wire(latest->changed_at) : Json(nullptr);
+            patch["paused_by"] = latest && latest->paused ? Json(latest->changed_by) : Json(nullptr);
         }
         if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {
             patch["discovery_ready"] = state.recovered && !state.rows<Repository>().empty();

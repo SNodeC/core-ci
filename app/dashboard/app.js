@@ -1,7 +1,6 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-let onRepo, directoryPage, params;
 const lifecycle = {waiting:"Waiting", ready:"Queued", active:"Building", built:"To publish", published:"Published"};
 const labels = {...lifecycle, failed:"Failed", blocked:"Blocked", unsupported:"Unsupported", other:"Other builds"};
 const stages = {
@@ -15,18 +14,16 @@ const sortName = new Intl.Collator(undefined, {numeric:true});
 const displayTime = new Intl.DateTimeFormat("en-GB", {dateStyle:"medium", timeStyle:"medium", timeZone:"UTC"});
 const clock = seconds => displayTime.format(new Date(seconds * 1000)) + " UTC";
 const repositoryName = repo => repo.split("/").at(-1);
-let pageSize = 8;
-let snapshot, rows, byId, slotsByItem, repos, repo, release, choice, search = "", limit = pageSize;
-let catalog, catalogOrder, distributionLabels, releaseBuilds, queuePositions, publishing;
-
-const stacked = matchMedia("(max-width:1180px)");
-function placeSidebar() {
-    const side = $("side"), host = document.querySelector(stacked.matches ? ".activity" : ".layout");
-    if (side && side.parentNode !== host) { host.append(side); }
-}
-stacked.addEventListener("change",placeSidebar);
-placeSidebar();
-
+const states = {...lifecycle, failed:"Failed"};
+let snapshot, events, sequence, receivedAt, generation = 0;
+const byId = new Map(), versions = new Map(), pages = new Map();
+let slotsByItem, publishing, queuePositions, repos;
+const currentTime = () => snapshot.generated_at + Math.floor((performance.now() - receivedAt) / 1000);
+const url = (...parts) => "#/" + parts.map(encodeURIComponent).join("/");
+const buildURL = id => url("build",...id.split("/"));
+const buildLink = (item, text = item.id) => anchor(text, buildURL(item.id));
+const filterURL = (state, release) => url("builds", state, ...(release ? release.split("/") : []));
+const splitRoute = () => location.hash.slice(2).split("/").map(decodeURIComponent);
 function element(tag, text, cls) {
     const el = document.createElement(tag);
     if (text !== undefined) { el.textContent = text; }
@@ -49,22 +46,9 @@ function button(text, fn, cls) {
     el.addEventListener("click", fn);
     return el;
 }
-function relativeRepo(name, version, item) {
-    const q = new URLSearchParams({repo:name});
-    if (version) { q.set("version",version); }
-    if (item) {
-        const [pkg,,target] = item.split("/");
-        q.set("package",pkg);
-        q.set("target",target);
-    }
-    return "/repository.html?" + q;
-}
-function targetLink(item, text) {
-    return anchor(text, relativeRepo(item.repo, item.version, item.id), "entity");
-}
-function runLink(run) {
+function runLink(run,label = "Run log") {
     const host = snapshot.workflow_repository.split("/").map(encodeURIComponent).join("/");
-    return run ? anchor("Run log", "https://github.com/" + host + "/actions/runs/" + encodeURIComponent(run), "external") : element("span", "—", "muted");
+    return run ? anchor(label, "https://github.com/" + host + "/actions/runs/" + encodeURIComponent(run), "external") : element("span", "—", "muted");
 }
 function dot(key) {
     const el = element("i", undefined, "dot " + key);
@@ -98,9 +82,6 @@ function readable(stage) {
 function matchesState(item, key) {
     return key === "failed" ? item.attention : category(item) === key;
 }
-function count(list, key) {
-    return list.filter(item => matchesState(item,key)).length;
-}
 function table(headers) {
     const el = element("table"), body = element("tbody"), head = element("tr");
     for (const text of headers) { head.append(element("th", text)); }
@@ -114,470 +95,35 @@ function addRow(body, cells) {
     for (const cell of cells) { row.append(container("td", cell)); }
     body.append(row);
 }
-function repoRows() {
-    return snapshot.items.filter(item => item.repo === repo && item.version === release);
-}
-function repoVersions() {
-    return [...new Set(snapshot.items.filter(item => item.repo === repo).map(item => item.version))].sort(sortName.compare).reverse();
-}
-function choose(next) {
-    choice = next;
-    limit = pageSize;
-    render();
-}
-function renderMetrics() {
-    for (const [key,label] of Object.entries({...lifecycle,failed:labels.failed})) {
-        const total = key === "published" && !onRepo ? totalBuilds() - rows.filter(i => category(i) !== "published").length : count(rows,key);
-        let card = $("metrics").querySelector('[data-filter="'+key+'"]');
-        if (!card) {
-            card = button("", () => choose(key === choice && key !== "failed" ? (onRepo ? "all" : "jobs") : key), "metric");
-            card.dataset.filter = key;
-            const name = container("span",dot(key),label);
-            name.className = "label";
-            card.append(name,element("strong"),element("small"));
-            $("metrics").append(card);
-        }
-        card.children[1].textContent = String(total);
-        if (key === "waiting") {
-            card.lastChild.textContent = total === 1 ? "waits for a dependency" : "wait for dependencies";
-        } else if (key === "active") {
-            card.lastChild.textContent = total === 1 ? "holds a slot on GitHub" : "hold one slot each on GitHub";
-        } else if (key === "ready") {
-            card.lastChild.textContent = slotEstimate(total);
-        } else if (key === "built") {
-            const active = rows.filter(i => category(i) === "built" && publishing.has(i.id)).length;
-            card.lastChild.textContent = active + " publishing · " + (total-active) + " next";
-        } else if (key === "failed") {
-            card.classList.toggle("needs-review",total > 0);
-            card.lastChild.textContent = total ? "↳ from Building · " + (total === 1 ? "needs review" : "need review") : "none · branches from Building";
-        }
-        card.setAttribute("aria-pressed",String(choice === key));
-    }
-}
 function duration(seconds) {
     const minutes = Math.max(0, Math.floor(seconds/60)), hours = Math.floor(minutes/60);
     return hours ? hours + "h " + minutes%60 + "m" : minutes ? minutes + "m" : Math.max(0,Math.floor(seconds)) + "s";
 }
 const elapsed = since => duration(currentTime()-since);
-function slotEstimate(queued) {
+function slotEstimate() {
     const running = snapshot.slots.filter(job => job.kind === "build" && job.stage === "running");
     const now = currentTime(), finish = Math.min(...running.map(job => job.previous_seconds == null ? 0 : job.since + job.previous_seconds).filter(t => t > now));
-    return queued && !snapshot.paused && snapshot.slots.length >= snapshot.capacity && running.length
+    return !snapshot.paused && snapshot.slots.length >= snapshot.capacity && running.length
         ? (Number.isFinite(finish) ? "next slot in ~" + duration(finish-now) : running.every(job => job.previous_seconds != null) ? "next slot any moment" : "") : "";
 }
 function explain(item) {
     const key = category(item), dep = byId.get(item.blocker), job = slotsByItem.get(item.id);
     let text = item.reason || readable(item.stage);
     if ((key === "waiting" || key === "blocked") && dep) {
-        const platform = catalog.get(dep.target);
+        const platform = snapshot.platforms[dep.target];
         const reason = key === "blocked" ? text + " · failed dependency " : "waits for ";
-        text = reason + repositoryName(dep.repo) + " " + dep.version + " · " + platform.distribution + " " + platform.arch +
+        text = reason + repositoryName(dep.repo) + " " + dep.version + " · " + (platform?.distribution_label || platform?.distribution || dep.target) + " " + (platform?.arch || "") +
             " (" + readable(dep.stage) + ")";
     } else if (key === "ready") {
-        text = "#" + queuePositions.get(item.id) + " for next slot" + (snapshot.paused ? " · dispatch paused" : "");
+        text = ["#" + queuePositions.get(item.id) + " for next slot", snapshot.paused ? "dispatch paused" : slotEstimate()].filter(Boolean).join(" · ");
     } else if (job) {
-        text = job.stage === "queued_on_github" ? "waiting for a GitHub runner · " + elapsed(job.since)
-            : elapsed(job.since) + (job.previous_seconds != null ? " · last time " + duration(job.previous_seconds) : "");
+        text = job.stage === "queued_on_github" ? "Waiting for a GitHub runner · " + elapsed(job.since)
+            : "Running for " + elapsed(job.since) + " · awaiting final report";
     } else if (key === "built") {
         text = publishing.has(item.id) ? "publishing · " + publishing.get(item.id) : "next publication";
     }
     return text;
 }
-function publicationName(job) {
-    const next = snapshot.items.filter(i => category(i) === "built" && !publishing.has(i.id)).length;
-    return "Publication " + job.publication + " · " + job.item_count + (job.item_count === 1 ? " build · " : " builds · ") + next + " more in the next publication";
-}
-function renderJobs() {
-    const jobs = [...snapshot.slots];
-
-    jobs.sort((a,b) => Number(b.kind === "publication") - Number(a.kind === "publication") || a.since - b.since);
-    const t = table(["Build","Target","Status","Elapsed","GitHub"]);
-    for (const job of jobs.slice(0,limit)) {
-        const item = byId.get(job.item), writer = job.kind === "publication";
-        const detail = item ? itemLink(item,job.revision,job.attempt,false,item.package + " " + item.version) : element("strong",writer ? publicationName(job) : job.item,"operation");
-        const name = writer && job.stage === "running" ? "Publishing" : readable(item?.stage || job.stage);
-        const status = badge(writer ? "writer" : category(item || {}),name);
-        if (item) {
-            const hint = element("small",explain(item),"job-hint");
-            hint.dataset.item = item.id;
-            status.append(hint);
-        }
-        addRow(t.body,[detail,element("span",item?.target || ""),status,
-            jobDuration(job.since),runLink(job.run)]);
-        if (item) { phoneIdentity(t.body.lastChild,item); }
-        if (writer) {
-            const row = t.body.lastChild;
-            row.className = "writer-row";
-            row.cells[1].remove();
-            row.cells[0].colSpan = 2;
-        }
-    }
-    $("list-title").textContent = "Active jobs · " + snapshot.slots.length;
-    const pending = snapshot.publication_awaiting_report;
-    $("list-note").replaceChildren(...(pending ? [publicationName(pending) + " · awaiting final report · slot released · ",runLink(pending.run)] : []));
-    $("table").replaceChildren(jobs.length ? t.wrapper : element("p","No jobs in progress.","empty"));
-    footer(jobs.length,"jobs");
-}
-function footer(total,unit) {
-    const box = $("foot");
-    box.replaceChildren();
-    if (total > 0) {
-        const body = element("div",undefined,"foot");
-        body.append(element("span",Math.min(total,limit) + " of " + total + " " + unit));
-        if (total > limit) { body.append(button("Show all " + total + " " + unit, () => { limit = Infinity; render(); },"reveal")); }
-        else if (limit === Infinity && total > pageSize) { body.append(button("Show fewer",() => { limit = pageSize; render(); },"reveal")); }
-        box.append(body);
-    }
-}
-function phoneIdentity(row,item) {
-    const build = item.package + " " + item.version;
-    row.cells[0].dataset.target = item.target;
-    row.cells[0].classList.toggle("long-name",build.length + item.target.length > 39);
-}
-function matchesSearch(item) {
-    return !onRepo || (item.target + " " + item.package).toLowerCase().includes(search.toLowerCase());
-}
-const phone = matchMedia("(max-width:600px)");
-const byRelease = item => JSON.stringify([item.repo, item.package, item.version]);
-const markers = {active:"▶", blocked:"!", ready:"◇", waiting:"◷", built:"↑", published:"✓", failed:"!", unsupported:"–", other:"·"};
-
-function grouped(values, key) {
-    const groups = new Map();
-    for (const value of values) {
-        const name = key(value);
-        if (!groups.has(name)) { groups.set(name, []); }
-        groups.get(name).push(value);
-    }
-    return groups;
-}
-function stateSummary(builds) {
-    return stateCounts(key => builds.filter(i => category(i) === key).length);
-}
-function stateCounts(total) {
-    const parts = [];
-    for (const [key,label] of Object.entries(labels)) {
-        const n = total(key);
-        if (n) {
-            if (parts.length) { parts.push(key in lifecycle ? " → " : " · "); }
-            parts.push(n + " " + label);
-        }
-    }
-    return parts.join("");
-}
-function stateCell(item, waiting = 0) {
-    const key = category(item), since = slotsByItem.get(item.id)?.since;
-    const label = labels[key] + (key === "active" && since ? " " + elapsed(since) : "");
-    const cell = button("", () => showDetail(byId.get(item.id)), "state-cell " + key);
-    const mark = element("span", publishing.has(item.id) ? "●" : markers[key], "state-mark");
-    mark.setAttribute("aria-hidden","true");
-    cell.append(mark, label);
-    cell.title = explain(item);
-    cell.classList.toggle("publishing",key === "built" && publishing.has(item.id));
-    if (waiting) { cell.append(element("small","· holds up " + waiting,"impact")); }
-    cell.dataset.item = item.id;
-    cell.setAttribute("aria-label",item.package + " " + item.version + " · " + item.target + " · " + label + (waiting ? ", holds up " + waiting : ""));
-    return cell;
-}
-function dismissDetail() {
-    const url = new URL(location.href);
-    if (url.searchParams.has("target")) {
-        for (const key of ["target","package","revision","ci_commit","identity"]) { url.searchParams.delete(key); params.delete(key); }
-        if (url.hash.startsWith("#attempt-")) { url.hash = ""; }
-        history.replaceState(history.state,"",url);
-    }
-    $("build-detail").close();
-}
-$("build-detail").addEventListener("cancel",event => { event.preventDefault(); dismissDetail(); });
-function showDetail(item) {
-    const dialog = $("build-detail");
-    const title = element("h2",item.package + " " + item.version);
-    title.id = "detail-title";
-    const close = button("Close",dismissDetail,"tool");
-    const heading = container("div",title,close);
-    heading.className = "detail-heading";
-    const platform = catalog.get(item.target) || {distribution:item.target};
-    const description = element("p",explain(item),"detail-reason");
-    description.classList.toggle("publishing",publishing.has(item.id));
-    dialog.dataset.item = item.id;
-    dialog.replaceChildren(heading,element("p",[platform.distribution,platform.release,platform.arch].filter(Boolean).join(" · "),"detail-platform"),description);
-    if (item.blocker && byId.has(item.blocker)) {
-        const dep = byId.get(item.blocker);
-        dialog.append(targetLink(dep,"View dependency · " + dep.package + " " + dep.version + " · " + dep.target));
-    }
-    if (item.acknowledged) { description.append(" · Acknowledged"); }
-    if (item.superseded_by) {
-        const [pkg,v,target] = item.superseded_by.split("/");
-        dialog.append(anchor("Superseded by "+pkg+" "+v+" · "+target,relativeRepo(item.repo,v,item.superseded_by)));
-    }
-    dialog.append(...failureActions(item));
-    if (item.run) { dialog.append(container("p",runLink(item.run))); }
-    const host = element("div");
-    dialog.append(element("h3","Attempt history"),host);
-    loadHistory(item.id,host,selectedRevision(item));
-    if (!dialog.open) { dialog.showModal(); }
-    if (!dialog.contains(document.activeElement)) { close.focus(); }
-}
-function familyMatrix(family, builds, selection, waiters) {
-    const section = element("section",undefined,"family");
-    section.dataset.family = family;
-    const members = new Map(builds.map(i => [i.target,i]));
-    const targets = [...catalog.values()].filter(t => t.distribution === family);
-    const releases = grouped(targets,t => String(t.release));
-    const arches = [...new Set(targets.map(t => t.arch))];
-    const shown = builds.filter(i => selection.has(i.id));
-    const head = container("header",element("h3",distributionLabels.get(family) ?? family),element("span",shown.length + (shown.length === 1 ? " build" : " builds")));
-    section.append(head);
-    const grid = element("table",undefined,"build-matrix"), body = element("tbody");
-    if (!phone.matches) {
-        const tr = container("tr",element("th","Release"));
-        for (const arch of arches) {
-            const th = element("th",arch); th.scope = "col"; tr.append(th);
-        }
-        grid.append(container("thead",tr),body);
-        grid.classList.toggle("many-arches",arches.length > 4);
-        section.append(grid);
-    }
-    for (const [platformRelease, group] of releases) {
-        const platformBuilds = new Map(group.map(t => [t.arch,members.get(t.id)]));
-        const visible = [...platformBuilds.values()].filter(i => i && selection.has(i.id));
-        if (visible.length) {
-            const tr = element("tr"), name = element("th",platformRelease);
-            name.scope = "row";
-            tr.append(name);
-            const list = element("div",undefined,"arch-list");
-            for (const arch of arches) {
-                const item = platformBuilds.get(arch);
-                let cell;
-                if (item && selection.has(item.id)) { cell = stateCell(item,waiters?.get(item.id)?.length); }
-                else if (!item) { cell = element("span","—","absent"); cell.setAttribute("aria-label","Undeclared combination"); }
-                if (phone.matches) {
-                    if (cell) { list.append(container("div",element("span",arch),cell)); }
-                } else {
-                    const td = element("td");
-                    if (cell) { td.append(cell); }
-                    tr.append(td);
-                }
-            }
-            if (phone.matches) {
-                const waiting = visible.reduce((n,i) => n + (waiters.get(i.id)?.length || 0),0);
-                const impact = waiting ? " · holds up " + waiting : "";
-                const summary = container("summary",element("strong",platformRelease),element("span",stateSummary(visible) + impact));
-                const release = container("details",summary,list);
-                release.className = "platform-release";
-                release.dataset.release = platformRelease;
-                section.append(release);
-            } else { body.append(tr); }
-        }
-    }
-    return section;
-}
-function waitingByProducer() {
-    return grouped(snapshot.items.filter(i => i.blocker),i => i.blocker);
-}
-function matrices(builds, selected = builds) {
-    const waiters = waitingByProducer();
-    const root = element("div",undefined,"families"), selection = new Set(selected.map(i => i.id));
-    const families = [...grouped(builds,i => catalog.get(i.target).distribution)];
-    families.sort((a,b) => Number(b[1].some(i => category(i)==="failed")) - Number(a[1].some(i => category(i)==="failed")) ||
-        catalogOrder.get(a[0])-catalogOrder.get(b[0]));
-    for (const [family,members] of families) {
-        if (members.some(i => selection.has(i.id))) { root.append(familyMatrix(family,members,selection,waiters)); }
-    }
-    return root;
-}
-function buildView() {
-    const filtered = rows.filter(i => (choice === "all" || matchesState(i,choice)) && matchesSearch(i));
-    $("list-title").textContent = choice === "all" ? "Release builds" : labels[choice];
-    $("list-note").textContent = Object.values(lifecycle).join(" → ") + " · Failed branches from Building";
-    $("table").replaceChildren(filtered.length ? matrices(rows,filtered)
-        : element("p","No matching builds.","empty"));
-    $("foot").replaceChildren();
-}
-function sideCard(title) {
-    const section = element("section",undefined,"card");
-    section.append(element("h2",title));
-    return section;
-}
-function capacityCard() {
-    const box = sideCard("Execution slots");
-    const slots = snapshot.slots;
-    const builds = slots.filter(s => s.kind === "build").length;
-    const restores = slots.filter(s => s.kind === "restore").length, pubs = slots.length-builds-restores;
-    const total = snapshot.capacity;
-    const metric = container("div",element("strong",String(slots.length)),element("small","/ " + total + " occupied"));
-    metric.className = "capacity";
-    const meter = element("div",undefined,"meter");
-    meter.setAttribute("aria-hidden","true");
-    for (let n=0; n<total; n++) { meter.append(element("i",undefined,n < builds ? "active" : n < slots.length ? "writer" : "")); }
-    const legend = container("div",badge("active", builds + " Building"),badge("writer",pubs + (pubs === 1 ? " publication" : " publications")));
-    if (restores) { legend.append(badge("writer",restores + (restores === 1 ? " restore" : " restores"))); }
-    legend.className = "legend";
-    box.append(metric,meter,legend);
-    return box;
-}
-function repositoryDirectory() {
-    const box = sideCard("Repositories");
-    for (const name of repos) {
-        const total = snapshot.repo_sizes[name] || 0;
-        const link = anchor(repositoryName(name),relativeRepo(name),"repo-link");
-        link.append(element("small",total + " builds"),element("span","›"));
-        box.append(link);
-    }
-    return box;
-}
-function renderDirectory(affected) {
-    const host = $("table"), existing = new Map([...host.querySelectorAll(".repo-overview")].map(row => [row.dataset.repo,row]));
-    const releases = grouped(Object.entries(snapshot.release_sizes),([id]) => snapshot.packages[id.split("/")[0]]);
-    const held = grouped(snapshot.items.filter(i => i.stage === "waiting" && i.blocker),i => snapshot.packages[i.blocker.split("/")[0]]);
-    for (const name of repos) {
-        if (!existing.has(name) || !affected || affected.has(name)) {
-            const versions = (releases.get(name) || []).sort(([a],[b]) => sortName.compare(b.split("/")[1],a.split("/")[1]));
-            const counts = {}, waits = new Set(), older = [];
-            let total = 0, problem = false;
-            versions.forEach(([id,size],index) => {
-                const [pkg,v] = id.split("/"), items = releaseBuilds.get(JSON.stringify([name,pkg,v])) || [];
-                const pending = items.filter(i => category(i) !== "published");
-                const current = pending.filter(i => i.attention || !["failed","blocked"].includes(category(i)));
-                problem ||= current.some(i => i.attention);
-                if (!index || current.some(i => category(i) !== "unsupported")) {
-                    total += size;
-                    counts.published = (counts.published || 0) + size - pending.length;
-                    if (index) { older.push(v); }
-                    for (const i of current) {
-                        const k = category(i);
-                        counts[k] = (counts[k] || 0) + 1;
-                        if (k === "waiting" && i.blocker) { waits.add(i.blocker.split("/").slice(0,2).join(" ")); }
-                    }
-                }
-            });
-            const version = versions[0]?.[0].split("/")[1], done = counts.published || 0;
-            const row = element("article",undefined,"repo-overview"), identity = container("div",anchor(repositoryName(name),relativeRepo(name,version),"repo-primary"));
-            identity.append(element("small",version ? "Current release · "+version : "No releases"));
-            for (const v of older) { identity.append(anchor(v+" in progress",relativeRepo(name,v),"older-release")); }
-            const bar = element("progress"); bar.max = total || 1; bar.value = done; bar.setAttribute("aria-label","Publication progress");
-            const progress = container("div",element("strong",done+" / "+total+" Published"),bar);
-            const states = element("div",undefined,"repo-states");
-            states.textContent = stateCounts(key => counts[key]);
-            const detail = container("div",states), impact = held.get(name)?.length || 0;
-            if (waits.size) { detail.append(element("small","waiting on "+[...waits].sort(sortName.compare).join(", "))); }
-            if (impact) { detail.append(element("small","holds up "+impact+(impact === 1 ? " build" : " builds"))); }
-            row.append(identity,progress,detail);
-            row.dataset.repo = name;
-            row.dataset.problem = problem ? "1" : "0";
-            row.dataset.progress = total ? done/total : 1;
-            existing.get(name)?.replaceWith(row);
-            existing.set(name,row);
-        }
-    }
-    const ordered = [...existing.values()].sort((a,b) => b.dataset.problem-a.dataset.problem || a.dataset.progress-b.dataset.progress ||
-        sortName.compare(a.dataset.repo,b.dataset.repo));
-    ordered.forEach((row,i) => { if (host.children[i] !== row) { host.insertBefore(row,host.children[i] || null); } });
-    $("list-title").textContent = "Release progress";
-    $("list-note").textContent = "";
-    $("foot").replaceChildren();
-}
-function releaseProgress() {
-    const box = element("div",undefined,"release-progress"), done = count(rows,"published");
-    const metric = container("div",element("strong",String(done)),element("small","/ " + rows.length + " Published"));
-    metric.className = "capacity";
-    const bar = element("div",undefined,"totalbar"), fill = element("i");
-    fill.style.width = (rows.length ? 100*done/rows.length : 0) + "%";
-    bar.append(fill); box.append(metric,bar);
-    return box;
-}
-function selector(label, values, current, action, format) {
-    const field = element("label",label,"selector"), select = element("select");
-    for (const val of values) {
-        const option = element("option",format ? format(val) : val);
-        option.value = val; option.selected = val === current; select.append(option);
-    }
-    select.addEventListener("change",() => action(select.value));
-    field.append(select);
-    return field;
-}
-function failureList(failures) {
-    const list = element("ul");
-    const previous = new Map([...$("attention").querySelectorAll("details")].map(d => [d.dataset.group,d.open]));
-    const groups = grouped(failures,i => {
-        const target = catalog.get(i.target);
-        return JSON.stringify([i.package,i.version,distributionLabels.get(target?.distribution) ?? target?.distribution ?? i.target,target?.release]);
-    });
-    for (const [key,items] of groups) {
-        const group = details(JSON.parse(key).filter(Boolean).join(" · ")+" · "+items.length+(items.length === 1 ? " build" : " builds"));
-        group.dataset.group = key;
-        group.open = previous.get(key) ?? true;
-        const members = element("ul");
-        for (const i of items) {
-            const row = container("li",targetLink(i,i.target));
-            for (const control of failureActions(i)) { row.append(" ",control); }
-            row.append(" — "+(i.reason || readable(i.stage)));
-            const replacement = byId.get(i.replacement);
-            if (replacement && !i.superseded_by) {
-                row.dataset.replacement = replacement.id;
-                row.append(" · Replacement ",targetLink(replacement,replacement.version+" · "+readable(replacement.stage)));
-            }
-            if (i.run) { row.append(" ",runLink(i.run)); }
-            members.append(row);
-        }
-        group.append(members);
-        list.append(container("li",group));
-    }
-    return list;
-}
-function attention() {
-    const failures = rows.filter(i => i.attention), writers = onRepo ? [] : Object.entries(snapshot.publications);
-    const warning = element("section",undefined,failures.length ? "alert" : "all-clear");
-    if (onRepo && failures.length) { warning.append(element("h2","Needs attention"),failureList(failures)); }
-    else if (failures.length) {
-        warning.textContent = failures.length + (failures.length === 1 ? " build needs attention" : " builds need attention");
-    } else if (!snapshot.paused && !snapshot.slots.length && totalBuilds() && snapshot.last_publication && snapshot.items.every(i => category(i) === "published")) {
-        warning.textContent = "All published · last publication " + snapshot.last_publication.id + " at " + clock(snapshot.last_publication.at);
-    } else { warning.textContent = "Nothing needs attention"; }
-    if (!snapshot.slots.length && snapshot.paused) {
-        const cause = snapshot.paused_at && snapshot.paused_by ? "Dispatch paused since " + clock(snapshot.paused_at) + " by " + snapshot.paused_by
-            : "Dispatch paused · time and operator unavailable";
-        if (failures.length) { warning.prepend(element("strong",cause)); } else { warning.textContent = cause; }
-    }
-    $("failed-publications").replaceChildren(...writers.map(([serial,p]) => container("p","Publication "+serial+" · "+p.reason+" ",button("Retry",() => action("retry",{publication:p.id})))));
-    if (failures.length) {
-        warning.prepend(anchor("Review",onRepo ? relativeRepo(repo,release)+"&view=failed" : "/?view=failed","review"));
-    }
-    $("attention").replaceChildren(warning);
-}
-function render() {
-    document.body.classList.toggle("wide-view",directoryPage || onRepo);
-    if (directoryPage) {
-        renderDirectory();
-    } else {
-        renderMetrics();
-        if (!onRepo && choice === "jobs") { renderJobs(); }
-        else if (!onRepo) { overviewFilter(); }
-        else { buildView(); }
-        if (!onRepo) {
-            $("list-control").replaceChildren(...(choice !== "jobs" ? [button("Back to active jobs",() => choose("jobs"),"tool")] : []));
-        }
-    }
-}
-function itemLink(item, rev = item.revision, number, historical, label = item.id) {
-    const [pkg, version, target] = (item.id || "").split("/");
-    const params = new URLSearchParams({
-        repository: item.repository || item.repo || snapshot.packages[pkg], package: item.package || pkg, version: item.version || version,
-        revision: rev ?? 0, target: item.target?.id || item.target || target
-    });
-    if (historical) {
-        params.set("ci_commit", item.ci_commit || "");
-        params.set("identity", item.identity || "");
-    }
-    return anchor(label, "/?" + params + (number ? "#attempt-" + number : ""),"entity");
-}
-
-const github = (repo, path) => "https://github.com/" + repo.split("/").map(encodeURIComponent).join("/") + "/" + path;
-const stamp = value => new Date(value * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
-const title = stage => stage.replaceAll("_", " ").replace(":", " · ").replace("github", "GitHub");
-const list = (rows, empty, tag = "ul") => rows.length ? container(tag, ...rows.map(row => container("li", ...row))) : container("p", empty);
-const details = (label, ...contents) => container("details", container("summary", label), ...contents);
-const panel = (label, ...contents) => container("section", container("h2", label), ...contents);
-
 async function action(name, body) {
     try {
         const response = await fetch("/api/" + name, {
@@ -589,212 +135,6 @@ async function action(name, body) {
     }
 }
 
-function commit(repo, hash, label, prefix = "commit/") {
-    const safe = /^[0-9a-f]{40,64}$/.test(hash || "");
-    return safe ? anchor(label + " " + hash.slice(0, 12),github(repo, prefix + hash)) : container("span", label + " unavailable");
-}
-
-function attemptCard(id, entry) {
-    const timing = Object.entries(entry.timings).map(([key, value]) => title(key) + " " + (key.endsWith("_at") ? stamp(value) : value + "s"));
-    const card = details("Revision " + entry.revision + " · attempt " + entry.attempt + " · " + (entry.outcome || entry.run_state) + (entry.acknowledged ? " · Acknowledged" : ""),
-        container("p", entry.reason), container("p", timing.join(" · ")), container("h4", "Built with"),
-        list(entry.bindings.map(binding => [itemLink(binding, binding.revision, null, true,
-            binding.package + " " + binding.version + "-" + binding.revision)]), "No bound outputs."));
-    if (entry.run) {
-        card.append(runLink(entry.run));
-    }
-    card.append(...failureActions({...entry,id}));
-    card.id = id + "/" + entry.revision + "#attempt-" + entry.attempt;
-    card.open = !["completed", "superseded"].includes(entry.run_state);
-    return card;
-}
-
-async function loadHistory(id, host, filterRevision = 0) {
-    const url = new URL(location.href);
-    let focused;
-    try {
-        const response = await fetch("/api/dashboard/items/" + encodeURIComponent(id));
-        if (!response.ok && response.status !== 404) {
-            throw new Error("History unavailable");
-        }
-        const data = response.ok ? await response.json() : {attempts: [], entries: []};
-        const cards = data.attempts.filter(entry => !filterRevision || entry.revision === filterRevision)
-            .sort((a, b) => b.revision - a.revision || b.attempt - a.attempt).map(entry => attemptCard(id, entry));
-        host.replaceChildren(...cards);
-        if (filterRevision) {
-            const query = url.searchParams;
-            const repo = query.get("repo") || query.get("repository");
-            const attempt = Number(url.hash.match(/^#attempt-(\d+)$/)?.[1]);
-            focused = attempt ? cards.find(card => card.id.endsWith("#attempt-" + attempt)) : cards[0];
-            if (focused) {
-                focused.open = true;
-            } else {
-                const entry = data.entries.find(entry => entry.revision === filterRevision);
-                focused = panel(entry ? "Published output" : "Historical output, no longer retained",
-                    container("p", id + " · " + query.get("version") + "-" + filterRevision),
-                    container("p", "Identity · " + (entry?.identity || query.get("identity") || "unavailable")),
-                    container("p", commit(repo, entry?.ci_commit || query.get("ci_commit"), "CI commit")));
-                host.append(focused);
-            }
-        } else if (!cards.length) {
-            host.append(container("p", "No attempts recorded."));
-        }
-        if (focused?.isConnected) {
-            focused.scrollIntoView();
-        }
-    } catch {
-        host.replaceChildren(container("p", "Attempt history unavailable. Reopen to retry."));
-    }
-}
-
-
-let events, sequence, receivedAt, generation = 0;
-const pages = new Map(), versions = new Map();
-const currentTime = () => snapshot.generated_at + Math.floor((performance.now() - receivedAt) / 1000);
-const totalBuilds = () => Object.values(snapshot.repo_sizes).reduce((sum,n) => sum+n,0);
-
-function jobDuration(since) {
-    const field = element("time",undefined,"elapsed");
-    field.dataset.since = since;
-    field.title = stamp(since);
-    updateDuration(field);
-    return field;
-}
-function updateDuration(field) {
-    const seconds = currentTime()-Number(field.dataset.since);
-    field.textContent = Math.max(0,Math.floor(seconds/60)) + "m " + Math.max(0,seconds%60) + "s";
-}
-function tick() {
-    if (snapshot) {
-        const s = Math.max(0,currentTime()-snapshot.daemon_started_at);
-        $("uptime").textContent = [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n => String(n).padStart(2,"0")).join(":");
-        document.querySelectorAll("time[data-since]").forEach(updateDuration);
-        const queued = $("metrics").querySelector('[data-filter="ready"]');
-        if (queued) { queued.lastChild.textContent = slotEstimate(Number(queued.children[1].textContent)); }
-        for (const hint of document.querySelectorAll(".job-hint,#build-detail[open] .detail-reason")) {
-            const item = byId.get(hint.dataset.item || $("build-detail").dataset.item);
-            if (item && slotsByItem.has(item.id)) { hint.textContent = explain(item); }
-        }
-    }
-}
-function selectedRevision(item) {
-    return params.get("package") === item.package && params.get("target") === item.target && params.get("version") === item.version
-        ? Number(params.get("revision")) : 0;
-}
-function storeRow(data,version) {
-    if ((versions.get(data.id) || 0) <= version) {
-        const [pkg,v,target] = data.id.split("/");
-        const processing = ["queued_on_github","build_running"].includes(data.stage);
-        const row = {...data, package:pkg, version:v, target, repo:snapshot.packages[pkg], state:data.state || (processing ? "processing" : data.stage)};
-        versions.set(row.id,version);
-        const current = byId.get(row.id);
-        if (current) { Object.assign(current,row,{blocker:data.blocker,reason:data.reason,acknowledged:data.acknowledged,superseded_by:data.superseded_by,replacement:data.replacement}); }
-        else {
-            byId.set(row.id,row);
-            snapshot.items.push(row);
-            const key = byRelease(row);
-            if (!releaseBuilds.has(key)) { releaseBuilds.set(key,[]); }
-            releaseBuilds.get(key).push(row);
-        }
-    }
-}
-async function repository(name) {
-    if (!pages.has(name)) {
-        const epoch = generation;
-        const request = fetch("/api/dashboard/repository/" + encodeURIComponent(name)).then(async response => {
-            if (!response.ok) { throw new Error("Repository details unavailable"); }
-            const result = await response.json();
-            if (epoch === generation) {
-                pages.set(name,true);
-                for (const row of result.items) { storeRow(row,result.version); }
-                rows = onRepo ? repoRows() : snapshot.items;
-            }
-            return epoch === generation;
-        }).catch(error => {
-            if (epoch === generation) {
-                pages.delete(name);
-                $("notice").textContent = error.message + ". Select the repository again to retry.";
-            }
-            return false;
-        });
-        pages.set(name,request);
-    }
-    return pages.get(name);
-}
-function overviewFilter() {
-    const box = element("div",undefined,"release-links");
-    for (const [id,size] of Object.entries(snapshot.release_sizes).sort(([a],[b]) => sortName.compare(a,b))) {
-        const [pkg,v] = id.split("/"), name = snapshot.packages[pkg];
-        const items = releaseBuilds.get(JSON.stringify([name,pkg,v])) || [];
-        const total = choice === "published" ? size - items.filter(i => category(i) !== "published").length : count(items,choice);
-        if (total) {
-            box.append(anchor(repositoryName(name)+" "+v+" · "+total+" "+labels[choice],relativeRepo(name,v)+"&view="+choice,"repo-link"));
-        }
-    }
-    $("list-title").textContent = labels[choice];
-    $("list-note").textContent = "";
-    $("table").replaceChildren(box.children.length ? box : element("p","No matching builds.","empty"));
-    $("foot").replaceChildren();
-}
-function updateHeader() {
-    $("page-title").textContent = directoryPage ? "Repositories" : onRepo ? repositoryName(repo) : "Build overview";
-    document.title = $("page-title").textContent + " · core-ci";
-    $("subtitle").textContent = onRepo ? repo + " · " + rows.length + " builds in this release" : totalBuilds() + " builds across " + repos.length + " repositories";
-    $("progress").replaceChildren(...(onRepo ? [releaseProgress()] : []));
-    $("dispatch").replaceChildren(...(onRepo ? [] : [element("span",snapshot.paused ? "Dispatch paused" : "Dispatch enabled",snapshot.paused ? "gate paused" : "gate")]));
-    $("repo-nav").href = "/repository.html";
-    $("repo-nav").toggleAttribute("aria-current",onRepo || directoryPage);
-    document.querySelector('nav a:first-child').toggleAttribute("aria-current",!onRepo && !directoryPage);
-}
-function selectors() {
-    $("tools").replaceChildren(...(onRepo ? [selector("Repository",repos,repo,r => navigateTo(relativeRepo(r)),repositoryName),
-        selector("Release",repoVersions(),release,v => navigateTo(relativeRepo(repo,v)))] : []));
-}
-async function navigate() {
-    const here = location.href, epoch = generation;
-    $("table").replaceChildren();
-    params = new URLSearchParams(location.search);
-    repo = params.get("repo") || params.get("repository");
-    directoryPage = !repo && location.pathname === "/repository.html";
-    onRepo = Boolean(repo);
-    document.body.dataset.page = directoryPage ? "directory" : onRepo ? "repository" : "index";
-    $("build-detail").close();
-    search = "";
-    pageSize = onRepo ? 50 : 8;
-    limit = pageSize;
-    const filter = params.get("view");
-    choice = Object.hasOwn(lifecycle,filter) || filter === "failed" ? filter : onRepo ? "all" : "jobs";
-    $("list-control").replaceChildren();
-    $("crumb").replaceChildren(...(onRepo ? [anchor("Overview","/")," / Repository"] : []));
-    const available = !onRepo || await repository(repo);
-    if (!available && here === location.href && epoch === generation) { $("table").replaceChildren(element("p","Repository unavailable.")); }
-    else if (available && here === location.href && epoch === generation && snapshot) {
-        const choices = repoVersions();
-        release = choices.includes(params.get("version")) ? params.get("version") : choices[0];
-        rows = onRepo ? repoRows() : snapshot.items;
-        if (onRepo) {
-            const field = element("input"); field.type = "search"; field.placeholder = "Find a target…"; field.setAttribute("aria-label","Find a target");
-            field.addEventListener("input",() => { search=field.value; render(); });
-            $("list-control").append(field);
-        }
-        updateHeader();
-        selectors();
-        $("side").replaceChildren(...(onRepo ? [] : [capacityCard(),repositoryDirectory()]));
-        attention();
-        render();
-        document.querySelector(".activity").scrollTop = 0;
-        const selected = rows.find(i => i.target === params.get("target") && i.package === params.get("package"));
-        if (selected) { showDetail(selected); }
-        else if (onRepo && Number(params.get("revision")) && params.get("package") && params.get("target")) {
-            const [pkg,v,target] = ["package","version","target"].map(k => params.get(k));
-            showDetail({id:[pkg,v,target].join("/"),package:pkg,version:v,target,repo,stage:"Historical output"});
-        }
-    }
-}
-function navigateTo(url) {
-    window.history.pushState(null,"",url);
-    navigate();
-}
 function operations(delta) {
     if ("paused" in delta) { $("pause").textContent = snapshot.paused ? "Resume" : "Pause"; }
     if (delta.rollback_points) {
@@ -805,130 +145,6 @@ function operations(delta) {
     }
     if (delta.restores) {
         $("restores").replaceChildren(...Object.values(snapshot.restores).map(r => element("p","Restore to " + (r.publication ? "publication " + r.publication : r.target) + " · " + r.status + (r.reason ? " · " + r.reason : ""))));
-    }
-}
-function refreshList() {
-    const host = $("table"), focused = document.activeElement?.dataset.item;
-    const key = d => JSON.stringify([d.closest("[data-family]")?.dataset.family,d.dataset.release]);
-    const opened = new Set([...host.querySelectorAll("details[open]")].map(key));
-    const offset = document.querySelector(".activity").scrollTop;
-    render();
-    for (const d of host.querySelectorAll(".platform-release")) { d.open = opened.has(key(d)); }
-    if (focused) { host.querySelector('[data-item="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true}); }
-    document.querySelector(".activity").scrollTop = offset;
-}
-function receive(event) {
-    const initial = event.type === "snapshot", delta = JSON.parse(event.data), next = Number(event.lastEventId);
-    if (!initial && (!snapshot || next !== sequence+1)) {
-        connect();
-    } else {
-        sequence = next;
-        receivedAt = performance.now();
-        if (initial) {
-            ++generation;
-            pages.clear(); versions.clear();
-            byId = new Map();
-            releaseBuilds = new Map();
-            snapshot = {items:[],packages:{},release_sizes:{},repo_sizes:{},attempts:{},restores:{},publications:{},platforms:{}};
-            $("notice").textContent = "";
-        }
-        const previous = new Map();
-        const sizesChanged = Object.entries(delta.repo_sizes || {}).some(([name,total]) => snapshot.repo_sizes[name] !== total);
-        const slotsBefore = snapshot.slots?.length;
-        for (const [field,value] of Object.entries(delta)) {
-            if (["packages","release_sizes","repo_sizes","attempts","restores","publications","platforms"].includes(field)) {
-                for (const [key,row] of Object.entries(value)) {
-                    if (row === null) { delete snapshot[field][key]; } else { snapshot[field][key] = row; }
-                }
-            } else if (field !== "items") { snapshot[field] = value; }
-        }
-        if (initial || delta.platforms) {
-            catalog = new Map(Object.entries(snapshot.platforms).map(([id,t]) => [id,{id,...t}]));
-            distributionLabels = new Map([...catalog.values()].map(t => [t.distribution,t.distribution_label]));
-            catalogOrder = new Map([...new Set([...catalog.values()].map(t => t.distribution))].map((f,i) => [f,i]));
-        }
-        for (const row of Object.values(delta.items || {})) {
-            const old = byId.get(row.id);
-            previous.set(row.id,old && {...old});
-            storeRow(row,delta.version);
-        }
-        if (initial || delta.items) {
-            const queued = snapshot.items.filter(i => category(i) === "ready").sort((a,b) => a.queue_order[0]-b.queue_order[0] || a.queue_order[1]-b.queue_order[1]);
-            queuePositions = new Map(queued.map((i,k) => [i.id,k+1]));
-        }
-        if (initial || delta.attempts) {
-            const open = Object.values(snapshot.attempts);
-            snapshot.slots = open.filter(a => a.stage !== "awaiting_report");
-            snapshot.publication_awaiting_report = open.find(a => a.kind === "publication" && a.stage === "awaiting_report");
-            slotsByItem = new Map(snapshot.slots.map(a => [a.item,a]));
-            const writer = snapshot.slots.find(a => a.kind === "publication" && !a.reconciled);
-            publishing = new Map((writer?.plan || []).map(id => [id,"p." + writer.publication]));
-        }
-        if (initial || delta.packages) { repos = [...new Set(Object.values(snapshot.packages))].sort(sortName.compare); }
-        if (initial || onRepo && [...previous.values()].includes(undefined)) {
-            if (onRepo && !release) { release = repoVersions()[0]; }
-            rows = onRepo ? repoRows() : snapshot.items;
-        }
-        $("stamp").textContent = clock(delta.generated_at);
-        $("stamp").dateTime = new Date(delta.generated_at*1000).toISOString();
-        setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering state", snapshot.load_error);
-        operations(delta);
-        if (initial) {
-            $("daemon-version").textContent = snapshot.daemon_version;
-            $("online").textContent = stamp(snapshot.daemon_started_at);
-            $("session").textContent = snapshot.email;
-            $("pause").disabled = $("reconcile").disabled = false;
-            navigate();
-        } else {
-            const touched = [...previous.keys()].map(id => byId.get(id));
-            const local = onRepo ? touched.filter(i => i.repo === repo && i.version === release) : touched;
-            if (sizesChanged || delta.paused !== undefined || onRepo && local.length) { updateHeader(); }
-            if (delta.packages || onRepo && touched.some(i => !previous.get(i.id) && i.repo === repo)) { selectors(); }
-            if (!onRepo && delta.attempts) { $("side").firstChild?.replaceWith(capacityCard()); }
-            if (!onRepo && (delta.packages || sizesChanged)) { $("side").lastChild?.replaceWith(repositoryDirectory()); }
-            const changedFailure = local.some(i => i.attention || previous.get(i.id)?.attention);
-            if (delta.paused !== undefined || delta.last_publication || slotsBefore !== snapshot.slots.length || delta.publications || changedFailure || touched.some(i => $("attention").querySelector('[data-replacement="'+CSS.escape(i.id)+'"]'))) {
-                attention();
-            }
-            const matrix = onRepo && choice === "all" && !phone.matches && !search && !delta.platforms;
-            if (directoryPage) {
-                const dirty = new Set(touched.map(i => i.repo));
-                for (const i of [...touched,...previous.values()]) {
-                    if (i?.blocker) { dirty.add(snapshot.packages[i.blocker.split("/")[0]]); }
-                }
-                Object.keys(delta.release_sizes || {}).forEach(id => dirty.add(snapshot.packages[id.split("/")[0]]));
-                if (dirty.size || delta.packages) { renderDirectory(dirty); }
-            } else if (onRepo && touched.some(i => i.blocker !== previous.get(i.id)?.blocker &&
-                [i.blocker,previous.get(i.id)?.blocker].some(id => byId.get(id)?.repo === repo))) {
-                refreshList();
-            } else if (matrix && local.length && local.every(i => previous.get(i.id))) {
-                const waiters = waitingByProducer();
-                for (const i of local) {
-                    const cell = $("table").querySelector('[data-item="'+CSS.escape(i.id)+'"]');
-                    if (cell) { cell.replaceWith(stateCell(i,waiters.get(i.id)?.length)); }
-                }
-                const families = $("table").querySelector(".families");
-                if (families && local.some(i => category(i)==="failed" || category(previous.get(i.id))==="failed")) {
-                    const ordered = [...families.children].sort((a,b) => Number(Boolean(b.querySelector(".failed"))) - Number(Boolean(a.querySelector(".failed"))) ||
-                        catalogOrder.get(a.dataset.family)-catalogOrder.get(b.dataset.family));
-                    ordered.forEach((family,i) => { if (family !== families.children[i]) { families.insertBefore(family,families.children[i]); } });
-                }
-                renderMetrics();
-            } else {
-                const affectsFilter = local.some(i => choice === "all" || choice === "waiting" || matchesState(i,choice) || matchesState(previous.get(i.id) || {},choice));
-                const jobsChanged = choice === "jobs" && (delta.attempts || local.some(i => slotsByItem.has(i.id) || i.state==="built" || previous.get(i.id)?.state==="built"));
-                if (jobsChanged || affectsFilter || delta.platforms ||
-                    choice==="ready" && (delta.paused !== undefined || slotsBefore !== snapshot.slots.length)) {
-                    refreshList();
-                } else if (local.length || delta.attempts) { renderMetrics(); }
-            }
-            const dialog = $("build-detail"), selected = byId.get(dialog.dataset.item);
-            if (dialog.open && selected && (delta.items || delta.attempts)) {
-                if (touched.some(i => i.id === selected.id)) { showDetail(selected); }
-                else { dialog.querySelector(".detail-reason").textContent = explain(selected); }
-            }
-        }
-        tick();
     }
 }
 function setConnection(label, reason = "") {
@@ -947,23 +163,316 @@ function connect() {
     events.addEventListener("patch",receive);
     events.onerror = () => setConnection("Reconnecting…");
 }
-document.addEventListener("click",event => {
-    const a = event.target.closest("a");
-    if (a && a.origin === location.origin && ["/","/repository.html"].includes(a.pathname) && !event.defaultPrevented && event.button === 0 &&
-        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && snapshot) {
-        event.preventDefault();
-        if (a.href !== location.href) { navigateTo(a.href); }
-        else if (a.classList.contains("review")) { choose("failed"); }
+const panel = (label,...children) => container("section",element("h2",label),...children);
+function releases(name) {
+    return Object.keys(snapshot.release_sizes).filter(id => snapshot.packages[id.split("/")[0]] === name)
+        .sort((a,b) => sortName.compare(b.split("/")[1],a.split("/")[1]));
+}
+function scopeOf(item) { return item.package + "/" + item.version; }
+function progress(counts,total) {
+    const bar = element("span",undefined,"progress");
+    bar.setAttribute("aria-hidden","true");
+    const keys = ["published","built","active","ready","waiting","failed"];
+    for (const key of keys) {
+        if (counts[key]) {
+            const segment = element("i",undefined,key);
+            segment.style.width = 100 * counts[key] / total + "%";
+            bar.append(segment);
+        }
     }
-});
-window.addEventListener("popstate",() => { if (snapshot) { navigate(); } });
-phone.addEventListener("change",() => { if (snapshot) { refreshList(); } });
+    return container("span",bar," "+counts.published+"/"+total);
+}
+function totals(items,total) {
+    const counts = Object.fromEntries(Object.keys(states).map(k => [k,0]));
+    counts.published = total;
+    for (const item of items) {
+        const key = category(item);
+        if (key !== "published") { counts.published--; }
+        if (key !== "published" && key !== "failed" && key in counts) { counts[key]++; }
+        if (item.attention) { counts.failed++; }
+    }
+    return counts;
+}
+function releaseTable(name) {
+    const tableView = table([...(name ? [] : ["Repository"]),name ? "Release" : "Latest release","Progress",...Object.values(states)]);
+    const groups = Map.groupBy(byId.values(),scopeOf);
+    function row(repo,id) {
+        const size = snapshot.release_sizes[id] || 0, counts = totals(groups.get(id) || [], size);
+        const cells = name ? [] : [anchor(repositoryName(repo),url("repository",repo))];
+        cells.push(id ? anchor(id.split("/")[1],url("release",...id.split("/"))) : "—",progress(counts,size));
+        for (const [key,label] of Object.entries(states)) {
+            const link = anchor(String(counts[key]),filterURL(key,id));
+            link.setAttribute("aria-label",repo+" "+(id || "")+" "+label+" "+counts[key]);
+            cells.push(id ? link : "—");
+        }
+        addRow(tableView.body,cells);
+    }
+    if (name) { for (const id of releases(name)) { row(name,id); } }
+    else { for (const repo of repos) { row(repo,releases(repo)[0]); } }
+    return tableView.wrapper;
+}
+function buildTable(items) {
+    const t = table(["Build","Target","State"]);
+    for (const item of items) {
+        addRow(t.body,[buildLink(item,item.package+" "+item.version),buildLink(item,item.target),badge(category(item),readable(item.stage))]);
+    }
+    return items.length ? t.wrapper : element("p","No builds.");
+}
+function publicationSummary() {
+    const job = Object.values(snapshot.attempts).find(j => j.kind === "publication");
+    const count = Array.from(byId.values()).filter(i => category(i) === "built" && !publishing.has(i.id)).length;
+    return [job ? "№ "+job.publication+" · "+job.item_count : "Idle",String(count)];
+}
+function overview() {
+    const items = [...byId.values()], failures = items.filter(i => i.attention);
+    const total = Object.values(snapshot.release_sizes).reduce((a,b) => a+b,0), counts = totals(items,total);
+    const status = element("div",undefined,"statusline");
+    status.append(anchor(failures.length ? failures.length+(failures.length === 1 ? " needs attention" : " need attention") : "Nothing needs attention",filterURL("failed")));
+    for (const [key,label] of Object.entries(states)) {
+        const link = anchor("",filterURL(key));
+        link.append(dot(key),label+" "+counts[key]);
+        status.append(key === "waiting" || key === "failed" ? " · " : " → ",link);
+    }
+    const paused = snapshot.paused ? "Dispatch paused since "+(snapshot.paused_at ? clock(snapshot.paused_at) : "unavailable")+" by "+(snapshot.paused_by || "unavailable") : "Dispatch enabled";
+    status.append(" · ",anchor(paused,url("dispatch"))," · ",anchor(total+" builds",filterURL("all")));
+    const main = element("div");
+    if (failures.length) { main.append(panel("Needs attention",buildTable(failures))); }
+    main.append(panel("Repositories",releaseTable()));
+    const side = element("aside");
+    const running = snapshot.slots.filter(j => j.kind === "build");
+    const slots = element("div",undefined,"slots");
+    for (const job of snapshot.slots) { slots.append(element("i",undefined,job.kind === "build" ? "active" : "built")); }
+    side.append(panel("Slots",slots,element("strong",snapshot.slots.length+"/"+snapshot.capacity)));
+    const jobs = element("ul");
+    for (const job of running) {
+        const item = byId.get(job.item), platform = snapshot.platforms[item?.target];
+        const label = platform ? [item.package+" "+item.version,platform.distribution_label || platform.distribution,platform.release,platform.arch].join(" · ") : job.item;
+        jobs.append(container("li",anchor(label,buildURL(job.item))));
+    }
+    side.append(panel("Building",running.length ? jobs : "Idle"));
+    const [active,next] = publicationSummary();
+    side.append(panel("Publication",container("p",anchor("Current · "+active,url("publication"))),
+        container("p",anchor("Next · "+next,url("publication")))));
+    const layout = container("div",main,side); layout.className = "layout";
+    return container("div",status,layout);
+}
+function releaseView(items) {
+    const t = table(["Distribution","Release","Architectures"]);
+    const platforms = Map.groupBy(items,i => snapshot.platforms[i.target]?.distribution || i.target);
+    for (const [dist,group] of [...platforms].sort(([a],[b]) => sortName.compare(a,b))) {
+        const versions = Map.groupBy(group,i => snapshot.platforms[i.target]?.release || "");
+        for (const [v,builds] of versions) {
+            const arches = element("div",undefined,"arches");
+            for (const item of builds) {
+                const link = buildLink(item,"");
+                link.append(dot(category(item)),(snapshot.platforms[item.target]?.arch || item.target)+" · "+readable(item.stage));
+                arches.append(link);
+            }
+            addRow(t.body,[snapshot.platforms[group[0].target]?.distribution_label || dist,v,arches]);
+        }
+    }
+    return t.wrapper;
+}
+function record(fields) {
+    const dl = element("dl");
+    for (const [name,value] of fields) { dl.append(element("dt",name),container("dd",value ?? "—")); }
+    return dl;
+}
+async function buildView(item,revision) {
+    const response = await fetch("/api/dashboard/items/"+encodeURIComponent(item.id));
+    if (!response.ok) { throw new Error("Attempt history unavailable"); }
+    const data = await response.json();
+    const entries = data.attempts.filter(entry => !revision || String(entry.revision) === revision).reverse();
+    const selected = Number(revision || item.revision), historical = selected !== item.revision;
+    const latest = entries.find(entry => entry.revision === selected);
+    const output = data.entries.find(entry => entry.revision === selected);
+    const summary = element("section",undefined,"build-status");
+    if (historical) {
+        summary.append("Revision "+revision+" · "+(latest?.outcome || (output ? "Published output" : "Historical output")));
+    } else {
+        const reason = element("p",category(item) === "published" ? "Available in the feed." : explain(item));
+        reason.id = "reason";
+        summary.append(badge(category(item),readable(item.stage)),reason);
+        if (data.previous_seconds != null) {
+            summary.append(element("p","Last successful build took "+duration(data.previous_seconds)+"."));
+        }
+        if (item.blocker) { summary.append(anchor("Waiting on "+item.blocker,buildURL(item.blocker))); }
+        if (item.acknowledged) { summary.append(element("p","Acknowledged")); }
+        for (const [field,label] of [["superseded_by","Superseded by"],["replacement","Replacement"]]) {
+            if (item[field]) { summary.append(container("p",anchor(label+" "+item[field],buildURL(item[field])))); }
+        }
+        const held = [...byId.values()].filter(i => i.blocker === item.id);
+        if (held.length) { summary.append(element("p","Holds up "+held.length+" builds")); }
+        summary.append(...failureActions(item));
+    }
+    if (output || category(item) === "built" || item.stage === "publication failed") {
+        summary.append(container("p",anchor("Publication",url("publication")),output?.published_at ? " · "+clock(output.published_at) : ""));
+    }
+    const history = table(["#","Dispatched","Claimed","Finished","Outcome","GitHub run"]);
+    const attempts = panel("Attempts",history.wrapper);
+    for (const entry of entries) {
+        const timings = entry.timings, when = time => time == null ? "—" : clock(time);
+        addRow(history.body,[entry.attempt,when(timings.dispatched_at),when(timings.claimed_at),
+            when(timings.completed_at),entry.outcome || readable(entry.run_state),runLink(entry.run,String(entry.run))]);
+        const details = [];
+        if (entry.reason) { details.push(["Reason",entry.reason]); }
+        for (const [key,value] of Object.entries(timings)) {
+            if (!key.endsWith("_at")) { details.push([readable(key),duration(value)]); }
+        }
+        for (const dep of entry.bindings) {
+            const id = [dep.package,dep.version,dep.target.id].join("/");
+            details.push(["Built with",anchor(id+" · r"+dep.revision,buildURL(id)+"/"+dep.revision)]);
+        }
+        if (details.length) {
+            attempts.append(container("details",element("summary","Revision "+entry.revision+" · attempt "+entry.attempt),record(details)));
+        }
+    }
+    if (!entries.length) { attempts.append(revision ? "Revision no longer retained." : "No attempts recorded."); }
+    const ids = historical || !data.dependencies ? (latest?.bindings || []).map(dep => [dep.package,dep.version,dep.target.id].join("/")) : data.dependencies;
+    const dependencies = panel("Dependencies",...(ids.length ? ids.map(id => container("p",anchor(id,buildURL(id)))) : ["None recorded."]));
+    const fields = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
+        ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
+    for (const [label,hash] of [["Source commit",latest?.commit],["CI commit",latest?.ci_commit]]) {
+        if (hash) { fields.push([label,anchor(hash.slice(0,12),"https://github.com/"+item.repo+"/commit/"+encodeURIComponent(hash))]); }
+    }
+    const view = panel("Build record",record(fields));
+    return container("div",summary,attempts,dependencies,view);
+}
+function publication() {
+    const [active,next] = publicationSummary(), last = snapshot.last_publication;
+    const job = Object.values(snapshot.attempts).find(j => j.kind === "publication");
+    const view = panel("Publication queue",record([["Current",active],["Next",next],["Last published",last ? "№ "+last.id+" · "+clock(last.at) : "—"]]));
+    if (job) { view.append(element("p",readable(job.stage)),runLink(job.run)); }
+    const built = [...byId.values()].filter(i => category(i) === "built");
+    view.append(panel("Current",buildTable((job?.plan || []).map(id => byId.get(id)).filter(Boolean))),
+        panel("Next",buildTable(built.filter(i => !publishing.has(i.id)))));
+    for (const [serial,p] of Object.entries(snapshot.publications)) {
+        view.append(panel("Publication "+serial,element("p",p.reason),button("Retry",() => action("retry",{publication:p.id}))));
+    }
+    return view;
+}
+function dispatch() {
+    const t = table(["Changed at","Operator","Dispatch"]);
+    for (const [,event] of Object.entries(snapshot.dispatch_changes).sort(([a],[b]) => Number(b)-Number(a))) {
+        addRow(t.body,[event.changed_at ? clock(event.changed_at) : "Unavailable",event.changed_by,event.paused ? "Paused" : "Enabled"]);
+    }
+    return t.wrapper;
+}
+function storeRow(data,version) {
+    if ((versions.get(data.id) ?? -1) <= version) {
+        const [pkg,v,target] = data.id.split("/");
+        const state = data.state || (["build_running","queued_on_github"].includes(data.stage) ? "processing" : data.stage);
+        byId.set(data.id,{...data,package:pkg,version:v,target,state,repo:snapshot.packages[pkg]});
+        versions.set(data.id,version);
+    }
+}
+async function repository(name) {
+    const epoch = generation;
+    if (!pages.has(name)) {
+        const request = fetch("/api/dashboard/repository/"+encodeURIComponent(name)).then(async response => {
+            if (!response.ok) { throw new Error("Repository unavailable"); }
+            const result = await response.json();
+            if (generation === epoch) { for (const item of result.items) { storeRow(item,result.version); } }
+        }).catch(error => { if (epoch === generation) { pages.delete(name); } throw error; });
+        pages.set(name,request);
+    }
+    await pages.get(name);
+}
+let renderId = 0;
+async function render() {
+    const current = ++renderId, [page,...parts] = splitRoute(), scope = parts.slice(page === "builds" ? 1 : 0).slice(0,2).join("/");
+    const repo = page === "repository" ? parts[0] : snapshot.packages[scope.split("/")[0]];
+    const id = parts.slice(0,3).join("/");
+    let title = "Overview", view;
+    const crumb = [];
+    if (page) { crumb.push(anchor("Overview",url())); }
+    if (repo && page !== "repository") { crumb.push(anchor(repositoryName(repo),url("repository",repo))); }
+    if (scope && repo && page !== "repository" && page !== "release") { crumb.push(anchor(scope,url("release",...scope.split("/")))); }
+    try {
+        if (repo && ["release","build","builds"].includes(page)) { await repository(repo); }
+        else if (page === "builds" && ["published","all"].includes(parts[0])) { await Promise.all(repos.map(repository)); }
+        const items = [...byId.values()];
+        if (!page) { view = overview(); }
+        else if (page === "repository") { title = repo; view = releaseTable(repo); }
+        else if (page === "release") { title = scope; view = releaseView(items.filter(i => scopeOf(i) === scope)); }
+        else if (page === "builds") {
+            title = labels[parts[0]] || "All builds";
+            view = buildTable(items.filter(i => (!scope || scopeOf(i) === scope) && (parts[0] === "all" || matchesState(i,parts[0]))));
+        } else if (page === "build" && byId.has(id)) { title = id; view = await buildView(byId.get(id),parts[3]); }
+        else if (page === "publication") { title = "Publication"; view = publication(); }
+        else if (page === "dispatch") { title = "Dispatch history"; view = dispatch(); }
+        else { title = "Page unavailable"; view = anchor("Overview",url()); }
+    } catch (error) { view = element("p",error.message); }
+    if (current === renderId) {
+        $("page-title").textContent = title;
+        document.title = title+" · core-ci";
+        $("crumb").replaceChildren(...crumb);
+        $("content").replaceChildren(view);
+        $("operations").hidden = page !== "dispatch";
+    }
+}
+function tick() {
+    if (snapshot) {
+        $("uptime").textContent = duration(currentTime()-snapshot.daemon_started_at);
+        const reason = $("reason"), item = byId.get(splitRoute().slice(1,4).join("/"));
+        if (reason && item && ["active","ready","built"].includes(category(item))) { reason.textContent = explain(item); }
+    }
+}
+function receive(event) {
+    const initial = event.type === "snapshot", delta = JSON.parse(event.data), next = Number(event.lastEventId);
+    if (!initial && (!snapshot || next !== sequence+1)) {
+        connect();
+    } else {
+        sequence = next;
+        receivedAt = performance.now();
+        if (initial) {
+            generation++;
+            pages.clear(); versions.clear(); byId.clear();
+            snapshot = {packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
+        }
+        for (const [key,value] of Object.entries(delta)) {
+            if (["packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
+                for (const [id,row] of Object.entries(value)) {
+                    if (row === null) { delete snapshot[key][id]; } else { snapshot[key][id] = row; }
+                }
+            } else if (key !== "items") { snapshot[key] = value; }
+        }
+        const [page,...parts] = splitRoute(), selected = parts.slice(0,3).join("/");
+        const edits = Object.values(delta.items || {});
+        const affectsBuild = edits.some(item => item.id === selected || item.id === byId.get(selected)?.blocker ||
+            item.blocker === selected || byId.get(item.id)?.blocker === selected);
+        for (const item of edits) { storeRow(item,delta.version); }
+        if (initial || delta.items) {
+            const queued = [...byId.values()].filter(i => category(i) === "ready").sort((a,b) => a.queue_order[0]-b.queue_order[0] || a.queue_order[1]-b.queue_order[1]);
+            queuePositions = new Map(queued.map((i,k) => [i.id,k+1]));
+        }
+        if (initial || delta.attempts) {
+            snapshot.slots = Object.values(snapshot.attempts).filter(a => a.stage !== "awaiting_report");
+            slotsByItem = new Map(snapshot.slots.map(a => [a.item,a]));
+            const writer = Object.values(snapshot.attempts).find(a => a.kind === "publication" && !a.reconciled);
+            publishing = new Map((writer?.plan || []).map(id => [id,"№ "+writer.publication]));
+        }
+        repos = [...new Set([...Object.keys(snapshot.repo_sizes),...Object.values(snapshot.packages)])].sort(sortName.compare);
+        $("stamp").textContent = clock(delta.generated_at);
+        setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
+        operations(delta);
+        if (initial) {
+            $("daemon-version").textContent = snapshot.daemon_version;
+            $("online").textContent = clock(snapshot.daemon_started_at);
+            $("session").textContent = snapshot.email;
+            $("pause").disabled = $("reconcile").disabled = false;
+        }
+        const redraw = page === "build" ? affectsBuild || delta.platforms :
+            page === "dispatch" ? delta.dispatch_changes :
+            Object.keys(delta).some(k => !["pass","version","generated_at","discovery_ready","load_error"].includes(k));
+        if (initial || redraw) { render(); }
+        tick();
+    }
+}
+window.addEventListener("hashchange",() => { if (snapshot) { $("notice").textContent = ""; render(); document.querySelector("main").scrollTop = 0; } });
 $("pause").onclick = () => action("dispatch-paused",{paused:!snapshot.paused});
 $("restore").onclick = () => action("restore",{target:$("point").value});
 $("reconcile").onclick = () => action("reconcile",{});
-$("admit").onsubmit = event => {
-    event.preventDefault();
-    action("admit-tag",Object.fromEntries(new FormData(event.currentTarget)));
-};
+$("admit").onsubmit = event => { event.preventDefault(); action("admit-tag",Object.fromEntries(new FormData(event.currentTarget))); };
 setInterval(tick,1000);
 connect();

@@ -1,8 +1,6 @@
 CREATE TABLE IF NOT EXISTS control (
     name VARCHAR(32) PRIMARY KEY, version INT NOT NULL,
-    epoch CHAR(36) NOT NULL UNIQUE DEFAULT (UUID()),
-    paused BOOLEAN NOT NULL DEFAULT FALSE,
-    paused_at BIGINT, paused_by VARCHAR(255)
+    epoch CHAR(36) NOT NULL UNIQUE DEFAULT (UUID())
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS repositories (
@@ -180,4 +178,9 @@ CREATE TABLE IF NOT EXISTS rollback_members (
     point_id BIGINT UNSIGNED NOT NULL REFERENCES rollback_points(id),
     output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
     PRIMARY KEY (point_id,output_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS dispatch_changes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    changed_at BIGINT, changed_by VARCHAR(255) NOT NULL, paused BOOLEAN NOT NULL
 ) ENGINE=InnoDB;
