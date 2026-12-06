@@ -577,7 +577,7 @@ def check_dashboard_guidance(build):
         assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
         assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
         history = snapshot(fx)['dispatch_changes']
-        assert [(history[str(i)]['operator'], history[str(i)]['paused']) for i in range(1,4)] == [
+        assert [(history[str(i)]['changed_by'], history[str(i)]['paused']) for i in range(1,4)] == [
             ('Fixture', True), ('Fixture', False), ('Fixture', True)]
         assert len(history) == 3
         fx.restart(hard=True)
@@ -865,7 +865,7 @@ def check_pagination(build):
 
 
 def check_rerun(build):
-    with database() as (_, cli, environment, _), patch.dict(os.environ, environment):
+    with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
             fx.ready()
@@ -892,8 +892,11 @@ def check_rerun(build):
             def sql(query):
                 return subprocess.check_output([*cli, "probe", "-e", query], text=True)
 
-            sql("DROP TABLE dispatch_changes; ALTER TABLE control ADD paused BOOLEAN NOT NULL DEFAULT FALSE, "
-                "ADD paused_at BIGINT, ADD paused_by VARCHAR(255)")
+            def legacy_control():
+                sql("DROP TABLE dispatch_changes; ALTER TABLE control ADD paused BOOLEAN NOT NULL DEFAULT FALSE, "
+                    "ADD paused_at BIGINT, ADD paused_by VARCHAR(255)")
+
+            legacy_control()
             for version in range(13, 18):
                 sql(f"UPDATE control SET version={version}")
                 fx.restart()
@@ -901,6 +904,17 @@ def check_rerun(build):
                 assert "upgrade through core-ci v2.0.6 first" in (fx.work / "daemon.log").read_text()
                 assert sql("SELECT version FROM control").strip() == str(version)
                 assert sql("SHOW TABLES LIKE 'dispatch_changes'") == "" and len(fx.dispatch_posts) == 1
+            sql("UPDATE control SET version=18")
+            proxy.arm("UPDATE control SET version=19", "before")
+            fx.restart()
+            assert proxy.fired.wait(15)
+            assert eventually(lambda: fx.status()["discovery_ready"])
+            assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
+            assert sql("SELECT version FROM control").strip() == "19"
+            assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            legacy_control()
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
@@ -912,7 +926,7 @@ def check_rerun(build):
             try:
                 legacy = stream.next()[2]
                 assert legacy["paused"] and legacy["dispatch_changes"] == {
-                    "1": {"changed_at": None, "operator": "unavailable", "paused": True}}
+                    "1": {"changed_at": None, "changed_by": "unavailable", "paused": True}}
             finally:
                 stream.close()
             item = before[0]["id"]

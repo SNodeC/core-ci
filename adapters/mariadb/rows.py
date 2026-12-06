@@ -63,10 +63,9 @@ def generate(sql):
                     cpp = "std::string" if "CHAR" in kind else CPP[kind]
                 if "NOT NULL" not in attrs and field not in primary:
                     cpp = f"std::optional<{cpp}>"
-                member = "operatorName" if field == "operator" else field
-                fields.append(f"    {cpp} {member}{{{'1' if 'DEFAULT 1' in attrs else ''}}};")
+                fields.append(f"    {cpp} {field}{{{'1' if 'DEFAULT 1' in attrs else ''}}};")
                 if name != "edges":
-                    bindings.append(f'        visit({len(columns)}, "{field}", &{ROWS[name]}::{member});')
+                    bindings.append(f'        visit({len(columns)}, "{field}", &{ROWS[name]}::{field});')
                 columns.append(field)
         if len(columns) > 64 or not primary or primary != columns[:len(primary)]:
             raise ValueError(f"unsupported primary key in {name}")

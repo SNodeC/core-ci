@@ -120,15 +120,17 @@ namespace coreci::mariadb {
                             });
                 };
                 client.query(
-                    "SELECT COUNT(*) FROM dispatch_changes",
-                    [this, finish, seeded = false](const MYSQL_ROW row) mutable {
+                    "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='control' "
+                    "AND column_name='paused') AND NOT EXISTS(SELECT 1 FROM dispatch_changes)",
+                    [this, finish, needsSeed = false](const MYSQL_ROW row) mutable {
                         if (row) {
-                            seeded = Text(row[0]) != "0";
-                        } else if (seeded) {
-                            finish();
-                        } else {
-                            execute("INSERT INTO dispatch_changes SELECT 1,paused_at,COALESCE(paused_by,'unavailable'),paused FROM control",
+                            needsSeed = Text(row[0]) == "1";
+                        } else if (needsSeed) {
+                            execute("INSERT INTO dispatch_changes SELECT 1,paused_at,COALESCE(paused_by,'unavailable'),paused FROM control "
+                                    "WHERE paused",
                                     finish);
+                        } else {
+                            finish();
                         }
                     },
                     unavailable);

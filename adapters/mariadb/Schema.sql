@@ -182,5 +182,5 @@ CREATE TABLE IF NOT EXISTS rollback_members (
 
 CREATE TABLE IF NOT EXISTS dispatch_changes (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    changed_at BIGINT, operator VARCHAR(255) NOT NULL, paused BOOLEAN NOT NULL
+    changed_at BIGINT, changed_by VARCHAR(255) NOT NULL, paused BOOLEAN NOT NULL
 ) ENGINE=InnoDB;

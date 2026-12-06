@@ -354,7 +354,7 @@ function publication() {
 function dispatch() {
     const t = table(["Changed at","Operator","Dispatch"]);
     for (const [,event] of Object.entries(snapshot.dispatch_changes).sort(([a],[b]) => Number(b)-Number(a))) {
-        addRow(t.body,[event.changed_at ? clock(event.changed_at) : "Unavailable",event.operator,event.paused ? "Paused" : "Enabled"]);
+        addRow(t.body,[event.changed_at ? clock(event.changed_at) : "Unavailable",event.changed_by,event.paused ? "Paused" : "Enabled"]);
     }
     return t.wrapper;
 }

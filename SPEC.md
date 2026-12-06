@@ -87,10 +87,9 @@ Acknowledging an exact request and attempt persists in MariaDB and removes it
 from Needs attention. Retry and dependency blocking retain their meanings. A
 newer published version of the same package on the same target automatically
 clears the older failure from attention. The server projects attention once for failed,
-blocked and publication-failed items. The Failed card, Review and Needs attention
+blocked and publication-failed items. The Failed links and Needs attention
 use that field. A newer built version alone leaves attention open. History retains the failure, its
-acknowledgement and its frozen inputs under Built with. Group outstanding
-failures by release and platform family/release. Show the stream connection
+acknowledgement and its frozen inputs under Built with. Link each open failure directly to its build page. Show the stream connection
 status and last update time in the header.
 Known routes reject unsupported methods with 405. Unknown resources return 404.
 Use no-store for dynamic responses and 503 while authoritative state is unavailable.
@@ -242,11 +241,7 @@ Y5 Identity, revisions, retry.
  - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
    contract version, identities of the bound outputs). The product environment excludes
    the display label, runner and emulation. Packages selects placement for each run.
-   At startup, schema 17 to 18 migrates each selected request and the producers
-   in its frozen closure, in dependency order. Verify each original product hash
-   before changing it. Preserve all other historical hashes, request IDs, revisions
-   and frozen documents. Commit the new identities and schema version together
-   before scheduling or serving state. Remove this one-time step after deployment.
+   Historical requests outside the migrated selection and its frozen closure retain the identities of the earlier formula.
  - Owner amendment: Each bound output contributes to the consumer identity hash as
    (producer identity, producer revision, sorted (namespace path, served sha256) pairs
    of its inventory). Fresh selection, retry and refresh use this same rule.
@@ -418,15 +413,12 @@ into patches. Merge patches within 250 ms and send event: patch to each stream.
 Number events per stream. On a gap the browser requests a fresh snapshot.
 Apply patches locally and render the affected parts. Group builds by catalog
 distribution, release and architecture. Use distribution_labels for display,
-falling back to the catalog ID. Show each producer's impact as "holds up N",
-including collapsed release rows. Keep historical detail scoped and on demand.
+falling back to the catalog ID. Show producer impact on the build page. Keep historical detail scoped and on demand.
 Send daemon release and start time in the snapshot; elapsed time advances locally.
 Overview, filtered views and repository pages scroll their activity inside the
 viewport, keeping the header and service footer visible. Reserve the scrollbar
 gutter so switching between long and short lists does not shift the layout.
-Keep the card frame and heading outside the scrollable build content.
-Owner amendment (5 December 2026): Use Waiting → Queued → Building → To publish
-→ Published in the cards, group summaries, matrix legends and phone rows. Waiting
+Use Waiting → Queued → Building → To publish → Published, followed by Failed. Waiting
 means a dependency is unpublished. Queued builds can start when a slot is free.
 Building covers a reserved build until its accepted final report. In the same
 MariaDB transaction, commit the result, validated artifacts or failure, terminal
@@ -437,52 +429,39 @@ its slot in the same commit, with reason “run ended without final report”. A
 report receives 409 and leaves that attempt unchanged.
 Publication and restore retain their writer fences. To publish means the checked
 build awaits publication. Published means available in the feed.
-The overview presents cross-repository totals, status, active jobs, slots and
-repository links. Its state filters link to the matching repository releases.
-Render release matrices and individual failure actions on repository pages.
-Count each occupied build or writer slot once. Keep narrow arrow separators and
-unwrapped state labels on phones.
-Always show Failed after Published, outside the chain, as a branch from Building.
-At zero show a white card, normal border, grey count and dot and the hint
-“none · branches from Building”. At any positive count use a light red background,
-red border, count and dot, and “↳ from Building · needs review”, with no accent bar.
-One class change at the zero boundary transitions background, border and colour
-over 0.4 seconds in either direction. Respect reduced motion. The Failed card
-and Review link select failed builds. At two or more failures the hint reads
-“↳ from Building · need review”.
+The desktop-first dashboard uses compact tables, 13px text, tabular numbers and thin rules.
+Every page has its own URL. The core-ci logo links home. The overview status line links
+to the lifecycle lists and dispatch history. Show Needs attention only for open failures,
+with direct build links. List every repository alphabetically, one row per latest release,
+with linked repository and release, published/total progress and linked counts by state.
+Alongside it show occupied/total slots, running builds, current and next publication.
+The repository page links its releases. The release page groups targets by distribution
+with a build link for each architecture. Filtered lists support state and release.
+The Publication page shows the current frozen plan and the next eligible builds.
+The overview and lists use short labels and counts. Keep narrow windows usable.
+Use Building #257de0, To publish #e89a00, Failed #d9363e with text, Published
+#2f8f5b, Queued #8996a0 and a hollow Waiting ring #b3bec4.
 
-Owner amendment (5 December 2026). Every non-final dashboard row explains its
-present condition, next event and known timing. Keep every jobs-table column
-readable at desktop, tablet and phone widths.
- - Waiting identifies the first unpublished dependency selected during the
-   scheduler pass, with its repository, version, distribution, arch and stage.
-   Retain one blocker per node during existing selection. The card reads
-   “waits for a dependency” for one build and “wait for dependencies” otherwise.
- - Queued gives the position in scheduler selection order. Estimate the next slot
-   from elapsed time and the last successful duration of the same package target among
-   running builds. Use the earliest future finish. When all running builds exceed
-   their known durations, show “next slot any moment”. Omit the estimate without history.
- - Building shows time waiting for a GitHub runner before claim, then elapsed time
-   and the last successful duration where known. Count occupied slots on the
-   card. Its hints are “holds a slot on GitHub” and “hold one slot each on GitHub”.
- - For To publish, distinguish members of the running publication's frozen plan
-   from builds eligible for the next publication. Show the plan's serial and
-   size, both counts, and a pulsing publishing dot with reduced-motion support.
- - Failed and Blocked carry reasons and applicable actions. Name the blocking
-   dependency when one failed. At idle, show “Dispatch paused since <time> by <operator>” or the most recent
-   publication and its time when everything is published. Store paused_at and
-   paused_by atomically on transitions into pause, using the authenticated login
-   or “restore” for a restore-triggered pause. Without historical provenance
-   show “Dispatch paused · time and operator unavailable”.
-   Mark disconnected data stale and show “Reconnecting…” until a fresh event.
-Serve the styles from the dashboard CSS file.
-The authenticated /repository.html directory orders repositories by attention
-(failed or blocked first), then by least published progress. List the current
-release and older unfinished releases, their combined progress, state counts,
-dependency waits and producer impact. Link each release to its detail page.
-Use one row per repository on desktop and a stacked card on phones. Dismissing a
-build detail clears its selection from the URL and preserves the release, so a
-reload stays on that release with the detail closed. Preserve session
+The build page explains the current state, next event and known timing. Waiting
+identifies the first unpublished dependency selected by the scheduler. Queued shows
+scheduler position and the earliest future slot estimated from elapsed time and
+last successful durations. Show “next slot any moment” if every known finish is
+overdue and all running builds have history. Building shows runner wait before claim,
+then elapsed time and the last successful duration when known. Distinguish the
+running publication's plan from the next publication. Include failure or blocking
+reason, dependencies, build record and server-declared Retry and Acknowledge actions.
+The attempt table shows number, dispatch, claim and finish times, outcome and GitHub run.
+The GitHub run supplies runner details.
+
+Record each real pause or resume once in append-only dispatch_changes (id, changed_at,
+changed_by, paused). The newest row determines dispatch state. A restore-triggered pause
+records “restore”. Seed one row only when schema 18 control is paused, preserving available
+provenance and displaying “unavailable” for missing values. An enabled system starts with
+empty history. Remove the old pause fields in both cases. Reject
+schemas 13–17 before any write with “upgrade through core-ci v2.0.6 first”.
+While paused, show “Dispatch paused since <time> by <operator>”. Link the full history
+from the status line. Mark disconnected data stale and show “Reconnecting…” until a
+fresh event. Serve the styles from the dashboard CSS file. Preserve session
 revalidation, expiry and idle keep-alives. At Gate 1 compare one-tab CPU under
 load, SSE bytes per minute and the ten hottest functions in GitHubSim.
 
@@ -560,7 +539,7 @@ Y14 (owner amendment): a single vector scan after committed changes.
  - Owner amendment: Store attempt outcome, reason, timings, artifact splits,
    publication membership and retirements as typed relational facts. A frozen
    publication records its predecessor and its reserved rollback point. The named
-   scheduler control row owns the database epoch and pause state.
+   scheduler control row owns the database epoch. Dispatch state comes from the newest dispatch_changes row.
    Parse authenticated reports at the API boundary. Retain the final report's
    digest for duplicate detection. Recovery and decisions use the relational
    facts. The frozen document is the wire contract for claims and byte-identical
@@ -683,9 +662,7 @@ available locally.
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
 count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
-including signed publication-completion events. The schema 17 to 18 startup
-migration has a temporary allowance of 50 additional lines. Remove that allowance
-with the migration after deployment. The index audit is recorded in PR #105.
+including signed publication-completion events. The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

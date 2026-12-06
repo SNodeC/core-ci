@@ -1577,13 +1577,13 @@ namespace coreci {
         }
         visit.template operator()<DispatchChange>([&](const DispatchChange& change) {
             patch["dispatch_changes"][std::to_string(change.id)] = {
-                {"changed_at", wire(change.changed_at)}, {"operator", change.operatorName}, {"paused", change.paused}};
+                {"changed_at", wire(change.changed_at)}, {"changed_by", change.changed_by}, {"paused", change.paused}};
         });
         if (!changes || !changes->delta<DispatchChange>().empty()) {
             const auto* latest = s.find<DispatchChange>(s.next<DispatchChange>() - 1);
             patch["paused"] = s.paused();
             patch["paused_at"] = latest && latest->paused ? wire(latest->changed_at) : Json(nullptr);
-            patch["paused_by"] = latest && latest->paused ? Json(latest->operatorName) : Json(nullptr);
+            patch["paused_by"] = latest && latest->paused ? Json(latest->changed_by) : Json(nullptr);
         }
         if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {
             patch["discovery_ready"] = state.recovered && !state.rows<Repository>().empty();
