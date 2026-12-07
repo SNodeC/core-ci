@@ -266,12 +266,13 @@ namespace {
                      }).code,
                      200);
             const auto& a = state.rows<Attempt>().at(aid);
+            CHECK(!reserved(a));
+            CHECK(a.completed_at.has_value());
+            Changes late(state);
+            CHECK_EQ(scheduler.observed(late, aid, {{"id", *a.run_id}, {"status", "completed"}, {"conclusion", "success"}}, now).code, 200);
+            CHECK(!late.durable());
             if (const auto* request = a.document->request) {
-                CHECK(a.settled && !reserved(a));
-                Changes late(state);
-                CHECK_EQ(scheduler.observed(late, aid, {{"id", *a.run_id}, {"status", "completed"}, {"conclusion", "success"}}, now).code,
-                         200);
-                CHECK(!late.durable());
+                CHECK(a.settled);
                 CHECK_EQ(state.get<Item>(request->item_id).state, a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed);
             }
             turn();
@@ -500,11 +501,12 @@ namespace {
         }
         s.build(1);
         s.build(2);
-        s.publish(3, {}, {}, false);
         CHECK_EQ(s.state.rows<Publication>().size(), 1U);
         CHECK_EQ(s.state.writerRun, 3U);
-        s.complete(3);
+        s.publish(3, {}, {}, false);
         CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+        s.complete(3);
+        CHECK_EQ(s.state.writerRun, 4U);
         CHECK_EQ(s.claim(4).at("predecessor"), s.op(3).at("operation"));
     }
     void unavailableMembership(bool pending) {

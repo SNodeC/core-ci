@@ -697,7 +697,7 @@ namespace coreci {
                 newAttempt(s, doc, now);
             }
         }
-        void settleBuild(Changes& s, Attempt& attempt, Id item, Time now) {
+        void settleBuild(Changes& s, Attempt& attempt, Id item) {
             auto build = s.get<Item>(item);
             build.state = attempt.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
             if (!attempt.outcome) {
@@ -706,8 +706,6 @@ namespace coreci {
             build.reason = attempt.reason;
             build.eligible = s.pass() + 1;
             s.put(build);
-            attempt.run_state = RunState::Completed;
-            attempt.completed_at = attempt.completed_at.value_or(now);
             attempt.settled = true;
         }
         void settle(Changes& s, const Stored<Attempt>& a, Time now, const Options& opts, Result& result) {
@@ -1165,6 +1163,8 @@ namespace coreci {
             } else if (a.settled && found->document->request) {
                 result = {409, "late final report"};
             } else if (!a.settled && a.run_state != RunState::Superseded) {
+                a.run_state = RunState::Completed;
+                a.completed_at = a.completed_at.value_or(now);
                 a.outcome = report.outcome;
                 a.report_digest = report.digest;
                 a.reason = report.reason;
@@ -1191,7 +1191,7 @@ namespace coreci {
                     finishRestore(s, a, report);
                 }
                 if (found->document->request) {
-                    settleBuild(s, a, found->document->request->item_id, now);
+                    settleBuild(s, a, found->document->request->item_id);
                 }
                 s.put(a);
                 result = {};
@@ -1210,7 +1210,7 @@ namespace coreci {
                 a.outcome = Outcome::Failed;
                 a.reason = "dispatch rejected " + std::to_string(status);
                 if (const auto* request = s.base.rows<Document>().at(a.document_id).request) {
-                    settleBuild(s, a, request->item_id, now);
+                    settleBuild(s, a, request->item_id);
                 }
             } else if (now < a.dispatched_at + config.queue) {
                 a.dispatch_state = Dispatch::Pending;
@@ -1224,8 +1224,7 @@ namespace coreci {
         auto a = s.get<Attempt>(aid);
         if (reserved(a)) {
             const auto limit = config.runDeadline(a);
-            const bool awaitingWebhook = s.get<Document>(a.document_id).kind == Kind::Publish && now < limit;
-            a.poll_at = awaitingWebhook ? now : now + config.poll;
+            a.poll_at = now + config.poll;
             if (run.contains("id") && (!a.run_id || *a.run_id == run.at("id"))) {
                 a.run_id = run.at("id").get<Id>();
                 a.dispatch_state = Dispatch::Sent;
@@ -1234,7 +1233,7 @@ namespace coreci {
                     a.run_state = RunState::Completed;
                     a.conclusion = str(run, "conclusion");
                     if (const auto* request = s.base.rows<Document>().at(a.document_id).request) {
-                        settleBuild(s, a, request->item_id, now);
+                        settleBuild(s, a, request->item_id);
                     }
                 } else if (a.claimed_at && now >= limit) {
                     a.cancel_requested = true;
