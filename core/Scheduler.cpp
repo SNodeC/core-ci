@@ -608,11 +608,6 @@ namespace coreci {
             });
             return found == state.writers.end() ? 0 : *found;
         }
-        bool writer(const Changes& s) {
-            const auto restores = s.base.pendingRestores();
-            return s.writerRun || publication(s.base, PublicationStatus::Active) ||
-                   (!restores.empty() && restores.front().status == RestoreStatus::Active);
-        }
         bool due(Time t, Time now, Result& result) {
             if (t > now) {
                 result.deadline = std::min(result.deadline, t);
@@ -813,7 +808,7 @@ namespace coreci {
                             }
                         }
                     }
-                    if (s.slots < config.slots && !writer(s)) {
+                    if (s.slots < config.slots && !s.base.writerOccupied(s.writerRun)) {
                         if (const auto intents = s.base.pendingRestores(); !intents.empty() && !processing) {
                             Restore r = intents.front();
                             newAttempt(s, r.document_id, now);
@@ -1291,7 +1286,7 @@ namespace coreci {
             } else {
                 r = {409, "ineligible rollback point"};
             }
-        } else if (name == "retry" && !login.empty() && body.contains("publication") && !writer(s)) {
+        } else if (name == "retry" && !login.empty() && body.contains("publication") && !s.base.writerOccupied(s.writerRun)) {
             const auto* doc = s.base.document(str(body, "publication"));
             const auto* publication = doc ? doc->publication : nullptr;
             if (publication && publication->status == PublicationStatus::Failed) {
@@ -1532,12 +1527,7 @@ namespace coreci {
         auto node = [&](Id id) {
             const auto* n = state.byId.at(id);
             if (changes || n->item.state != ItemState::Published || n->waiting || n->item.disposition != Disposition::None) {
-                auto& projected = patch["items"][std::to_string(id)];
-                auto row = itemView(s, n, changes != nullptr);
-                if (projected.contains("timeline")) {
-                    row["timeline"] = std::move(projected["timeline"]);
-                }
-                projected = std::move(row);
+                patch["items"][std::to_string(id)] = itemView(s, n, changes != nullptr);
             }
         };
         visit.template operator()<Item>([&](const Item& i) {
@@ -1579,17 +1569,8 @@ namespace coreci {
             }
         };
         if (changes) {
-            static const auto polling = [] {
-                uint64_t mask{};
-                Attempt::bind([&](unsigned index, std::string_view column, auto) {
-                    if (column == "poll_at") {
-                        mask = uint64_t{1} << index;
-                    }
-                });
-                return mask;
-            }();
             for (const auto& [id, edit] : changes->delta<Attempt>()) {
-                if (edit.columns != polling) {
+                if (dashboardAttemptChanged(edit.columns)) {
                     attempt(state.rows<Attempt>().at(id));
                 }
             }
@@ -1635,9 +1616,8 @@ namespace coreci {
         if (!changes || !changes->delta<Point>().empty()) {
             patch["rollback_points"] = rollbackPoints(state, true);
         }
-        if (!changes || !changes->delta<Attempt>().empty() || !changes->delta<Restore>().empty() ||
-            !changes->delta<Publication>().empty()) {
-            patch["writer"] = writer(s);
+        if (!changes || changes->writerChanged) {
+            patch["writer"] = s.base.writerOccupied(s.writerRun);
         }
         if (!changes || !changes->delta<Pass>().empty()) {
             patch["pass"] = state.pass();
@@ -1699,6 +1679,6 @@ namespace coreci {
                 {"workflow_repository", options.workflowRepository},
                 {"publication_awaiting_report", waiting},
                 {"dispatch_gate", s.paused() ? "paused" : "open"},
-                {"publication_next", built && !writer(s)}};
+                {"publication_next", built && !s.base.writerOccupied(s.writerRun)}};
     }
 } // namespace coreci

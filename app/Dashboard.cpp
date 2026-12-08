@@ -97,14 +97,33 @@ namespace coreci::app {
     void Dashboard::changed(const Changes* changes) {
         removeClosedStreams();
         if (!streams.empty() && changes) {
-            dashboardRows(pending, changes->base, changes);
-            timelinePatch(pending, changes->base, *changes, queue.scheduler().options());
+            Json delta;
+            dashboardRows(delta, changes->base, changes);
+            timelinePatch(delta, changes->base, *changes, queue.scheduler().options());
+            if (!delta.empty()) {
+                for (auto& [key, value] : delta.items()) {
+                    if (!value.is_object() || !pending.contains(key)) {
+                        pending[key] = std::move(value);
+                    } else if (key == "timeline_changes") {
+                        pending[key].update(value, true);
+                    } else {
+                        for (auto& [id, row] : value.items()) {
+                            auto& prior = pending[key][id];
+                            if (key == "items" && prior.contains("timeline") && !row.contains("timeline")) {
+                                row["timeline"] = std::move(prior["timeline"]);
+                            }
+                            prior = std::move(row);
+                        }
+                    }
+                }
+                schedule();
+            }
         } else if (!changes) {
             for (const auto& stream : streams) {
                 stream->snapshot = true;
             }
+            schedule();
         }
-        schedule();
     }
     void Dashboard::schedule() {
         ++version;

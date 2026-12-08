@@ -193,6 +193,7 @@ namespace {
             while (changed && scans++ < state.nodes.size() + 10) {
                 Changes change(state);
                 CHECK_EQ(scheduler.turn(change, now).code, 200);
+                change.finish(now);
                 changed = change.changed();
                 change.apply(state);
                 const auto occupied = std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved);
@@ -403,6 +404,28 @@ namespace {
         for (const auto& r : all.at("releases")) {
             CHECK_EQ(r.at("admitted_by"), "reconcile");
         }
+    }
+    void waitingProducerHistory() {
+        Scenario s(2, 0);
+        s.add("consumer", {"producer"});
+        s.add("producer", {});
+        s.load();
+        const auto scope = "build/consumer/1.0.0/native";
+        const auto history = [&] {
+            return timelinePage(s.state, s.options, scope, "all", s.now).at("builds").front().at("changes");
+        };
+        const auto first = history().back();
+        CHECK_EQ(first.at("disposition"), "waiting");
+        CHECK_EQ(first.at("blocker"), "producer/1.0.0/native");
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                     return s.scheduler.admit(tx, "example/producer", "v2.0.0", "sha", "operator");
+                 }).code,
+                 200);
+        s.turn();
+        const auto second = history().back();
+        CHECK_EQ(second.at("disposition"), first.at("disposition"));
+        CHECK_EQ(second.at("blocker"), "producer/2.0.0/native");
+        CHECK(second.at("id") > first.at("id"));
     }
     void timelineWindow() {
         Scenario s(1, 0);
@@ -1151,6 +1174,7 @@ int main() {
              3);
     completedBuildWithoutReport();
     timelineScope();
+    waitingProducerHistory();
     timelineWindow();
     failureAttention();
     replacementPublication();

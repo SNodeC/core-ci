@@ -272,6 +272,7 @@ namespace coreci {
         }
         void indexOutput(Node& node, const Output& o, Id revision, bool add);
         void indexRuntime(const Stored<Inventory>& bin, bool add);
+        bool writerOccupied(Id reservedRun) const;
         Id lastEligible{};
         const Stored<Attempt>* lastWriter{};
         std::optional<Text> predecessor() const;
@@ -314,7 +315,7 @@ namespace coreci {
         }
         std::map<Pair, bool> links;
         std::map<Id, std::pair<bool, Id>> waits;
-        bool recovered, graphChanged = false;
+        bool recovered, graphChanged = false, writerChanged = false;
         template <class R>
         auto& delta() {
             return std::get<Edits<R>>(edits);

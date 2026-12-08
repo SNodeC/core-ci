@@ -367,7 +367,14 @@ namespace coreci {
             }
         }
     }
+    bool State::writerOccupied(Id reservedRun) const {
+        const auto restores = pendingRestores();
+        return reservedRun || (!restores.empty() && restores.front().status == RestoreStatus::Active) ||
+               std::ranges::any_of(writers, [&](Id id) { return get<Publication>(id).status == PublicationStatus::Active; });
+    }
     void Changes::apply(State& state) {
+        const bool writerEdited = state.writerRun != writerRun || !delta<Publication>().empty() || !delta<Restore>().empty();
+        const bool wasOccupied = writerEdited && state.writerOccupied(state.writerRun);
         std::apply(
             [&](auto&... rows) {
                 (applyRows(state, rows), ...);
@@ -396,6 +403,7 @@ namespace coreci {
             auto& n = *state.byId.at(id);
             std::tie(n.waiting, n.blocker) = value;
         }
+        writerChanged = writerEdited && wasOccupied != state.writerOccupied(state.writerRun);
         state.recovered = recovered;
     }
     void Changes::graph() {

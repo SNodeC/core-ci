@@ -287,6 +287,19 @@ namespace coreci {
         return result;
     }
 
+    bool dashboardAttemptChanged(uint64_t columns) {
+        static const auto visible = [] {
+            uint64_t mask{};
+            Attempt::bind([&](unsigned i, std::string_view column, auto) {
+                if (column == "number" || column == "settled" || column == "outcome" || column == "reason" ||
+                    column == "claimed_at" || column == "completed_at" || column == "run_id" || column == "run_state") {
+                    mask |= uint64_t{1} << i;
+                }
+            });
+            return mask;
+        }();
+        return (columns & visible) != 0;
+    }
     void timelinePatch(Json& patch, const State& state, const Changes& changes, const Options& options) {
         Changes facts(state);
         std::set<Id> builds, writers;
@@ -316,15 +329,7 @@ namespace coreci {
         }
         for (const auto& [id, edit] : changes.delta<Attempt>()) {
             const auto& a = state.rows<Attempt>().at(id);
-            bool visible = false;
-            Attempt::bind([&](unsigned i, std::string_view column, auto) {
-                if ((edit.columns & (uint64_t{1} << i)) &&
-                    (column == "number" || column == "settled" || column == "outcome" || column == "reason" || column == "claimed_at" ||
-                     column == "completed_at" || column == "run_id" || column == "run_state")) {
-                    visible = true;
-                }
-            });
-            if (visible) {
+            if (dashboardAttemptChanged(edit.columns)) {
                 if (a.document->request) {
                     builds.insert(a.document->request->item_id);
                 }

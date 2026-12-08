@@ -168,6 +168,7 @@ if(CORECI_WITH_SNODEC)
         DispatchTitles
         DashboardGuidance
         Http_SseCoalescing
+        Http_SseUnchangedRun
         Http_SseExpiry
         Http_SseRevocation
         Http_SseKeepalive

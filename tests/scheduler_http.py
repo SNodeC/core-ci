@@ -95,6 +95,54 @@ def check_sse_coalescing(fx, cli):
             stream.close()
 
 
+def check_sse_unchanged_run(fx, cli):
+    fx.sources["owner/a"]["targets"] = ["t1"]
+    assert fx.webhook("owner/a") == 200
+    run, build = fx.dispatches.get(timeout=12)
+    owner = dict(attempt=int(build["attempt"]), run_id=run, run_attempt=1)
+    assert fx.callback(build, "claim", **owner).status == 200
+    fx.runs[run].update(status="in_progress")
+    path = f"/repos/Fixture/Workflows/actions/runs/{run}/attempts/1"
+    with sse_clock(fx) as (freeze, wall):
+        freeze()
+        stream = Stream(fx)
+        try:
+            assert stream.next()[1] == "snapshot"
+            for second in (2, 4):
+                before = fx.api_requests.count(path)
+                freeze(wall + second * 1_000_000_000)
+                assert eventually(lambda: fx.api_requests.count(path) > before)
+                freeze(wall + second * 1_000_000_000 + 251_000_000)
+                assert stream.messages.empty()
+            def poll_deadline():
+                return subprocess.check_output([*cli, "probe", "-Nse", "SELECT poll_at FROM attempts LIMIT 1"], text=True).strip()
+
+            before, deadline = fx.api_requests.count(path), poll_deadline()
+            with fx.run_lock:
+                freeze(wall + 6_000_000_000)
+                assert eventually(lambda: fx.api_requests.count(path) > before)
+                assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+                joined = Stream(fx)
+            try:
+                assert joined.next()[2]["paused"]
+                assert eventually(lambda: poll_deadline() != deadline)
+                freeze(wall + 6_251_000_000)
+                _, kind, data = stream.next()
+                assert kind == "patch" and len(data["dispatch_changes"]) == 1
+                assert not {"attempts", "writer"} & data.keys()
+                assert joined.messages.empty()
+            finally:
+                joined.close()
+            assert fx.callback(build, "report", **owner, status="finished", outcome="failed", reason="compiler failed").status == 200
+            freeze(wall + 7_000_000_000)
+            _, kind, data = stream.next()
+            assert kind == "patch"
+            changes = data["timeline_changes"]["a/1.0.0/t1"]
+            assert [row["state"] for row in changes.values()] == ["failed"]
+        finally:
+            stream.close()
+
+
 def check_sse_expiry(fx, _):
     fx.token_lifetime = 10
     assert fx.request("/").status == 200
@@ -1260,7 +1308,7 @@ if __name__ == "__main__":
     mode = sys.argv[2] if len(sys.argv) > 2 else "Http"
     failures = {"Http_Dispatch_4xx": 422, "Http_Dispatch_5xx": 503, "Http_Dispatch_Connection": 0}
     streams = {"Http_SseCoalescing": check_sse_coalescing, "Http_SseExpiry": check_sse_expiry,
-               "Http_SseRevocation": check_sse_revocation, "Http_SseKeepalive": check_sse_keepalive}
+               "Http_SseUnchangedRun": check_sse_unchanged_run, "Http_SseRevocation": check_sse_revocation, "Http_SseKeepalive": check_sse_keepalive}
     if mode == "Http_Recovery":
         check_recovery(build)
     elif mode == "Http_Auth":
