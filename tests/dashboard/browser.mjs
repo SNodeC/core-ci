@@ -93,6 +93,15 @@ try {
     const repo = await evaluate(`decodeURIComponent(document.querySelector(${JSON.stringify(repoLink)}).hash.split("/")[2])`);
     const scope = await evaluate(`document.querySelector(${JSON.stringify(releaseLink)}).hash.slice(10)`);
     assert(!await evaluate('$("content").querySelector("button, dialog, input")'));
+    await waitFor('!$("timeline-views").hidden && $("tl-matrix").tBodies.length');
+    const chooseWindow = value => evaluate(`$("window-choice").value=${JSON.stringify(value)};$("window-choice").dispatchEvent(new Event("change"))`);
+    await chooseWindow("all");
+    await waitFor('new URL(location.href).searchParams.get("window")==="all" && !$("timeline-views").hidden');
+    await evaluate('$("since-time").value="2099-01-01T00:00:00"');
+    await chooseWindow("since");
+    await waitFor('$("timeline-notice").textContent==="No builds in this window." && $("timeline-views").hidden');
+    await chooseWindow("active");
+    await waitFor('!$("timeline-views").hidden && $("tl-matrix").querySelector(".tl-cell")');
     await capture("overview");
     const allBuilds = 'a[href="#/builds/all"]';
     const total = await evaluate(`parseInt(document.querySelector('${allBuilds}').textContent)`);
@@ -121,8 +130,14 @@ try {
     assert.deepEqual(await evaluate('Array.from($("content").querySelectorAll("thead th"),th=>th.textContent)'),
         ["#","Dispatched","Claimed","Finished","Outcome","GitHub run"]);
     await capture("build");
+    await waitFor('!$("timeline-views").hidden && $("tl-repos").firstChild');
+    await evaluate('$("tl-first").click();$("tl-zoom-in").click();$("tl-repos").firstChild.click()');
+    const viewState = '({href:location.href,time:$("tl-time").value,transform:$("tl-scene").getAttribute("transform"),fold:$("tl-repos").firstChild.getAttribute("aria-expanded")})';
+    const linkedView = await evaluate(viewState);
     await command("Page.reload");
     await waitFor(`document.getElementById("page-title")?.textContent === ${JSON.stringify(first)} && $("content").textContent.includes("Dependencies")`);
+    await waitFor('!$("timeline-views").hidden && $("tl-repos").firstChild');
+    assert.deepEqual(await evaluate(viewState),linkedView);
     await evaluate("window.initialStream = events");
     await follow(".brand","Overview");
     const key = archive ? "published" : "waiting";
