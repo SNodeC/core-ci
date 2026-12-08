@@ -183,7 +183,8 @@ export async function checkTimeline(evaluate, waitFor) {
     assert.equal(await evaluate('$("tl-repos").firstChild.getAttribute("aria-expanded")'), "true");
     await click("tl-fit");
     await click("tl-live");
-    await evaluate("window.historyBeforePatch=historyRequests;finishTimelineBuild()");
+    await evaluate("window.focusedTarget="+cell("package")+";focusedTarget.focus();window.historyBeforePatch=historyRequests;finishTimelineBuild()");
+    assert(await evaluate("document.activeElement===focusedTarget && focusedTarget.isConnected"));
     await waitFor(cell("package") + '.getAttribute("aria-label").endsWith("To publish")');
     assert.equal(await evaluate("historyRequests"), await evaluate("historyBeforePatch"));
 }

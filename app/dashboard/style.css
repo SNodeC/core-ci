@@ -41,7 +41,7 @@ footer {
 header {
   background: var(--page);
   border-bottom: 1px solid var(--rule);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .brand {
   font-size: 17px;
@@ -50,7 +50,7 @@ header {
 }
 nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 9px;
 }
 #connection {
@@ -84,7 +84,7 @@ h1 {
   font-size: 25px;
   letter-spacing: -0.4px;
   margin-bottom: 8px;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 h2 {
   font-size: 17px;
@@ -114,23 +114,34 @@ summary:focus-visible {
   outline: 2px solid #1972b3;
   outline-offset: 2px;
 }
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 22px;
+.section-body, .scroll, #tl-detail, #tl-lanes, .commands, #tl-counts, #notice, #tl-repos {
+  overflow: auto;
+  scrollbar-gutter: stable;
 }
-.layout > *,
-aside {
-  min-width: 0;
+.section-body {
+  height: 224px;
 }
-aside {
-  border-top: 1px solid var(--rule);
-  overflow-wrap: anywhere;
+.repositories .section-body {
+  height: calc(min(var(--rows), 13) * 28px + 17px);
 }
-.scroll {
-  overflow-x: auto;
-  max-width: 100%;
+#attention .section-body {
+  height: calc(6 * 28px + 17px);
 }
+.build-status .section-body, .dependencies .section-body, .dependents .section-body {
+  height: 84px;
+}
+#operations .section-body, .build-record .section-body {
+  height: 150px;
+}
+table { table-layout: fixed; }
+thead { position: sticky; top: 0; z-index: 1; }
+tr { height: 28px; }
+td, th {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.section-body > a, .build-status .section-body > span { display: block; }
 table {
   background: var(--page);
   border-collapse: collapse;
@@ -149,53 +160,50 @@ th {
   color: var(--muted);
 }
 td {
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 .statusline {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  height: 52px;
+  gap: 12px;
   border-bottom: 1px solid var(--rule);
   padding: 7px 0;
   color: var(--muted);
 }
-.statusline a,
-.arches a,
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.dot {
+.statusline a, .arches a, .build-status .section-body > * {
   display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.statusline a { width: 15ch; }
+.statusline a:first-child { width: 17ch; }
+.statusline a[href="#/dispatch"] { width: 38ch; }
+.arches a { width: 20ch; }
+.build-status .section-body > * { display: block; }
+.indicator { background: none; }
+.indicator::before {
+  content: "";
+  display: inline-block;
+  margin-right: 5px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: #8996a0;
-  flex: none;
 }
-.waiting {
-  background: transparent;
-  border: 1.5px solid #b3bec4;
-}
-.active {
-  background: #257de0;
-}
-.built {
-  background: #e89a00;
-}
-.failed,
-.blocked {
-  background: #d9363e;
-}
-.published {
-  background: #2f8f5b;
-}
+.waiting::before { background: transparent; border: 1.5px solid #b3bec4; }
+.active::before, .progress .active { background: #257de0; }
+.built::before, .progress .built { background: #e89a00; }
+.failed::before, .blocked::before, .progress .failed { background: #d9363e; }
+.published::before, .progress .published { background: #2f8f5b; }
 .progress {
   display: inline-flex;
   vertical-align: middle;
-  width: clamp(42px, 8vw, 130px);
+  width: clamp(12px, calc(100% - 7ch), 130px);
   height: 7px;
   background: #edf0f1;
   overflow: hidden;
@@ -207,25 +215,15 @@ td {
 .progress .ready {
   background: #8996a0;
 }
-.slots {
+.commands, form {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  margin: 4px 0;
-}
-.slots i {
-  height: 9px;
-  width: 9px;
-  border-radius: 1px;
-}
-.arches,
-.commands,
-form {
-  display: flex;
+  white-space: nowrap;
   gap: 6px 12px;
-  flex-wrap: wrap;
   align-items: center;
 }
+.arches a + a { margin-left: 12px; }
+.targets table { width: max-content; min-width: 100%; }
+#tl-repos, .commands { height: 55px; }
 dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -236,7 +234,7 @@ dt {
 }
 dd {
   margin: 0;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
 ul {
   padding-left: 16px;
@@ -259,8 +257,8 @@ select {
 button {
   margin: 4px 5px 3px 0;
 }
+#notice, #timeline-notice { height: 22px; white-space: nowrap; overflow: auto; }
 #notice:not(:empty) {
-  padding: 6px;
   background: #fff4d5;
 }
 .stale #connection {
@@ -272,16 +270,6 @@ button {
 a:hover,
 a:focus-visible {
   text-decoration: underline;
-}
-aside ul {
-  list-style: none;
-  padding: 0;
-  background: var(--page);
-}
-aside li {
-  margin: 0;
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--rule);
 }
 body:has(.statusline) h1 {
   position: absolute;
@@ -368,10 +356,10 @@ button:disabled {
   opacity: 0.18;
 }
 #tl-lanes {
-  display: grid;
-  gap: 2px;
+  height: calc(min(var(--rows, 1), 21) * 24px);
 }
 .tl-lane {
+  height: 24px;
   display: grid;
   grid-template-columns: 4em minmax(6em, 28%) minmax(0, 1fr);
   gap: 8px;
@@ -390,7 +378,20 @@ button:disabled {
   min-width: 1px;
   border-radius: 2px;
 }
+.matrix-window {
+  height: calc(13 * 28px + 16px);
+  overflow-x: scroll;
+}
+#tl-matrix tbody th:first-child, #tl-matrix thead th:first-child {
+  position: sticky;
+  left: 0;
+  width: 14em;
+  max-width: 14em;
+  background: var(--panel);
+}
+#tl-matrix thead th:first-child { z-index: 2; }
 #tl-matrix {
+  table-layout: auto;
   width: max-content;
 }
 .tl-job {
@@ -427,7 +428,7 @@ button:disabled {
 }
 #tl-detail {
   white-space: pre-line;
-  min-height: 1.5em;
+  height: 66px;
 }
 #tl-live[aria-pressed="true"] {
   border-color: #2f8f5b;
@@ -442,7 +443,8 @@ button:disabled {
 
 #tl-counts {
   display: flex;
-  flex-wrap: wrap;
+  height: 40px;
+  white-space: nowrap;
   gap: 12px;
 }
 .tl-key {
@@ -452,3 +454,11 @@ button:disabled {
   margin-right: 4px;
   border-radius: 2px;
 }
+.statusline > a, #tl-counts > span, .commands > * { flex: none; }
+#tl-play { width: 5em; }
+#connection { width: 9em; text-align: right; }
+#stamp { min-width: 15em; }
+header { height: 44px; overflow: auto; white-space: nowrap; }
+h1, h2, h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timeline-heading { display: flex; align-items: center; gap: 12px; }
+.timeline-heading h3 { flex: none; }

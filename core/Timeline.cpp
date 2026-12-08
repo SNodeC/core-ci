@@ -148,8 +148,12 @@ namespace coreci {
             }
             return row;
         }
-        Json occupancy(const Stored<Attempt>& a) {
-            return {{"id", a.id}, {"start", a.dispatched_at}, {"end", nullable(a.completed_at)}, {"kind", label(a.document->kind)}};
+        Json occupancy(const State& state, const Stored<Attempt>& a) {
+            Json row{{"id", a.id}, {"start", a.dispatched_at}, {"end", nullable(a.completed_at)}, {"kind", label(a.document->kind)}};
+            if (a.document->request) {
+                row["item"] = buildKey(state, *a.document->request->node);
+            }
+            return row;
         }
         bool recent(const Node& n, Time since, bool active) {
             bool include = active && n.item.state != ItemState::Published;
@@ -273,7 +277,7 @@ namespace coreci {
                 if (a.document->publication) {
                     result["publications"].push_back(writerFacts(state, options, a));
                 } else if (!a.document->request || !seen.contains(a.document->request->item_id)) {
-                    result["other"].push_back(occupancy(a));
+                    result["other"].push_back(occupancy(state, a));
                 }
             }
         }
@@ -320,7 +324,7 @@ namespace coreci {
                 if (a.document->publication) {
                     writers.insert(id);
                 } else if (!a.document->request) {
-                    patch["timeline_slots"][std::to_string(id)] = occupancy(a);
+                    patch["timeline_slots"][std::to_string(id)] = occupancy(state, a);
                 }
             }
         }

@@ -99,14 +99,14 @@ try {
     await waitFor('new URL(location.href).searchParams.get("window")==="all" && !$("timeline-views").hidden');
     await evaluate('$("since-time").value="2099-01-01T00:00:00"');
     await chooseWindow("since");
-    await waitFor('$("timeline-notice").textContent==="No builds in this window." && $("timeline-views").hidden');
+    await waitFor('$("timeline-notice").textContent==="No builds in this window." && !$("timeline-views").hidden && !$("tl-matrix").tBodies[0].rows.length');
     await chooseWindow("active");
     await waitFor('!$("timeline-views").hidden && $("tl-matrix").querySelector(".tl-cell")');
     await capture("overview");
     const allBuilds = 'a[href="#/builds/all"]';
     const total = await evaluate(`parseInt(document.querySelector('${allBuilds}').textContent)`);
     await follow(allBuilds,"All builds");
-    assert.equal(await evaluate('document.querySelectorAll("main tbody tr").length'),total);
+    assert.equal(await evaluate('document.querySelectorAll("#content tbody tr").length'),total);
     await follow(".brand","Overview");
     const scoped = '#content td a[href^="#/builds/"]';
     await waitFor(`Array.from(document.querySelectorAll('${scoped}')).some(a=>Number(a.textContent)>0)`);
@@ -116,8 +116,8 @@ try {
     const filteredRelease = stateURL.split("/").slice(3).join("/");
     assert(filteredRelease);
     await follow('a[href="'+stateURL+'"]',stateLabel);
-    assert.equal(await evaluate('document.querySelectorAll("main tbody tr").length'),count);
-    assert(await evaluate(`Array.from(document.querySelectorAll('tbody a')).every(a=>a.hash.startsWith('#/build/${filteredRelease}/'))`));
+    assert.equal(await evaluate('document.querySelectorAll("#content tbody tr").length'),count);
+    assert(await evaluate(`Array.from(document.querySelectorAll('#content tbody a')).every(a=>a.hash.startsWith('#/build/${filteredRelease}/'))`));
     await follow(".brand","Overview");
     await follow(repoLink,repo);
     await capture("repository");
@@ -145,6 +145,7 @@ try {
     await waitFor(`document.querySelector(${JSON.stringify(buildLink)})`);
     await capture("filtered");
     await follow(".brand","Overview");
+    await waitFor(`document.querySelector('#tl-lanes a[href="#/publication"]')`);
     await follow('a[href="#/publication"]',"Publication");
     if (!archive) { assert(await evaluate(`$("content").querySelector('a[href$="/runs/${publicationRun}"]') !== null`)); }
     await capture("publication");
@@ -154,16 +155,16 @@ try {
     await capture("dispatch");
     await follow(".brand","Overview");
     if (!archive) {
-        const failed = await evaluate('document.querySelector("main section tbody a").hash.slice(8)');
-        await follow('main section tbody a',failed);
+        const failed = await evaluate('document.querySelector("#attention tbody a").hash.slice(8)');
+        await follow('#attention tbody a',failed);
         await waitFor('$("content").innerText.includes("Package tests failed")');
         assert.deepEqual(await evaluate('Array.from($("content").querySelectorAll("button"),b=>b.textContent)'),["Retry","Acknowledge"]);
         await capture("failed-build");
         await evaluate('[...$("content").querySelectorAll("button")].find(b=>b.textContent==="Acknowledge").click()');
         await waitFor('$("content").innerText.includes("Acknowledged") && ![...$("content").querySelectorAll("button")].some(b=>b.textContent==="Acknowledge")');
         await follow(".brand","Overview");
-        assert.doesNotMatch(await evaluate('$("content").textContent'),/Needs attention/);
-        await follow(`aside a[href="#/build/${id}"]`,id);
+        assert.match(await evaluate('$("attention").innerText'),/Nothing needs attention/);
+        await follow(`#tl-lanes a[href="#/build/${id}"]`,id);
         assert.match(await evaluate('$("content").innerText'),/Building/);
         await capture("running-build");
         assert(await evaluate("events === window.initialStream"));

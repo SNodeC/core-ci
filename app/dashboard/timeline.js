@@ -49,7 +49,7 @@ const Timeline = (() => {
     function svg(tag, attributes = {}, text) {
         const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
         for (const [k, v] of Object.entries(attributes)) {
-            node.setAttribute(k, v);
+            attribute(node,k, v);
         }
         if (text !== undefined) {
             node.textContent = text;
@@ -317,7 +317,7 @@ const Timeline = (() => {
         for (const b of buildRows.values()) {
             if (!scopeIds.has(b.id)) {
                 for (const a of b.attempts) {
-                    bars.push({ id: a.id, start: a.dispatched_at, end: a.completed_at, kind: "build" });
+                    bars.push({ id: a.id, start: a.dispatched_at, end: a.completed_at, item:b.id, kind: "build" });
                     included.add(a.id);
                 }
             }
@@ -426,10 +426,13 @@ const Timeline = (() => {
         const rowHeight = Math.max(46, ...[...incoming.values()].map((list) => 15 * list.length + 20));
         const h = Math.max(140, ...[...cols.values()].map((col) => col.length * rowHeight + 24));
         const width = Math.max(w, Math.max(1, cols.size) * 330);
-        host.setAttribute("viewBox", "0 0 " + width + " " + h);
-        host.style.height = Math.round((h * w) / width) + "px";
-        const scene = svg("g", { id: "tl-scene" });
-        host.replaceChildren(scene);
+        attribute(host,"viewBox", "0 0 " + width + " " + h);
+        let scene = el("tl-scene");
+        if (!scene) {
+            scene = svg("g",{id:"tl-scene"});
+            scene.append(svg("g"),svg("g"));
+            host.append(scene);
+        }
         graphNodes = [];
         graphEdges = [];
         for (const [i, col] of cols) {
@@ -440,59 +443,36 @@ const Timeline = (() => {
                 }),
             );
         }
-        for (const edge of edges) {
-            const p = pos.get(edge.from),
-                c = pos.get(edge.to),
-                x = p.x + 174,
-                y = p.y + 16,
-                x2 = c.x,
-                y2 = c.y + 16,
-                m = (x + x2) / 2;
-            const group = svg("g"),
-                line = svg("path", {
-                    d: "M" + x + "," + y + " C" + m + "," + y + " " + m + "," + y2 + " " + x2 + "," + y2,
-                    class: "edge",
-                });
-            const siblings = incoming.get(edge.to);
-            const label = svg("text", {
-                x: x2 - 8,
-                y: y2 - 4 + 15 * (siblings.indexOf(edge) - (siblings.length - 1) / 2),
-                "text-anchor": "end",
-                class: "readiness",
-            });
-            group.append(line, label);
-            scene.append(group);
-            graphEdges.push({ edge, group, line, label });
-        }
-        for (const g of groups) {
-            const p = pos.get(g.key),
-                fold = collapsed.has(g.key);
-            const n = svg(
-                fold ? "g" : "a",
-                fold ? { role: "button", tabindex: 0 } : { href: url("release", ...g.key.split("/")) },
-            );
-            n.setAttribute("transform", "translate(" + p.x + " " + p.y + ")");
-            n.append(
-                svg("rect", { width: 174, height: 32, rx: 4, fill: "var(--page)", stroke: "var(--rule)" }),
-                svg("text", { x: 6, y: 15 }, g.label),
-            );
-            const stateBar = svg("g", { transform: "translate(6 21)" });
-            n.append(stateBar);
-            scene.append(n);
-            n.onmouseenter = () => trace(g.key);
-            n.onmouseleave = () => trace(null);
-            n.onfocus = () => trace(g.key);
-            n.onblur = () => trace(null);
+        syncRows(scene.firstChild,edges,e=>JSON.stringify([e.from,e.to,e.pkg]),()=>{
+            const group = svg("g");
+            group.append(svg("path"),svg("text",{"text-anchor":"end",class:"readiness"}));
+            return group;
+        },(group,edge)=>{
+            const p = pos.get(edge.from), c = pos.get(edge.to), x = p.x+174, y = p.y+16, y2 = c.y+16, m = (x+c.x)/2;
+            const line = group.firstChild, label = group.lastChild, siblings = incoming.get(edge.to);
+            attribute(line,"d","M"+x+","+y+" C"+m+","+y+" "+m+","+y2+" "+c.x+","+y2);
+            attribute(label,"x",c.x-8);
+            attribute(label,"y",y2-4+15*(siblings.indexOf(edge)-(siblings.length-1)/2));
+            graphEdges.push({edge,group,line,label});
+        });
+        syncRows(scene.lastChild,groups,g=>g.key,g=>{
+            const fold = collapsed.has(g.key);
+            const node = svg(fold ? "g" : "a",fold ? {role:"button",tabindex:0} : {href:url("release",...g.key.split("/"))});
+            node.append(svg("rect",{width:174,height:32,rx:4,fill:"var(--page)",stroke:"var(--rule)"}),
+                svg("text",{x:6,y:15}),svg("g",{transform:"translate(6 21)"}));
+            node.onmouseenter = node.onfocus = ()=>trace(g.key);
+            node.onmouseleave = node.onblur = ()=>trace(null);
             if (fold) {
-                n.onclick = () => toggle(g.key);
-                n.onkeydown = (e) => {
-                    if (e.key === "Enter") {
-                        toggle(g.key);
-                    }
-                };
+                node.onclick = ()=>toggle(g.key);
+                node.onkeydown = e=>{ if (e.key==="Enter") { toggle(g.key); } };
             }
-            graphNodes.push({ g, stateBar });
-        }
+            return node;
+        },(node,g)=>{
+            const p = pos.get(g.key);
+            attribute(node,"transform","translate("+p.x+" "+p.y+")");
+            writeText(node.children[1],g.label);
+            graphNodes.push({g,stateBar:node.lastChild});
+        });
         transform();
         trace(hover);
     }
@@ -569,52 +549,37 @@ const Timeline = (() => {
                 cell.builds.some((row) => ids.has(row.id)),
             );
         }
-        el("tl-detail").textContent = cellDetail(builds, cursor);
+        const detail = cellDetail(builds,cursor);
+        writeText(el("tl-detail"),detail);
+        const selected = matrixCells.find(c=>c.b.id===b.id);
+        if (selected) { selected.link.title = detail; }
     }
-    function drawMatrix() {
+    function drawMatrix(keepOrder) {
         matrixCells = [];
-        const table = el("tl-matrix"),
-            header = document.createElement("thead"),
-            tr = document.createElement("tr"),
-            body = document.createElement("tbody");
-        tr.append(element("th", "Release"), element("th", "Published"));
-        const platforms = Map.groupBy(
-            targets,
-            (target) => snapshot.platforms[target]?.distribution_label || snapshot.platforms[target]?.distribution || target,
-        );
+        const table = el("tl-matrix");
+        const platforms = Map.groupBy(targets,target=>snapshot.platforms[target]?.distribution_label || snapshot.platforms[target]?.distribution || target);
         const ordered = [...platforms.values()].flat();
-        for (const [platform, entries] of platforms) {
-            const th = element("th", platform);
-            th.scope = "colgroup";
-            th.colSpan = entries.length;
-            th.title = entries.join("\n");
-            tr.append(th);
-        }
-        header.append(tr);
-        for (const g of groups) {
-            const tr = element("tr");
-            g.published = element("td");
-            tr.append(element("th", g.label), g.published);
-            for (const target of ordered) {
-                const td = element("td"),
-                    builds = g.targets.get(target);
-                if (builds) {
-                    const b = builds[0],
-                        link = anchor("", buildURL(b.id), "tl-cell");
-                    link.setAttribute("aria-label", b.id);
-                    link.onmouseenter = link.onfocus = () => {
-                        link.title = cellDetail(builds, cursor);
-                        selectCell(b, builds);
-                    };
-                    link.onpointerdown = () => selectCell(b, builds);
-                    td.append(link);
-                    matrixCells.push({ link, b, builds });
+        const headers = [["Release",[]],["Published",[]],...platforms];
+        syncRows(table.tHead.rows[0],headers,([name])=>name,createTag("th"),(th,[name,entries])=>{
+            writeText(th,name);
+            attribute(th,"colspan",entries.length || 1);
+            attribute(th,"scope",entries.length ? "colgroup" : "col");
+            attribute(th,"title",entries.join("\n"));
+        });
+        syncRows(table.tBodies[0],groups,g=>g.key,createTag("tr"),(tr,g)=>{
+            syncRows(tr,["","published",...ordered],identity,key=>element(key ? "td" : "th"),(td,key)=>{
+                if (!key) { writeText(td,g.label); }
+                else if (key==="published") { g.published = td; }
+                else {
+                    const builds = g.targets.get(key) || [];
+                    syncRows(td,builds.slice(0,1),b=>b.id,b=>anchor("",buildURL(b.id),"tl-cell"),(link,b)=>{
+                        link.onmouseenter = link.onfocus = ()=>selectCell(b,builds);
+                        link.onpointerdown = ()=>selectCell(b,builds);
+                        matrixCells.push({link,b,builds});
+                    });
                 }
-                tr.append(td);
-            }
-            body.append(tr);
-        }
-        table.replaceChildren(header, body);
+            });
+        },keepOrder);
     }
     const percent = (t) => (100 * (t - left)) / Math.max(1, right - left);
     function drawTime() {
@@ -644,24 +609,22 @@ const Timeline = (() => {
             path += " V" + y(count);
         }
         path += " H" + w + " V91 Z";
-        axis.setAttribute("viewBox", "0 0 " + w + " 128");
-        axis.replaceChildren(svg("path", { d: path, fill: colors.Building, opacity: 0.8 }));
-        for (const p of publications.values()) {
-            const b = x(p.dispatched_at),
-                end = x(p.completed_at ?? asOf);
-            if (end > b) {
-                axis.append(
-                    svg("rect", { x: b, y: 95, width: Math.max(1, end - b), height: 5, fill: colors["To publish"] }),
-                );
-            }
+        attribute(axis,"viewBox", "0 0 " + w + " 128");
+        if (!axis.firstChild) {
+            axis.append(svg("path",{fill:colors.Building,opacity:.8}),svg("g"),svg("text",{x:3,y:119}),
+                svg("text",{y:119,"text-anchor":"end"}),svg("line",{y1:1,y2:102,stroke:"var(--ink)","stroke-width":2}));
         }
-        axis.append(
-            svg("text", { x: 3, y: 119 }, clock(left)),
-            svg("text", { x: w - 3, y: 119, "text-anchor": "end" }, clock(right)),
-        );
-        axisCursor = svg("line", { y1: 1, y2: 102, stroke: "var(--ink)", "stroke-width": 2 });
-        axis.append(axisCursor);
-        el("tl-range").textContent = duration(right - left) + " visible · " + cap + " slots";
+        attribute(axis.firstChild,"d",path);
+        syncRows(axis.children[1],[...publications.values()].filter(p=>x(p.completed_at ?? asOf)>x(p.dispatched_at)),
+            p=>p.id,()=>svg("rect",{y:95,height:5,fill:colors["To publish"]}),(rect,p)=>{
+                attribute(rect,"x",x(p.dispatched_at));
+                attribute(rect,"width",Math.max(1,x(p.completed_at ?? asOf)-x(p.dispatched_at)));
+            });
+        writeText(axis.children[2],clock(left));
+        attribute(axis.children[3],"x",w-3);
+        writeText(axis.children[3],clock(right));
+        axisCursor = axis.lastChild;
+        writeText(el("tl-range"),duration(right-left)+" visible · "+cap+" slots");
     }
     function drawLanes() {
         const endAt = [],
@@ -682,53 +645,33 @@ const Timeline = (() => {
             }
         }
         const host = el("tl-lanes");
-        host.replaceChildren();
+        const count = Math.max(cap,lanes.length);
+        host.style.setProperty("--rows",cap+1);
         laneLabels = [];
-        const draw = (name, list) => {
-            const track = element("div", undefined, "tl-track");
-            for (const b of list) {
-                const end = b.end ?? asOf;
-                if (end >= left && b.start <= right) {
-                    const bar = element("i");
-                    bar.style.left = Math.max(0, percent(b.start)) + "%";
-                    bar.style.width = Math.max(0, Math.min(100, percent(end)) - Math.max(0, percent(b.start))) + "%";
-                    bar.style.background = b.build
-                        ? b.attempt.completed_at != null && b.attempt.outcome !== "built"
-                            ? colors.Failed
-                            : colors.Building
-                        : b.kind === "publish" || b.kind === "restore"
-                          ? colors["To publish"]
-                          : colors.Queued;
-                    bar.title =
-                        (b.build
-                            ? b.build.id + " · r" + b.attempt.revision + " #" + b.attempt.number
-                            : b.publication
-                              ? "Publication " + b.publication.number
-                              : b.kind) +
-                        " · " +
-                        clock(b.start) +
-                        " – " +
-                        (b.end == null ? "running" : clock(b.end));
-                    track.append(bar);
-                }
-            }
-            const lane = element("div", undefined, "tl-lane"),
-                label = element("span", undefined, "tl-job");
-            lane.append(element("span", name), label, track);
-            host.append(lane);
-            laneLabels.push({ label, list });
-        };
-        draw("Writer", writer);
-        for (let i = 0; i < Math.max(lanes.length, cap - (writer.length ? 1 : 0)); i++) {
-            draw("Slot " + (i + 1), lanes[i] || []);
-        }
+        syncRows(host,[writer,...Array.from({length:count},(_,i)=>lanes[i] || [])],position,()=>{
+            const lane = container("div",element("span"),element("a",undefined,"tl-job"),element("div",undefined,"tl-track"));
+            lane.className = "tl-lane";
+            return lane;
+        },(lane,list,i)=>{
+            writeText(lane.firstChild,i ? "Slot "+i : "Writer");
+            const label = lane.children[1];
+            laneLabels.push({label,list});
+            syncRows(lane.lastChild,list.filter(b=>(b.end ?? asOf)>=left && b.start<=right),b=>b.id,createTag("i"),(bar,b)=>{
+                bar.style.left = Math.max(0,percent(b.start))+"%";
+                bar.style.width = Math.max(0,Math.min(100,percent(b.end ?? asOf))-Math.max(0,percent(b.start)))+"%";
+                bar.style.background = b.build ? b.attempt.completed_at != null && b.attempt.outcome!=="built" ? colors.Failed : colors.Building
+                    : b.kind==="build" ? colors.Queued : colors["To publish"];
+                const job = b.build ? b.build.id+" · r"+b.attempt.revision+" #"+b.attempt.number : b.publication ? "Publication "+b.publication.number : b.item || b.kind;
+                bar.title = job+" · "+clock(b.start)+" – "+(b.end==null ? "running" : clock(b.end));
+            });
+        });
     }
     function paint() {
         const t = Math.floor(cursor);
         if (axisCursor) {
             const x = ((el("tl-axis").viewBox.baseVal.width || 1) * percent(cursor)) / 100;
-            axisCursor.setAttribute("x1", x);
-            axisCursor.setAttribute("x2", x);
+            attribute(axisCursor,"x1", x);
+            attribute(axisCursor,"x2", x);
         }
         if (lastDraw !== t || dirty) {
             paintStates(t);
@@ -741,26 +684,21 @@ const Timeline = (() => {
             el("tl-time").value = localDate(t);
         }
         el("tl-play").textContent = playing ? "Pause" : "Run";
-        el("tl-live").setAttribute("aria-pressed", String(live));
+        attribute(el("tl-live"),"aria-pressed", String(live));
         const states = new Map(rows.map((b) => [b.id, stateAt(b, t)])),
             counts = new Map();
         for (const value of states.values()) {
             counts.set(value, (counts.get(value) || 0) + 1);
         }
-        el("tl-counts").replaceChildren(
-            ...Object.keys(colors)
-                .filter((state) => counts.has(state))
-                .map((state) => {
-                    const marker = element("i", undefined, "tl-key");
-                    marker.style.background = colors[state];
-                    return container("span", marker, state + " " + counts.get(state));
-                }),
-        );
+        syncRows(el("tl-counts"),Object.keys(colors),identity,()=>container("span",element("i",undefined,"tl-key"),element("span")),(key,state)=>{
+            key.firstChild.style.background = colors[state];
+            writeText(key.lastChild,state+" "+(counts.get(state) || 0));
+        });
         for (const { link, b } of matrixCells) {
             const state = states.get(b.id);
             link.style.background = state === "Waiting" ? "transparent" : colors[state];
             link.style.border = state === "Waiting" ? "2px solid " + colors.Waiting : "0";
-            link.setAttribute("aria-label", b.id + " · " + state);
+            attribute(link,"aria-label", b.id + " · " + state);
         }
         for (const { g, stateBar } of graphNodes) {
             const dist = new Map();
@@ -768,14 +706,15 @@ const Timeline = (() => {
                 const s = states.get(b.id);
                 dist.set(s, (dist.get(s) || 0) + 1);
             }
-            g.published.textContent = (dist.get("Published") || 0) + "/" + g.builds.length;
+            writeText(g.published,(dist.get("Published") || 0)+"/"+g.builds.length);
             let start = 0;
-            stateBar.replaceChildren();
-            for (const [s, n] of dist) {
-                const width = (156 * n) / g.builds.length;
-                stateBar.append(svg("rect", { x: start, y: 0, width, height: 5, fill: colors[s] }));
+            syncRows(stateBar,[...dist],([s])=>s,()=>svg("rect",{y:0,height:5}),(rect,[s,n])=>{
+                const width = 156*n/g.builds.length;
+                attribute(rect,"x",start);
+                attribute(rect,"width",width);
+                attribute(rect,"fill",colors[s]);
                 start += width;
-            }
+            });
         }
         for (const { edge, line, label } of graphEdges) {
             let k = 0,
@@ -790,39 +729,45 @@ const Timeline = (() => {
                     }
                 }
             }
-            label.textContent = edge.pkg + " " + k + "/" + n;
-            line.setAttribute("class", "edge " + (n && n === k ? "open" : k ? "partial" : "closed"));
+            writeText(label,edge.pkg+" "+k+"/"+n);
+            attribute(line,"class", "edge " + (n && n === k ? "open" : k ? "partial" : "closed"));
         }
-        for (const { label, list } of laneLabels) {
-            const b = list.findLast((b) => b.start <= t && (b.end == null || b.end > t));
-            label.textContent = b
-                ? b.build
-                    ? b.build.id + " · r" + b.attempt.revision + " #" + b.attempt.number
-                    : b.publication
-                      ? "Publication " + b.publication.number
-                      : b.kind === "restore"
-                        ? "Restore"
-                        : "Other build"
-                : "Idle";
-            label.title = label.textContent;
+        const running = b=>b.start<=t && (b.end==null || b.end>t);
+        writeText(el("tl-capacity"),(live ? snapshot.slots.length : bars.filter(running).length)+"/"+cap);
+        for (const [i,{label,list}] of laneLabels.entries()) {
+            const b = list.findLast(running), id = b?.build?.id || b?.item;
+            let name = "Idle", href = null;
+            if (i===0) {
+                const [current,next] = publicationSummary();
+                const plan = new Set(b?.publication?.plan.map(p=>p.item));
+                const waiting = [...buildRows.values()].filter(build=>!plan.has(build.id) && stateAt(build,t)==="To publish").length;
+                name = (b?.kind==="restore" ? "Restoring" : live ? current==="Idle" ? current : "Publishing "+current :
+                    b?.publication ? "Publishing №"+b.publication.number+" · "+plan.size : "Idle")+" · Next: "+(live ? next : waiting)+" builds";
+                href = url("publication");
+            } else if (id) {
+                const [pkg,v,target] = id.split("/"), platform = snapshot.platforms[target];
+                name = [pkg+" "+v,platform?.distribution_label || platform?.distribution,platform?.release,platform?.arch || target].filter(Boolean).join(" · ");
+                href = buildURL(id);
+            } else if (b) { name = "Other build"; }
+            writeText(label,name);
+            label.title = name;
+            if (href) { attribute(label,"href",href); } else { label.removeAttribute("href"); }
         }
         const cell = matrixCells.find((c) => c.b.id === selection);
         if (cell) {
             selectCell(cell.b, cell.builds);
         }
     }
-    function structure() {
+    function structure(keepOrder=false) {
         groupRows();
         drawGraph();
-        drawMatrix();
+        drawMatrix(keepOrder);
         drawTime();
         drawLanes();
-        const buttons = [...new Set(releases.map((r) => r.repository))].sort(cmp).map((repo) => {
-            const b = button((collapsed.has(repo) ? "▸ " : "▾ ") + repositoryName(repo), () => toggle(repo));
-            b.setAttribute("aria-expanded", String(!collapsed.has(repo)));
-            return b;
+        syncRows(el("tl-repos"),[...new Set(releases.map(r=>r.repository))].sort(cmp),identity,repo=>button("",()=>toggle(repo)),(b,repo)=>{
+            writeText(b,(collapsed.has(repo) ? "▸ " : "▾ ")+repositoryName(repo));
+            attribute(b,"aria-expanded",String(!collapsed.has(repo)));
         });
-        el("tl-repos").replaceChildren(...buttons);
         dirty = true;
         paint();
     }
@@ -997,8 +942,9 @@ const Timeline = (() => {
                     if (dragging) {
                         const sx = host.viewBox.baseVal.width / host.clientWidth;
                         if (isGraph) {
-                            graph.x = origin.g.x + dx * sx;
-                            graph.y = origin.g.y + dy * sx;
+                            const scale = host.getScreenCTM().a;
+                            graph.x = origin.g.x + dx / scale;
+                            graph.y = origin.g.y + dy / scale;
                             storeGraph();
                         } else if (origin.scrub) {
                             seek(left + (point(host, e).x / host.viewBox.baseVal.width) * (right - left));
@@ -1136,8 +1082,8 @@ const Timeline = (() => {
                 left = full ? lower : Math.max(lower, right - span);
             }
             el("timeline-notice").textContent = rows.length ? "" : "No builds in this window.";
-            el("timeline-views").hidden = !releases.length;
-            structure();
+            cap = snapshot.capacity ?? cap;
+            structure(true);
         }
     }
     function show(data, w) {
@@ -1178,15 +1124,13 @@ const Timeline = (() => {
         }
         el("tl-detail").textContent = "";
         el("timeline-notice").textContent = rows.length ? "" : "No builds in this window.";
-        el("timeline-views").hidden = !releases.length;
+
         recording = true;
-        if (releases.length) {
-            structure();
-        }
+        structure();
     }
     async function fetchHistory(token, w) {
         el("timeline-window").hidden = !windowed();
-        el("timeline-views").hidden = true;
+
         el("timeline-notice").textContent = "Loading Timeline…";
         try {
             const response = await fetch(
@@ -1224,7 +1168,7 @@ const Timeline = (() => {
             const host = el("timeline");
             host.hidden = !scope;
             if (!scope) {
-                el("tl-matrix").replaceChildren();
+                el("tl-matrix").tBodies[0].replaceChildren();
                 el("tl-graph").replaceChildren();
             } else {
                 await fetchHistory(token, w);

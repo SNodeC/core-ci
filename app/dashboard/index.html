@@ -4,31 +4,33 @@
 <body><header><a class="brand" href="#/">core-ci</a><nav id="crumb" aria-label="Breadcrumb"></nav>
 <span id="connection" role="status">Connecting</span><time id="stamp"></time></header>
 <main><h1 id="page-title">Overview</h1><p role="status" id="notice"></p><div id="content"></div>
-<section hidden id="operations"><h2>Operator actions</h2>
-<div class="commands"><span id="session"></span><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button>
-<label>Rollback point <select id="point"></select></label><button id="restore" disabled>Restore</button></div>
-<form id="admit"><label>Repository <input name="repo" required placeholder="owner/repository"></label>
-<label>Stable tag <input name="tag" required placeholder="v1.2.3"></label><button>Admit tag</button></form>
-<div id="restores"></div></section>
 <section id="timeline" hidden aria-labelledby="timeline-title">
 <h2 id="timeline-title">Timeline</h2>
 <div class="commands" id="timeline-window"><label>Window <select id="window-choice">
 <option value="active">Active and last 7 days</option><option value="all">All</option><option value="since">Since</option></select></label>
 <label id="since-label" hidden>Since <input id="since-time" type="datetime-local" step="1"></label></div>
 <p role="status" id="timeline-notice"></p>
-<div id="timeline-views" hidden><div class="commands transport" aria-label="Timeline playback">
+<div id="timeline-views"><div class="commands transport" aria-label="Timeline playback">
 <button id="tl-first" title="First event (Home)">First</button><button id="tl-back" title="Previous event (←)">Back</button>
 <button id="tl-play" title="Run or pause (Space)">Run</button><button id="tl-next" title="Next event (→)">Forward</button>
 <button id="tl-last" title="Last event (End)">Last</button><button id="tl-live">Live</button>
 <label>Speed <select id="tl-speed"><option value="300">5 min / s</option><option value="900">15 min / s</option><option value="3600" selected>1 h / s</option><option value="10800">3 h / s</option></select></label>
 <label>Cursor <input type="datetime-local" step="1" id="tl-time"></label></div>
 <p id="tl-counts"></p>
-<div class="commands"><h3>Slot utilisation</h3><button id="tl-fit">Fit time axis</button><span id="tl-range"></span></div>
+<div class="timeline-heading"><h3>Slot utilisation</h3><div class="commands"><button id="tl-fit">Fit time axis</button><span id="tl-range"></span></div></div>
 <svg id="tl-axis" aria-label="Slot utilisation over time"></svg>
-<div class="commands"><h3>Release dependencies</h3><button id="tl-zoom-in" aria-label="Zoom graph in">+</button><button id="tl-zoom-out" aria-label="Zoom graph out">−</button><button id="tl-graph-fit">Fit graph</button></div>
+<h3>Release × target</h3><div class="scroll matrix-window"><table id="tl-matrix"><thead><tr></tr></thead><tbody></tbody></table></div><p id="tl-detail" role="status"></p>
+<div class="timeline-heading"><h3>Release dependencies</h3><div class="commands"><button id="tl-zoom-in" aria-label="Zoom graph in">+</button><button id="tl-zoom-out" aria-label="Zoom graph out">−</button><button id="tl-graph-fit">Fit graph</button></div></div>
 <div id="tl-repos" class="commands"></div><svg id="tl-graph" aria-label="Downstream releases and target readiness"></svg>
-<h3>Runner lanes</h3><div id="tl-lanes"></div>
-<h3>Release × target</h3><div class="scroll"><table id="tl-matrix"></table></div><p id="tl-detail" role="status"></p>
+<h3>Runner lanes <span id="tl-capacity"></span></h3><div id="tl-lanes"></div>
+
 </div></section>
+<section hidden id="operations"><h2>Operator actions</h2>
+<div class="section-body"><div class="commands"><span id="session"></span><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button>
+<label>Rollback point <select id="point"></select></label><button id="restore" disabled>Restore</button></div>
+<form id="admit"><label>Repository <input name="repo" required placeholder="owner/repository"></label>
+<label>Stable tag <input name="tag" required placeholder="v1.2.3"></label><button>Admit tag</button></form>
+<div id="restores"></div></div></section>
+<section id="attention" hidden><h2>Needs attention</h2><div class="section-body"></div></section>
 </main><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
 <span>Online since <time id="online">—</time> · <time id="uptime">—</time></span></footer></body></html>
