@@ -457,9 +457,19 @@ namespace {
             return timelinePage(s.state, s.options, "build/" + consumer, "all", s.now).at("builds").front().at("changes").back();
         };
         CHECK_EQ(last().at("blocker"), "snodec/4.2.2/" + target);
+        std::map<Text, Id> attempts;
         for (const auto& [id, attempt] : s.state.rows<Attempt>()) {
+            attempts.emplace(attempt.document->request->node->version.text(), id);
+        }
+        const auto fail = [&](Id id) {
             s.claim(id);
             s.report(id, {{"outcome", "failed"}, {"reason", "compile error"}});
+        };
+        fail(attempts.at("4.2.2"));
+        CHECK_EQ(last().at("disposition"), "waiting");
+        CHECK_EQ(last().at("blocker"), "snodec/4.2.2/" + target);
+        for (const Text version : {"4.2.0", "4.2.1", "5.0.0"}) {
+            fail(attempts.at(version));
         }
         const auto blocked = last();
         CHECK_EQ(blocked.at("disposition"), "blocked");
