@@ -130,6 +130,29 @@ Project passes, per-repository queues, waiting items, reservations, the writer,
 restore status, reasons, versions, revisions, bindings, run links and measured
 timings. Public status and badges use the same committed facts.
 
+Owner amendment (8 December 2026): The dashboard uses one visual language around
+a Timeline. Where earlier dashboard text in this SPEC prescribes presentation,
+this amendment takes precedence; the state names and state colors stay. It
+supersedes the earlier owner requirement that the dashboard stay pixel-identical
+to the previous core-ci dashboard. Every page keeps all of its information on top
+at full width. The overview, repository, release and build pages show a Timeline
+below at full width: the scope's entity as root (the overview: every release in
+its window) and the builds it triggered downstream, consumers whose requests
+bound its outputs, transitively, plus unpicked consumers the scheduler would bind
+to it. Views: an interactive release dependency graph (zoom, move, fit,
+collapsible repositories) with readiness per target, runner lanes with the
+writer, and a release x target matrix. Finished scopes play back from committed
+facts with step forward/back, run mode, speed and time-axis zoom; active scopes
+open live and follow the existing patches. Every attempt, including failed ones
+and retries, stays visible. The overview and repository pages select their
+window: active and last 7 days (default), all, or since a point in time to the
+second. Window, visible range, cursor and view state are part of the URL.
+GET /api/dashboard/timeline/{scope} serves the history from the committed
+in-memory state. Record every fact: releases.admitted_at and admitted_by,
+items.enrolled_at, and attempt_actions (retry, acknowledge) with time and
+operator. Acknowledgements that existed before attempt_actions keep an unknown
+time and operator, displayed as "unavailable".
+
 ---
 
 ## 7. Scheduling, execution and publication (authoritative)
