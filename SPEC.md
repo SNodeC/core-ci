@@ -159,14 +159,28 @@ the pointer and keyboard focus. Every section has a reserved height and scrolls
 inside itself; no section is shown or hidden depending on its content, and empty
 states keep their space. A section grows only when configuration changes (a
 repository added, slots changed) and only up to its maximum height; live state never
-changes a size. Elements of stable height precede elements whose height changes.
-Overview order: status line with the Needs attention count, Repositories, Timeline
-(controls and time bar, release x target, release dependencies, runner lanes),
-Operator actions, Needs attention. The runner lanes are the only slot view on the
-overview: their heading shows occupied capacity and a permanent writer row shows the
-current and next publication; the overview has no separate slots bar, building list
-or publication section. Repository, release and build pages show their own
-information above the Timeline, stable content first.
+changes a size. Elements of stable height precede elements whose height changes,
+and counts use fixed-width columns.
+Owner amendment (8 December 2026, page template): Every page uses one template whose
+positions answer the same question for the page's entity: (1) headline: entity,
+state and the actions on that entity; (2) measures: counts per state, on a build page
+its timings; clicking a state filters the grid; (3) what is wrong; (4) relations:
+what it depends on and what depends on it, with the dependency graph; (5) time
+control and grid; (6) the entity's own recorded facts; (7) runner lanes. A position
+appears only on pages where it has content of its own. Every fact has one home page;
+elsewhere it appears at most as a short reference with a link. Actions sit next to
+the headline of the entity they act on: Pause and Reconcile on the overview, Admit
+tag on the repository page, Retry and Acknowledge on the build page and in the
+overview's attention list, Restore on the publication page. The state filter
+replaces the lists filtered by state. Repository rows summarise all their versions
+in the window as one bar in pipeline order (published, to publish, building,
+queued, waiting, blocked, failed) and expand to release rows with one cell per
+target; progress is shown as counts, the breakdown on hover. The time control shows
+Live while following the current state and the playback factor (x1 to x10000,
+remembered per page for the browser session) during playback; playback that
+reaches the present returns to Live. Every change of an item's state or
+disposition is recorded in item_state_changes in the commit that makes it; the
+Timeline reads the state at any time from these records.
 
 ---
 
