@@ -67,114 +67,97 @@ async function shot(name) {
     await writeFile(join(screenshots, name + ".png"), Buffer.from(data, "base64"));
 }
 
-async function follow(selector,title) {
-    await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-    await waitFor(`$("page-title").textContent === ${JSON.stringify(title)}`);
+async function route(hash) {
+    await evaluate(`location.hash=${JSON.stringify(hash)}`);
+    await waitFor(`location.hash===${JSON.stringify(hash)} && $("timeline-notice").textContent!== "Loading Timeline…"`);
 }
 async function capture(page) {
-    for (const [width,height] of [[1440,960],[1024,900],[390,844]]) {
-        await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
-        assert(await evaluate("document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight"),page+" overflows "+width);
-        await shot(page+"-"+width);
+    for (const width of [1440,760]) {
+        await command("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
+        await evaluate('$("tl-last").click()');
+        assert(await evaluate('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth'),page+" exceeds "+width);
+        await shot(page+"-live-"+width);
+        await evaluate('$("tl-back").click()');
+        assert(await evaluate('!$("tl-speed").hidden'));
+        await shot(page+"-history-"+width);
     }
+    await evaluate('$("tl-last").click()');
 }
 try {
     const {targetId} = await command("Target.createTarget",{url:"about:blank"});
     ({sessionId} = await command("Target.attachToTarget",{targetId,flatten:true}));
     await mkdir(screenshots,{recursive:true});
     await command("Page.navigate",{url:origin+"/"});
-    await waitFor('document.querySelector(".statusline") && $("connection").textContent === "Live"');
-    await evaluate("window.initialStream = events");
+    await waitFor('typeof $==="function" && document.querySelector(".fold")');
+    await evaluate("window.initialStream=events");
     assert(await evaluate('(async()=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family==="Geist" && f.status==="loaded");})()',true));
-    const archive = !publicationId;
-    const repoLink = 'a[href^="#/repository/"]', releaseLink = 'td a[href^="#/release/"]', buildLink = 'a[href^="#/build/"]';
-    const repos = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(repoLink)}),a=>a.textContent)`);
-    assert.deepEqual(repos,[...repos].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})));
-    const repo = await evaluate(`decodeURIComponent(document.querySelector(${JSON.stringify(repoLink)}).hash.split("/")[2])`);
-    const scope = await evaluate(`document.querySelector(${JSON.stringify(releaseLink)}).hash.slice(10)`);
-    assert(!await evaluate('$("content").querySelector("button, dialog, input")'));
-    await waitFor('!$("timeline-views").hidden && $("tl-matrix").tBodies.length');
-    const chooseWindow = value => evaluate(`$("window-choice").value=${JSON.stringify(value)};$("window-choice").dispatchEvent(new Event("change"))`);
-    await chooseWindow("all");
-    await waitFor('new URL(location.href).searchParams.get("window")==="all" && !$("timeline-views").hidden');
-    await evaluate('$("since-time").value="2099-01-01T00:00:00"');
-    await chooseWindow("since");
-    await waitFor('$("timeline-notice").textContent==="No builds in this window." && !$("timeline-views").hidden && !$("tl-matrix").tBodies[0].rows.length');
-    await chooseWindow("active");
-    await waitFor('!$("timeline-views").hidden && $("tl-matrix").querySelector(".tl-cell")');
+    await evaluate('$("window-choice").value="since";$("since-time").value="2099-01-01T00:00:00";$("window-choice").dispatchEvent(new Event("change"))');
+    await waitFor('$("timeline-notice").textContent==="No builds in this window." && !$("tl-matrix").tBodies[0].rows.length');
+    await evaluate('$("window-choice").value="all";$("window-choice").dispatchEvent(new Event("change"))');
+    await waitFor('document.querySelector(".fold")');
+    await evaluate('document.querySelectorAll(".fold").forEach(b=>b.click())');
+    const repoLink = 'th a[href^="#/repository/"]', releaseLink = 'th a[href^="#/release/"]';
+    const [repo,release] = await evaluate(`[document.querySelector('${repoLink}').hash,document.querySelector('${releaseLink}').hash]`);
+    const supported = await evaluate('document.querySelectorAll(".tl-cell:not([data-state=Unsupported])").length');
+    assert(supported>0);
+    const unsupported = await evaluate('document.querySelectorAll(".tl-cell[data-state=Unsupported]").length');
+    if (publicationId) { assert(unsupported>0); }
+    const progress = await evaluate('[...document.querySelectorAll("tr:has(.pipeline)")].map(r=>Number(r.cells[1].textContent.split("/")[1].split(" ")[0])).reduce((a,b)=>a+b,0)');
+    assert.equal(progress,supported);
+    await evaluate('document.querySelector("#tl-counts [data-key=Unsupported]").click()');
+    assert(await evaluate('document.querySelectorAll(".tl-cell.faded").length')===supported);
+    await evaluate('document.querySelector("#tl-counts [data-key=Unsupported]").click()');
+    await evaluate(`document.querySelector('${repoLink}').focus()`);
+    assert.match(await evaluate('$("breakdown").innerText'),/Unsupported/);
+    await evaluate('document.activeElement.blur()');
     await capture("overview");
-    const allBuilds = 'a[href="#/builds/all"]';
-    const total = await evaluate(`parseInt(document.querySelector('${allBuilds}').textContent)`);
-    await follow(allBuilds,"All builds");
-    assert.equal(await evaluate('document.querySelectorAll("#content tbody tr").length'),total);
-    await follow(".brand","Overview");
-    const scoped = '#content td a[href^="#/builds/"]';
-    await waitFor(`Array.from(document.querySelectorAll('${scoped}')).some(a=>Number(a.textContent)>0)`);
-    const [stateURL,count,stateLabel] = await evaluate(`Array.from(document.querySelectorAll('${scoped}'),link=>
-        [link.hash, Number(link.textContent), link.closest("table").tHead.rows[0].cells[link.parentElement.cellIndex].textContent])
-        .find(([,n])=>n>0)`);
-    const filteredRelease = stateURL.split("/").slice(3).join("/");
-    assert(filteredRelease);
-    await follow('a[href="'+stateURL+'"]',stateLabel);
-    assert.equal(await evaluate('document.querySelectorAll("#content tbody tr").length'),count);
-    assert(await evaluate(`Array.from(document.querySelectorAll('#content tbody a')).every(a=>a.hash.startsWith('#/build/${filteredRelease}/'))`));
-    await follow(".brand","Overview");
-    await follow(repoLink,repo);
+    await route(repo);
+    await waitFor('!$("admit").hidden && $("content").textContent.includes("Pinned declaration")');
+    assert(await evaluate('$("lanes-panel").hidden'));
     await capture("repository");
-    await follow(releaseLink,scope);
-    await waitFor('document.querySelector(".arches a")');
+    await route(release);
+    await waitFor('document.querySelector(".release-record") && document.querySelector(".tl-cell")');
     await capture("release");
-    const first = await evaluate('document.querySelector(".arches a").hash.slice(8)');
-    await follow(".arches a",first);
-    await waitFor('$("content").textContent.includes("Build record") && $("content").textContent.includes("Attempts")');
-    assert.deepEqual(await evaluate('Array.from($("content").querySelectorAll("thead th"),th=>th.textContent)'),
+    await route("#/build/"+id);
+    await waitFor('document.querySelector(".attempts table") && !$("build-actions").hidden');
+    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".attempts th"),th=>th.textContent)'),
         ["#","Dispatched","Claimed","Finished","Outcome","GitHub run"]);
+    assert(await evaluate('$("graph-panel").hidden && $("details").open && $("tl-counts").innerText.includes("Dispatched")'));
     await capture("build");
-    await waitFor('!$("timeline-views").hidden && $("tl-repos").firstChild');
-    await evaluate('$("tl-first").click();$("tl-zoom-in").click();$("tl-repos").firstChild.click()');
-    const viewState = '({href:location.href,time:$("tl-time").value,transform:$("tl-scene").getAttribute("transform"),fold:$("tl-repos").firstChild.getAttribute("aria-expanded")})';
-    const linkedView = await evaluate(viewState);
-    await command("Page.reload");
-    await waitFor(`document.getElementById("page-title")?.textContent === ${JSON.stringify(first)} && $("content").textContent.includes("Dependencies")`);
-    await waitFor('!$("timeline-views").hidden && $("tl-repos").firstChild');
-    assert.deepEqual(await evaluate(viewState),linkedView);
-    await evaluate("window.initialStream = events");
-    await follow(".brand","Overview");
-    const key = archive ? "published" : "waiting";
-    await follow(`a[href="#/builds/${key}"]`,archive ? "Published" : "Waiting");
-    await waitFor(`document.querySelector(${JSON.stringify(buildLink)})`);
-    await capture("filtered");
-    await follow(".brand","Overview");
-    await waitFor(`document.querySelector('#tl-lanes a[href="#/publication"]')`);
-    await follow('a[href="#/publication"]',"Publication");
-    if (!archive) { assert(await evaluate(`$("content").querySelector('a[href$="/runs/${publicationRun}"]') !== null`)); }
-    await capture("publication");
-    await follow(".brand","Overview");
-    await follow('a[href="#/dispatch"]',"Dispatch history");
-    if (!archive) { assert.match(await evaluate('$("content").innerText'),/Fixture/); }
-    await capture("dispatch");
-    await follow(".brand","Overview");
-    if (!archive) {
-        const failed = await evaluate('document.querySelector("#attention tbody a").hash.slice(8)');
-        await follow('#attention tbody a',failed);
-        await waitFor('$("content").innerText.includes("Package tests failed")');
-        assert.deepEqual(await evaluate('Array.from($("content").querySelectorAll("button"),b=>b.textContent)'),["Retry","Acknowledge"]);
-        await capture("failed-build");
-        await evaluate('[...$("content").querySelectorAll("button")].find(b=>b.textContent==="Acknowledge").click()');
-        await waitFor('$("content").innerText.includes("Acknowledged") && ![...$("content").querySelectorAll("button")].some(b=>b.textContent==="Acknowledge")');
-        await follow(".brand","Overview");
-        assert.match(await evaluate('$("attention").innerText'),/Nothing needs attention/);
-        await follow(`#tl-lanes a[href="#/build/${id}"]`,id);
-        assert.match(await evaluate('$("content").innerText'),/Building/);
-        await capture("running-build");
-        assert(await evaluate("events === window.initialStream"));
-        await evaluate('events.dispatchEvent(new Event("error"))');
-        assert.equal(await evaluate('$("connection").textContent'),"Reconnecting…");
-        await evaluate('events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+2),data:"{}"}))');
-        await waitFor('events !== window.initialStream && $("connection").textContent === "Live"');
+    await route("#/publication");
+    await waitFor('document.querySelector(".publication-record") && !$("restore-actions").hidden');
+    if (publicationId) {
+        assert(await evaluate(`Boolean(document.querySelector('a[href$="/runs/${publicationRun}"]')) && document.querySelectorAll(".tl-cell.in-plan").length>0`));
     }
+    await capture("publication");
+    await route("#/dispatch");
+    assert(await evaluate('$("timeline").hidden && !$("dispatch-list").hidden'));
+    await route("#/");
+    await waitFor('document.querySelector(".fold")');
+    if (publicationId) {
+        const failed = await evaluate('$("attention").querySelector("a").hash');
+        await route(failed);
+        await waitFor('$("build-actions").querySelector("[data-key=acknowledge]")?.getAttribute("aria-disabled")==="false"');
+        await evaluate('$("tl-first").click()');
+        const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
+        const displayed = await evaluate('document.querySelector(".tl-cell")?.dataset.state');
+        assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),displayed==="Failed" ? "false" : "true");
+        if (displayed!=="Failed") { assert.equal(await evaluate(disabled+'.title'),"acts on the current attempt — return to Live"); }
+        await evaluate('$("tl-last").click()');
+        await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("tl-live").hidden');
+        await evaluate(disabled+'.click()');
+        await waitFor('$("content").textContent.includes("Acknowledged") && '+disabled+'.getAttribute("aria-disabled")==="true"');
+        await route("#/");
+        await waitFor('$("attention").textContent.includes("Nothing needs attention")');
+    }
+    await evaluate('$("tl-back").click();$("tl-speed").value="10";$("tl-speed").dispatchEvent(new Event("change"));$("tl-last").click();$("tl-back").click()');
+    assert.equal(await evaluate('$("tl-speed").value'),"10");
+    await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+2),data:"{}"}))');
+    await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');
+    await waitFor('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length===historyBeforeReconnect+1');
+    assert.equal(await evaluate('$("tl-speed").value'),"10");
     await checkTimeline(evaluate,waitFor);
-    console.log("Verified navigation, detail reload and captures at 1440, 1024 and 390.");
+    console.log("Verified page template, recorded history, filters, attempt actions, navigation and playback at 1440 and 760.");
 } finally {
     const exited = once(chrome,"exit");
     chrome.kill();

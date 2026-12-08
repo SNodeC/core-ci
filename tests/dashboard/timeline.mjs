@@ -29,7 +29,6 @@ export async function checkTimeline(evaluate, waitFor) {
             completed_at,
             outcome,
             bound,
-            inputs_ready_at: bound.length ? 145 : null,
             reason: "",
         });
         const producer = build("library/1/native", "published"),
@@ -68,6 +67,15 @@ export async function checkTimeline(evaluate, waitFor) {
             changes: [{ at: [118, 135][index], available: true }],
         }));
         otherConsumer.pending = [{ producer: otherProducer.id, revision: 2, output: null }];
+        const historyOf = (b,values)=> {
+            b.changes=values.map(([at,state,attempt=null,blocker=null],i)=>({id:i+1,at,state,attempt,blocker,reason:""}));
+        };
+        historyOf(producer,[[100,"queued"],[110,"processing",1],[120,"built",1],[130,"published",1],[140,"built",1],[145,"published",1]]);
+        historyOf(consumer,[[100,"waiting",null,producer.id],[145,"queued"],[150,"processing",2],[160,"failed",2],[170,"queued"],[180,"processing",3]]);
+        consumer.pending=[{producer:producer.id,revision:1,output:1}];
+        historyOf(otherProducer,[[101,"queued"],[112,"processing",4],[117,"built",4],[118,"published",4],
+            [121,"processing",5],[128,"built",5],[135,"published",5]]);
+        historyOf(otherConsumer,[[100,"waiting"],[135,"queued"]]);
         const history = {
             version: 1,
             generated_at: 185,
@@ -81,6 +89,7 @@ export async function checkTimeline(evaluate, waitFor) {
             other: [],
             publications: [],
         };
+        byId.set(consumer.id,{id:consumer.id,attempt:2,revision:1,actions:["retry","acknowledge"],stage:"failed"});
         const original = window.fetch;
         window.historyRequests = 0;
         window.fetch = (url, ...options) => {
@@ -106,6 +115,7 @@ export async function checkTimeline(evaluate, waitFor) {
                         version: snapshot.version + 1,
                         generated_at: 190,
                         items: { 2: edit },
+                        timeline_changes:{[consumer.id]:{7:{id:7,at:190,state:"built",attempt:3}}},
                     }),
                 }),
             );
@@ -124,8 +134,12 @@ export async function checkTimeline(evaluate, waitFor) {
                 '*1000);e.value=new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
         );
     await click("tl-first");
+    assert.equal(await evaluate('document.querySelector(' + JSON.stringify('.tl-cell[href="#/build/library/1/secondary"]') + ').dataset.state'),"unavailable");
+    assert.match(await evaluate('$("headline-rest").textContent'),/1 unknown/);
     assert.equal(await state("library"), "Queued");
     assert.equal(await state("package"), "Waiting");
+    await click("tl-next");
+    assert.equal(await state("library"), "Queued");
     await click("tl-next");
     assert.equal(await state("library"), "Building");
     await click("tl-back");
@@ -148,6 +162,10 @@ export async function checkTimeline(evaluate, waitFor) {
     ]) {
         await seek(t);
         assert.equal(await state("package"), status);
+        if (t===160) {
+            assert.deepEqual(await evaluate('Array.from($("attention").querySelectorAll("button"),b=>[b.getAttribute("aria-disabled"),b.title])'),
+                Array(2).fill(["true","acts on the current attempt — return to Live"]));
+        }
     }
     await evaluate(cell("package") + ".focus()");
     const summary = await evaluate('$("tl-detail").textContent');
@@ -161,30 +179,34 @@ export async function checkTimeline(evaluate, waitFor) {
         ),
         2,
     );
-    await evaluate('$("tl-repos").firstChild.click()');
+    await evaluate('document.querySelector(".fold").click()');
     assert.match(await evaluate('$("tl-matrix").innerText'), /1 versions?/);
     await click("tl-zoom-in");
     await evaluate(
         '(()=>{const el=$("tl-axis"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,deltaY:-150,cancelable:true}));})()',
     );
     const view = await evaluate(
-        '({query:location.search,graph:$("tl-scene").getAttribute("transform"),range:$("tl-range").textContent,time:$("tl-time").value,fold:$("tl-repos").firstChild.getAttribute("aria-expanded")})',
+        '({query:location.search,graph:$("tl-scene").getAttribute("transform"),range:$("tl-range").textContent,time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
     );
-    assert(/range=/.test(view.query) && /graph=/.test(view.query) && /fold=/.test(view.query));
+    assert(/range=/.test(view.query) && /graph=/.test(view.query) && /expanded=/.test(view.query));
     await evaluate('Timeline.open("")', true);
     await evaluate('Timeline.open("release/library/1")', true);
     assert.deepEqual(
         await evaluate(
-            '({query:location.search,graph:$("tl-scene").getAttribute("transform"),range:$("tl-range").textContent,time:$("tl-time").value,fold:$("tl-repos").firstChild.getAttribute("aria-expanded")})',
+            '({query:location.search,graph:$("tl-scene").getAttribute("transform"),range:$("tl-range").textContent,time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
         ),
         view,
     );
-    await evaluate('$("tl-repos").firstChild.click()');
-    assert.equal(await evaluate('$("tl-repos").firstChild.getAttribute("aria-expanded")'), "true");
+    await evaluate('document.querySelector(".fold").click()');
+    assert.equal(await evaluate('document.querySelector(".fold").getAttribute("aria-expanded")'), "true");
     await click("tl-fit");
-    await click("tl-live");
+    await click("tl-last");
     await evaluate("window.focusedTarget="+cell("package")+";focusedTarget.focus();window.historyBeforePatch=historyRequests;finishTimelineBuild()");
     assert(await evaluate("document.activeElement===focusedTarget && focusedTarget.isConnected"));
     await waitFor(cell("package") + '.getAttribute("aria-label").endsWith("To publish")');
     assert.equal(await evaluate("historyRequests"), await evaluate("historyBeforePatch"));
+    await seek(185);
+    await evaluate('$("tl-speed").value="10000";$("tl-play").click()');
+    await waitFor('!$("tl-live").hidden');
+    assert.equal(await evaluate('$("tl-play").textContent'),"Run");
 }

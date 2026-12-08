@@ -1,8 +1,6 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const lifecycle = {waiting:"Waiting", ready:"Queued", active:"Building", built:"To publish", published:"Published"};
-const labels = {...lifecycle, failed:"Failed", blocked:"Blocked", unsupported:"Unsupported", other:"Other builds"};
 const stages = {
     build_running: "Building", queued_on_github: "Building",
     queued: "Queued", waiting: "Waiting", built: "To publish",
@@ -14,14 +12,12 @@ const sortName = new Intl.Collator(undefined, {numeric:true});
 const displayTime = new Intl.DateTimeFormat("en-GB", {dateStyle:"medium", timeStyle:"medium", timeZone:"UTC"});
 const clock = seconds => displayTime.format(new Date(seconds * 1000)) + " UTC";
 const repositoryName = repo => repo.split("/").at(-1);
-const states = {...lifecycle, failed:"Failed"};
 let snapshot, events, sequence, receivedAt, generation = 0;
 const byId = new Map(), versions = new Map(), pages = new Map();
-let slotsByItem, publishing, queuePositions, repos;
+let slotsByItem, publishing, queuePositions;
 const currentTime = () => snapshot.generated_at + Math.floor((performance.now() - receivedAt) / 1000);
 const url = (...parts) => "#/" + parts.map(encodeURIComponent).join("/");
 const buildURL = id => url("build",...id.split("/"));
-const filterURL = (state, release) => url("builds", state, ...(release ? release.split("/") : []));
 const splitRoute = () => location.hash.slice(2).split("/").map(decodeURIComponent);
 function element(tag, text, cls) {
     const el = document.createElement(tag);
@@ -100,9 +96,6 @@ function category(item) {
 }
 function readable(stage) {
     return stages[stage] || String(stage).replaceAll("_", " ");
-}
-function matchesState(item, key) {
-    return key === "failed" ? item.attention : category(item) === key;
 }
 function table(parent, headers, rows, keyOf, cells, keepOrder=true) {
     let grid = parent.querySelector(":scope > table");
@@ -187,7 +180,7 @@ function connect() {
     setConnection(events ? "Reconnecting…" : "Connecting");
     events?.close();
     sequence = 0;
-    events = new EventSource(snapshot ? "/events?recover=1" : "/events");
+    events = new EventSource("/events");
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
     events.onerror = () => setConnection("Reconnecting…");
@@ -202,75 +195,10 @@ function section(parent, name, label) {
     }
     return node.lastElementChild;
 }
-function releases(name) {
-    return Object.keys(snapshot.release_sizes).filter(id => snapshot.packages[id.split("/")[0]] === name)
-        .sort((a,b) => sortName.compare(b.split("/")[1],a.split("/")[1]));
-}
-function scopeOf(item) { return item.package + "/" + item.version; }
-function progress(td,counts,total) {
-    if (!td.firstChild) { td.append(element("span",undefined,"progress"),element("span")); }
-    syncRows(td.firstChild,Object.keys(states),identity,createTag("i"),(i,key)=>{
-        i.className = key;
-        i.style.width = (total ? 100 * counts[key] / total : 0)+"%";
-    });
-    writeText(td.lastChild," "+counts.published+"/"+total);
-}
-function totals(items,total) {
-    const counts = Object.fromEntries(Object.keys(states).map(k => [k,0]));
-    counts.published = total;
-    for (const item of items) {
-        const key = category(item);
-        if (key !== "published") { counts.published--; }
-        if (key !== "published" && key !== "failed" && key in counts) { counts[key]++; }
-        if (item.attention) { counts.failed++; }
-    }
-    return counts;
-}
-function releaseTable(parent,name) {
-    const groups = Map.groupBy(byId.values(),scopeOf);
-    const entries = name ? releases(name) : repos;
-    if (!name) { parent.style.setProperty("--rows",repos.length+1); }
-    table(parent,[...(name ? [] : ["Repository"]),name ? "Release" : "Latest release","Progress",...Object.values(states)],
-        entries,identity,key=>{
-            const repo = name || key, id = name ? key : releases(repo)[0];
-            const size = snapshot.release_sizes[id] || 0, counts = totals(groups.get(id) || [],size);
-            return [...(name ? [] : [linkFact(repositoryName(repo),url("repository",repo))]),
-                id ? linkFact(id.split("/")[1],url("release",...id.split("/"))) : "—", td=>progress(td,counts,size),
-                ...Object.keys(states).map(k=>id ? {...linkFact(String(counts[k]),filterURL(k,id)),label:repo+" "+id+" "+states[k]+" "+counts[k]} : "—")];
-        },Boolean(name));
-}
-function buildTable(parent,items,empty="No builds.") {
-    table(parent,["Build","Target","State"],items,i=>i.id,item=>[
-        buildFact(item.id,item.package+" "+item.version),buildFact(item.id,item.target),{state:category(item),text:readable(item.stage)}]);
-    if (!parent.lastChild.matches("p")) { parent.append(element("p")); }
-    writeText(parent.lastChild,items.length ? "" : empty);
-}
 function publicationSummary() {
     const job = Object.values(snapshot.attempts).find(j => j.kind === "publication");
     const count = Array.from(byId.values()).filter(i => category(i) === "built" && !publishing.has(i.id)).length;
     return [job ? "№"+job.publication+" · "+job.item_count+" builds" : "Idle",String(count)];
-}
-function overview(parent) {
-    const items = [...byId.values()], failures = items.filter(i => i.attention);
-    const total = Object.values(snapshot.release_sizes).reduce((a,b) => a+b,0), counts = totals(items,total);
-    const status = section(parent,"summary");
-    attribute(status,"class","section-body statusline");
-    const paused = snapshot.paused ? "Dispatch paused since "+(snapshot.paused_at ? clock(snapshot.paused_at) : "unavailable")+" by "+(snapshot.paused_by || "unavailable") : "Dispatch enabled";
-    fields(status,[{key:"attention",...linkFact(failures.length+(failures.length===1 ? " needs attention" : " need attention"),filterURL("failed"))},
-        ...Object.entries(states).map(([state,label])=>({state,...linkFact(label+" "+counts[state],filterURL(state))})),
-        linkFact(paused,url("dispatch")),linkFact(total+" builds",filterURL("all"))]);
-    releaseTable(section(parent,"repositories","Repositories"));
-    buildTable($("attention").lastElementChild,failures,"Nothing needs attention");
-}
-function releaseView(parent,items) {
-    const platforms = Map.groupBy(items,i => snapshot.platforms[i.target]?.distribution || i.target);
-    const rows = [...platforms].sort(([a],[b]) => sortName.compare(a,b)).flatMap(([dist,group]) =>
-        [...Map.groupBy(group,i=>snapshot.platforms[i.target]?.release || "")].map(([version,builds])=>({dist,version,builds})));
-    table(parent,["Distribution","Release","Architectures","Published / total"],rows,r=>r.dist+"/"+r.version,({dist,version,builds})=>[
-        snapshot.platforms[builds[0].target]?.distribution_label || dist,version,td=>{
-            td.className = "arches";
-            fields(td,builds.map(i=>({...buildFact(i.id,(snapshot.platforms[i.target]?.arch || i.target)+" · "+readable(i.stage)),state:category(i)})));
-        },builds.filter(i=>category(i)==="published").length+"/"+builds.length]);
 }
 function record(parent,entries) {
     syncRows(parent,entries,([label,value])=>label==="Built with" ? value.href : label,()=>container("dl",element("dt"),element("dd")),(dl,[label,value])=>{
@@ -286,43 +214,27 @@ async function buildView(parent,item,revision,serial) {
         const entries = data.attempts.filter(e=>!revision || String(e.revision)===revision).reverse();
         const selected = Number(revision || item.revision), historical = selected !== item.revision;
         const latest = entries.find(e=>e.revision===selected), output = data.entries.find(e=>e.revision===selected);
-        const summary = section(parent,"build-status"), reason = historical ? "Revision "+revision+" · "+(latest?.outcome || (output ? "Published output" : "Historical output"))
-            : category(item)==="published" ? "Available in the feed." : explain(item);
-        const facts = [{key:"reason",text:reason}];
-        if (!historical) {
-            facts.push({key:"state",text:readable(item.stage),state:category(item)});
-            if (data.previous_seconds != null) { facts.push("Last successful build took "+duration(data.previous_seconds)+"."); }
-            if (item.blocker) { facts.push(buildFact(item.blocker,"Waiting on "+item.blocker)); }
-            if (item.acknowledged) { facts.push("Acknowledged"); }
-            for (const [field,label] of [["superseded_by","Superseded by"],["replacement","Replacement"]]) {
-                if (item[field]) { facts.push(buildFact(item[field],label+" "+item[field])); }
-            }
-            for (const name of item.actions || []) {
-                facts.push({key:name,text:name[0].toUpperCase()+name.slice(1),action:()=>action(name,{item:item.id,request:item.request,attempt:item.attempt})});
-            }
-        }
-        if (output || category(item)==="built" || item.stage==="publication failed") {
-            facts.push(linkFact("Publication"+(output?.published_at ? " · "+clock(output.published_at) : ""),url("publication")));
-        }
-        fields(summary,facts);
-        if (!historical) { summary.firstChild.id = "reason"; }
+        currentBuild = data;
         const frozen = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
             ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
+        if (item.acknowledged) { frozen.push(["Acknowledgement","Acknowledged"]); }
+        for (const [key,label] of [["replacement","Replacement"],["superseded_by","Superseded by"]]) {
+            if (item[key]) { frozen.push([label,buildFact(item[key])]); }
+        }
         for (const [label,hash] of [["Source commit",latest?.commit],["CI commit",latest?.ci_commit]]) {
             if (hash) { frozen.push([label,linkFact(hash.slice(0,12),"https://github.com/"+item.repo+"/commit/"+encodeURIComponent(hash))]); }
         }
         record(section(parent,"build-record","Build record"),frozen);
-        const ids = historical || !data.dependencies ? (latest?.bindings || []).map(d=>[d.package,d.version,d.target.id].join("/")) : data.dependencies;
-        fields(section(parent,"dependencies","Dependencies"),ids.length ? ids.map(id=>buildFact(id)) : ["None recorded."]);
-        const held = historical ? [] : data.dependents || [];
-        fields(section(parent,"dependents","Holds up "+held.length+" builds"),held.length ? held.map(id=>buildFact(id)) : ["None recorded."]);
-        writeText(parent.querySelector(".dependents h2"),"Holds up "+held.length+" builds");
-        const attempts = section(parent,"attempts","Attempts"), when = time=>time == null ? "—" : clock(time);
+        const attempts = section(parent,"attempts","Attempts and frozen inputs"), when = time=>time == null ? "—" : clock(time);
         table(attempts,["#","Dispatched","Claimed","Finished","Outcome","GitHub run"],entries,e=>e.revision+"/"+e.attempt,e=>[
             e.attempt,when(e.timings.dispatched_at),when(e.timings.claimed_at),when(e.timings.completed_at),e.outcome || readable(e.run_state),
             e.run ? linkFact(String(e.run),"https://github.com/"+snapshot.workflow_repository+"/actions/runs/"+e.run) : "—"]);
         if (!attempts.querySelector(":scope > div")) { attempts.append(element("div"),element("p")); }
-        syncRows(attempts.querySelector(":scope > div"),entries,e=>e.revision+"/"+e.attempt,()=>container("details",element("summary"),element("div")),(details,e)=>{
+        syncRows(attempts.querySelector(":scope > div"),entries,e=>e.revision+"/"+e.attempt,()=>{
+            const detail = container("details",element("summary"),element("div"));
+            detail.open = true;
+            return detail;
+        },(details,e)=>{
             writeText(details.firstChild,"Revision "+e.revision+" · attempt "+e.attempt);
             const timings = Object.entries(e.timings).filter(([k])=>!k.endsWith("_at")).map(([k,v])=>[readable(k),duration(v)]);
             const bindings = e.bindings.map(d=>{
@@ -335,15 +247,8 @@ async function buildView(parent,item,revision,serial) {
     }
 }
 function publication(parent) {
-    const [active,next] = publicationSummary(), last = snapshot.last_publication;
-    const job = Object.values(snapshot.attempts).find(j => j.kind === "publication");
-    const info = [["Current",active],["Next",next],["Last published",last ? "№ "+last.id+" · "+clock(last.at) : "—"]];
-    if (job) {
-        info.push(["Stage",readable(job.stage)],["Run log",job.run ? linkFact("Run log","https://github.com/"+snapshot.workflow_repository+"/actions/runs/"+job.run) : "—"]);
-    }
-    record(section(parent,"publication-queue","Publication queue"),info);
-    buildTable(section(parent,"current","Current"),(job?.plan || []).map(id=>byId.get(id)).filter(Boolean));
-    buildTable(section(parent,"next","Next"),[...byId.values()].filter(i=>category(i)==="built" && !publishing.has(i.id)));
+    const points = snapshot.rollback_points || [];
+    table(section(parent,"rollback","Rollback points"),["Point","Commit"],points,p=>p.name,p=>[p.name,p.commit]);
     const failures = Object.entries(snapshot.publications);
     table(section(parent,"publication-failures","Publication failures"),["Publication","Reason","Action"],failures,([serial])=>serial,
         ([serial,p])=>[serial,p.reason,{key:"retry",text:"Retry",action:()=>action("retry",{publication:p.id})}]);
@@ -373,49 +278,64 @@ async function repository(name) {
     await pages.get(name);
 }
 let renderId = 0;
+let currentBuild;
 async function render(navigate=false) {
-    const current = ++renderId, [page,...parts] = splitRoute(), scope = parts.slice(page === "builds" ? 1 : 0).slice(0,2).join("/");
-    const repo = page === "repository" ? parts[0] : snapshot.packages[scope.split("/")[0]], id = parts.slice(0,3).join("/");
-    const parent = $("content");
+    const current = ++renderId, [page,...parts] = splitRoute(), release = parts.slice(0,2).join("/"), id = parts.slice(0,3).join("/");
+    const repo = page==="repository" ? parts[0] : snapshot.packages[parts[0]], parent = $("content");
+    const title = {repository:repo,release,build:id,publication:"Publication",dispatch:"Dispatch history","":"Overview"}[page] || "Page unavailable";
     if (navigate) {
-
+        currentBuild = null;
+        $("build-actions").replaceChildren();
+        $("attention").lastChild.replaceChildren();
+        $("tl-counts").replaceChildren();
+        $("relation-list").replaceChildren();
         parent.replaceChildren();
-        const crumb = [];
-        if (page) { crumb.push(anchor("Overview",url())); }
-        if (repo && page !== "repository") { crumb.push(anchor(repositoryName(repo),url("repository",repo))); }
-        if (scope && repo && !["repository","release"].includes(page)) { crumb.push(anchor(scope,url("release",...scope.split("/")))); }
+        const crumb = [anchor("Overview",url())];
+        if (repo && page!=="repository") { crumb.push(anchor(repositoryName(repo),url("repository",repo))); }
+        if (page==="build") { crumb.push(anchor(release,url("release",...parts.slice(0,2)))); }
+        if (page) { crumb.push(element("span",title)); }
         $("crumb").replaceChildren(...crumb);
-        $("operations").hidden = Boolean(page) && page !== "dispatch";
-        $("attention").hidden = Boolean(page);
-        Timeline.open(!page ? "overview" : page === "repository" ? "repository/"+repo : page === "release" ? "release/"+scope : page === "build" ? "build/"+id : "");
+        writeText($("page-title"),title);
+        writeText($("headline-rest"),"");
+        document.title = title+" · core-ci";
+        $("wave-actions").hidden = Boolean(page);
+        $("build-actions").hidden = page!=="build";
+        $("admit").hidden = page!=="repository";
+        $("restore-actions").hidden = $("restores").hidden = page!=="publication";
+        $("attention").hidden = $("relations").hidden = ["publication","dispatch"].includes(page);
+        $("measures").hidden = ["dispatch","publication"].includes(page);
+        $("operating").hidden = Boolean(page);
+        $("graph-panel").hidden = page==="build";
+        $("graph-panel").open = false;
+        $("lanes-panel").hidden = ["repository","dispatch","publication"].includes(page);
+        $("lanes-panel").open = false;
+        $("details").open = page==="build";
+        $("details").hidden = page==="dispatch";
+        $("dispatch-list").hidden = page!=="dispatch";
+        writeText($("attention").firstElementChild,page==="build" ? "What is wrong" : "Needs attention");
+        writeText($("relations-title"),page ? "Relations" : "What holds the wave up");
+        Timeline.open(!page ? "overview" : page==="publication" ? page : page==="repository" ? page+"/"+repo :
+            page==="release" ? page+"/"+release : page==="build" ? page+"/"+id : "");
     }
     try {
-        if (repo && ["release","build","builds"].includes(page)) { await repository(repo); }
-        else if (page === "builds" && ["published","all"].includes(parts[0])) { await Promise.all(repos.map(repository)); }
-        if (current === renderId) {
-            const items = [...byId.values()];
-            if (!page) { overview(parent); }
-            else if (page === "repository") { releaseTable(section(parent,"releases","Releases"),repo); }
-            else if (page === "release") { releaseView(section(parent,"targets","Targets"),items.filter(i=>scopeOf(i)===scope)); }
-            else if (page === "builds") { buildTable(section(parent,"builds"),items.filter(i=>(!scope || scopeOf(i)===scope) && (parts[0]==="all" || matchesState(i,parts[0])))); }
-            else if (page === "build" && byId.has(id)) { await buildView(parent,byId.get(id),parts[3],current); }
-            else if (page === "publication") { publication(parent); }
-            else if (page === "dispatch") { dispatch(section(parent,"dispatch")); }
-            else { fields(parent,[linkFact("Overview",url())]); }
-        }
-    } catch (error) { if (current === renderId) { writeText($("notice"),error.message); } }
-    if (current === renderId) {
-        const title = {repository:repo,release:scope,build:id,builds:labels[parts[0]] || "All builds",publication:"Publication",dispatch:"Dispatch history","":"Overview"}[page] || "Page unavailable";
-        writeText($("page-title"),title);
-        document.title = title+" · core-ci";
-    }
+        if (page==="build" && repo) {
+            await repository(repo);
+            if (current===renderId && byId.has(id)) { await buildView(parent,byId.get(id),parts[3],current); }
+        } else if (page==="repository") {
+            const pin = snapshot.declarations[repo], decl = pin?.declaration;
+            const facts = [["Repository",repo],["Branch",pin?.branch],["Pinned declaration",pin?.commit],["Release range",decl?.releases]];
+            for (const [family,hook] of Object.entries(decl?.build || {})) { facts.push([family,hook]); }
+            for (const dep of decl?.depends_on || []) { facts.push([dep.package,dep.version]); }
+            record(section(parent,"declaration","Pinned declaration"),facts);
+        } else if (page==="publication") { publication(parent); }
+        else if (page==="dispatch") { dispatch($("dispatch-list")); }
+        if (current===renderId) { Timeline.refresh(); }
+    } catch (error) { if (current===renderId) { writeText($("notice"),error.message); } }
 }
 function tick() {
     if (snapshot) {
         Timeline.tick();
-        $("uptime").textContent = duration(currentTime()-snapshot.daemon_started_at);
-        const reason = $("reason"), item = byId.get(splitRoute().slice(1,4).join("/"));
-        if (reason && item && ["active","ready","built"].includes(category(item))) { reason.textContent = explain(item); }
+        writeText($("uptime"),duration(currentTime()-snapshot.daemon_started_at));
     }
 }
 function receive(event) {
@@ -428,10 +348,10 @@ function receive(event) {
         if (initial) {
             generation++;
             pages.clear(); versions.clear(); byId.clear();
-            snapshot = {timeline_releases:{},packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
+            snapshot = {timeline_releases:{},declarations:{},packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
         }
         for (const [key,value] of Object.entries(delta)) {
-            if (["timeline_releases","packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
+            if (["timeline_releases","declarations","packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
                 for (const [id,row] of Object.entries(value)) {
                     if (row === null) { delete snapshot[key][id]; } else { snapshot[key][id] = row; }
                 }
@@ -452,7 +372,6 @@ function receive(event) {
             const writer = Object.values(snapshot.attempts).find(a => a.kind === "publication" && !a.reconciled);
             publishing = new Map((writer?.plan || []).map(id => [id,"№ "+writer.publication]));
         }
-        repos = [...new Set([...Object.keys(snapshot.repo_sizes),...Object.values(snapshot.packages)])].sort(sortName.compare);
         $("stamp").textContent = clock(delta.generated_at);
         setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
         operations(delta);
@@ -466,7 +385,7 @@ function receive(event) {
         const redraw = page === "build" ? affectsBuild || delta.platforms :
             page === "dispatch" ? delta.dispatch_changes :
             Object.keys(delta).some(k => !["pass","version","generated_at","discovery_ready","load_error"].includes(k));
-        if (initial || redraw) { render(initial && !$("content").children.length); }
+        if (initial || redraw) { render(initial && generation===1); }
         tick();
     }
 }
@@ -483,6 +402,6 @@ window.addEventListener("hashchange",() => { if (snapshot) { $("notice").textCon
 $("pause").onclick = () => action("dispatch-paused",{paused:!snapshot.paused});
 $("restore").onclick = () => action("restore",{target:$("point").value});
 $("reconcile").onclick = () => action("reconcile",{});
-$("admit").onsubmit = event => { event.preventDefault(); action("admit-tag",Object.fromEntries(new FormData(event.currentTarget))); };
+$("admit").onsubmit = event => { event.preventDefault(); action("admit-tag",{repo:splitRoute()[1],tag:new FormData(event.currentTarget).get("tag")}); };
 setInterval(tick,1000);
 connect();
