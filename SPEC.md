@@ -134,8 +134,8 @@ Owner amendment (8 December 2026): The dashboard uses one visual language around
 a Timeline. Where earlier dashboard text in this SPEC prescribes presentation,
 this amendment takes precedence; the state names and state colors stay. It
 supersedes the earlier owner requirement that the dashboard stay pixel-identical
-to the previous core-ci dashboard. Every page keeps all of its information on top
-at full width. The overview, repository, release and build pages show a Timeline
+to the previous core-ci dashboard. Every page keeps all of its information; the
+layout amendment below decides its order. The overview, repository, release and build pages show a Timeline
 below at full width: the scope's entity as root (the overview: every release in
 its window) and the builds it triggered downstream, consumers whose requests
 bound its outputs, transitively, plus unpicked consumers the scheduler would bind
@@ -152,6 +152,21 @@ in-memory state. Record every fact: releases.admitted_at and admitted_by,
 items.enrolled_at, and attempt_actions (retry, acknowledge) with time and
 operator. Acknowledgements that existed before attempt_actions keep an unknown
 time and operator, displayed as "unavailable".
+
+Owner amendment (8 December 2026, layout): The page must not jump. Live updates
+change the affected rows and cells in place and keep scroll positions, the row under
+the pointer and keyboard focus. Every section has a reserved height and scrolls
+inside itself; no section is shown or hidden depending on its content, and empty
+states keep their space. A section grows only when configuration changes (a
+repository added, slots changed) and only up to its maximum height; live state never
+changes a size. Elements of stable height precede elements whose height changes.
+Overview order: status line with the Needs attention count, Repositories, Timeline
+(controls and time bar, release x target, release dependencies, runner lanes),
+Operator actions, Needs attention. The runner lanes are the only slot view on the
+overview: their heading shows occupied capacity and a permanent writer row shows the
+current and next publication; the overview has no separate slots bar, building list
+or publication section. Repository, release and build pages show their own
+information above the Timeline, stable content first.
 
 ---
 
