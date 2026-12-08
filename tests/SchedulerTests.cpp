@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 20, "fixture"});
+            initial.put(Control{controlName, 21, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -44,9 +44,7 @@ namespace {
             Changes change(state);
             auto result = action(change);
             if (result.code < 400) {
-                if (change.graphChanged) {
-                    change.graph();
-                }
+                change.finish(now);
                 change.apply(state);
                 if (dashboardChanges && change.changed()) {
                     Json patch;
@@ -380,6 +378,28 @@ namespace {
         const auto& release = *sources.delta<Release>().begin()->second.row;
         CHECK_EQ(*release.admitted_by, "operator");
         CHECK(release.admitted_at && sources.delta<Item>().begin()->second.row->enrolled_at);
+        sources.finish(s.now);
+        CHECK_EQ(sources.delta<ItemStateChange>().size(), 1U);
+        const auto& enrolled = *sources.delta<ItemStateChange>().begin()->second.row;
+        CHECK_EQ(enrolled.item_id, sources.delta<Item>().begin()->first);
+        CHECK_EQ(enrolled.at, s.now);
+        sources.apply(s.state);
+        Changes update(s.state);
+        auto item = update.get<Item>(enrolled.item_id);
+        item.disposition = Disposition::Blocked;
+        item.reason = "prerequisite failed";
+        update.put(item);
+        update.finish(++s.now);
+        CHECK_EQ(update.delta<ItemStateChange>().size(), 1U);
+        update.apply(s.state);
+        auto history = timeline("build/left/2.0.0/native").at("builds").front().at("changes");
+        CHECK_EQ(history.back().at("state"), label(item.state));
+        CHECK_EQ(history.back().at("disposition"), "blocked");
+        CHECK_EQ(history.back().at("at"), s.now);
+        CHECK_EQ(history.back().at("reason"), item.reason);
+        Json patch;
+        timelinePatch(patch, s.state, update, s.scheduler.options());
+        CHECK_EQ(patch.at("timeline_changes").at("left/2.0.0/native").begin().value(), history.back());
         for (const auto& r : all.at("releases")) {
             CHECK_EQ(r.at("admitted_by"), "reconcile");
         }

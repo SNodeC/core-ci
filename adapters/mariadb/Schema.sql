@@ -201,3 +201,11 @@ CREATE TABLE IF NOT EXISTS availability_changes (
     publication_id BIGINT UNSIGNED REFERENCES publications(id),
     restore_id BIGINT UNSIGNED REFERENCES restores(id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS item_state_changes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, disposition VARCHAR(32) NOT NULL, reason TEXT NOT NULL,
+    attempt_id BIGINT UNSIGNED REFERENCES attempts(id), blocker_id BIGINT UNSIGNED REFERENCES items(id),
+    INDEX (item_id,id)
+) ENGINE=InnoDB;

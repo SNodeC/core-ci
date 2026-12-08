@@ -207,7 +207,6 @@ namespace coreci::app {
             } else {
                 auto stream = std::make_shared<Stream>();
                 stream->res = res;
-                stream->recoverHistory = !req->get("Last-Event-ID").empty() || req->query("recover") == "1";
                 req->getAttribute<UserContext>([&](const auto& user) {
                     stream->user = user;
                 });
@@ -338,10 +337,6 @@ namespace coreci::app {
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
                 dashboardRows(model, *state, nullptr);
-                if (stream.recoverHistory || stream.sequence) {
-                    model["timeline_snapshot"] = timelinePage(*state, opts, "overview", "all", now());
-                    stream.recoverHistory = false;
-                }
                 frame = "event: snapshot\ndata: " + model.dump();
             } else {
                 frame = "event: patch\ndata: " + patch;

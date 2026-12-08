@@ -48,6 +48,15 @@ namespace coreci {
             }
             return result;
         }
+        Json transition(const State& state, const ItemStateChange& change) {
+            return {{"id", change.id},
+                    {"at", change.at},
+                    {"state", change.state},
+                    {"disposition", change.disposition},
+                    {"reason", change.reason},
+                    {"attempt", nullable(change.attempt_id)},
+                    {"blocker", change.blocker_id ? Json(buildKey(state, *state.byId.at(*change.blocker_id))) : Json(nullptr)}};
+        }
         Json buildFacts(const Changes& facts, const Options& options, const Node& node) {
             const auto& state = facts.base;
             const auto& item = node.item;
@@ -85,28 +94,12 @@ namespace coreci {
                 for (const auto binding : request->bound) {
                     bindings.push_back({{"producer", buildKey(state, *binding.producer)},
                                         {"output", binding.output->id},
-                                        {"direct", std::ranges::find(node.dependencies, binding.producer) != node.dependencies.end()},
-                                        {"published_at", binding.output->published_at}});
+                                        {"direct", std::ranges::find(node.dependencies, binding.producer) != node.dependencies.end()}});
                 }
                 for (const auto* attempt : request->document->attempts) {
                     auto detail = attemptFacts(state, options, *attempt);
                     detail["revision"] = request->revision;
                     detail["bound"] = bindings;
-                    std::optional<Time> ready;
-                    bool known = true;
-                    for (const auto binding : request->bound) {
-                        auto at = binding.output->published_at;
-                        for (const auto* change : binding.output->availability) {
-                            if (change->available && change->at <= attempt->dispatched_at) {
-                                at = change->at;
-                            }
-                        }
-                        known &= at <= attempt->dispatched_at;
-                        if (at <= attempt->dispatched_at) {
-                            ready = std::max(ready.value_or(at), at);
-                        }
-                    }
-                    detail["inputs_ready_at"] = known ? nullable(ready) : Json(nullptr);
                     row["attempts"].push_back(std::move(detail));
                 }
                 if (const auto* output = request->output) {
@@ -134,6 +127,7 @@ namespace coreci {
             auto row = attemptFacts(state, options, a);
             const auto& publication = *a.document->publication;
             row["number"] = publication.id;
+            row["commit"] = nullable(publication.resulting_commit);
             row["attempt"] = a.number;
             row["settled_at"] = nullable(publication.settled_at);
             row["plan"] = Json::array();
@@ -156,7 +150,7 @@ namespace coreci {
             return row;
         }
         bool recent(const Node& n, Time since, bool active) {
-            bool include = active && n.item.state != ItemState::Published;
+            bool include = active && n.item.state != ItemState::Published && n.item.disposition != Disposition::Unsupported;
             for (auto* request : n.requests) {
                 include |= request->output && request->output->published_at >= since;
                 if (!active) {
@@ -173,6 +167,7 @@ namespace coreci {
         const auto& pkg = state.get<Package>(release.package_id);
         return {{"id", releaseKey(state, release)},
                 {"repository", state.get<Repository>(pkg.repository_id).name},
+                {"commit", release.source_commit},
                 {"admitted_at", nullable(release.admitted_at)},
                 {"admitted_by", nullable(release.admitted_by)}};
     }
@@ -186,14 +181,14 @@ namespace coreci {
             }
         }
         Changes facts(state);
-        const bool windowed = scope == "overview" || scope.starts_with("repository/");
+        const bool windowed = scope == "overview" || scope == "publication" || scope.starts_with("repository/");
         std::set<Id> releases, seen;
         std::deque<const Node*> queue;
         for (const auto& [id, r] : state.rows<Release>()) {
             const auto& package = state.get<Package>(r.package_id);
             const auto& repo = state.rows<Repository>().at(package.repository_id);
             const bool latest = active && facts.highestRelease(package.id) == Version::parse(r.version);
-            if ((scope == "overview" || scope == "repository/" + repo.name) &&
+            if ((scope == "overview" || scope == "publication" || scope == "repository/" + repo.name) &&
                 (latest || window == "all" || (!active && r.admitted_at && *r.admitted_at >= since))) {
                 releases.insert(id);
             } else if (scope == "release/" + releaseKey(state, r)) {
@@ -202,7 +197,8 @@ namespace coreci {
         }
         for (const auto& node : state.nodes) {
             const auto& repo = state.get<Repository>(node->package.repository_id);
-            if (windowed && (scope == "overview" || scope == "repository/" + repo.name) && recent(*node, since, active)) {
+            if (windowed && (scope == "overview" || scope == "publication" || scope == "repository/" + repo.name) &&
+                recent(*node, since, active)) {
                 releases.insert(node->item.release_id);
             }
         }
@@ -255,7 +251,14 @@ namespace coreci {
             if (n.item.state != ItemState::Published && n.item.state != ItemState::Failed) {
                 last = now;
             }
-            result["builds"].push_back(buildFacts(facts, options, n));
+            auto build = buildFacts(facts, options, n);
+            build["changes"] = Json::array();
+            for (const auto* change : n.history) {
+                build["changes"].push_back(transition(state, *change));
+                first = std::min(first, change->at);
+                last = std::max(last, change->at);
+            }
+            result["builds"].push_back(std::move(build));
             for (auto* child : n.dependents) {
                 auto [entry, added] = parents.try_emplace(child->item.id);
                 if (added) {
@@ -287,6 +290,10 @@ namespace coreci {
     void timelinePatch(Json& patch, const State& state, const Changes& changes, const Options& options) {
         Changes facts(state);
         std::set<Id> builds, writers;
+        for (const auto id : changes.delta<ItemStateChange>() | std::views::keys) {
+            const auto& change = state.get<ItemStateChange>(id);
+            patch["timeline_changes"][buildKey(state, *state.byId.at(change.item_id))][std::to_string(id)] = transition(state, change);
+        }
         for (const auto& [id, edit] : changes.delta<Item>()) {
             builds.insert(id);
         }

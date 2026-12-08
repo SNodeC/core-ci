@@ -1460,7 +1460,9 @@ namespace coreci {
         Json rollbackPoints(const State& state, bool dashboard = false) {
             Json points = Json::array();
             for (const Point* point : state.retained) {
-                points.push_back(dashboard ? Json{{"name", point->name}, {"publication", wire(point->publication_id)}} : Json(point->name));
+                points.push_back(
+                    dashboard ? Json{{"name", point->name}, {"publication", wire(point->publication_id)}, {"commit", point->target_commit}}
+                              : Json(point->name));
             }
             return points;
         }
@@ -1510,13 +1512,17 @@ namespace coreci {
             patch["release_sizes"][pkg.name + "/" + release.version] = state.rows<Release>().at(release.id).builds;
         };
         visit.template operator()<Repository>([&](const Repository& repo) {
+            patch["declarations"][repo.name] = {
+                {"commit", repo.ci_commit}, {"branch", repo.branch}, {"declaration", repo.declaration.value_or(Json(nullptr))}};
             patch["repo_sizes"][repo.name] = state.rows<Repository>().at(repo.id).nodes.size();
         });
         visit.template operator()<Release>([&](const Release& release) {
             size(release);
-            auto facts = timelineRelease(state, release);
-            const auto key = facts.at("id").get<Text>();
-            patch["timeline_releases"][key] = std::move(facts);
+            if (changes) {
+                auto facts = timelineRelease(state, release);
+                const auto key = facts.at("id").get<Text>();
+                patch["timeline_releases"][key] = std::move(facts);
+            }
         });
         if (changes) {
             for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {

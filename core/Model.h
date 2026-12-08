@@ -77,7 +77,8 @@ namespace coreci {
                                  T<Retirement>,
                                  T<Mark>,
                                  T<Member>,
-                                 T<AvailabilityChange>>;
+                                 T<AvailabilityChange>,
+                                 T<ItemStateChange>>;
     struct Declaration {
         struct Requirement {
             Text package;
@@ -184,6 +185,7 @@ namespace coreci {
     void compileTerms(Stored<Artifact>&);
     struct Node {
         const Item& item;
+        std::vector<const ItemStateChange*> history;
         const Output* newest{};
         const Stored<Request>* current{};
         std::vector<const Stored<Request>*> requests;
@@ -450,5 +452,6 @@ namespace coreci {
         void apply(State& state);
         void cycles();
         void graph();
+        void finish(Time at);
     };
 } // namespace coreci

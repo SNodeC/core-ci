@@ -196,6 +196,9 @@ namespace coreci {
             s.object<Attempt>(r.attempt_id).artifacts.push_back(&artifact);
             compileTerms(artifact);
         }
+        void attach(State& s, const ItemStateChange& change) {
+            s.byId.at(change.item_id)->history.push_back(&change);
+        }
         void attach(State& s, const AvailabilityChange& change) {
             s.object<Output>(change.output_id).availability.push_back(&change);
         }
@@ -337,6 +340,32 @@ namespace coreci {
             }
         }
         return result;
+    }
+    void Changes::finish(Time at) {
+        if (graphChanged) {
+            graph();
+        }
+        std::set<Id> touched;
+        for (auto id : delta<Item>() | std::views::keys) {
+            touched.insert(id);
+        }
+        for (auto id : waits | std::views::keys) {
+            touched.insert(id);
+        }
+        for (auto id : touched) {
+            const auto& item = get<Item>(id);
+            auto node = base.byId.find(id);
+            const Node* prior = node == base.byId.end() ? nullptr : node->second;
+            auto [waiting, blocker] = waits.contains(id) ? waits.at(id) : std::pair{prior && prior->waiting, prior ? prior->blocker : Id{}};
+            const ItemStateChange* last = prior && !prior->history.empty() ? prior->history.back() : nullptr;
+            const auto disposition = waiting ? "waiting" : label(item.disposition);
+            const auto dependency = blocker ? std::optional{blocker} : std::nullopt;
+            if (!last || last->state != label(item.state) || last->disposition != disposition || last->reason != item.reason ||
+                last->attempt_id != item.attempt_id || last->blocker_id != dependency) {
+                put(ItemStateChange{
+                    next<ItemStateChange>(), id, at, Text(label(item.state)), Text(disposition), item.reason, item.attempt_id, dependency});
+            }
+        }
     }
     void Changes::apply(State& state) {
         std::apply(

@@ -36,7 +36,7 @@ namespace coreci::app {
             core::timer::Timer expiry;
             std::chrono::steady_clock::time_point checked;
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
-            bool snapshot = true, recoverHistory = false;
+            bool snapshot = true;
             Id sequence{}, through{};
             bool open() const;
             void close();
