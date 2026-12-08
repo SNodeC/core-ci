@@ -61,6 +61,7 @@ namespace coreci {
                                  T<Pass>,
                                  T<Document>,
                                  T<Attempt>,
+                                 T<AttemptAction>,
                                  T<Timing>,
                                  T<Artifact>,
                                  T<Seed>,
@@ -75,7 +76,8 @@ namespace coreci {
                                  T<PlanItem>,
                                  T<Retirement>,
                                  T<Mark>,
-                                 T<Member>>;
+                                 T<Member>,
+                                 T<AvailabilityChange>>;
     struct Declaration {
         struct Requirement {
             Text package;
@@ -168,6 +170,7 @@ namespace coreci {
     template <>
     struct Stored<Output> : Output {
         const Stored<Request>* request{};
+        std::vector<const AvailabilityChange*> availability;
         std::vector<const Stored<Inventory>*> inventory;
     };
     template <>
@@ -183,6 +186,7 @@ namespace coreci {
         const Item& item;
         const Output* newest{};
         const Stored<Request>* current{};
+        std::vector<const Stored<Request>*> requests;
         std::vector<Node*> dependencies;
         bool waiting{}, everPublished{};
         Id blocker{};

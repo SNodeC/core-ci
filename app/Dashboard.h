@@ -17,7 +17,7 @@ namespace coreci::app {
                   std::string assetDirectory,
                   persistence::StateSession& queue,
                   std::function<void(std::function<void(bool)>)> reload,
-                  std::function<void(const Json&, persistence::StateSession::Reply)> admit);
+                  std::function<void(const Json&, const Text&, persistence::StateSession::Reply)> admit);
         ~Dashboard();
         static bool assetsAvailable(const std::string& directory);
         void routes(const express::Router& router);
@@ -26,7 +26,7 @@ namespace coreci::app {
 
     private:
         struct UserContext {
-            std::string email, login, credential;
+            std::string email, login, subject, credential;
             std::chrono::system_clock::time_point expiresAt;
             bool bearer;
         };
@@ -36,7 +36,7 @@ namespace coreci::app {
             core::timer::Timer expiry;
             std::chrono::steady_clock::time_point checked;
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
-            bool snapshot = true;
+            bool snapshot = true, recoverHistory = false;
             Id sequence{}, through{};
             bool open() const;
             void close();
@@ -53,7 +53,7 @@ namespace coreci::app {
         std::string assetDirectory;
         persistence::StateSession& queue;
         std::function<void(std::function<void(bool)>)> reload;
-        std::function<void(const Json&, persistence::StateSession::Reply)> admit;
+        std::function<void(const Json&, const Text&, persistence::StateSession::Reply)> admit;
         std::vector<std::shared_ptr<Stream>> streams;
         core::timer::Timer heartbeat, authentication;
         std::optional<core::timer::Timer> update;

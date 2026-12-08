@@ -12,12 +12,12 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
 ROWS = {
     "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
     "releases": "Release", "passes": "Pass", "documents": "Document", "attempts": "Attempt",
-    "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
+    "availability_changes": "AvailabilityChange", "attempt_actions": "AttemptAction", "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
     "requests": "Request", "publications": "Publication", "rollback_points": "Point", "restores": "Restore",
     "outputs": "Output", "frozen_bindings": "Binding", "inventory": "Inventory", "publication_items": "PlanItem",
     "publication_retirements": "Retirement", "retention_marks": "Mark", "rollback_members": "Member",
 }
-ENUMS = {"state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
+ENUMS = {"result": "PublicationItemResult", "action": "Action","state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
 CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
        "TEXT": "std::string", "LONGTEXT": "std::string", "BOOLEAN": "bool", "JSON": "nlohmann::json"}
 

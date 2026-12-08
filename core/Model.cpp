@@ -159,6 +159,7 @@ namespace coreci {
             doc.request = &request;
             request.document = &doc;
             request.node = s.byId.at(r.item_id);
+            request.node->requests.push_back(&request);
         }
         void newest(State& s, Node& node, Id unmark = 0) {
             auto at = std::ranges::find_if(node.outputs, [&](const auto& out) {
@@ -194,6 +195,9 @@ namespace coreci {
             auto& artifact = s.object<Artifact>(r.id);
             s.object<Attempt>(r.attempt_id).artifacts.push_back(&artifact);
             compileTerms(artifact);
+        }
+        void attach(State& s, const AvailabilityChange& change) {
+            s.object<Output>(change.output_id).availability.push_back(&change);
         }
         void attach(State& s, const Inventory& r) {
             auto& bin = s.object<Inventory>(r.id);

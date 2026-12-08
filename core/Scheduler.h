@@ -26,6 +26,10 @@ namespace coreci {
     void dashboardRows(Json& patch, const State& state, const Changes* changes);
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
+    std::vector<Bound> pendingProducers(const Changes&, const Node&);
+    Json timelineRelease(const State& state, const Release& release);
+    Json timelinePage(const State&, const Options&, const Text& scope, const Text& window, Time now);
+    void timelinePatch(Json&, const State&, const Changes&, const Options&);
     constexpr Time retentionWindow = 7 * 86400;
     using Plan = std::vector<const Stored<Attempt>*>;
     using Retirements = std::vector<const Stored<Output>*>;
@@ -54,12 +58,18 @@ namespace coreci {
         std::vector<RetiredOutput> retired;
         explicit Report(const Json& wire);
     };
+    struct AdmissionSources {
+        Text scan = "reconcile";
+        std::map<std::pair<Text, Text>, Text> tags;
+    };
     class Scheduler {
     public:
         explicit Scheduler(Options options);
         const Options& options() const;
-        Result admit(Changes&, const std::string& repo, const std::string& tag, const std::string& commit) const;
-        Result declarations(Changes&, const Json& catalog, const Json& declarations, const Json& releases) const;
+        Result
+        admit(Changes&, const std::string& repo, const std::string& tag, const std::string& commit, const Text& source = "reconcile") const;
+        Result declarations(
+            Changes&, const Json& catalog, const Json& declarations, const Json& releases, const AdmissionSources& sources = {}) const;
         Result action(Changes&, const std::string& action, const Json& body, const Text& login = {}) const;
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;

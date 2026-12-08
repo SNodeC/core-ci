@@ -158,7 +158,7 @@ function connect() {
     setConnection(events ? "Reconnecting…" : "Connecting");
     events?.close();
     sequence = 0;
-    events = new EventSource("/events");
+    events = new EventSource(snapshot ? "/events?recover=1" : "/events");
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
     events.onerror = () => setConnection("Reconnecting…");
@@ -257,7 +257,7 @@ function overview() {
     return container("div",status,layout);
 }
 function releaseView(items) {
-    const t = table(["Distribution","Release","Architectures"]);
+    const t = table(["Distribution","Release","Architectures","Published / total"]);
     const platforms = Map.groupBy(items,i => snapshot.platforms[i.target]?.distribution || i.target);
     for (const [dist,group] of [...platforms].sort(([a],[b]) => sortName.compare(a,b))) {
         const versions = Map.groupBy(group,i => snapshot.platforms[i.target]?.release || "");
@@ -268,7 +268,7 @@ function releaseView(items) {
                 link.append(dot(category(item)),(snapshot.platforms[item.target]?.arch || item.target)+" · "+readable(item.stage));
                 arches.append(link);
             }
-            addRow(t.body,[snapshot.platforms[group[0].target]?.distribution_label || dist,v,arches]);
+            addRow(t.body,[snapshot.platforms[group[0].target]?.distribution_label || dist,v,arches,builds.filter(i=>category(i)==="published").length+"/"+builds.length]);
         }
     }
     return t.wrapper;
@@ -301,8 +301,8 @@ async function buildView(item,revision) {
         for (const [field,label] of [["superseded_by","Superseded by"],["replacement","Replacement"]]) {
             if (item[field]) { summary.append(container("p",anchor(label+" "+item[field],buildURL(item[field])))); }
         }
-        const held = [...byId.values()].filter(i => i.blocker === item.id);
-        if (held.length) { summary.append(element("p","Holds up "+held.length+" builds")); }
+        const held = data.dependents || [];
+        if (held.length) { summary.append(panel("Holds up "+held.length+" builds",...held.map(id=>container("p",anchor(id,buildURL(id)))))); }
         summary.append(...failureActions(item));
     }
     if (output || category(item) === "built" || item.stage === "publication failed") {
@@ -389,6 +389,8 @@ async function render() {
     if (repo && page !== "repository") { crumb.push(anchor(repositoryName(repo),url("repository",repo))); }
     if (scope && repo && page !== "repository" && page !== "release") { crumb.push(anchor(scope,url("release",...scope.split("/")))); }
     try {
+        const timelineScope = !page ? "overview" : page === "repository" ? "repository/"+repo : page === "release" ? "release/"+scope : page === "build" ? "build/"+id : "";
+        Timeline.open(timelineScope);
         if (repo && ["release","build","builds"].includes(page)) { await repository(repo); }
         else if (page === "builds" && ["published","all"].includes(parts[0])) { await Promise.all(repos.map(repository)); }
         const items = [...byId.values()];
@@ -408,11 +410,12 @@ async function render() {
         document.title = title+" · core-ci";
         $("crumb").replaceChildren(...crumb);
         $("content").replaceChildren(view);
-        $("operations").hidden = page !== "dispatch";
+        $("operations").hidden = Boolean(page) && page !== "dispatch";
     }
 }
 function tick() {
     if (snapshot) {
+        Timeline.tick();
         $("uptime").textContent = duration(currentTime()-snapshot.daemon_started_at);
         const reason = $("reason"), item = byId.get(splitRoute().slice(1,4).join("/"));
         if (reason && item && ["active","ready","built"].includes(category(item))) { reason.textContent = explain(item); }
@@ -428,14 +431,14 @@ function receive(event) {
         if (initial) {
             generation++;
             pages.clear(); versions.clear(); byId.clear();
-            snapshot = {packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
+            snapshot = {timeline_releases:{},packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
         }
         for (const [key,value] of Object.entries(delta)) {
-            if (["packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
+            if (["timeline_releases","packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
                 for (const [id,row] of Object.entries(value)) {
                     if (row === null) { delete snapshot[key][id]; } else { snapshot[key][id] = row; }
                 }
-            } else if (key !== "items") { snapshot[key] = value; }
+            } else if (key !== "items" && !key.startsWith("timeline_")) { snapshot[key] = value; }
         }
         const [page,...parts] = splitRoute(), selected = parts.slice(0,3).join("/");
         const edits = Object.values(delta.items || {});
@@ -456,6 +459,7 @@ function receive(event) {
         $("stamp").textContent = clock(delta.generated_at);
         setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
         operations(delta);
+        Timeline.merge(delta,initial);
         if (initial) {
             $("daemon-version").textContent = snapshot.daemon_version;
             $("online").textContent = clock(snapshot.daemon_started_at);
@@ -469,6 +473,15 @@ function receive(event) {
         tick();
     }
 }
+document.addEventListener("click", event => {
+    const hash = event.target.closest("a")?.getAttribute("href");
+    if (location.search && hash?.startsWith("#/") && hash !== location.hash && !event.defaultPrevented &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) {
+        event.preventDefault();
+        history.pushState(null,"",location.pathname+hash);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+});
 window.addEventListener("hashchange",() => { if (snapshot) { $("notice").textContent = ""; render(); document.querySelector("main").scrollTop = 0; } });
 $("pause").onclick = () => action("dispatch-paused",{paused:!snapshot.paused});
 $("restore").onclick = () => action("restore",{target:$("point").value});

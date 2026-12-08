@@ -1,3 +1,4 @@
+import {checkTimeline} from "./timeline.mjs";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
@@ -84,6 +85,7 @@ try {
     await command("Page.navigate",{url:origin+"/"});
     await waitFor('document.querySelector(".statusline") && $("connection").textContent === "Live"');
     await evaluate("window.initialStream = events");
+    assert(await evaluate('(async()=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family==="Geist" && f.status==="loaded");})()',true));
     const archive = !publicationId;
     const repoLink = 'a[href^="#/repository/"]', releaseLink = 'td a[href^="#/release/"]', buildLink = 'a[href^="#/build/"]';
     const repos = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(repoLink)}),a=>a.textContent)`);
@@ -97,13 +99,16 @@ try {
     await follow(allBuilds,"All builds");
     assert.equal(await evaluate('document.querySelectorAll("main tbody tr").length'),total);
     await follow(".brand","Overview");
-    const scoped = 'td a[href^="#/builds/"][href$="/'+scope+'"]';
+    const scoped = '#content td a[href^="#/builds/"]';
+    await waitFor(`Array.from(document.querySelectorAll('${scoped}')).some(a=>Number(a.textContent)>0)`);
     const [stateURL,count,stateLabel] = await evaluate(`Array.from(document.querySelectorAll('${scoped}'),link=>
         [link.hash, Number(link.textContent), link.closest("table").tHead.rows[0].cells[link.parentElement.cellIndex].textContent])
         .find(([,n])=>n>0)`);
+    const filteredRelease = stateURL.split("/").slice(3).join("/");
+    assert(filteredRelease);
     await follow('a[href="'+stateURL+'"]',stateLabel);
     assert.equal(await evaluate('document.querySelectorAll("main tbody tr").length'),count);
-    assert(await evaluate(`Array.from(document.querySelectorAll('tbody a')).every(a=>a.hash.startsWith('#/build/${scope}/'))`));
+    assert(await evaluate(`Array.from(document.querySelectorAll('tbody a')).every(a=>a.hash.startsWith('#/build/${filteredRelease}/'))`));
     await follow(".brand","Overview");
     await follow(repoLink,repo);
     await capture("repository");
@@ -152,6 +157,7 @@ try {
         await evaluate('events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+2),data:"{}"}))');
         await waitFor('events !== window.initialStream && $("connection").textContent === "Live"');
     }
+    await checkTimeline(evaluate,waitFor);
     console.log("Verified navigation, detail reload and captures at 1440, 1024 and 390.");
 } finally {
     const exited = once(chrome,"exit");

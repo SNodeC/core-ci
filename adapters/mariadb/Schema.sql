@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS releases (
     version VARCHAR(100) NOT NULL,
     source_commit CHAR(40) NOT NULL,
     declaration JSON,
+    admitted_at BIGINT, admitted_by VARCHAR(255),
     UNIQUE (package_id,version)
 ) ENGINE=InnoDB;
 
@@ -61,7 +62,6 @@ CREATE TABLE IF NOT EXISTS attempts (
     settled BOOLEAN NOT NULL DEFAULT FALSE,
     conclusion VARCHAR(40), outcome ENUM('built','failed','published','restored'), reason TEXT NOT NULL,
     report_digest CHAR(64), artifact_id BIGINT UNSIGNED, artifact_digest CHAR(64),
-    acknowledged BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (document_id,number), INDEX (run_state,poll_at)
 ) ENGINE=InnoDB;
 
@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS items (
     next_revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
     identity CHAR(64),
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id),
+    enrolled_at BIGINT,
     UNIQUE (release_id,target_id), INDEX (state,eligible)
 ) ENGINE=InnoDB;
 
@@ -160,7 +161,8 @@ CREATE TABLE IF NOT EXISTS inventory (
 
 CREATE TABLE IF NOT EXISTS publication_items (
     publication_id BIGINT UNSIGNED NOT NULL REFERENCES publications(id), position INT UNSIGNED NOT NULL,
-    attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id), PRIMARY KEY (publication_id,position),
+    attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    result ENUM('published','rejected'), failure VARCHAR(64), reason TEXT, PRIMARY KEY (publication_id,position),
     UNIQUE (publication_id,attempt_id)
 ) ENGINE=InnoDB;
 
@@ -183,4 +185,19 @@ CREATE TABLE IF NOT EXISTS rollback_members (
 CREATE TABLE IF NOT EXISTS dispatch_changes (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     changed_at BIGINT, changed_by VARCHAR(255) NOT NULL, paused BOOLEAN NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS attempt_actions (
+    attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    action ENUM('retry','acknowledge') NOT NULL,
+    acted_at BIGINT, acted_by VARCHAR(255),
+    PRIMARY KEY (attempt_id,action)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS availability_changes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
+    at BIGINT NOT NULL, available BOOLEAN NOT NULL,
+    publication_id BIGINT UNSIGNED REFERENCES publications(id),
+    restore_id BIGINT UNSIGNED REFERENCES restores(id)
 ) ENGINE=InnoDB;

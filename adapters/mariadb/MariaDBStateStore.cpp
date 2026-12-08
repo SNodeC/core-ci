@@ -75,7 +75,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',19)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',20)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -85,9 +85,12 @@ namespace coreci::mariadb {
                                 initialize();
                             }
                         });
-                    } else if (present.size() + !present.contains(DispatchChange::table) == expected.size() &&
+                    } else if (present.size() + !present.contains(DispatchChange::table) + !present.contains(AttemptAction::table) +
+                                       !present.contains(AvailabilityChange::table) ==
+                                   expected.size() &&
                                std::ranges::all_of(expected, [this](const auto& table) {
-                                   return table.name == DispatchChange::table || present.contains(table.name);
+                                   return table.name == DispatchChange::table || table.name == AttemptAction::table ||
+                                          table.name == AvailabilityChange::table || present.contains(table.name);
                                })) {
                         client.query(
                             "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
@@ -137,11 +140,40 @@ namespace coreci::mariadb {
             };
             createSchema(schema.find("CREATE TABLE IF NOT EXISTS dispatch_changes"), seed);
         } else if (version == "19" && present.contains(DispatchChange::table)) {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS attempt_actions"), [this, done] {
+                execute(
+                    "ALTER TABLE releases ADD COLUMN IF NOT EXISTS admitted_at BIGINT, ADD COLUMN IF NOT EXISTS admitted_by VARCHAR(255)",
+                    [this, done] {
+                        execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS enrolled_at BIGINT", [this, done] {
+                            execute(
+                                "IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND "
+                                "table_name='attempts' "
+                                "AND column_name='acknowledged') THEN INSERT INTO attempt_actions (attempt_id,action) SELECT "
+                                "id,'acknowledge' "
+                                "FROM attempts WHERE acknowledged ON DUPLICATE KEY UPDATE attempt_id=VALUES(attempt_id); END IF",
+                                [this, done] {
+                                    execute("ALTER TABLE attempts DROP COLUMN IF EXISTS acknowledged", [this, done] {
+                                        execute(
+                                            "ALTER TABLE publication_items ADD COLUMN IF NOT EXISTS result ENUM('published','rejected'), "
+                                            "ADD COLUMN IF NOT EXISTS failure VARCHAR(64), ADD COLUMN IF NOT EXISTS reason TEXT",
+                                            [this, done] {
+                                                execute("UPDATE control SET version=20 WHERE name='scheduler' AND version=19",
+                                                        [this, done] {
+                                                            load(done);
+                                                        });
+                                            });
+                                    });
+                                });
+                        });
+                    });
+            });
+        } else if (version == "20" && present.contains(DispatchChange::table) && present.contains(AttemptAction::table) &&
+                   present.contains(AvailabilityChange::table)) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 19 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 20 scheduler control row"});
         }
     }
 

@@ -315,7 +315,8 @@ def check_dashboard(build):
         custom.mkdir()
         shutil.copyfile(assets / "index.html", custom / "index.html")
         (custom / "style.css").write_bytes((assets / "style.css").read_bytes() + b"\n/* custom fixture */\n")
-        shutil.copyfile(assets / "app.js", custom / "app.js")
+        for script in ("app.js", "timeline.js"):
+            shutil.copyfile(assets / script, custom / script)
         (custom / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
         (custom / "symlink.txt").symlink_to(fx.work / "fixture.crt")
         fx.settings["coreci"]["dashboard-assets"] = str(custom)
@@ -638,7 +639,7 @@ def check_dashboard_guidance(build):
         assert rows['c/1.0.0/t1']['blocker'] == 'a/1.0.0/t1'
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
         assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
-        assert rows['e/1.0.0/t1']['actions'] == ['retry']
+        assert rows['e/1.0.0/t1']['actions'] == []
 
 
 def check_titles(build, names, omitted):
@@ -906,7 +907,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "19"
+            assert sql("SELECT version FROM control").strip() == "20"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -914,7 +915,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=19") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=20") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -962,6 +963,22 @@ def check_rerun(build):
             history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
             assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
             assert len(fx.dispatch_posts) == 1
+            assert sql("SELECT COUNT(*) FROM attempt_actions WHERE action='acknowledge' AND acted_at IS NOT NULL AND acted_by IS NOT NULL").strip() == "1"
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            sql("ALTER TABLE attempts ADD acknowledged BOOLEAN NOT NULL DEFAULT FALSE; UPDATE attempts SET acknowledged=TRUE; "
+                "DROP TABLE availability_changes; ALTER TABLE publication_items DROP result, DROP failure, DROP reason; DROP TABLE attempt_actions; ALTER TABLE releases DROP admitted_at, DROP admitted_by; "
+                "ALTER TABLE items DROP enrolled_at; UPDATE control SET version=19")
+            proxy.arm("UPDATE control SET version=20", "before")
+            fx.restart()
+            assert proxy.fired.wait(15)
+            assert eventually(lambda: fx.status()["discovery_ready"])
+            assert sql("SELECT epoch FROM control WHERE version=20") == epoch
+            assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
+            assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
+            assert sql("SELECT enrolled_at FROM items").strip() == "NULL"
+            assert not sql("SHOW COLUMNS FROM attempts LIKE 'acknowledged'")
+            assert not fx.status()["items"][0]["attention"]
 
 
 def native_inventory(fx, values):

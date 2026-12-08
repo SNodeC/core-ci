@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 19, "fixture"});
+            initial.put(Control{controlName, 20, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -353,6 +353,58 @@ namespace {
         CHECK_EQ(s.scheduler.report(late, "build", op.at("operation"), Report(fields), s.now++).code, 409);
         CHECK(!late.durable());
     }
+    void timelineScope() {
+        Scenario s(2, 0);
+        s.add("consumer", {"left", "right"});
+        s.add("left", {});
+        s.add("right", {});
+        s.load();
+        const auto timeline = [&](const Text& scope, const Text& window = "all") {
+            return timelinePage(s.state, s.options, scope, window, s.now);
+        };
+        for (auto producer : {"left", "right"}) {
+            const auto view = timeline("build/" + Text(producer) + "/1.0.0/native");
+            CHECK_EQ(view.at("builds").size(), 2U);
+            CHECK_EQ(view.at("links"),
+                     Json::array({{{"producer", Text(producer) + "/1.0.0/native"}, {"consumer", "consumer/1.0.0/native"}}}));
+        }
+        CHECK_EQ(timeline("release/consumer/1.0.0").at("builds").size(), 1U);
+        const auto all = timeline("overview");
+        CHECK_EQ(all.at("builds").size(), 3U);
+        CHECK_EQ(all.at("links").size(), 2U);
+        CHECK(timeline("overview", "9999999999").at("releases").empty());
+        auto sources = Changes(s.state);
+        CHECK_EQ(s.scheduler.admit(sources, "example/left", "v2.0.0", "sha", "operator").code, 200);
+        CHECK_EQ(sources.delta<Release>().size(), 1U);
+        CHECK_EQ(sources.delta<Item>().size(), 1U);
+        const auto& release = *sources.delta<Release>().begin()->second.row;
+        CHECK_EQ(*release.admitted_by, "operator");
+        CHECK(release.admitted_at && sources.delta<Item>().begin()->second.row->enrolled_at);
+        for (const auto& r : all.at("releases")) {
+            CHECK_EQ(r.at("admitted_by"), "reconcile");
+        }
+    }
+    void timelineWindow() {
+        Scenario s(1, 0);
+        s.add("pkg", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        const auto published = s.state.rows<Output>().begin()->second.published_at;
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/pkg", "v2.0.0", std::string(40, 'b'), "webhook");
+                  }).code,
+                 200);
+        const auto window = [&](Time now, const Text& choice) {
+            return timelinePage(s.state, s.options, "repository/example/pkg", choice, now).at("releases");
+        };
+        CHECK_EQ(window(published + retentionWindow, "active").size(), 2U);
+        const auto recent = window(published + retentionWindow + 1, "active");
+        CHECK_EQ(recent.size(), 1U);
+        CHECK_EQ(recent.front().at("id"), "pkg/2.0.0");
+        CHECK_EQ(recent.front().at("admitted_by"), "webhook");
+        CHECK_EQ(window(published + retentionWindow + 1, "all").size(), 2U);
+    }
     void failureAttention() {
         Scenario s(2, 0);
         s.add("pkg", {});
@@ -361,9 +413,11 @@ namespace {
         const Text item = "pkg/1.0.0/native";
         const auto acknowledge = [&](Id attempt) {
             const Json body{{"item", item}, {"request", s.op(attempt).at("operation")}, {"attempt", s.owner(attempt).at("attempt")}};
-            return s.apply([&](Changes& tx) {
-                return s.scheduler.action(tx, "acknowledge", body);
-            }).code;
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.action(tx, "acknowledge", body, "owner");
+                })
+                .code;
         };
         const auto failBuild = [&](Id attempt) {
             s.claim(attempt);
@@ -374,19 +428,32 @@ namespace {
         failBuild(1);
         const auto dependent = repositoryPage(s.state, "example/consumer").at(0);
         CHECK_EQ(dependent.at("stage"), "blocked");
+        CHECK_EQ(dependent.at("blocker"), item);
+        CHECK(dependent.at("actions").empty());
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "retry", {{"item", dependent.at("id")}}, "owner");
+                  }).code,
+                 400);
+        CHECK(s.state.rows<AttemptAction>().empty());
         CHECK(dependent.at("attention").get<bool>());
         CHECK(repositoryPage(s.state, "example/pkg").at(0).at("attention").get<bool>());
         const auto before = s.state.rows<Item>();
         CHECK_EQ(acknowledge(1), 200);
         CHECK_EQ(acknowledge(1), 200);
         CHECK_EQ(s.state.rows<Item>(), before);
+        const auto& acknowledgement = s.state.get<AttemptAction>({1, Action::Acknowledge});
+        CHECK(acknowledgement.acted_at.has_value());
+        CHECK_EQ(*acknowledgement.acted_by, "owner");
         CHECK(!repositoryPage(s.state, "example/pkg").at(0).at("attention").get<bool>());
         CHECK_EQ(repositoryPage(s.state, "example/consumer").at(0), dependent);
         CHECK(itemHistory(s.state, item).at("attempts").at(0).value("acknowledged", false));
         CHECK_EQ(s.apply([&](Changes& tx) {
-                     return s.scheduler.action(tx, "retry", {{"item", item}});
-                 }).code,
+                      return s.scheduler.action(tx, "retry", {{"item", item}}, "owner");
+                  }).code,
                  200);
+        const auto& retry = s.state.get<AttemptAction>({1, Action::Retry});
+        CHECK(retry.acted_at.has_value());
+        CHECK_EQ(*retry.acted_by, "owner");
         s.turn();
         failBuild(2);
         CHECK_EQ(acknowledge(1), 409);
@@ -583,6 +650,14 @@ namespace {
         const auto history = itemHistory(s.state, "client/1.0.0/native");
         CHECK_EQ(history.at("attempts").size(), 2U);
         CHECK_EQ(history.at("entries").size(), 1U);
+        for (auto version : {"1.0.0", "2.0.0"}) {
+            const auto tree = timelinePage(s.state, s.options, "release/sdk/" + Text(version), "all", s.now);
+            CHECK_EQ(std::ranges::count_if(tree.at("builds"),
+                                           [](const auto& b) {
+                                               return b.at("id") == "client/1.0.0/native";
+                                           }),
+                     1);
+        }
     }
     void seededEnrollment() {
         Scenario s(2, 0);
@@ -747,6 +822,24 @@ namespace {
         CHECK_EQ(old.at(0).at("revision"), 1);
         CHECK_EQ(refreshed.at("closure").at(0).at("revision"), 2);
         CHECK_EQ(s.state.rows<Request>().size(), 4U);
+        const auto& client = s.state.rows<Output>().at(2);
+        CHECK_EQ(client.availability.size(), 3U);
+        CHECK(client.availability[0]->available && !client.availability[1]->available && client.availability[2]->available);
+        CHECK(client.availability[1]->restore_id && client.availability[2]->publication_id);
+        CHECK_EQ(client.published_at, client.availability[2]->at);
+        unsigned accepted = 0, rejected = 0;
+        for (const auto& [key, planItem] : s.state.rows<PlanItem>()) {
+            if (planItem.publication_id == *client.availability[2]->publication_id) {
+                accepted += planItem.result == PublicationItemResult::Published;
+                rejected += planItem.result == PublicationItemResult::Rejected;
+                CHECK(planItem.reason.has_value());
+                if (planItem.result == PublicationItemResult::Rejected) {
+                    CHECK_EQ(planItem.failure.value_or(""), "served-digest-changed");
+                }
+            }
+        }
+        CHECK_EQ(accepted, 1U);
+        CHECK_EQ(rejected, 1U);
     }
     void rollbackMembership() {
         Scenario s(2, 0);
@@ -927,7 +1020,7 @@ namespace {
         s.load();
         CHECK_EQ(s.state.rows<Attempt>().size(), 12U);
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.action(tx, "retry", {{"publication", plan.at("publication")}});
+                      return s.scheduler.action(tx, "retry", {{"publication", plan.at("publication")}}, "owner");
                   }).code,
                  200);
         s.turn();
@@ -1037,6 +1130,8 @@ int main() {
                                    }),
              3);
     completedBuildWithoutReport();
+    timelineScope();
+    timelineWindow();
     failureAttention();
     replacementPublication();
     newerPublicationSupersedesBlockedItem();

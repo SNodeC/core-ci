@@ -14,10 +14,10 @@ forbidden = ('CORECI_' + 'GITHUB_TOKEN', 'CORECI_' + 'ADMIN_TOKEN', 'Environment
              'Event' + 'Store', 'Event' + 'Row', 'Event' + 'Sql', 'Event' + 'Queue', 'load' + 'All', 're' + 'play',
              'get' + 'env', 'CORECI_' + 'WEBHOOK_SECRET', 'CORECI_' + 'CALLBACK_SECRET', 'CORECI_' + 'DB_PASSWORD')
 for path in production:
-    text = path.read_text()
-    assert all(word not in text for word in forbidden), str(path)
+    content = path.read_bytes()
+    assert all(word.encode() not in content for word in forbidden), str(path)
     if path.suffix in ('.h', '.cpp'):
-        assert not re.search(r'\"Bearer [^\"]+\"', text), str(path)
+        assert not re.search(rb'\"Bearer [^\"]+\"', content), str(path)
 assert not any('InMemory' in p.name for p in (root / 'persistence').iterdir())
 assert not any('Jobs' in p.name for p in (root / 'adapters/github').iterdir())
 symbols = subprocess.check_output(['nm', '-C', sys.argv[1]], text=True)
