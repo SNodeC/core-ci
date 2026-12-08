@@ -345,6 +345,18 @@ namespace coreci {
         if (graphChanged) {
             graph();
         }
+        Id sequence = std::max(next<ItemStateChange>(), next<WriterStateChange>());
+        auto recordWriter = [&]<class R>() {
+            for (const auto& [id, edit] : delta<R>()) {
+                const auto old = base.rows<R>().find(id);
+                const auto& row = *edit.row;
+                if (old == base.rows<R>().end() || old->second.status != row.status || old->second.reason != row.reason) {
+                    put(WriterStateChange{sequence++, row.document_id, at, Text(label(row.status)), row.reason});
+                }
+            }
+        };
+        recordWriter.template operator()<Publication>();
+        recordWriter.template operator()<Restore>();
         std::set<Id> touched;
         for (auto id : delta<Item>() | std::views::keys) {
             touched.insert(id);
@@ -363,7 +375,7 @@ namespace coreci {
             if (!last || last->state != label(item.state) || last->disposition != disposition || last->reason != item.reason ||
                 last->attempt_id != item.attempt_id || last->blocker_id != dependency) {
                 put(ItemStateChange{
-                    next<ItemStateChange>(), id, at, Text(label(item.state)), Text(disposition), item.reason, item.attempt_id, dependency});
+                    sequence++, id, at, Text(label(item.state)), Text(disposition), item.reason, item.attempt_id, dependency});
             }
         }
     }

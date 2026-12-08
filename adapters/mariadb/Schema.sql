@@ -209,3 +209,10 @@ CREATE TABLE IF NOT EXISTS item_state_changes (
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id), blocker_id BIGINT UNSIGNED REFERENCES items(id),
     INDEX (item_id,id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS writer_state_changes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    document_id BIGINT UNSIGNED NOT NULL REFERENCES documents(id),
+    at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, reason TEXT NOT NULL,
+    INDEX (document_id,id)
+) ENGINE=InnoDB;

@@ -102,7 +102,9 @@ namespace coreci::app {
             timelinePatch(delta, changes->base, *changes, queue.scheduler().options());
             if (!delta.empty()) {
                 for (auto& [key, value] : delta.items()) {
-                    if (!value.is_object() || !pending.contains(key)) {
+                    if (key == "timeline_order" && pending.contains(key)) {
+                        pending[key].insert(pending[key].end(), value.begin(), value.end());
+                    } else if (!value.is_object() || !pending.contains(key)) {
                         pending[key] = std::move(value);
                     } else if (key == "timeline_changes") {
                         pending[key].update(value, true);

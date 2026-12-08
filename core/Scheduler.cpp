@@ -268,21 +268,22 @@ namespace coreci {
             Pick pick;
             Id revision{};
             const Version *published = nullptr, *pending = nullptr, *idle = nullptr;
-            Id pendingItem{}, failed{};
+            const Node* newest = nullptr;
+            bool failed = false;
             bool unregistered = false;
             for (const auto* child : n.dependencies) {
                 const auto& c = s.item(*child);
                 const auto* v = &child->version;
                 if (c.eligible <= cutoff && child->package.name == package) {
+                    if (!newest || child->version > newest->version) {
+                        newest = child;
+                    }
                     if ((taken(c) || s.waiting(*child)) && later(v, pending)) {
                         pending = v;
-                        pendingItem = c.id;
                     } else if (c.state == ItemState::Enrolled && c.disposition == Disposition::None && later(v, idle)) {
                         idle = v;
                     }
-                    if (!failed && (c.state == ItemState::Failed || c.disposition == Disposition::Blocked)) {
-                        failed = c.id;
-                    }
+                    failed |= c.state == ItemState::Failed || c.disposition == Disposition::Blocked;
                     auto out = child->outputs.begin();
                     bool chosen = false;
                     while (c.reason != "cycle" && !chosen && out != child->outputs.end() &&
@@ -303,11 +304,15 @@ namespace coreci {
                 }
             }
             if (later(pending, published)) {
-                pick = {Disposition::None, Cause::Waiting, pendingItem};
+                pick = {Disposition::None, Cause::Waiting, newest->item.id};
             } else if (later(idle, published)) {
                 pick = {Disposition::None};
             } else if (!best.output) {
-                pick = {Disposition::Blocked, failed ? Cause::Failed : unregistered ? Cause::Unregistered : Cause::Range, failed};
+                pick = {Disposition::Blocked,
+                        failed         ? Cause::Failed
+                        : unregistered ? Cause::Unregistered
+                                       : Cause::Range,
+                        newest ? newest->item.id : 0};
             }
             return pick;
         }
@@ -1366,11 +1371,7 @@ namespace coreci {
                 const auto input = Json::parse(row.document->body);
                 for (const auto* attempt : row.document->attempts) {
                     const auto& a = *attempt;
-                    Json timings = Json::object();
-                    const auto& times = state.rows<Timing>();
-                    for (auto it = times.lower_bound({a.id, {}}); it != times.end() && it->first.first == a.id; ++it) {
-                        timings[it->second.name] = it->second.seconds;
-                    }
+                    auto timings = namedTimings(state, a.id);
                     for (const auto& [field, v] : std::initializer_list<std::pair<Text, std::optional<Time>>>{
                              {"claimed_at", a.claimed_at}, {"completed_at", a.completed_at}}) {
                         if (v) {

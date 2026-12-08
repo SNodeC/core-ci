@@ -89,6 +89,7 @@ const Timeline = (() => {
     let buildRows = new Map(),
         releaseRows = new Map(),
         publications = new Map(),
+        writerChanges = new Map(),
         other = new Map(),
         outputs = new Map();
     let rows = [],
@@ -159,6 +160,9 @@ const Timeline = (() => {
                 add(p.completed_at);
                 add(p.settled_at);
             }
+        }
+        for (const change of writerChanges.values()) {
+            if (scope==="overview" || scope==="publication") { add(change.at); }
         }
         steps = [...all].sort((a, b) => a - b);
         lower = steps[0] ?? asOf;
@@ -766,12 +770,15 @@ const Timeline = (() => {
                 ["Published",build.changes.findLast(c=>recordedState(c)==="Published" && c.at<=t)?.at]];
             const facts = timings.map(([label,at])=>label+" "+when(at<=t ? at : null));
             const past = build.attempts.findLast(a=>a.outcome==="built" && a.completed_at<=t);
-            const previous = live ? currentBuild?.previous_seconds : past?.claimed_at ? past.completed_at-past.claimed_at : null;
+            const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target] ?? currentBuild?.previous_seconds) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
             facts.push("Last successful "+(previous==null ? "unavailable" : duration(previous)));
             fields(el("tl-counts"),facts);
         } else if (page==="publication") {
             title = writer ? "Publishing №"+writer.number : "Writer idle";
             rest = last ? "Last publication №"+last.number+" · "+when(last.settled_at) : "No settled publication";
+            const changes = [...writerChanges.values()].filter(c=>c.at<=t).sort((a,b)=>a.id-b.id);
+            table(section(el("content"),"writer-history","Writer history"),["Time","Operation","State","Reason"],changes,c=>c.id,c=>[
+                when(c.at),readable(c.kind)+" №"+c.number,readable(c.state),c.reason || "—"]);
             const selected = writer || last;
             record(section(el("content"),"publication-record","Publication record"),[["Publication",selected?.number],["State",writer ?
                 (writer.claimed_at && writer.claimed_at<=t ? "Running" : "Awaiting runner") : "Idle"],["Commit",last?.commit],
@@ -1208,6 +1215,7 @@ const Timeline = (() => {
         buildRows = mapRows(history.builds);
         releaseRows = mapRows([...Object.values(snapshot.timeline_releases), ...history.releases]);
         publications = mapRows(history.publications);
+        writerChanges = mapRows(history.writer_changes || []);
         other = mapRows(history.other);
         scopeParents = new Map();
         for (const { producer, consumer } of history.links) {
@@ -1233,6 +1241,7 @@ const Timeline = (() => {
         for (const [field, map] of [
             ["timeline_releases", releaseRows],
             ["timeline_publications", publications],
+            ["timeline_writer_changes", writerChanges],
             ["timeline_slots", other],
         ]) {
             for (const row of Object.values(delta[field] || {})) {

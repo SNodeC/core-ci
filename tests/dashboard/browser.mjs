@@ -123,6 +123,12 @@ try {
     assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".attempts th"),th=>th.textContent)'),
         ["#","Dispatched","Claimed","Finished","Outcome","GitHub run"]);
     assert(await evaluate('$("graph-panel").hidden && $("details").open && $("tl-counts").innerText.includes("Dispatched")'));
+    const detailReads = await evaluate(`(async()=>{
+        performance.clearResourceTimings();
+        await render();
+        return performance.getEntriesByType("resource").filter(r=>new URL(r.name).pathname.startsWith("/api/dashboard/items/")).length;
+    })()`,true);
+    assert.equal(detailReads,0,"repainting the selected build fetched its details");
     await capture("build");
     await route("#/publication");
     await waitFor('document.querySelector(".publication-record") && !$("restore-actions").hidden');

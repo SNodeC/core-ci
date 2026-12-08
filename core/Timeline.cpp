@@ -4,6 +4,14 @@
 #include <deque>
 
 namespace coreci {
+    Json namedTimings(const State& state, Id attempt) {
+        Json timings = Json::object();
+        const auto& times = state.rows<Timing>();
+        for (auto it = times.lower_bound({attempt, {}}); it != times.end() && it->first.first == attempt; ++it) {
+            timings[it->second.name] = it->second.seconds;
+        }
+        return timings;
+    }
     namespace {
         template <class T>
         Json nullable(const std::optional<T>& value) {
@@ -26,6 +34,10 @@ namespace coreci {
                      {"run",
                       a.run_id ? Json("https://github.com/" + options.workflowRepository + "/actions/runs/" + std::to_string(*a.run_id))
                                : Json(nullptr)}};
+            auto timings = namedTimings(state, a.id);
+            if (!timings.empty()) {
+                row["timings"] = std::move(timings);
+            }
             for (auto action : {Action::Retry, Action::Acknowledge}) {
                 const auto at = state.rows<AttemptAction>().find({a.id, action});
                 if (at != state.rows<AttemptAction>().end()) {
@@ -56,6 +68,15 @@ namespace coreci {
                     {"reason", change.reason},
                     {"attempt", nullable(change.attempt_id)},
                     {"blocker", change.blocker_id ? Json(buildKey(state, *state.byId.at(*change.blocker_id))) : Json(nullptr)}};
+        }
+        Json writerTransition(const State& state, const WriterStateChange& change) {
+            const auto& doc = state.rows<Document>().at(change.document_id);
+            return {{"id", change.id},
+                    {"at", change.at},
+                    {"kind", label(doc.kind)},
+                    {"number", doc.publication ? doc.publication->id : doc.restore->id},
+                    {"state", change.state},
+                    {"reason", change.reason}};
         }
         Json buildFacts(const Changes& facts, const Options& options, const Node& node) {
             const auto& state = facts.base;
@@ -284,6 +305,12 @@ namespace coreci {
                 }
             }
         }
+        auto& history = result["writer_changes"] = Json::array();
+        for (const auto& [id, change] : state.rows<WriterStateChange>()) {
+            if ((change.at >= first && change.at <= last) || ((scope == "overview" || scope == "publication") && change.at >= since)) {
+                history.push_back(writerTransition(state, change));
+            }
+        }
         return result;
     }
 
@@ -303,8 +330,13 @@ namespace coreci {
     void timelinePatch(Json& patch, const State& state, const Changes& changes, const Options& options) {
         Changes facts(state);
         std::set<Id> builds, writers;
+        for (const auto id : changes.delta<WriterStateChange>() | std::views::keys) {
+            patch["timeline_order"].push_back(id);
+            patch["timeline_writer_changes"][std::to_string(id)] = writerTransition(state, state.get<WriterStateChange>(id));
+        }
         for (const auto id : changes.delta<ItemStateChange>() | std::views::keys) {
             const auto& change = state.get<ItemStateChange>(id);
+            patch["timeline_order"].push_back(id);
             patch["timeline_changes"][buildKey(state, *state.byId.at(change.item_id))][std::to_string(id)] = transition(state, change);
         }
         for (const auto& [id, edit] : changes.delta<Item>()) {
@@ -331,7 +363,13 @@ namespace coreci {
             const auto& a = state.rows<Attempt>().at(id);
             if (dashboardAttemptChanged(edit.columns)) {
                 if (a.document->request) {
-                    builds.insert(a.document->request->item_id);
+                    const auto& node = *a.document->request->node;
+                    builds.insert(node.item.id);
+                    if (a.settled && a.outcome == Outcome::Built && a.claimed_at && a.completed_at) {
+                        const auto& target = state.get<Target>(node.item.target_id);
+                        patch["last_build_seconds"][node.package.name + "/" + target.name] =
+                            state.lastBuildDuration.at({node.package.id, target.id}).second;
+                    }
                 }
                 if (a.document->publication) {
                     writers.insert(id);

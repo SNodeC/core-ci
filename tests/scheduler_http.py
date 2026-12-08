@@ -133,12 +133,15 @@ def check_sse_unchanged_run(fx, cli):
                 assert joined.messages.empty()
             finally:
                 joined.close()
-            assert fx.callback(build, "report", **owner, status="finished", outcome="failed", reason="compiler failed").status == 200
+            assert fx.callback(build, "report", **owner, status="finished", outcome="failed", reason="compiler failed",
+                               timings=json.dumps({"compile_probe": 17})).status == 200
             freeze(wall + 7_000_000_000)
             _, kind, data = stream.next()
             assert kind == "patch"
             changes = data["timeline_changes"]["a/1.0.0/t1"]
             assert [row["state"] for row in changes.values()] == ["failed"]
+            item = next(row for row in data["items"].values() if row["id"] == "a/1.0.0/t1")
+            assert item["timeline"]["attempts"][-1]["timings"] == {"compile_probe": 17}
         finally:
             stream.close()
 
@@ -955,7 +958,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "21"
+            assert sql("SELECT version FROM control").strip() == "22"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -963,7 +966,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=21") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=22") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -1021,7 +1024,7 @@ def check_rerun(build):
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=21") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=22") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "
@@ -1159,7 +1162,7 @@ def check_pending_publication(build):
 
 
 def check_restore(build):
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
         def fence(run, values):
             old = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
             fx.advance(121)
@@ -1223,6 +1226,45 @@ def check_restore(build):
         assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
         assert not fx.status()["paused"] and fx.status()["slots"] == []
         assert [int(dispatch["attempt"]) for dispatch, _ in fx.dispatch_posts] == [1,1,2,1,1,1,2,1,2]
+        with sse_clock(fx) as (freeze, _):
+            at = int(fx.now()+2) * 1_000_000_000
+            freeze(at)
+            stream = Stream(fx)
+            try:
+                assert stream.next()[1] == "snapshot"
+                assert fx.post("/api/restore", {"target": pub1["publication_id"]})[0] == 200
+                run, restore = fx.dispatches.get(timeout=10)
+                owner = dict(attempt=int(restore["attempt"]), run_id=run, run_attempt=1)
+                assert fx.callback(restore, "claim", **owner).status == 200
+                assert fx.callback(restore, "report", **owner, status="finished", outcome="restored", **fx.plan(restore)).status == 200
+                freeze(at + 251_000_000)
+                _, kind, data = stream.next()
+                order = data["timeline_order"]
+                assert kind == "patch" and order == sorted(set(order))
+                records = data["timeline_writer_changes"]
+                restore_states = [records[str(i)] for i in order if str(i) in records]
+                assert [r["state"] for r in restore_states] == ["waiting", "active", "restored"]
+            finally:
+                stream.close()
+        def writer_history():
+            return json.load(fx.request("/api/dashboard/timeline/publication?window=all"))["writer_changes"]
+        history = writer_history()
+        assert [r for r in history if r["id"] in {c["id"] for c in restore_states}] == restore_states
+        assert [(r["number"], r["state"]) for r in history if r["kind"] == "publish"] == [
+            (1, "active"), (1, "published"), (2, "active"), (2, "published")]
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        fx.request("/").read()
+        assert writer_history() == history
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        subprocess.run([*cli, "probe", "-e", "DROP TABLE writer_state_changes; UPDATE control SET version=21"], check=True)
+        fx.restart()
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        fx.request("/").read()
+        seeded = writer_history()
+        assert len(seeded) == len({(r["kind"], r["number"]) for r in history})
+        assert {(r["kind"], r["state"]) for r in seeded} == {("publish","published"), ("restore","restored")}
 
 
 def check_legacy_retry_placement(build):

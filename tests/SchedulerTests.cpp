@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 21, "fixture"});
+            initial.put(Control{controlName, 22, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -426,6 +426,46 @@ namespace {
         CHECK_EQ(second.at("disposition"), first.at("disposition"));
         CHECK_EQ(second.at("blocker"), "producer/2.0.0/native");
         CHECK(second.at("id") > first.at("id"));
+    }
+    void newestFailedPrerequisite() {
+        Scenario s(4, 0);
+        const Text target = "debian-sid-riscv64", consumer = "aisuite/1.1.0/" + target;
+        s.add("snodec", {});
+        s.add("aisuite", {"snodec"});
+        s.target["id"] = target;
+        s.target["arch"] = "riscv64";
+        for (auto& declaration : s.declarations) {
+            declaration["targets"] = {target};
+        }
+        s.declarations["example/aisuite"]["depends_on"][0]["version"] = ">=4,<5";
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.declarations(tx, {{target, s.target}}, s.declarations, Json::array());
+                  }).code,
+                 200);
+        for (const Text version : {"4.2.0", "4.2.2", "4.2.1", "5.0.0"}) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, "example/snodec", "v" + version, "sha");
+                      }).code,
+                     200);
+        }
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/aisuite", "v1.1.0", "sha");
+                  }).code,
+                 200);
+        s.turn();
+        const auto last = [&] {
+            return timelinePage(s.state, s.options, "build/" + consumer, "all", s.now).at("builds").front().at("changes").back();
+        };
+        CHECK_EQ(last().at("blocker"), "snodec/4.2.2/" + target);
+        for (const auto& [id, attempt] : s.state.rows<Attempt>()) {
+            s.claim(id);
+            s.report(id, {{"outcome", "failed"}, {"reason", "compile error"}});
+        }
+        const auto blocked = last();
+        CHECK_EQ(blocked.at("disposition"), "blocked");
+        CHECK_EQ(blocked.at("blocker"), "snodec/4.2.2/" + target);
+        const auto rows = repositoryPage(s.state, "example/aisuite");
+        CHECK_EQ(rows.front().at("blocker"), blocked.at("blocker"));
     }
     void timelineWindow() {
         Scenario s(1, 0);
@@ -1175,6 +1215,7 @@ int main() {
     completedBuildWithoutReport();
     timelineScope();
     waitingProducerHistory();
+    newestFailedPrerequisite();
     timelineWindow();
     failureAttention();
     replacementPublication();

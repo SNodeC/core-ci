@@ -132,6 +132,8 @@ function explain(item) {
         const reason = key === "blocked" ? text + " · failed dependency " : "waits for ";
         text = reason + repositoryName(dep.repo) + " " + dep.version + " · " + (platform?.distribution_label || platform?.distribution || dep.target) + " " + (platform?.arch || "") +
             " (" + readable(dep.stage) + ")";
+    } else if ((key === "waiting" || key === "blocked") && item.blocker) {
+        text += " · " + item.blocker;
     } else if (key === "ready") {
         text = ["#" + queuePositions.get(item.id) + " for next slot", snapshot.paused ? "dispatch paused" : slotEstimate()].filter(Boolean).join(" · ");
     } else if (job) {
@@ -207,14 +209,30 @@ function record(parent,entries) {
     });
 }
 async function buildView(parent,item,revision,serial) {
-    const response = await fetch("/api/dashboard/items/"+encodeURIComponent(item.id));
-    if (!response.ok) { throw new Error("Attempt history unavailable"); }
-    const data = await response.json();
+    const key = JSON.stringify([generation,item.id,item.revision]);
+    if (currentBuild?.key!==key) {
+        const details = fetch("/api/dashboard/items/"+encodeURIComponent(item.id)).then(response=>{
+            if (!response.ok) { throw new Error("Attempt history unavailable"); }
+            return response.json();
+        });
+        currentBuild = {key,details};
+    }
+    const request = currentBuild;
+    const data = await request.details.catch(error=>{
+        if (currentBuild===request) { currentBuild = null; }
+        throw error;
+    });
     if (serial === renderId) {
-        const entries = data.attempts.filter(e=>!revision || String(e.revision)===revision).reverse();
+        const frozenByRevision = new Map(data.attempts.map(e=>[e.revision,e]));
+        const reported = item.timeline?.attempts.map(a=>({
+            ...frozenByRevision.get(a.revision), revision:a.revision, attempt:a.number, run:a.run?.split("/").at(-1),
+            outcome:a.outcome, reason:a.reason, bindings:frozenByRevision.get(a.revision)?.bindings || [],
+            timings:{...a.timings,dispatched_at:a.dispatched_at,claimed_at:a.claimed_at,completed_at:a.completed_at},
+        })) ?? data.attempts;
+        const entries = reported.filter(e=>!revision || String(e.revision)===revision).reverse();
         const selected = Number(revision || item.revision), historical = selected !== item.revision;
         const latest = entries.find(e=>e.revision===selected), output = data.entries.find(e=>e.revision===selected);
-        currentBuild = data;
+        currentBuild.previous_seconds = data.previous_seconds;
         const frozen = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
             ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
         if (item.acknowledged) { frozen.push(["Acknowledgement","Acknowledged"]); }
@@ -261,7 +279,7 @@ function storeRow(data,version) {
     if ((versions.get(data.id) ?? -1) <= version) {
         const [pkg,v,target] = data.id.split("/");
         const state = data.state || (["build_running","queued_on_github"].includes(data.stage) ? "processing" : data.stage);
-        byId.set(data.id,{...data,package:pkg,version:v,target,state,repo:snapshot.packages[pkg]});
+        byId.set(data.id,{timeline:byId.get(data.id)?.timeline,...data,package:pkg,version:v,target,state,repo:snapshot.packages[pkg]});
         versions.set(data.id,version);
     }
 }
@@ -348,10 +366,10 @@ function receive(event) {
         if (initial) {
             generation++;
             pages.clear(); versions.clear(); byId.clear();
-            snapshot = {timeline_releases:{},declarations:{},packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
+            snapshot = {last_build_seconds:{},timeline_releases:{},declarations:{},packages:{},repo_sizes:{},release_sizes:{},attempts:{},platforms:{},publications:{},restores:{},dispatch_changes:{}};
         }
         for (const [key,value] of Object.entries(delta)) {
-            if (["timeline_releases","declarations","packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
+            if (["last_build_seconds","timeline_releases","declarations","packages","repo_sizes","release_sizes","attempts","platforms","publications","restores","dispatch_changes"].includes(key)) {
                 for (const [id,row] of Object.entries(value)) {
                     if (row === null) { delete snapshot[key][id]; } else { snapshot[key][id] = row; }
                 }

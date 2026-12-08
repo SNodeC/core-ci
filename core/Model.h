@@ -78,7 +78,8 @@ namespace coreci {
                                  T<Mark>,
                                  T<Member>,
                                  T<AvailabilityChange>,
-                                 T<ItemStateChange>>;
+                                 T<ItemStateChange>,
+                                 T<WriterStateChange>>;
     struct Declaration {
         struct Requirement {
             Text package;
