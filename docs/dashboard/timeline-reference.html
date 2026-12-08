@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>core-ci wave simulator</title>
+<meta name="claude:search" content="An interactive simulation of the core-ci build orchestrator working through a full wave of 647 package builds across six repositories and 40 targets. Set the number of runners and the publication time, then step event by event forwards and backwards or let it run. Shows a dependency graph of releases, runner lanes, a utilisation timeline and a release-by-target build matrix, like a CI dashboard or a scheduler animation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an operator's instrument, dense and exact
+   IDEA the core-ci dashboard itself, replaying a wave: same states, same colours, same compact tables
+   PICTURE a long time scale of runner utilisation with a scrubbable cursor, above the release graph and runner lanes
+   COLOUR white / near-black ground, ink, core-ci state colours (blue building, amber to publish, green published)
+   TYPE Geist 600 titles + Geist 13–16px with tabular numbers
+   LAYOUT laptop: title+controls, full-width timeline, graph | runners, matrix below; phone: stacked, matrix scrolls */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111315);--ink:light-dark(#14171a,#e7e9eb);--mute:light-dark(#5d6670,#9aa3ab);--rule:light-dark(#e3e6e9,#2a2e33);--panel:light-dark(#f6f7f8,#181b1e);--build:#257de0;--pub:#e89a00;--done:#2f8f5b;--queue:#8996a0;--wait:#b3bec4;--fail:#d9363e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:22px max(4vw,16px)}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--build);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 32px;align-items:end;border-bottom:1px solid var(--rule)}
+h1{font-size:clamp(24px,3.2vw,36px);line-height:1.08;letter-spacing:-.02em;font-weight:600;margin:0;text-wrap:balance;max-width:28ch}
+.sub{color:var(--mute);margin:6px 0 0;font-size:14px;max-width:80ch}
+.figs{display:flex;gap:22px;flex-wrap:wrap}
+.figs div{display:grid}.figs b{font-size:24px;font-weight:600}.figs span{color:var(--mute);font-size:13px}
+@media(max-width:760px){header{grid-template-columns:1fr}}
+</style>
+<header class="band">
+  <div>
+    <h1 id="finding">Simulating a full core-ci wave…</h1>
+    <p class="sub">All 647 builds of the six enrolled repositories (snode.c, snode.c-idp, mqttsuite, AISuite, core-ci, CodexUI; 23 releases, 40 targets), replayed with core-ci's scheduling rules and the real build durations recorded on 8 December 2026.</p>
+  </div>
+  <div class="figs" id="figs"></div>
+</header>
+
+<style>
+.controls{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;border-bottom:1px solid var(--rule);padding-block:12px}
+.ctl{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute)}
+.ctl output,.ctl .val{color:var(--ink);font-weight:600;min-width:2.5ch}
+input[type=range]{accent-color:var(--build);width:150px;height:44px}
+input[type=number]{width:4.5em;padding:8px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);font-size:16px}
+select{padding:8px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);font-size:15px}
+.transport{display:flex;gap:4px}
+.transport button{min-width:44px;height:44px;border:1px solid var(--rule);background:var(--panel);border-radius:6px;cursor:pointer;display:grid;place-items:center}
+.transport button:hover{border-color:var(--mute)}
+.transport button.play{min-width:84px;background:var(--build);border-color:var(--build);color:#fff;font-weight:600}
+.transport svg{width:16px;height:16px;fill:currentColor}
+.clock{display:grid;line-height:1.25}.clock b{font-size:20px;font-weight:600}.clock span{font-size:13px;color:var(--mute)}
+</style>
+<section class="controls band" aria-label="Simulation controls">
+  <label class="ctl">Runners <input type="range" id="runners" min="1" max="80" value="20"><output id="runnersOut" class="num">20</output></label>
+  <label class="ctl">Publication <input type="number" id="pubmin" min="1" max="30" value="5"> min</label>
+  <div class="transport" role="group" aria-label="Playback">
+    <button id="first" title="Back to the start (Home)"><svg viewBox="0 0 16 16"><path d="M2 2h2v12H2zM14 2v12L5 8z"/></svg></button>
+    <button id="back" title="Previous event (Left arrow)"><svg viewBox="0 0 16 16"><path d="M12 2v12L3 8z"/></svg></button>
+    <button id="play" class="play" title="Run / pause (Space)">Run</button>
+    <button id="fwd" title="Next event (Right arrow)"><svg viewBox="0 0 16 16"><path d="M4 2v12l9-6z"/></svg></button>
+    <button id="last" title="Jump to the end (End)"><svg viewBox="0 0 16 16"><path d="M12 2h2v12h-2zM2 2v12l9-6z"/></svg></button>
+  </div>
+  <label class="ctl">Speed <select id="speed"><option value="300">5 min / s</option><option value="900">15 min / s</option><option value="3600" selected>1 h / s</option><option value="10800">3 h / s</option></select></label>
+  <div class="clock"><b class="num" id="clock">T+ 0 h 00 m</b><span class="num" id="stepinfo">event 1</span></div>
+</section>
+
+<style>
+.timeline{padding-top:14px;padding-bottom:6px}
+.status{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;margin-bottom:8px;align-items:center}
+.status .st{display:flex;align-items:center;gap:6px}.status i{color:var(--mute);font-style:normal}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block;flex:none}
+.d0{border:2px solid var(--wait)}.d1{background:var(--queue)}.d2{background:var(--build)}.d3{background:var(--pub)}.d4{background:var(--done)}
+.event{font-size:14px;color:var(--mute);min-height:1.5em;margin:0 0 6px}
+.event b{color:var(--ink);font-weight:500}
+.fig{position:relative;height:150px;cursor:ew-resize;touch-action:none}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{font-size:13px;color:var(--mute);margin:4px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px}.sw{width:12px;height:8px;border-radius:2px;display:inline-block;margin-left:8px}.sw:first-child{margin-left:0}
+svg text{font:12px Geist,system-ui,sans-serif;fill:var(--mute)}
+</style>
+<section class="timeline band" aria-label="Timeline">
+  <div class="status" id="status"></div>
+  <p class="event" id="event"></p>
+  <div class="fig" id="tl"><svg id="tlsvg" role="img" aria-label="Busy runners over time; drag to move through the wave"></svg></div>
+  <p class="legend"><span class="sw" style="background:var(--build)"></span>busy runners <span class="sw" style="background:var(--pub)"></span>publication running · drag the timeline to move through the wave</p>
+</section>
+
+<style>
+.work{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;border-top:1px solid var(--rule)}
+.work h2{font-size:16px;font-weight:600;margin:0 0 4px}
+.work .hint{font-size:13px;color:var(--mute);margin:0 0 10px}
+#graph{position:relative;height:430px;overflow:hidden}
+#graph svg{position:absolute;inset:0;width:100%;height:100%}
+#gsvg{cursor:grab;touch-action:none}#gsvg.drag{cursor:grabbing}
+.zoom{position:absolute;right:6px;top:6px;display:flex;gap:4px;z-index:1}.zoom button{font:inherit;font-size:12px;min-width:26px;height:24px;padding:0 6px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+.node rect.box{stroke:var(--rule)}
+.node text{fill:var(--ink);font-size:12px}
+.node.hot rect.box{stroke:var(--ink)}
+.edge{fill:none;stroke:var(--wait);stroke-opacity:.16;stroke-width:1}
+.edge.gate{stroke:var(--queue);stroke-opacity:.85;stroke-width:1.8}
+.edge.gate.open{stroke:var(--done)}
+.edge.gate.part{stroke:var(--done);stroke-dasharray:4 3}
+.elab{font-size:10px;fill:var(--mute);font-variant-numeric:tabular-nums;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+.dim .edge{stroke-opacity:.06}.dim .edge.on{stroke-opacity:1;stroke-width:2}
+.lanes{max-height:430px;overflow:auto;display:grid;gap:3px;align-content:start;padding-right:4px;scrollbar-gutter:stable}
+.lane{display:grid;grid-template-columns:2.6em minmax(0,1fr) auto;gap:8px;align-items:center;font-size:13px;padding:3px 0;border-bottom:1px solid var(--rule)}
+.lane .id{color:var(--mute)}
+.lane .job{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane .bar{grid-column:2/4;height:6px;background:var(--panel);border-radius:3px;overflow:hidden}
+.lane .bar i{display:block;height:100%;background:var(--build)}
+.lane.writer .bar i{background:var(--pub)}.lane.writer .job{color:var(--pub);font-weight:600}
+.lane.idle .job{color:var(--mute)}
+@media(max-width:820px){.work{grid-template-columns:1fr}#graph{height:470px}}
+</style>
+<section class="work band">
+  <div>
+    <h2>Release dependency graph</h2>
+    <p class="hint">Each consumer is bound to the newest producer version in its range on the same target (thick line) and waits until that build is published. The label shows how many consumer targets have their producer published. Hover a release to trace its edges; scroll to zoom, drag to move, double-click to fit.</p>
+    <div id="graph"><div class="zoom"><button id="zin" title="Zoom in (+)">+</button><button id="zout" title="Zoom out (−)">−</button><button id="zfit" title="Fit the graph (0 or double-click)">Fit</button></div><svg id="gsvg" role="img" aria-label="Dependency graph of the 23 releases"></svg></div>
+  </div>
+  <div>
+    <h2 id="lanesTitle">Runners</h2>
+    <p class="hint">Builds and the single writer share the slots; waiting publication work takes a freed slot first.</p>
+    <div class="lanes" id="lanes"></div>
+  </div>
+</section>
+
+<style>
+.matrix{border-top:1px solid var(--rule)}
+.matrix h2{font-size:16px;font-weight:600;margin:0 0 4px}
+.matrix .hint{font-size:13px;color:var(--mute);margin:0 0 12px}
+.mwrap{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px}
+th,td{padding:3px 8px 3px 0;text-align:left;font-weight:400;white-space:nowrap}
+thead th{color:var(--mute);font-size:12px;vertical-align:bottom}
+tbody tr{border-top:1px solid var(--rule)}
+td.prog{text-align:right}
+.cells{display:grid;grid-template-columns:repeat(40,14px);gap:2px}
+.groups{display:grid;grid-template-columns:repeat(40,14px);gap:2px}
+.groups span{border-left:1px solid var(--rule);padding-left:3px;overflow:hidden;font-size:11px;color:var(--mute)}
+.c{width:14px;height:14px;border-radius:3px;background:transparent}
+.c.s0{border:2px solid var(--wait)}.c.s1{background:var(--queue)}.c.s2{background:var(--build)}.c.s3{background:var(--pub)}.c.s4{background:var(--done)}
+.c.none{background:none;border:0}
+.mini{display:inline-flex;width:70px;height:6px;border-radius:3px;overflow:hidden;background:var(--panel);vertical-align:middle;margin-right:6px}
+.mini i{display:block;height:100%}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:6px;max-width:320px;display:none;line-height:1.4}
+footer{color:var(--mute);font-size:13px;border-top:1px solid var(--rule)}
+</style>
+<section class="matrix band">
+  <h2>Every build: release × target</h2>
+  <p class="hint">One cell per build, in core-ci's states. Hover a cell for its duration and what it waits on.</p>
+  <div class="mwrap"><table id="mtable"><thead><tr><th>Release</th><th class="prog">Published</th><th id="ghead"></th></tr></thead><tbody id="mbody"></tbody></table></div>
+</section>
+<footer class="band">Model of core-ci SPEC §7: one queue per repository, fill order by admission then item id, selection of the newest in-range producer on the same target, one writer sharing the execution slots with priority on freed slots, publication plans frozen at start. Build durations are the median successful attempt per build from the dashboard (claim to completion) plus 15 s dispatch; publication time is the median of recent publish runs. Failures and retries are not modelled.</footer>
+<div id="tip" role="tooltip"></div>
+
+<script>
+// core-ci wave simulator — a deterministic model of SPEC §7 (Y2, Y4, Y8):
+//  - one item per (package, version, target); a release's items enter the wave together
+//  - selection per depends_on on the same target: while the newest in-range producer is
+//    not yet published the consumer waits (no failures are modelled, so it is always bound)
+//  - fill order: oldest ready item across all repositories (admission order, then item id)
+//  - builds and the single writer share the execution slots; pending writer work takes a
+//    freed slot before builds; a publication freezes everything "To publish" at its start
+(function (root) {
+  const WAITING = 0, QUEUED = 1, BUILDING = 2, TO_PUBLISH = 3, PUBLISHED = 4;
+  const semver = (v) => v.split('.').map(Number);
+  const cmp = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+
+  function model(data) {
+    const releases = data.releases.map((r, i) => ({ ...r, index: i }));
+    const items = [];
+    const byKey = new Map();
+    for (const r of releases) {
+      r.items = [];
+      for (const [t, seconds] of r.t) {
+        const item = { index: items.length, release: r.index, target: t, seconds, gates: [], start: -1, end: -1, pub: -1, publishedAt: -1 };
+        items.push(item); r.items.push(item.index); byKey.set(r.pkg + '/' + r.ver + '/' + t, item.index);
+      }
+    }
+    // The gate of a dependency is the newest in-range producer version on the same target.
+    for (const item of items) {
+      const r = releases[item.release];
+      for (const [pkg, versions] of Object.entries(r.deps)) {
+        const newest = [...versions].sort(cmp).pop();
+        const gate = byKey.get(pkg + '/' + newest + '/' + item.target);
+        if (gate !== undefined) item.gates.push(gate);
+      }
+    }
+    // Fill order: admission order, then item id (= target name, alphabetical).
+    const fill = items.map((i) => i.index).sort((a, b) => (releases[items[a].release].order - releases[items[b].release].order) || (items[a].target - items[b].target));
+    return { releases, items, fill, targets: data.targets };
+  }
+
+  function simulate(data, options) {
+    const m = model(data);
+    const { items, fill } = m;
+    const slots = Math.max(1, options.slots | 0);
+    const pubSeconds = options.publicationSeconds;
+    const dispatchSeconds = options.dispatchSeconds ?? 15;
+    const state = new Uint8Array(items.length);
+    const slotJob = new Int16Array(slots).fill(-1);            // -1 idle, -2 writer, else item index
+    const steps = [];
+    const publications = [];
+    let writer = null;                                          // { id, start, end, plan, slot }
+    let t = 0;
+
+    const freeSlot = () => slotJob.indexOf(-1);
+    function turn() {
+      for (const i of fill) {
+        if (state[i] === WAITING && items[i].gates.every((g) => state[g] === PUBLISHED)) state[i] = QUEUED;
+      }
+      if (!writer && freeSlot() >= 0) {
+        const plan = fill.filter((i) => state[i] === TO_PUBLISH);
+        if (plan.length) {
+          const slot = freeSlot();
+          writer = { id: publications.length + 1, start: t, end: t + pubSeconds, plan, slot };
+          slotJob[slot] = -2;
+          publications.push(writer);
+          for (const i of plan) items[i].pub = writer.id;
+        }
+      }
+      for (const i of fill) {
+        if (state[i] !== QUEUED) continue;
+        const slot = freeSlot();
+        if (slot < 0) break;
+        state[i] = BUILDING; slotJob[slot] = i;
+        items[i].start = t; items[i].end = t + dispatchSeconds + items[i].seconds; items[i].slot = slot;
+      }
+    }
+    function record(events) {
+      steps.push({ t, state: state.slice(), slots: slotJob.slice(), writer: writer ? writer.id : 0, events });
+    }
+
+    turn();
+    record([{ kind: 'start' }]);
+    for (let guard = 0; guard < 100000; guard++) {
+      let next = Infinity;
+      for (let s = 0; s < slots; s++) { const j = slotJob[s]; if (j >= 0) next = Math.min(next, items[j].end); }
+      if (writer) next = Math.min(next, writer.end);
+      if (next === Infinity) break;
+      t = next;
+      const events = [];
+      for (let s = 0; s < slots; s++) {
+        const j = slotJob[s];
+        if (j >= 0 && items[j].end <= t) { state[j] = TO_PUBLISH; slotJob[s] = -1; events.push({ kind: 'built', item: j }); }
+      }
+      if (writer && writer.end <= t) {
+        for (const i of writer.plan) { state[i] = PUBLISHED; items[i].publishedAt = t; }
+        slotJob[writer.slot] = -1;
+        events.push({ kind: 'published', publication: writer.id, count: writer.plan.length });
+        writer = null;
+      }
+      const before = state.slice();
+      turn();
+      for (let i = 0; i < items.length; i++) if (before[i] !== BUILDING && state[i] === BUILDING) events.push({ kind: 'started', item: i });
+      if (writer && writer.start === t) events.push({ kind: 'publishing', publication: writer.id, count: writer.plan.length });
+      record(events);
+    }
+    const done = state.every((s) => s === PUBLISHED);
+    return { model: m, slots, steps, publications, makespan: t, done };
+  }
+
+  const api = { simulate, model, WAITING, QUEUED, BUILDING, TO_PUBLISH, PUBLISHED };
+  if (typeof module !== 'undefined') module.exports = api; else root.CoreCiSim = api;
+})(this);
+
+</script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STATES = ['Waiting', 'Queued', 'Building', 'To publish', 'Published'];
+const COLORS = ['var(--wait)', 'var(--queue)', 'var(--build)', 'var(--pub)', 'var(--done)'];
+const fmt = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${String(m).padStart(2, '0')} m` : `${m} m ${String(s % 60).padStart(2, '0')} s`; };
+const DEPTH = { snodec: 0, 'snodec-idp': 1, mqttsuite: 1, aisuite: 1, 'core-ci': 2, codexui: 2 };
+const semv = (v) => v.split('.').map(Number);
+const vcmp = (a, b) => { const x = semv(a), y = semv(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+
+let data, run, now = 0, k = 0, playing = false, lastFrame = 0, hover = -1;
+
+function rows() {
+  return run.model.releases.slice().sort((a, b) => DEPTH[a.pkg] - DEPTH[b.pkg] || a.pkg.localeCompare(b.pkg) || vcmp(a.ver, b.ver));
+}
+
+function simulate() {
+  const slots = +$('runners').value;
+  run = CoreCiSim.simulate(data, { slots, publicationSeconds: +$('pubmin').value * 60 });
+  now = Math.min(now, run.makespan);
+  const items = run.model.items, rel = run.model.releases;
+  const work = items.reduce((a, i) => a + i.seconds + 15, 0) + run.publications.length * +$('pubmin').value * 60;
+  const newest = rel.find((r) => r.pkg === 'snodec' && r.ver === '4.2.2');
+  const enters = Math.min(...newest.items.map((i) => items[i].start));
+  $('finding').textContent = `${slots} runner${slots > 1 ? 's' : ''} publish all 647 builds after ${fmt(run.makespan)}; everything downstream waits for snodec 4.2.2, which is admitted last`;
+  $('figs').innerHTML = [[fmt(run.makespan), 'until all published'], [Math.round(work / (run.makespan * slots) * 100) + ' %', 'slot utilisation'], [run.publications.length, 'publications'], ['T+ ' + fmt(enters), 'snodec 4.2.2 starts']]
+    .map(([v, l]) => `<div><b class="num">${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+  $('lanesTitle').textContent = `Runners (${slots})`;
+  $('lanes').innerHTML = Array.from({ length: slots }, (_, s) => `<div class="lane idle" id="lane${s}"><span class="id num">R${s + 1}</span><span class="job">idle</span><span class="num rem"></span><div class="bar"><i style="width:0"></i></div></div>`).join('');
+  drawTimeline();
+  k = -1; render(true);
+}
+
+function stepAt(t) {
+  let lo = 0, hi = run.steps.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (run.steps[mid].t <= t) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
+function label(i) { const it = run.model.items[i], r = run.model.releases[it.release]; return `${r.pkg} ${r.ver} · ${data.targets[it.target]}`; }
+
+function eventText(step) {
+  const ev = step.events;
+  if (ev.length === 1 && ev[0].kind === 'start') return 'Wave admitted: every release enters its repository queue; builds without unpublished dependencies start first.';
+  const parts = [];
+  const built = ev.filter((e) => e.kind === 'built'), started = ev.filter((e) => e.kind === 'started');
+  const pub = ev.find((e) => e.kind === 'published'), publishing = ev.find((e) => e.kind === 'publishing');
+  if (built.length) parts.push(`<b>${esc(label(built[0].item))}</b> built${built.length > 1 ? ` (+${built.length - 1} more)` : ''}`);
+  if (pub) parts.push(`publication ${pub.publication} done, <b>${pub.count}</b> published`);
+  if (publishing) parts.push(`publication ${publishing.publication} started with ${publishing.count} build${publishing.count > 1 ? 's' : ''}`);
+  if (started.length) parts.push(`${started.length} build${started.length > 1 ? 's' : ''} started${started.length === 1 ? `: ${esc(label(started[0].item))}` : ''}`);
+  return parts.join(' · ') || '—';
+}
+
+function render(full) {
+  const nk = stepAt(now);
+  const step = run.steps[nk];
+  if (nk !== k || full) {
+    k = nk;
+    const counts = [0, 0, 0, 0, 0];
+    for (const s of step.state) counts[s]++;
+    $('status').innerHTML = STATES.map((n, i) => `<span class="st"><span class="dot d${i}"></span>${n} <b class="num">${counts[i]}</b></span>`).join('<i>→</i>');
+    $('event').innerHTML = eventText(step);
+    $('stepinfo').textContent = `event ${k + 1} of ${run.steps.length}`;
+    for (const c of document.querySelectorAll('.c[data-i]')) c.className = 'c s' + step.state[+c.dataset.i];
+    for (const r of run.model.releases) {
+      const cs = [0, 0, 0, 0, 0]; for (const i of r.items) cs[step.state[i]]++;
+      const row = $('row' + r.index);
+      row.querySelector('.p').textContent = `${cs[4]}/${r.items.length}`;
+      row.querySelector('.mini').innerHTML = cs.map((c, i) => c ? `<i style="width:${c / r.items.length * 100}%;background:${COLORS[i]}"></i>` : '').join('');
+      const g = document.getElementById('gmini' + r.index);
+      if (g) { let x = 0; g.innerHTML = cs.map((c, i) => { const w = c / r.items.length * 64, s = `<rect x="${x}" y="0" width="${w}" height="5" fill="${COLORS[i]}"/>`; x += w; return c ? s : ''; }).join(''); }
+    }
+    // Readiness per target: a consumer target waits only on the producer of the same target.
+    for (const e of document.querySelectorAll('.edge.gate')) {
+      const prod = new Set(run.model.releases[+e.dataset.p].items);
+      let n = 0, k = 0;
+      for (const i of run.model.releases[+e.dataset.c].items) for (const g of run.model.items[i].gates) if (prod.has(g)) { n++; if (step.state[g] === 4) k++; }
+      e.classList.toggle('open', n > 0 && k === n); e.classList.toggle('part', k > 0 && k < n);
+      const l = document.querySelector(`.elab[data-c="${e.dataset.c}"][data-p="${e.dataset.p}"]`); if (l) l.textContent = `${l.dataset.pkg} ${k}/${n}`;
+    }
+  }
+  const items = run.model.items;
+  step.slots.forEach((j, s) => {
+    const lane = $('lane' + s); if (!lane) return;
+    const job = lane.querySelector('.job'), bar = lane.querySelector('.bar i'), rem = lane.querySelector('.rem');
+    if (j === -1) { lane.className = 'lane idle'; job.textContent = 'idle'; bar.style.width = '0'; rem.textContent = ''; }
+    else if (j === -2) {
+      const p = run.publications[step.writer - 1];
+      lane.className = 'lane writer'; job.textContent = `writer · publication ${p.id} · ${p.plan.length} build${p.plan.length > 1 ? 's' : ''}`;
+      bar.style.width = Math.min(100, (now - p.start) / (p.end - p.start) * 100) + '%'; rem.textContent = fmt(p.end - now);
+    } else {
+      const it = items[j]; lane.className = 'lane'; job.textContent = label(j);
+      bar.style.width = Math.min(100, (now - it.start) / (it.end - it.start) * 100) + '%'; rem.textContent = fmt(it.end - now);
+    }
+  });
+  $('clock').textContent = 'T+ ' + fmt(now);
+  const cur = $('tlcursor'); if (cur) { const x = tlX(now); cur.setAttribute('x1', x); cur.setAttribute('x2', x); }
+}
+
+let tlX = () => 0;
+function drawTimeline() {
+  const s = $('tlsvg'), W = s.clientWidth, H = s.clientHeight, L = 34, R = 10, T = 8, B = 36;
+  if (W < 60 || H < 60) return;
+  const slots = run.slots, end = run.makespan || 1;
+  tlX = (t) => L + (W - L - R) * t / end;
+  const y = (n) => T + (H - T - B) * (1 - n / slots);
+  let d = `M${L},${y(0)}`;
+  run.steps.forEach((st, i) => { const busy = st.slots.reduce((a, j) => a + (j !== -1), 0); const x0 = tlX(st.t), x1 = tlX(i + 1 < run.steps.length ? run.steps[i + 1].t : end); d += `L${x0},${y(busy)}L${x1},${y(busy)}`; });
+  d += `L${tlX(end)},${y(0)}Z`;
+  const pubs = run.publications.map((p) => `<rect x="${tlX(p.start)}" y="${H - B + 6}" width="${Math.max(1, tlX(p.end) - tlX(p.start))}" height="6" fill="var(--pub)"/>`).join('');
+  const hours = end / 3600, stepH = [1, 2, 4, 6, 12, 24, 48].find((h) => hours / h <= (W < 520 ? 5 : 12)) || 96;
+  let ticks = '';
+  for (let h = 0; h <= hours; h += stepH) ticks += `<line x1="${tlX(h * 3600)}" x2="${tlX(h * 3600)}" y1="${T}" y2="${H - B}" stroke="var(--rule)"/><text x="${tlX(h * 3600)}" y="${H - 6}" text-anchor="middle">${h} h</text>`;
+  const newest = run.model.releases.find((r) => r.pkg === 'snodec' && r.ver === '4.2.2');
+  const enters = Math.min(...newest.items.map((i) => run.model.items[i].start));
+  s.innerHTML = `${ticks}<path d="${d}" fill="var(--build)" fill-opacity=".85"/>${pubs}
+    <text x="${L - 6}" y="${y(slots) + 10}" text-anchor="end">${slots}</text><text x="${L - 6}" y="${y(0)}" text-anchor="end">0</text>
+    <line x1="${tlX(enters)}" x2="${tlX(enters)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-dasharray="3 3"/>
+    <text x="${tlX(enters) + 5}" y="${T + 12}" style="fill:var(--ink)">snodec 4.2.2 starts</text>
+    <line id="tlcursor" x1="${tlX(now)}" x2="${tlX(now)}" y1="0" y2="${H - B + 14}" stroke="var(--ink)" stroke-width="2"/>`;
+}
+
+// Graph view: zoom around a point and move by dragging; the layout itself never changes.
+const gv = { k: 1, x: 0, y: 0 };
+function applyView() { const v = $('gview'); if (v) v.setAttribute('transform', `translate(${gv.x},${gv.y}) scale(${gv.k})`); }
+function zoomAt(f, px, py) { const k = Math.min(8, Math.max(0.25, gv.k * f)); gv.x = px - (px - gv.x) * k / gv.k; gv.y = py - (py - gv.y) * k / gv.k; gv.k = k; applyView(); }
+function fitView() { gv.k = 1; gv.x = 0; gv.y = 0; applyView(); }
+function initGraphView() {
+  const s = $('gsvg'); let drag = null;
+  s.addEventListener('wheel', (e) => { e.preventDefault(); const b = s.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+  s.addEventListener('pointerdown', (e) => { drag = { x: e.clientX - gv.x, y: e.clientY - gv.y }; s.setPointerCapture(e.pointerId); s.classList.add('drag'); });
+  s.addEventListener('pointermove', (e) => { if (drag) { gv.x = e.clientX - drag.x; gv.y = e.clientY - drag.y; applyView(); } });
+  const end = () => { drag = null; s.classList.remove('drag'); };
+  s.addEventListener('pointerup', end); s.addEventListener('pointercancel', end);
+  s.addEventListener('dblclick', fitView);
+  const mid = () => [s.clientWidth / 2, s.clientHeight / 2];
+  $('zin').addEventListener('click', () => zoomAt(1.25, ...mid()));
+  $('zout').addEventListener('click', () => zoomAt(0.8, ...mid()));
+  $('zfit').addEventListener('click', fitView);
+  addEventListener('keydown', (e) => {
+    if (e.target.closest('input,select,textarea')) return;
+    if (e.key === '+' || e.key === '=') zoomAt(1.25, ...mid()); else if (e.key === '-') zoomAt(0.8, ...mid()); else if (e.key === '0') fitView();
+  });
+}
+function drawGraph() {
+  const s = $('gsvg'), W = s.clientWidth, H = s.clientHeight;
+  if (W < 120 || H < 120) return;
+  const probe = document.createElement('div'); probe.style.background = 'var(--panel)'; document.body.append(probe); const panel = getComputedStyle(probe).backgroundColor; probe.remove();
+  const rel = run.model.releases, cols = [[], [], []];
+  for (const r of rows()) cols[DEPTH[r.pkg]].push(r);
+  const nw = Math.min(150, (W - 40) / 3.4), nh = 30, pos = {};
+  cols.forEach((col, c) => {
+    const x = c === 0 ? 0 : (W - nw) * c / 2, gap = Math.min(10, (H - col.length * nh) / Math.max(1, col.length - 1)), total = col.length * nh + (col.length - 1) * gap;
+    col.forEach((r, i) => { pos[r.index] = { x, y: (H - total) / 2 + i * (nh + gap) }; });
+  });
+  let edges = '', labels = '';
+  for (const r of rel) for (const [j, [pkg, vers]] of Object.entries(r.deps).entries()) {
+    const newest = [...vers].sort(vcmp).pop(), m = Object.keys(r.deps).length;
+    for (const v of vers) {
+      const p = rel.find((q) => q.pkg === pkg && q.ver === v); if (!p) continue;
+      const a = pos[r.index], b = pos[p.index], x1 = a.x, y1 = a.y + nh / 2, x2 = b.x + nw, y2 = b.y + nh / 2, mx = (x1 + x2) / 2;
+      edges += `<path class="edge${v === newest ? ' gate' : ''}" data-c="${r.index}" data-p="${p.index}" data-pkg="${esc(pkg)}" data-ver="${esc(v)}" d="M${x1},${y1}C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+      if (v === newest) labels += `<text class="elab" data-c="${r.index}" data-p="${p.index}" data-pkg="${esc(pkg)}" x="${x1 - 4}" y="${y1 + 3 + (j - (m - 1) / 2) * 11}" text-anchor="end"></text>`;
+    }
+  }
+  const nodes = rel.map((r) => { const p = pos[r.index]; return `<g class="node" data-r="${r.index}" transform="translate(${p.x},${p.y})"><rect class="box" width="${nw}" height="${nh}" rx="4" fill="${panel}"/><text x="8" y="13">${esc(r.pkg)} ${esc(r.ver)}</text><g id="gmini${r.index}" transform="translate(8,19)"></g></g>`; }).join('');
+  s.innerHTML = `<g id="gview"><g id="gedges">${edges}</g>${nodes}<g id="glabels">${labels}</g></g>`;
+  applyView();
+  for (const g of s.querySelectorAll('.node')) {
+    g.addEventListener('mouseenter', () => { const r = +g.dataset.r; s.classList.add('dim'); g.classList.add('hot'); for (const e of s.querySelectorAll('.edge')) e.classList.toggle('on', +e.dataset.c === r || +e.dataset.p === r); });
+    g.addEventListener('mouseleave', () => { s.classList.remove('dim'); g.classList.remove('hot'); });
+  }
+  k = -1; render(true);
+}
+
+function buildMatrix() {
+  const groups = [];
+  data.targets.forEach((t) => { const g = ({ debian: 'Debian', fedora: 'Fedora', openwrt: 'OpenWrt', raspberrypios: 'RPi', rocky: 'Rocky', ubuntu: 'Ubuntu' })[t.split('-')[0]] || t; const last = groups[groups.length - 1]; if (last && last.n === g) last.c++; else groups.push({ n: g, c: 1 }); });
+  $('ghead').innerHTML = `<div class="groups">${groups.map((g) => `<span style="grid-column:span ${g.c}" title="${esc(g.n)}">${esc(g.n)}</span>`).join('')}</div>`;
+  $('mbody').innerHTML = rows().map((r) => {
+    const byT = new Map(r.items.map((i) => [run.model.items[i].target, i]));
+    const cells = data.targets.map((_, t) => byT.has(t) ? `<div class="c" data-i="${byT.get(t)}"></div>` : '<div class="c none"></div>').join('');
+    return `<tr id="row${r.index}"><td>${esc(r.pkg)} <b>${esc(r.ver)}</b></td><td class="prog"><span class="mini"></span><span class="p num"></span></td><td><div class="cells">${cells}</div></td></tr>`;
+  }).join('');
+}
+
+function tip(e) {
+  const c = e.target.closest('.c[data-i]'), t = $('tip');
+  if (!c) { t.style.display = 'none'; return; }
+  const i = +c.dataset.i, it = run.model.items[i], st = run.steps[k].state[i];
+  const gates = it.gates.map((g) => `${label(g)} (${STATES[run.steps[k].state[g]].toLowerCase()})`);
+  t.innerHTML = `<b>${esc(label(i))}</b><br>${STATES[st]} · build ${fmt(it.seconds)}<br>starts T+ ${fmt(it.start)}, published T+ ${fmt(it.publishedAt)}${gates.length ? '<br>waits on: ' + gates.map(esc).join('; ') : ''}`;
+  t.style.display = 'block';
+  t.style.left = Math.min(e.clientX + 14, innerWidth - 330) + 'px'; t.style.top = (e.clientY + 14) + 'px';
+}
+
+function setPlaying(p) { playing = p && now < run.makespan; $('play').textContent = playing ? 'Pause' : 'Run'; if (playing) { lastFrame = performance.now(); requestAnimationFrame(frame); } }
+function frame(ts) {
+  if (!playing) return;
+  now = Math.min(run.makespan, now + (ts - lastFrame) / 1000 * +$('speed').value); lastFrame = ts;
+  render(false);
+  if (now >= run.makespan) setPlaying(false); else requestAnimationFrame(frame);
+}
+function stepTo(dir) { setPlaying(false); const nk = Math.max(0, Math.min(run.steps.length - 1, stepAt(now) + dir)); now = run.steps[nk].t; render(false); }
+
+function seek(e) { const r = $('tlsvg').getBoundingClientRect(); const x = e.clientX - r.left; const end = run.makespan; now = Math.max(0, Math.min(end, (x - 34) / (r.width - 44) * end)); render(false); }
+
+function start() {
+  $('runners').addEventListener('input', () => { $('runnersOut').textContent = $('runners').value; simulate(); drawGraph(); });
+  $('pubmin').addEventListener('change', () => { simulate(); drawGraph(); });
+  $('play').addEventListener('click', () => setPlaying(!playing));
+  $('fwd').addEventListener('click', () => stepTo(1));
+  $('back').addEventListener('click', () => stepTo(-1));
+  $('first').addEventListener('click', () => { setPlaying(false); now = 0; render(false); });
+  $('last').addEventListener('click', () => { setPlaying(false); now = run.makespan; render(false); });
+  addEventListener('keydown', (e) => {
+    if (e.target.matches('input,select')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); stepTo(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); stepTo(-1); }
+    else if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); } else if (e.key === 'Home') $('first').click(); else if (e.key === 'End') $('last').click();
+  });
+  const tl = $('tl'); let drag = false;
+  tl.addEventListener('pointerdown', (e) => { drag = true; tl.setPointerCapture(e.pointerId); setPlaying(false); seek(e); });
+  tl.addEventListener('pointermove', (e) => { if (drag) seek(e); });
+  tl.addEventListener('pointerup', () => { drag = false; });
+  $('mbody').addEventListener('mousemove', tip);
+  $('mbody').addEventListener('mouseleave', () => { $('tip').style.display = 'none'; });
+  const ro = new ResizeObserver(() => { if (run) { drawTimeline(); drawGraph(); } });
+  ro.observe($('tl')); ro.observe($('graph'));
+  run = CoreCiSim.simulate(data, { slots: 20, publicationSeconds: 300 });
+  buildMatrix(); simulate(); initGraphView(); drawGraph();
+}
+
+data = {"capturedAt":"2026-12-08T13:45:00Z","slots":20,"publicationSeconds":300,"targets":["debian-forky-amd64","debian-forky-arm64","debian-forky-armhf","debian-forky-riscv64","debian-sid-amd64","debian-sid-arm64","debian-sid-armhf","debian-sid-riscv64","debian-trixie-amd64","debian-trixie-arm64","debian-trixie-armhf","debian-trixie-riscv64","fedora-43-aarch64","fedora-43-x86_64","fedora-44-aarch64","fedora-44-x86_64","openwrt-24.10-aarch64_cortex-a53","openwrt-24.10-aarch64_generic","openwrt-24.10-arm_cortex-a7_neon-vfpv4","openwrt-24.10-arm_cortex-a9","openwrt-24.10-mips_24kc","openwrt-24.10-mipsel_24kc","openwrt-24.10-x86_64","openwrt-25.12-aarch64_cortex-a53","openwrt-25.12-aarch64_generic","openwrt-25.12-arm_cortex-a7_neon-vfpv4","openwrt-25.12-arm_cortex-a9","openwrt-25.12-mips_24kc","openwrt-25.12-mipsel_24kc","openwrt-25.12-x86_64","raspberrypios-bookworm-arm64","raspberrypios-trixie-arm64","rocky-10-aarch64","rocky-10-x86_64","rocky-9-aarch64","rocky-9-x86_64","ubuntu-noble-amd64","ubuntu-noble-arm64","ubuntu-resolute-amd64","ubuntu-resolute-arm64"],
+"releases":[
+{"pkg":"aisuite","repo":"AISuite","ver":"1.0.0","order":1,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,431],[1,316],[2,592],[3,2991],[4,594],[5,593],[6,593],[7,2991],[8,402],[9,313],[10,592],[11,2393],[12,270],[13,313],[14,306],[15,386],[30,359],[31,353],[32,347],[33,290],[34,287],[35,289],[36,351],[37,312],[38,442],[39,342]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.4.3","order":2,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,594],[1,594],[2,893],[4,589],[5,591],[6,893],[8,894],[9,592],[10,592],[12,593],[13,587],[14,592],[15,585],[31,592],[38,589],[39,592]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.0","order":3,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,387],[1,292],[2,292],[3,1495],[4,292],[5,293],[6,292],[7,1195],[8,294],[9,293],[10,392],[11,895],[12,292],[13,295],[14,292],[15,289],[31,292],[32,290],[33,294],[34,152],[35,110],[36,293],[37,316],[38,292],[39,297]]},
+{"pkg":"mqttsuite","repo":"mqttsuite","ver":"1.2.4","order":4,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,151],[1,160],[2,293],[3,1790],[4,166],[5,158],[6,290],[7,1487],[8,146],[9,165],[10,292],[11,1190],[12,151],[13,154],[14,165],[15,147],[16,1496],[17,1615],[18,1189],[19,1189],[20,1890],[21,1889],[22,1190],[23,1490],[24,2281],[25,1296],[26,1486],[27,1792],[28,1702],[29,2171],[30,170],[31,166],[32,157],[33,205],[34,166],[35,231],[36,197],[37,154],[38,154],[39,160]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.0.0","order":5,"deps":{},"t":[[0,1495],[1,1494],[2,1193],[3,13323],[4,1490],[5,1493],[6,1193],[7,13627],[8,1485],[9,1492],[10,1192],[11,10617],[12,1496],[13,1494],[14,1496],[15,1495],[16,1799],[17,1188],[18,1197],[19,1497],[20,1798],[21,1497],[22,1191],[23,1189],[24,1189],[25,1191],[26,1188],[27,1496],[28,1191],[29,1188],[30,1496],[31,1496],[32,1495],[33,1489],[34,1495],[35,1491],[36,1799],[37,1494],[38,1488],[39,1494]]},
+{"pkg":"snodec-idp","repo":"snode.c-idp","ver":"2.1.0","order":6,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,120],[1,112],[2,291],[3,1196],[4,123],[5,126],[6,291],[7,890],[8,112],[9,125],[10,291],[11,896],[12,233],[13,99],[14,129],[15,127],[30,121],[31,121],[32,116],[33,110],[34,259],[35,114],[36,123],[37,124],[38,156],[39,124]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.1","order":7,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,290],[1,292],[2,293],[3,1191],[4,288],[5,293],[6,293],[7,1496],[8,287],[9,293],[10,291],[11,895],[12,293],[13,294],[14,292],[15,289],[31,292],[32,292],[33,291],[34,293],[35,293],[36,293],[37,292],[38,289],[39,291]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.2","order":8,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,291],[1,292],[2,293],[3,1193],[4,295],[5,293],[6,292],[7,1496],[8,295],[9,291],[10,291],[11,890],[12,292],[13,294],[14,292],[15,293],[31,293],[32,294],[33,294],[34,293],[35,294],[36,293],[37,292],[38,295],[39,292]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.3","order":9,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,295],[1,293],[2,291],[3,1189],[4,293],[5,292],[6,291],[7,1192],[8,287],[9,292],[10,279],[11,1192],[12,292],[13,294],[14,292],[15,288],[31,293],[32,292],[33,294],[34,293],[35,288],[36,287],[37,293],[38,288],[39,292]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.4","order":10,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,286],[1,292],[2,292],[3,1498],[4,287],[5,292],[6,290],[7,1190],[8,287],[9,290],[10,291],[11,1193],[12,293],[13,289],[14,281],[15,294],[31,292],[32,292],[33,295],[34,292],[35,290],[36,293],[37,292],[38,287],[39,292]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.5","order":11,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,176],[1,119],[2,124],[3,1532],[4,108],[5,113],[6,138],[7,1447],[8,136],[9,117],[10,118],[11,742],[12,122],[13,141],[14,99],[15,157],[31,118],[32,129],[33,149],[34,147],[35,122],[36,153],[37,132],[38,154],[39,122]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.6","order":12,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,118],[1,185],[2,981],[3,960],[4,99],[5,93],[6,888],[7,975],[8,102],[9,113],[10,832],[11,1125],[12,128],[13,159],[14,130],[15,94],[31,119],[32,90],[33,99],[34,139],[35,124],[36,95],[37,100],[38,157],[39,114]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.4.4","order":13,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,509],[1,551],[2,6402],[4,646],[5,592],[6,5668],[8,484],[9,536],[10,5181],[12,564],[13,499],[14,541],[15,561],[31,551],[38,598],[39,518]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.7","order":14,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,133],[1,115],[2,1362],[3,940],[4,111],[5,117],[6,880],[7,837],[8,97],[9,113],[10,849],[11,1208],[12,114],[13,111],[14,157],[15,155],[31,125],[32,129],[33,121],[34,145],[35,147],[36,120],[37,132],[38,151],[39,108]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.1.0","order":15,"deps":{},"t":[[0,1334],[1,1255],[2,10337],[3,13323],[4,1340],[5,1283],[6,1193],[7,13627],[8,1344],[9,1371],[10,10531],[11,10513],[12,1369],[13,1462],[14,891],[15,1884],[16,1079],[17,1041],[18,898],[19,1106],[20,1577],[21,1041],[22,1484],[23,1461],[24,1130],[25,986],[26,1485],[27,1851],[28,1278],[29,1830],[30,1377],[31,903],[32,1323],[33,1393],[34,1327],[35,1386],[36,1283],[37,1319],[38,1990],[39,1405]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.1.1","order":16,"deps":{},"t":[[0,1279],[1,1283],[2,10337],[3,13323],[4,1782],[5,921],[6,1193],[7,13627],[8,1432],[9,1360],[10,10531],[11,10513],[12,940],[13,1281],[14,1237],[15,1799],[16,1458],[17,1062],[18,1068],[19,1291],[20,976],[21,1002],[22,1627],[23,1115],[24,1158],[25,1054],[26,1490],[27,1692],[28,1658],[29,1168],[30,1259],[31,1259],[32,1338],[33,1350],[34,1374],[35,1839],[36,1256],[37,1229],[38,1927],[39,1338]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.2.0","order":17,"deps":{},"t":[[0,1344],[1,1304],[2,10337],[3,13323],[4,1670],[5,1350],[6,1193],[7,13627],[8,1325],[9,1284],[10,10531],[11,10513],[12,1441],[13,1256],[14,1352],[15,1503],[16,1251],[17,1581],[18,2815],[19,2435],[20,1882],[21,3285],[22,1344],[23,1789],[24,1531],[25,2328],[26,3936],[27,2564],[28,2767],[29,1105],[30,1377],[31,1354],[32,1401],[33,1855],[34,1414],[35,1518],[36,1322],[37,1349],[38,1572],[39,1439]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.8","order":18,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,151],[1,136],[2,1016],[3,1426],[4,129],[5,115],[6,869],[7,985],[8,149],[9,138],[10,823],[11,1179],[12,162],[13,148],[14,142],[15,110],[31,105],[32,141],[33,137],[34,152],[35,122],[36,102],[37,151],[38,155],[39,153]]},
+{"pkg":"aisuite","repo":"AISuite","ver":"1.1.0","order":19,"deps":{"snodec":["4.2.0","4.2.1","4.2.2"]},"t":[[0,314],[1,302],[2,592],[3,2991],[4,318],[5,287],[6,593],[7,2991],[8,397],[9,364],[10,592],[11,2393],[12,267],[13,260],[14,289],[15,364],[30,320],[31,190],[32,292],[33,377],[34,292],[35,283],[36,312],[37,392],[38,301],[39,316]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.5.0","order":20,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,684],[1,582],[2,3829],[4,655],[5,537],[6,4435],[8,483],[9,536],[10,5879],[12,567],[13,500],[14,483],[15,504],[31,559],[38,652],[39,438]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.2.1","order":21,"deps":{},"t":[[0,1302],[1,1360],[2,10337],[3,13323],[4,1351],[5,1280],[6,1193],[7,13627],[8,1469],[9,1419],[10,10531],[11,10513],[12,1489],[13,2087],[14,1242],[15,1354],[16,1251],[17,2223],[18,2815],[19,2435],[20,1018],[21,2943],[22,2852],[23,1697],[24,2608],[25,2328],[26,3511],[27,2396],[28,3853],[29,1105],[30,979],[31,923],[32,1403],[33,1516],[34,947],[35,1403],[36,1301],[37,1334],[38,1490],[39,1311]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.5.1","order":22,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,684],[1,582],[2,3829],[4,655],[5,537],[6,4435],[8,523],[9,536],[10,5879],[12,567],[13,565],[14,525],[15,645],[31,559],[38,652],[39,521]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.2.2","order":23,"deps":{},"t":[[0,1334],[1,1255],[2,10337],[3,13323],[4,1340],[5,1283],[6,1193],[7,13627],[8,1344],[9,1371],[10,10531],[11,10513],[12,1369],[13,1462],[14,891],[15,1884],[16,1251],[17,2223],[18,2815],[19,2435],[20,1018],[21,2943],[22,2852],[23,1697],[24,2608],[25,2328],[26,3936],[27,2396],[28,3853],[29,1226],[30,1377],[31,903],[32,1323],[33,1393],[34,1327],[35,1386],[36,1283],[37,1319],[38,1990],[39,1405]]}
+]};
+start();
+}
+</script>
+</body>
+</html>
