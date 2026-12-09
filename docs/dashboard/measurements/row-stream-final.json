@@ -1,0 +1,46 @@
+{
+  "snapshot_bytes": 189488,
+  "snapshot_rows": 1155,
+  "first_version": 25,
+  "seconds": 60.30633830302395,
+  "patch_bytes": 63533,
+  "frames": 178,
+  "rate": 63210,
+  "table_bytes": {
+    "attempts": 20735,
+    "artifact_splits": 5142,
+    "item_state_changes": 5497,
+    "items": 4561,
+    "passes": 1456,
+    "documents": 1810,
+    "requests": 3889,
+    "publication_items": 89,
+    "publications": 152,
+    "writer_state_changes": 96
+  },
+  "envelope_bytes": 20106,
+  "rows_by_op": {
+    "('attempts', 'update')": 146,
+    "('artifact_splits', 'insert')": 20,
+    "('item_state_changes', 'insert')": 39,
+    "('items', 'update')": 39,
+    "('passes', 'insert')": 16,
+    "('attempts', 'insert')": 20,
+    "('documents', 'insert')": 20,
+    "('passes', 'update')": 16,
+    "('requests', 'insert')": 19,
+    "('publication_items', 'insert')": 1,
+    "('publications', 'insert')": 1,
+    "('writer_state_changes', 'insert')": 1
+  },
+  "timing": {
+    "unit": "microseconds",
+    "callbacks": 176,
+    "mean": 31.3693,
+    "median": 27.5115,
+    "p95": 59.90175,
+    "max": 115.48
+  },
+  "poll_only_frames": 39,
+  "poll_only_bytes": 5969
+}
