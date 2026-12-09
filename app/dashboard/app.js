@@ -10,8 +10,10 @@ const stages = {
 };
 
 const sortName = new Intl.Collator(undefined, {numeric:true});
-const displayTime = new Intl.DateTimeFormat("en-GB", {dateStyle:"medium", timeStyle:"medium", timeZone:"UTC"});
-const clock = seconds => displayTime.format(new Date(seconds * 1000)) + " UTC";
+const utcDate = t => new Date(t*1000).toISOString().slice(0,19);
+const fullClock = t => utcDate(t).replace("T"," ")+" UTC";
+const clock = t => utcDate(t).slice(Math.floor(t/86400)===Math.floor(currentTime()/86400) ? 11 : 0,16).replace("T"," ")+" UTC";
+const timeFact = t => ({text:clock(t),title:fullClock(t)});
 const repositoryName = repo => repo.split("/").at(-1);
 let snapshot, events, sequence, receivedAt, generation = 0;
 const byId = new Map(), versions = new Map(), pages = new Map();
@@ -80,7 +82,7 @@ function fields(parent, facts) {
             if (f.label) { attribute(node,"aria-label",f.label); }
             if (f.action) { node.onclick = f.action; }
             attribute(node,"class",f.state ? "indicator " + f.state : "");
-            attribute(node,"title",node.textContent);
+            attribute(node,"title",f.title ?? node.textContent);
         });
 }
 function readable(stage) {
@@ -103,8 +105,13 @@ function table(parent, headers, rows, keyOf, cells, keepOrder=true) {
     },keepOrder);
 }
 function duration(seconds) {
-    const minutes = Math.max(0, Math.floor(seconds/60)), hours = Math.floor(minutes/60);
-    return hours ? hours + "h " + minutes%60 + "m" : minutes ? minutes + "m" : Math.max(0,Math.floor(seconds)) + "s";
+    const s=Math.max(0,Math.round(seconds)), minutes=Math.floor(s/60);
+    return minutes>=60 ? Math.floor(minutes/60)+" h "+String(minutes%60).padStart(2,"0")+" m" : minutes+" m "+String(s%60).padStart(2,"0")+" s";
+}
+function buildLabel(id) {
+    const [pkg,version,target]=id.split("/"), p=snapshot.platforms[target];
+    const label=p && p.distribution!==target ? (p.distribution_label || p.distribution)+" "+p.release+" · "+p.arch : target;
+    return pkg+" "+version+" · "+label;
 }
 const elapsed = since => duration(currentTime()-since);
 function slotEstimate() {
@@ -117,10 +124,8 @@ function explain(item) {
     const key = item.stage, dep = byId.get(item.blocker), job = slotsByItem.get(item.id);
     let text = item.reason || readable(item.stage);
     if ((key === "waiting" || key === "blocked") && dep) {
-        const platform = snapshot.platforms[dep.target];
         const reason = key === "blocked" ? text + " · failed dependency " : "waits for ";
-        text = reason + repositoryName(dep.repo) + " " + dep.version + " · " + (platform?.distribution_label || platform?.distribution || dep.target) + " " + (platform?.arch || "") +
-            " (" + readable(dep.stage) + ")";
+        text = reason + buildLabel(dep.id) + " (" + readable(dep.stage) + ")";
     } else if ((key === "waiting" || key === "blocked") && item.blocker) {
         text += " · " + item.blocker;
     } else if (key === "queued") {
@@ -195,7 +200,8 @@ function record(parent,entries) {
         if (cell.text) { writeText(node,cell.text); }
         else {
             node.className=cell.mono ? "mono" : "";
-            if (cell.value?.href) { fields(node,[cell.value]); } else { writeText(node,cell.value); }
+            if (cell.value?.href) { fields(node,[cell.value]); } else { writeText(node,cell.value?.text ?? cell.value); }
+            node.title=cell.value?.title ?? node.textContent;
         }
     });
 }
@@ -235,7 +241,7 @@ async function buildView(parent,item,revision,serial) {
             if (hash) { frozen.push([label,linkFact(hash.slice(0,12),"https://github.com/"+item.repo+"/commit/"+encodeURIComponent(hash))]); }
         }
         record(section(parent,"build-record","Build record"),frozen);
-        const attempts = section(parent,"attempts","Attempts"), when = time=>time == null ? "—" : clock(time);
+        const attempts = section(parent,"attempts","Attempts"), when = time=>time == null ? "—" : timeFact(time);
         table(attempts,["#","Dispatched","Claimed","Finished","Outcome","GitHub run"],entries,e=>e.revision+"/"+e.attempt,e=>[
             e.attempt,when(e.timings.dispatched_at),when(e.timings.claimed_at),when(e.timings.completed_at),e.outcome || readable(e.run_state),
             e.run ? linkFact(String(e.run),"https://github.com/"+snapshot.workflow_repository+"/actions/runs/"+e.run) : "—"]);
@@ -276,7 +282,7 @@ function publication(parent) {
 }
 function dispatch(parent) {
     table(parent,["Changed at","Operator","Dispatch"],Object.entries(snapshot.dispatch_changes).sort(([a],[b])=>Number(b)-Number(a)),
-        ([id])=>id,([,e])=>[e.changed_at ? clock(e.changed_at) : "Unavailable",e.changed_by ?? "Unavailable",e.paused ? "Paused" : "Enabled"]);
+        ([id])=>id,([,e])=>[e.changed_at ? timeFact(e.changed_at) : "Unavailable",e.changed_by ?? "Unavailable",e.paused ? "Paused" : "Enabled"]);
 }
 function storeRow(data,version) {
     if ((versions.get(data.id) ?? -1) <= version) {
@@ -363,7 +369,8 @@ async function render(navigate=false) {
 function tick() {
     if (snapshot) {
         Timeline.tick();
-        writeText($("hclock"),new Date(currentTime()*1000).toISOString().slice(11,16)+" UTC");
+        writeText($("hclock"),clock(currentTime()));
+        $("hclock").title=fullClock(currentTime());
         writeText($("uptime"),duration(currentTime()-snapshot.daemon_started_at));
     }
 }
@@ -401,13 +408,12 @@ function receive(event) {
             const writer = Object.values(snapshot.attempts).find(a => a.kind === "publication" && !a.reconciled);
             publishing = new Map((writer?.plan || []).map(id => [id,"№ "+writer.publication]));
         }
-        $("hclock").title=clock(delta.generated_at);
         setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
         operations(delta);
         Timeline.merge(delta,initial);
         if (initial) {
             $("daemon-version").textContent = snapshot.daemon_version;
-            $("online").textContent = clock(snapshot.daemon_started_at);
+            fields($("online"),[timeFact(snapshot.daemon_started_at)]);
             $("session").textContent = snapshot.email;
             $("pause").disabled = $("reconcile").disabled = false;
         }

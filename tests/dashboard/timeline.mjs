@@ -174,16 +174,18 @@ export async function checkTimeline(evaluate, waitFor) {
     }
     assert.equal(await evaluate('document.querySelectorAll(".tl-cell.producer").length'), 1);
     await seek(114);
-    const slots = () => evaluate('Array.from($("lanes").children,l=>[l.firstChild.textContent,l.querySelector(".job").textContent])');
+    const slots = () => evaluate('Array.from($("lanes").children,l=>l.firstChild.textContent)');
+    await evaluate('window.originalLanes=Array.from($("lanes").children)');
     const running=await slots();
-    assert.deepEqual(running.map(([name])=>name),["Slot 1","Slot 2","Slot 3"]);
-    assert.match(running[2][1],/Publication №1/);
+    assert.equal(running.length,3);
+    assert.match(running[2],/Publication №1/);
     await seek(118);
-    assert.deepEqual((await slots())[2],["Slot 3","idle"]);
+    assert.equal((await slots())[2],"idle");
     for (const t of [152,183]) {
         await seek(t);
-        assert.match((await slots())[0][1],/package 1 · native/);
+        assert.match((await slots())[0],/package 1 · native/);
     }
+    assert(await evaluate('originalLanes.every((row,i)=>row===$("lanes").children[i] && row.firstChild.className==="job")'));
     await evaluate('document.querySelector(".fold").click()');
     assert.match(await evaluate('$("tl-matrix").innerText'), /1 versions?/);
     await click("zin");

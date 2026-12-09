@@ -16,9 +16,7 @@ const Timeline = (() => {
     const cmp = (a, b) => sortName.compare(a, b);
 
     const seconds = value => Date.parse(value+"Z") / 1000;
-    const utcDate = t => new Date(t*1000).toISOString().slice(0,19);
-    const shortClock = t => utcDate(t).slice(11,16)+" UTC";
-    const when = (at, t=Infinity, missing="unavailable") => at == null ? missing : at > t ? "—" : clock(at);
+    const when = (at, t=Infinity, missing="unavailable",format=clock) => at == null ? missing : at > t ? "—" : format(at);
     const mapRows = (rows) => new Map(rows.map((row) => [row.id, row]));
     const parameter = (name) => new URL(location.href).searchParams.get(name);
     function save(params) {
@@ -63,7 +61,7 @@ const Timeline = (() => {
     function stateAt(b,t) {
         return recordedState(factAt(b,t));
     }
-    const pipeline = ["Published","To publish","Building","Queued","Waiting","Blocked","Failed","unavailable"];
+    const pipeline = ["Published","To publish","Building","Queued","Waiting","Blocked","Failed","Unsupported","unavailable"];
     const stateNames = ["Waiting","Queued","Building","To publish","Published","Failed","Blocked","Unsupported","unavailable"];
     const expanded = new Set();
     let filter = "", speed = "1000";
@@ -104,7 +102,6 @@ const Timeline = (() => {
     let matrixCells = [],
         graphNodes = [],
         graphEdges = [],
-        laneLabels = [],
         dirty = true,
         lastDraw = null;
     const windowed = () => scope === "overview" || scope.startsWith("repository/");
@@ -343,19 +340,20 @@ const Timeline = (() => {
     }
     function cellDetail(b, t) {
         const r = releaseRows.get(b.release), change = factAt(b,t);
+        const stamp = (at,atCursor,missing) => when(at,atCursor,missing,fullClock);
         const lines = [b.id+" · "+stateAt(b,t),
-            "Admitted "+when(r?.admitted_at,t)+" · "+(r?.admitted_at>t ? "—" : r?.admitted_by ?? "unavailable")+" · enrolled "+when(b.enrolled_at,t)];
-        if (!change) { lines.push("state not recorded before "+when(b.changes[0]?.at)); }
+            "Admitted "+stamp(r?.admitted_at,t)+" · "+(r?.admitted_at>t ? "—" : r?.admitted_by ?? "unavailable")+" · enrolled "+stamp(b.enrolled_at,t)];
+        if (!change) { lines.push("state not recorded before "+stamp(b.changes[0]?.at)); }
         if (change?.blocker) { lines.push("Waits on "+change.blocker); }
         if (change?.reason) { lines.push(change.reason); }
         for (const a of b.attempts.filter(a=>a.dispatched_at<=t)) {
             const outcome = a.completed_at!=null && a.completed_at<=t ? a.outcome : "Building";
-            lines.push("r"+a.revision+" #"+a.number+" · "+outcome+" · dispatch "+when(a.dispatched_at)+
-                " · claim "+when(a.claimed_at,t,"—")+" · finish "+when(a.completed_at,t,"—"));
+            lines.push("r"+a.revision+" #"+a.number+" · "+outcome+" · dispatch "+stamp(a.dispatched_at)+
+                " · claim "+stamp(a.claimed_at,t,"—")+" · finish "+stamp(a.completed_at,t,"—"));
             for (const name of ["retry","acknowledge"]) {
                 const action = a[name];
                 if (action && (action.acted_at==null || action.acted_at<=t)) {
-                    lines.push(name+" · "+when(action.acted_at)+" · "+(action.acted_by ?? "unavailable"));
+                    lines.push(name+" · "+stamp(action.acted_at)+" · "+(action.acted_by ?? "unavailable"));
                 }
             }
         }
@@ -368,7 +366,7 @@ const Timeline = (() => {
                 const at =
                     out?.changes.findLast((c) => c.available && c.at <= t)?.at ??
                     (out?.published_at <= t ? out?.published_at : null);
-                lines.push("Producer " + p.id + " · " + stateAt(p, t) + " · publication " + when(at,t,stateAt(p,t)==="unavailable" ? "unavailable" : "—"));
+                lines.push("Producer " + p.id + " · " + stateAt(p, t) + " · publication " + stamp(at,t,stateAt(p,t)==="unavailable" ? "unavailable" : "—"));
             }
         }
         return lines.join("\n");
@@ -399,7 +397,7 @@ const Timeline = (() => {
     function breakdown(label,counts,event) {
         const tip = $("tip"), total = Object.values(counts).reduce((a,b)=>a+b,0);
         const title=element("b",label.textContent.replace(/^[▾▸]/,"").trim()), values=element("div",undefined,"sumtip num");
-        for (const state of [...pipeline,"Unsupported"].filter(s=>counts[s] || s==="Unsupported")) {
+        for (const state of pipeline.filter(s=>counts[s] || s==="Unsupported")) {
             const n=counts[state] || 0, swatch=element("i");
             swatch.style.backgroundColor=colors[state];
             const name=container("span",swatch,state);
@@ -540,20 +538,16 @@ const Timeline = (() => {
             });
     }
     function drawLanes() {
-        const slots = Array.from({length:cap},()=>[]);
-        for (const job of bars) {
+        const slots = Array.from({length:$("dl").hidden ? 0 : cap},()=>[]);
+        for (const job of slots.length ? bars : []) {
             const slot = slots.find(jobs=>!jobs.length || jobs.at(-1).end!=null && jobs.at(-1).end<=job.start);
             if (slot) { slot.push(job); }
         }
-        laneLabels = [];
         syncRows($("lanes"),slots,position,()=>{
-            const progress = container("span",element("i"));
-            progress.className="lb";
-            return container("div",element("span",undefined,"id num"),element("span",undefined,"job"),progress,element("span",undefined,"rem num"));
-        },(lane,list,i)=>{
-            writeText(lane.firstChild,"Slot "+(i+1));
-            laneLabels.push({lane,list});
-        });
+            const lane=container("div",element("span",undefined,"job"),element("span",undefined,"lb"),element("span",undefined,"rem num"));
+            lane.children[1].append(element("i"));
+            return lane;
+        },(lane,jobs)=>{ lane.jobs=jobs; });
     }
     function paint() {
         const axisCursor=$("tcur");
@@ -626,7 +620,8 @@ const Timeline = (() => {
         });
         const held = !page || release || build ? blockers(t,key) : [];
         const dispatch = Object.values(snapshot.dispatch_changes).filter(d=>d.changed_at==null || d.changed_at<=t).at(-1);
-        const paused = dispatch?.paused ? "Dispatch paused since "+when(dispatch.changed_at)+" by "+(dispatch.changed_by || "unavailable") : "";
+        const dispatchSince=dispatch?.changed_at ? " since "+clock(dispatch.changed_at)+" by "+(dispatch.changed_by ?? "unavailable") : "";
+        const paused = dispatch?.paused ? "Dispatch paused"+(dispatchSince || " since unavailable by "+(dispatch.changed_by ?? "unavailable")) : "";
         const dispatchLabel = paused || "Dispatch enabled";
         let title = page ? key : "Wave running", rest = published+" of "+supported+" published";
         if (!page) {
@@ -637,29 +632,28 @@ const Timeline = (() => {
                 const [id,n] = held[0], left = rows.filter(b=>b.release===id && !["Published","Unsupported"].includes(states.get(b.id))).length;
                 rest+=" · "+n.length+" builds wait on "+id.replace("/"," ")+" ("+left+" targets left)";
             }
-            const measures = [["Slots ",busy+"/"+cap],[writerLabel+" · next ",next,url("publication")],[dispatchLabel,"",url("dispatch")]];
-            syncRows($("operating"),measures,position,([,,href])=>container(href ? "a" : "span",element("span"),element("b",undefined,"num")),(node,[label,n,href])=>{
-                node.className="k";
-                writeText(node.firstChild,label);
-                writeText(node.lastChild,n);
-                node.lastChild.hidden=n==="";
-                if (href) { attribute(node,"href",href); }
-            });
+            writeText($("busy"),busy+"/"+cap);
+            writeText($("writer-state"),writer ? "Publishing" : writerLabel+" · next");
+            writeText($("writer-number"),writer ? "№"+writer.number : "");
+            writeText($("next-label"),writer ? "· "+plan.size+" builds · next" : "");
+            writeText($("next-size"),next);
+            writeText($("dispatch-measure"),dispatchLabel);
             if (title==="Wave running") {
                 title+=" · "+published+" of "+supported+" published";
                 rest=held.length ? rest.slice(rest.indexOf(" · ")+3) : "nothing waits on a dependency";
             }
-            writeText($("dsum"),dispatchLabel+(dispatch?.changed_at ? " since "+shortClock(dispatch.changed_at)+" by "+dispatch.changed_by : ""));
-            record(section($("dbody"),"dispatch-state"),[["Dispatch",linkFact($("dsum").textContent+" · history",url("dispatch"))],
-                ["Daemon","core-ci "+snapshot.daemon_version+" · online since "+shortClock(snapshot.daemon_started_at)],["Slots",cap]]);
+            writeText($("dsum"),paused || dispatchLabel+dispatchSince);
+            $("dispatch-measure").title=$("dsum").title=when(dispatch?.changed_at,t,"unavailable",fullClock);
+            record(section($("dbody"),"dispatch-state"),[["Dispatch",{...linkFact($("dsum").textContent+" · history",url("dispatch")),title:$("dsum").title}],
+                ["Daemon",{text:"core-ci "+snapshot.daemon_version+" · online since "+clock(snapshot.daemon_started_at),title:fullClock(snapshot.daemon_started_at)}],["Slots",cap]]);
         } else if (release) {
             const n = held[0]?.[1].length || 0;
             rest+=" · holds up "+n+" builds";
             record(section($("dbody"),"release-record","Release record"),[["Tag","v"+release.id.split("/")[1]],["Commit",release.commit],
-                ["Admitted",when(release.admitted_at,t)],["Admitted by",release.admitted_at>t ? "—" : release.admitted_by || "unavailable"]]);
+                ["Admitted",when(release.admitted_at,t,"unavailable",timeFact)],["Admitted by",release.admitted_at>t ? "—" : release.admitted_by || "unavailable"]]);
         } else if (page==="build" && build) {
             const item = byId.get(key), state = recordedState(current);
-            title = build.release.replace("/"," ")+" · "+build.target;
+            title = buildLabel(build.id);
             rest = state;
             if (live && item && (!revision || item.revision===revision) && state!=="Published") { rest+=" · "+explain(item); }
             else if (current?.blocker) { rest+=" · waits on "+current.blocker; }
@@ -673,25 +667,21 @@ const Timeline = (() => {
                 ["Dispatched",attempt?.dispatched_at],["Claimed",attempt?.claimed_at],["Finished",attempt?.completed_at],
                 ["Published",build.changes.findLast(c=>recordedState(c)==="Published" && c.at<=t)?.at]];
             const beforeHistory = !current && !(t<build.enrolled_at);
-            const facts = timings.map(([label,at])=>{
-                const unknown = beforeHistory || label==="Admitted" || (label==="Queued" && attempt);
-                const full = when(at,t,unknown ? "unavailable" : "—");
-                const value = at!=null && at<=t ? shortClock(at) : full;
-                return [label,value,full];
-            });
+            const facts = timings.map(([label,at])=>[label,when(at,t,
+                beforeHistory || label==="Admitted" || (label==="Queued" && attempt) ? "unavailable" : "—",timeFact)]);
             const past = build.attempts.findLast(a=>a.outcome==="built" && a.completed_at<=t);
             const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target] ?? currentBuild?.previous_seconds) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
             facts.push(["Last successful",previous==null ? (beforeHistory ? "unavailable" : "—") : duration(previous)]);
-            syncRows($("tl-counts"),facts,([label])=>label,([label])=>container("span",element("span",label+" "),element("b",undefined,"num")),(node,[label,value,full])=>{
-                writeText(node.lastChild,value);
-                node.title=label+" "+(full ?? value);
+            syncRows($("tl-counts"),facts,([label])=>label,([label])=>container("span",element("span",label+" "),element("b",undefined,"num")),(node,[label,value])=>{
+                writeText(node.lastChild,value.text ?? value);
+                node.title=label+" "+(value.title ?? value);
             });
         } else if (page==="publication") {
             title = writer ? "Publishing №"+writer.number : "Writer idle";
             rest = last ? "Last publication №"+last.number+" · "+when(last.settled_at) : "No settled publication";
             const changes = [...writerChanges.values()].filter(c=>c.at<=t).sort((a,b)=>a.id-b.id);
             table(section($("dbody"),"writer-history","Writer history"),["Time","Operation","State","Reason"],changes,c=>c.id,c=>[
-                when(c.at),readable(c.kind)+" №"+c.number,readable(c.state),c.reason || "—"]);
+                timeFact(c.at),readable(c.kind)+" №"+c.number,readable(c.state),c.reason || "—"]);
             const selected = writer || last;
             record(section($("dbody"),"publication-record","Publication record"),[["Publication",selected?.number],["State",writer ?
                 (writer.claimed_at && writer.claimed_at<=t ? "Running" : "Awaiting runner") : "Idle"],["Commit",last?.commit],
@@ -699,28 +689,31 @@ const Timeline = (() => {
         }
         if (page!=="build" && page!=="publication") {
             if (count("Unsupported")) { rest+=" · "+count("Unsupported")+" unsupported"; }
-            syncRows($("tl-counts"),["Building","Queued","Waiting","To publish","Published","Failed","Blocked","Unsupported","unavailable"],identity,
+            syncRows($("tl-counts"),pipeline,identity,
                 ()=>container("button",element("span"),element("span"),element("b",undefined,"num")),(node,state)=>{
                     node.className = "k"+(filter===state ? " on" : "");
                     node.dataset.filter=stateNames.indexOf(state);
                     node.firstChild.className="dot d"+stateNames.indexOf(state);
+                    writeText(node.firstChild,state==="Unsupported" ? "–" : "");
+                    node.title=state==="Unsupported" ? "Tag outside the declaration's releases range" : "Show only "+state.toLowerCase()+" builds in the grid";
                     node.hidden=state==="unavailable" && !unknown;
-                    attribute(node.firstChild,"data-state",state);
                     writeText(node.children[1],state);
                     writeText(node.lastChild,count(state));
                     attribute(node,"aria-pressed",filter===state);
                     node.onclick = ()=>{ filter=filter===state ? "" : state; save({filter}); dirty=true; paint(); };
                 });
         }
+        let restTime=page==="publication" ? last?.settled_at : build && states.get(build.id)==="Published" ? current?.at : null;
         if (unknown) {
             const first = rows.filter(b=>!factAt(b,t)).map(b=>b.changes[0]?.at).filter(Number.isFinite);
-            rest+=" · "+unknown+" unknown (no history before "+when(first.length ? Math.min(...first) : null)+")";
+            restTime=first.length ? Math.min(...first) : null;
+            rest+=" · "+unknown+" unknown (no history before "+when(restTime)+")";
         }
         writeText($("hlText"),title);
         $("hl").className = "hl "+(failures.length ? "act" : (build ? states.get(build.id)==="Published" : supported===published) ? "ok" : "run");
         writeText($("hlRest"),rest ? "· "+rest : "");
-        $("hlRest").title=rest;
-        $("hlText").title=title;
+        $("hlRest").title=restTime!=null ? rest.replace(clock(restTime),fullClock(restTime)) : rest;
+        $("hlText").title=title===paused && dispatch.changed_at!=null ? title.replace(clock(dispatch.changed_at),fullClock(dispatch.changed_at)) : title;
         if (page!=="publication") {
             const issues = page==="build" ? (build && ["Failed","Blocked"].includes(states.get(key)) ? [build] : []) : failures;
             syncRows($("attention").lastChild,issues.length ? issues : [null],b=>b?.id || "empty",b=>b ? container("div",element("span",undefined,"what"),element("span"),element("span")) : element("div",undefined,"empty"),(row,b)=>{
@@ -797,7 +790,8 @@ const Timeline = (() => {
         if (document.activeElement !== $("tl-time")) {
             $("tl-time").value = utcDate(t);
         }
-        writeText($("clock").firstChild,shortClock(t)+(live ? " · live" : ""));
+        $("clock").title=fullClock(t);
+        writeText($("clock").firstChild,clock(t)+(live ? " · live" : ""));
         writeText($("play"),playing ? "Pause" : "Run");
         attribute($("play"),"aria-label",playing ? "Pause" : "Run");
         $("liveTag").hidden = !live;
@@ -820,7 +814,7 @@ const Timeline = (() => {
             g.count.title = (dist.Failed || 0)+" failed · "+(dist.Blocked || 0)+" blocked";
             if (g.bar) {
                 g.bar.classList.toggle("in-plan",scope==="publication" && g.builds.some(b=>plan.has(b.id)));
-                syncRows(g.bar,pipeline.filter(s=>dist[s]),identity,createTag("i"),(seg,state)=>{
+                syncRows(g.bar,pipeline.filter(s=>s!=="Unsupported" && dist[s]),identity,createTag("i"),(seg,state)=>{
                     attribute(seg,"data-state",state);
                     seg.style.flexGrow=dist[state];
                     seg.style.backgroundColor = ["Waiting","Blocked","unavailable"].includes(state) ? "" : colors[state];
@@ -867,19 +861,16 @@ const Timeline = (() => {
             writeText(label,edge.pkg+" "+k+"/"+n);
             attribute(line,"class", "edge gate " + (n && n === k ? "open" : k ? "part" : "closed"));
         }
-        for (const {lane,list} of laneLabels) {
-            const job=list.findLast(running), id=job?.build?.id || job?.item;
+        for (const lane of $("lanes").children) {
+            const job=lane.jobs.findLast(running), id=job?.build?.id || job?.item;
             const pub=job?.publication, href=id ? buildURL(id) : job?.kind==="publish" || job?.kind==="restore" ? url("publication") : "";
-            const name=id ? id.replace("/"," ").replace("/"," · ") : pub ? "Publication №"+pub.number+" · "+pub.plan.length+" builds" : job?.kind || "idle";
+            const name=id ? buildLabel(id) : pub ? "Publication №"+pub.number+" · "+pub.plan.length+" builds" : job?.kind || "idle";
             lane.className="lane"+(!job ? " idle" : job.kind!=="build" ? " writer" : job.build ? "" : " other");
-            const label=lane.children[1];
-            if (href && !label.firstElementChild) { label.replaceChildren(anchor(name,href)); }
-            if (href) { attribute(label.firstChild,"href",href); }
-            writeText(href ? label.firstChild : label,name);
-            lane.title=job ? name+" · "+clock(job.start) : name;
-            const expected = job?.end ?? (job && id && snapshot.last_build_seconds[id.split("/")[0]+"/"+id.split("/")[2]] ?
-                job.start+snapshot.last_build_seconds[id.split("/")[0]+"/"+id.split("/")[2]] : null);
-            lane.children[2].firstChild.style.width=(job && expected>job.start ? Math.min(100,100*(t-job.start)/(expected-job.start)) : 0)+"%";
+            lane.title=job ? name+" · "+fullClock(job.start) : name;
+            fields(lane.firstChild,[{text:name,href,title:lane.title}]);
+            const previous=id && snapshot.last_build_seconds[id.split("/")[0]+"/"+id.split("/")[2]];
+            const expected=job?.end ?? (previous ? job.start+previous : null);
+            lane.children[1].firstChild.style.width=(job && expected>job.start ? Math.min(100,100*(t-job.start)/(expected-job.start)) : 0)+"%";
             writeText(lane.lastChild,job ? expected==null ? "—" : duration(Math.max(0,expected-t)) : "");
         }
         if (selected) { selectCell(selected); }
@@ -888,7 +879,7 @@ const Timeline = (() => {
         groupRows();
         if (!$("dg").hidden) { drawGraph(); } else { graphNodes=[]; graphEdges=[]; }
         drawMatrix(keepOrder);
-        if (!$("dl").hidden) { drawLanes(); } else { laneLabels=[]; }
+        drawLanes();
         drawTime();
         dirty = true;
         paint();
@@ -1051,7 +1042,7 @@ const Timeline = (() => {
             scrub(axis,e);
         };
         axis.onpointermove=e=>{
-            axis.parentElement.title=clock(left)+" – "+clock(right)+" · "+clock(timeUnderPointer(axis,e));
+            axis.parentElement.title=fullClock(left)+" – "+fullClock(right)+" · "+fullClock(timeUnderPointer(axis,e));
             if (axis.hasPointerCapture(e.pointerId)) { scrub(axis,e); }
         };
         let origin;

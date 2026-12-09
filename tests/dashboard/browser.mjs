@@ -108,6 +108,15 @@ try {
     await command("Page.navigate",{url:origin+"/"});
     await waitFor('typeof $==="function" && document.querySelector(".fold")');
     await evaluate("window.initialStream=events");
+    assert.deepEqual(await evaluate('Array.from($("tl-counts").children,b=>b.dataset.key).filter(s=>s!=="unavailable")'),
+        ["Published","To publish","Building","Queued","Waiting","Blocked","Failed","Unsupported"]);
+    assert.equal(await evaluate('document.querySelector(".dot.d7").textContent'),"–");
+    const midnight=await evaluate('86400*Math.floor(currentTime()/86400)');
+    assert.deepEqual(await evaluate('['+[midnight-1,midnight].map(t=>"timeFact("+t+")").join(",")+']'),
+        [midnight-1,midnight].map((t,i)=>{
+            const iso=new Date(t*1000).toISOString();
+            return {text:(i ? "" : iso.slice(0,10)+" ")+iso.slice(11,16)+" UTC",title:iso.slice(0,19).replace("T"," ")+" UTC"};
+        }));
     assert(await evaluate('(async()=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family==="Geist" && f.status==="loaded");})()',true));
     await evaluate('$("window-choice").value="since";$("since-time").value="2099-01-01T00:00:00";$("window-choice").dispatchEvent(new Event("change"))');
     await waitFor('$("timeline-notice").textContent==="No builds in this window." && !$("tl-matrix").tBodies[0].rows.length');

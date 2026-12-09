@@ -107,7 +107,7 @@ summary .s{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:
 summary::before{content:"▸";color:var(--mute);width:10px}
 details[open] summary::before{content:"▾"}
 .lanes{padding:0 12px 10px;display:grid;gap:2px}
-.lane{display:grid;grid-template-columns:52px 330px minmax(0,1fr) 70px;gap:10px;align-items:center;height:20px}
+.lane{display:grid;grid-template-columns:330px minmax(0,1fr) 70px;gap:10px;align-items:center;height:20px}
 .lane .id{color:var(--mute)}
 .lane .job{overflow:hidden;text-overflow:ellipsis}
 .lane .lb{height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
@@ -150,10 +150,9 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 [hidden]{display:none!important}
 #tl-counts,#operating,#wave-actions,#build-actions{display:contents}
 #operating a,.name a,.logo{color:inherit}
-#connection:empty,#connection[data-live]{display:none}
+#operating :empty,#connection:empty,#connection[data-live],#timeline-notice:empty{display:none}
 #toast:not(:empty),#tip:not([hidden]){display:block}
 #tip>span{white-space:pre-line}#tip small{font:inherit;opacity:.7}
-#timeline-notice:empty{display:none}
 .clock{position:relative;cursor:text}
 .clock input{position:absolute;inset:0;opacity:0;width:100%;border:0;background:var(--bg);font:inherit}
 .clock:focus-within input{opacity:1;left:auto;width:24ch}
@@ -173,4 +172,5 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 .brow > .num{color:var(--mute)}
 footer{padding:10px 24px;color:var(--mute);font-size:12px;display:flex;gap:16px;flex-wrap:wrap}
 .kpi button.k{background:transparent;color:inherit;padding:0;border:0;font:inherit}
-.kpi #tl-counts.tm{display:flex}
+.kpi .dot.d7{border:0;color:var(--mute);text-align:center;line-height:9px}
+.kpi .k[data-filter="7"]{border:0}.kpi .k[data-filter="7"].on{box-shadow:inset 0 -2px var(--ink)}

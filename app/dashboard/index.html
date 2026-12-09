@@ -10,7 +10,10 @@
   <div class="hrow"><h1 class="hl run" id="hl"><span class="mark"></span><span id="hlText"></span><span class="rest" id="hlRest"></span></h1><div class="acts" id="acts" role="group" aria-label="Actions"><div id="wave-actions"><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button></div>
 <form id="admit" hidden><label>Stable tag <input name="tag" required placeholder="v1.2.3"></label><button>Admit tag</button></form>
 <div id="build-actions" hidden></div><div id="restore-actions" hidden><label>Rollback point <select id="point"></select></label><button id="restore">Restore</button></div></div></div>
-  <div class="kpi" id="kpi"><div id="tl-counts"></div><div id="operating"></div></div>
+  <div class="kpi" id="kpi"><div id="tl-counts"></div><div id="operating">
+    <span class="k">Slots <b class="num" id="busy"></b></span>
+    <a class="k" href="#/publication"><span id="writer-state"></span><b id="writer-number"></b><span id="next-label"></span><b class="num" id="next-size"></b></a>
+    <a class="k" id="dispatch-measure" href="#/dispatch"></a></div></div>
 </section>
 
 <div class="wrap">
