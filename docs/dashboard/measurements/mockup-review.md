@@ -1,5 +1,8 @@
 # Dashboard reference comparison
 
+The subsequent timing-tile review supersedes the 900 px build timing and ceiling findings below. [Final build comparison and screenshots](build-timing-review.md)
+
+
 Chrome rendered the shared HTML export and the local GitHubSim dashboard at device scale factor 1. Each image puts the reference on the left. The reference contains 647 builds. The recorded default wave contains 173 builds across six releases and 20 slots. The expanded comparison shows a publication at the cursor. The build comparison opens the first target of snode.c in each grid.
 
 | View | 1440 px | 900 px | 760 px |
