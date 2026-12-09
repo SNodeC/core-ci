@@ -72,28 +72,30 @@ async function route(hash) {
     await waitFor(`location.hash===${JSON.stringify(hash)} && $("timeline-notice").textContent!== "Loading Timeline…"`);
 }
 async function capture(page) {
-    for (const width of [1440,760]) {
+    for (const width of [1440,900,760]) {
         await command("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
         await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         assert(await evaluate('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth'),page+" exceeds "+width);
         if (page==="build" || page==="overview") {
             const grid = await evaluate(`(()=>{
                 const table=$("tl-matrix"), cell=table.querySelector(".tl-cell"), row=cell.closest("tr");
-                const x=Array.from(row.cells).slice(2).map(td=>td.getBoundingClientRect().x);
+                const x=Array.from(row.querySelector(".cells").children,e=>e.getBoundingClientRect().x);
                 return {width:cell.offsetWidth,height:cell.offsetHeight,radius:getComputedStyle(cell).borderRadius,
                     pitch:x.slice(1).map((value,i)=>value-x[i]),grid:table.offsetWidth,
-                    mode:[$("tl-live").offsetWidth,$("tl-live").offsetHeight]};
+                    mode:[$("liveTag").offsetWidth,$("liveTag").offsetHeight]};
             })()`);
             assert.deepEqual([grid.width,grid.height,grid.radius],[14,14,"3px"]);
             assert(grid.pitch.every(p=>p===16));
-            if (page==="build") { assert.equal(grid.grid,280); }
-            await evaluate('$("tl-back").click()');
-            assert.deepEqual(await evaluate('[$("tl-speed").offsetWidth,$("tl-speed").offsetHeight]'),grid.mode);
-            await evaluate('$("tl-speed").value="live";$("tl-speed").dispatchEvent(new Event("change"))');
+            assert.equal(await evaluate('$("gridbox").getBoundingClientRect().top-$("track").getBoundingClientRect().bottom'),6);
+            assert.equal(await evaluate('$("window-choice").closest("th").id'),"gname");
+            assert.equal(grid.grid,924);
+            await evaluate('$("back").click()');
+            assert.deepEqual(await evaluate('[$("speed").offsetWidth,$("speed").offsetHeight]'),grid.mode);
+            await evaluate('$("speed").value="live";$("speed").dispatchEvent(new Event("change"))');
         }
         await shot(page+"-live-"+width);
-        await evaluate('$("tl-back").click()');
-        assert(await evaluate('!$("tl-speed").hidden'));
+        await evaluate('$("back").click()');
+        assert(await evaluate('!$("speed").hidden'));
         await shot(page+"-history-"+width);
     }
     await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
@@ -101,6 +103,7 @@ async function capture(page) {
 try {
     const {targetId} = await command("Target.createTarget",{url:"about:blank"});
     ({sessionId} = await command("Target.attachToTarget",{targetId,flatten:true}));
+    await command("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
     await mkdir(screenshots,{recursive:true});
     await command("Page.navigate",{url:origin+"/"});
     await waitFor('typeof $==="function" && document.querySelector(".fold")');
@@ -111,24 +114,24 @@ try {
     await evaluate('$("window-choice").value="all";$("window-choice").dispatchEvent(new Event("change"))');
     await waitFor('document.querySelector(".fold")');
     await evaluate('document.querySelectorAll(".fold").forEach(b=>b.click())');
-    const repoLink = 'th a[href^="#/repository/"]', releaseLink = 'th a[href^="#/release/"]';
+    const repoLink = 'td.name a[href^="#/repository/"]', releaseLink = 'td.name a[href^="#/release/"]';
     const [repo,release] = await evaluate(`[document.querySelector('${repoLink}').hash,document.querySelector('${releaseLink}').hash]`);
     const supported = await evaluate('document.querySelectorAll(".tl-cell:not([data-state=Unsupported])").length');
     assert(supported>0);
     const unsupported = await evaluate('document.querySelectorAll(".tl-cell[data-state=Unsupported]").length');
     if (publicationId) { assert(unsupported>0); }
-    const progress = await evaluate('[...document.querySelectorAll("tr:has(.pipeline)")].map(r=>Number(r.cells[1].textContent.split("/")[1].split(" ")[0])).reduce((a,b)=>a+b,0)');
+    const progress = await evaluate('[...document.querySelectorAll("tr:has(.pipe)")].map(r=>Number(r.cells[1].querySelector(".num").firstChild.textContent.split("/")[1])).reduce((a,b)=>a+b,0)');
     assert.equal(progress,supported);
     await evaluate('document.querySelector("#tl-counts [data-key=Unsupported]").click()');
-    assert(await evaluate('document.querySelectorAll(".tl-cell.faded").length')===supported);
+    assert(await evaluate('document.querySelectorAll(".tl-cell.dim").length')===supported);
     await evaluate('document.querySelector("#tl-counts [data-key=Unsupported]").click()');
     await evaluate(`document.querySelector('${repoLink}').focus()`);
-    assert.match(await evaluate('$("breakdown").innerText'),/Unsupported/);
+    assert.match(await evaluate('$("tip").innerText'),/Unsupported/);
     await evaluate('document.activeElement.blur()');
     await capture("overview");
     await route(repo);
-    await waitFor('!$("admit").hidden && $("content").textContent.includes("Pinned declaration")');
-    assert(await evaluate('$("lanes-panel").hidden'));
+    await waitFor('!$("admit").hidden && $("dbody").textContent.includes("Pinned declaration")');
+    assert(await evaluate('$("dl").hidden'));
     await capture("repository");
     await route(release);
     await waitFor('document.querySelector(".release-record") && document.querySelector(".tl-cell")');
@@ -137,7 +140,7 @@ try {
     await waitFor('document.querySelector(".attempts table") && !$("build-actions").hidden');
     assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".attempts th"),th=>th.textContent)'),
         ["#","Dispatched","Claimed","Finished","Outcome","GitHub run"]);
-    assert(await evaluate('$("graph-panel").hidden && $("details").open && $("tl-counts").innerText.includes("Dispatched")'));
+    assert(await evaluate('$("dg").hidden && $("dd").open && $("tl-counts").innerText.includes("Dispatched")'));
     const detailReads = await evaluate(`(async()=>{
         performance.clearResourceTimings();
         await render();
@@ -159,24 +162,24 @@ try {
         const failed = await evaluate('$("attention").querySelector("a").hash');
         await route(failed);
         await waitFor('$("build-actions").querySelector("[data-key=acknowledge]")?.getAttribute("aria-disabled")==="false"');
-        await evaluate('$("tl-first").click()');
+        await evaluate('$("first").click()');
         const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
         const displayed = await evaluate('document.querySelector(".tl-cell")?.dataset.state');
         assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),displayed==="Failed" ? "false" : "true");
         if (displayed!=="Failed") { assert.equal(await evaluate(disabled+'.title'),"acts on the current attempt — return to Live"); }
         await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
-        await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("tl-live").hidden');
+        await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("liveTag").hidden');
         await evaluate(disabled+'.click()');
-        await waitFor('$("content").textContent.includes("Acknowledged") && '+disabled+'.getAttribute("aria-disabled")==="true"');
+        await waitFor('$("dbody").textContent.includes("Acknowledged") && '+disabled+'.getAttribute("aria-disabled")==="true"');
         await route("#/");
         await waitFor('$("attention").textContent.includes("Nothing needs attention")');
     }
-    await evaluate('$("tl-back").click();$("tl-speed").value="10";$("tl-speed").dispatchEvent(new Event("change"));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));$("tl-back").click()');
-    assert.equal(await evaluate('$("tl-speed").value'),"10");
+    await evaluate('$("back").click();$("speed").value="10";$("speed").dispatchEvent(new Event("change"));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));$("back").click()');
+    assert.equal(await evaluate('$("speed").value'),"10");
     await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+2),data:"{}"}))');
     await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');
     await waitFor('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length===historyBeforeReconnect+1');
-    assert.equal(await evaluate('$("tl-speed").value'),"10");
+    assert.equal(await evaluate('$("speed").value'),"10");
     await checkTimeline(evaluate,waitFor);
     console.log("Verified page template, recorded history, filters, attempt actions, navigation and playback at 1440 and 760.");
 } finally {

@@ -138,9 +138,9 @@ async function action(name, body) {
         const response = await fetch("/api/" + name, {
             method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
         });
-        $("notice").textContent = (await response.json()).message;
+        $("toast").textContent = (await response.json()).message;
     } catch {
-        $("notice").textContent = "Connection lost while submitting the action";
+        $("toast").textContent = "Connection lost while submitting the action";
     }
 }
 
@@ -159,7 +159,7 @@ function operations(delta) {
 function setConnection(label, reason = "") {
     const status = $("connection");
     if (status.textContent !== label) { status.textContent = label; }
-    status.className = label === "Live" ? "live" : ["Reconnecting…","Error"].includes(label) ? "offline" : "";
+    status.toggleAttribute("data-live",label==="Live");
     document.body.classList.toggle("stale",label === "Reconnecting…");
     status.title = reason || label;
 }
@@ -181,21 +181,19 @@ function section(parent, name, label) {
     let node = parent.querySelector(":scope > ."+name);
     if (!node) {
         node = element("section",undefined,name);
-        if (label) { node.append(element("h2",label)); }
+        if (label) { node.append(element("h3",label)); }
         node.append(element("div",undefined,"section-body"));
         parent.append(node);
     }
     return node.lastElementChild;
 }
-function publicationSummary() {
-    const job = Object.values(snapshot.attempts).find(j => j.kind === "publication");
-    const count = Array.from(byId.values()).filter(i => i.stage === "built" && !publishing.has(i.id)).length;
-    return [job ? "№"+job.publication+" · "+job.item_count+" builds" : "Idle",String(count)];
-}
 function record(parent,entries) {
-    syncRows(parent,entries,([label,value])=>label==="Built with" ? value.href : label,()=>container("dl",element("dt"),element("dd")),(dl,[label,value])=>{
-        writeText(dl.firstChild,label);
-        fields(dl.lastChild,[value ?? "—"]);
+    parent.classList.add("kv");
+    const cells=entries.flatMap(([label,value])=>[
+        {key:label+"/label",text:label},{key:label+"/value",value,mono:["Target","Request","Identity","Source commit","CI commit"].includes(label)}]);
+    syncRows(parent,cells,cell=>cell.key,createTag("span"),(node,cell)=>{
+        if (cell.text) { writeText(node,cell.text); }
+        else { node.className=cell.mono ? "mono" : ""; fields(node,[cell.value ?? "—"]); }
     });
 }
 async function buildView(parent,item,revision,serial) {
@@ -223,6 +221,7 @@ async function buildView(parent,item,revision,serial) {
         const selected = Number(revision || item.revision), historical = selected !== item.revision;
         const latest = entries.find(e=>e.revision===selected), output = data.entries.find(e=>e.revision===selected);
         currentBuild.previous_seconds = data.previous_seconds;
+        writeText($("dsum"),"revision "+selected+" · "+(latest ? "attempt "+latest.attempt+" · "+latest.bindings.length+" frozen inputs" : "no attempt"));
         const frozen = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
             ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
         if (item.acknowledged) { frozen.push(["Acknowledgement","Acknowledged"]); }
@@ -233,7 +232,7 @@ async function buildView(parent,item,revision,serial) {
             if (hash) { frozen.push([label,linkFact(hash.slice(0,12),"https://github.com/"+item.repo+"/commit/"+encodeURIComponent(hash))]); }
         }
         record(section(parent,"build-record","Build record"),frozen);
-        const attempts = section(parent,"attempts","Attempts and frozen inputs"), when = time=>time == null ? "—" : clock(time);
+        const attempts = section(parent,"attempts","Attempts"), when = time=>time == null ? "—" : clock(time);
         table(attempts,["#","Dispatched","Claimed","Finished","Outcome","GitHub run"],entries,e=>e.revision+"/"+e.attempt,e=>[
             e.attempt,when(e.timings.dispatched_at),when(e.timings.claimed_at),when(e.timings.completed_at),e.outcome || readable(e.run_state),
             e.run ? linkFact(String(e.run),"https://github.com/"+snapshot.workflow_repository+"/actions/runs/"+e.run) : "—"]);
@@ -245,18 +244,23 @@ async function buildView(parent,item,revision,serial) {
         },(details,e)=>{
             writeText(details.firstChild,"Revision "+e.revision+" · attempt "+e.attempt);
             const timings = Object.entries(e.timings).filter(([k])=>!k.endsWith("_at")).map(([k,v])=>[readable(k),duration(v)]);
-            const bindings = e.bindings.map(d=>{
-                const id = [d.package,d.version,d.target.id].join("/");
-                return ["Built with",linkFact(id+" · r"+d.revision,buildURL(id)+"/"+d.revision)];
-            });
-            record(details.lastChild,[...(e.reason ? [["Reason",e.reason]] : []),...timings,...bindings]);
+            record(details.lastChild,[...(e.reason ? [["Reason",e.reason]] : []),...timings]);
+        });
+        const inputs=entries.flatMap(e=>e.bindings.map(binding=>{
+            const id=[binding.package,binding.version,binding.target.id].join("/");
+            return linkFact(id+" · revision "+binding.revision+" (attempt "+e.attempt+")",buildURL(id)+"/"+binding.revision);
+        }));
+        const host=section(parent,"frozen-inputs","Frozen inputs");
+        syncRows(host,inputs.length ? inputs : [null],(f,i)=>f?.text || i,createTag("div"),(node,f)=>{
+            node.className=f ? "" : "empty";
+            fields(node,[f || "none"]);
         });
         writeText(attempts.lastChild,entries.length ? "" : revision ? "Revision no longer retained." : "No attempts recorded.");
     }
 }
-$("details").ontoggle = ()=>{
-    const body = $("content");
-    if ($("details").open && body.childElementCount && !body.style.height) { reserveHeight(body); }
+$("dd").ontoggle = ()=>{
+    const body = $("dbody");
+    if ($("dd").open && body.childElementCount && !body.style.height) { reserveHeight(body); }
 };
 function publication(parent) {
     const points = snapshot.rollback_points || [];
@@ -295,40 +299,42 @@ let renderId = 0;
 let currentBuild;
 async function render(navigate=false) {
     const current = ++renderId, [page,...parts] = splitRoute(), release = parts.slice(0,2).join("/"), id = parts.slice(0,3).join("/");
-    const repo = page==="repository" ? parts[0] : snapshot.packages[parts[0]], parent = $("content");
+    const repo = page==="repository" ? parts[0] : snapshot.packages[parts[0]], parent = $("dbody");
     const title = {repository:repo,release,build:id,publication:"Publication",dispatch:"Dispatch history","":"Overview"}[page] || "Page unavailable";
     if (navigate) {
         currentBuild = null;
+        writeText($("dsum"),"");
+        $("tl-counts").className=page==="build" ? "tm" : "";
         $("build-actions").replaceChildren();
         $("attention").lastChild.replaceChildren();
         $("tl-counts").replaceChildren();
-        $("relation-list").replaceChildren();
+        $("relRows").replaceChildren();
         parent.replaceChildren();
         parent.style.height = $("dispatch-list").style.height = "";
-        const crumb = [anchor("Overview",url())];
+        const crumb = [page ? anchor("Overview",url()) : element("b","Overview")];
         if (repo && page!=="repository") { crumb.push(anchor(repositoryName(repo),url("repository",repo))); }
         if (page==="build") { crumb.push(anchor(release,url("release",...parts.slice(0,2)))); }
-        if (page) { crumb.push(element("span",title)); }
+        if (page) { crumb.push(element("b",page==="build" ? parts[2] : title)); }
         $("crumb").replaceChildren(...crumb);
-        writeText($("page-title"),title);
-        writeText($("headline-rest"),"");
+        writeText($("hlText"),title);
+        writeText($("hlRest"),"");
         document.title = title+" · core-ci";
         $("wave-actions").hidden = Boolean(page);
         $("build-actions").hidden = page!=="build";
         $("admit").hidden = page!=="repository";
         $("restore-actions").hidden = page!=="publication";
         $("attention").hidden = $("relations").hidden = ["publication","dispatch"].includes(page);
-        $("measures").hidden = ["dispatch","publication"].includes(page);
+        $("kpi").hidden = ["dispatch","publication"].includes(page);
         $("operating").hidden = Boolean(page);
-        $("graph-panel").hidden = page==="build";
-        $("graph-panel").open = false;
-        $("lanes-panel").hidden = ["repository","dispatch","publication"].includes(page);
-        $("lanes-panel").open = false;
-        $("details").open = page==="build";
-        $("details").hidden = page==="dispatch";
+        $("dg").hidden = page==="build";
+        $("dg").open = false;
+        $("dl").hidden = ["repository","dispatch","publication"].includes(page);
+        $("dl").open = false;
+        $("dd").open = page==="build";
+        $("dd").hidden = page==="dispatch";
         $("dispatch-list").hidden = page!=="dispatch";
         writeText($("attention").firstElementChild,page==="build" ? "What is wrong" : "Needs attention");
-        writeText($("relations-title"),page ? "Relations" : "What holds the wave up");
+        writeText($("relTitle"),page ? "Relations" : "What holds the wave up");
         Timeline.open(!page ? "overview" : page==="publication" ? page : page==="repository" ? page+"/"+repo :
             page==="release" ? page+"/"+release : page==="build" ? page+"/"+id : "");
     }
@@ -347,13 +353,14 @@ async function render(navigate=false) {
         if (current===renderId) {
             Timeline.refresh();
             const body = page==="dispatch" ? $("dispatch-list") : parent;
-            if ((page==="dispatch" || $("details").open) && !body.style.height && body.childElementCount) { reserveHeight(body); }
+            if ((page==="dispatch" || $("dd").open) && !body.style.height && body.childElementCount) { reserveHeight(body); }
         }
-    } catch (error) { if (current===renderId) { writeText($("notice"),error.message); } }
+    } catch (error) { if (current===renderId) { writeText($("toast"),error.message); } }
 }
 function tick() {
     if (snapshot) {
         Timeline.tick();
+        writeText($("hclock"),new Date(currentTime()*1000).toISOString().slice(11,16)+" UTC");
         writeText($("uptime"),duration(currentTime()-snapshot.daemon_started_at));
     }
 }
@@ -391,7 +398,7 @@ function receive(event) {
             const writer = Object.values(snapshot.attempts).find(a => a.kind === "publication" && !a.reconciled);
             publishing = new Map((writer?.plan || []).map(id => [id,"№ "+writer.publication]));
         }
-        $("stamp").textContent = clock(delta.generated_at);
+        $("hclock").title=clock(delta.generated_at);
         setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
         operations(delta);
         Timeline.merge(delta,initial);
@@ -417,7 +424,7 @@ document.addEventListener("click", event => {
         window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
 });
-window.addEventListener("hashchange",() => { if (snapshot) { $("notice").textContent = ""; render(true); document.querySelector("main").scrollTop = 0; } });
+window.addEventListener("hashchange",() => { if (snapshot) { $("toast").textContent = ""; render(true); document.querySelector("main").scrollTop = 0; } });
 $("pause").onclick = () => action("dispatch-paused",{paused:!snapshot.paused});
 $("restore").onclick = () => action("restore",{target:$("point").value});
 $("reconcile").onclick = () => action("reconcile",{});

@@ -1,30 +1,47 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Overview · core-ci</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script defer src="/timeline.js"></script><script defer src="/app.js"></script></head>
-<body><header><a class="brand" href="#/">core-ci</a><nav id="crumb" aria-label="Breadcrumb"></nav>
-<span id="connection" role="status">Connecting</span><time id="stamp"></time></header>
-<main><div class="headline"><h1 id="page-title"></h1><span id="headline-rest"></span><span role="status" id="notice"></span>
-<div id="wave-actions"><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button></div>
+<body><header class="top wrap">
+  <span class="logo">core-ci</span><span class="crumb" id="crumb"></span><span class="sp"></span>
+  <span class="live"><i></i><span id="connection" role="status">Connecting</span><span class="num" id="hclock"></span></span>
+</header>
+
+<main><section class="head wrap" aria-live="polite">
+  <div class="hrow"><h1 class="hl run" id="hl"><span class="mark"></span><span id="hlText"></span><span class="rest" id="hlRest"></span></h1><div class="acts" id="acts" role="group" aria-label="Actions"><div id="wave-actions"><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button></div>
 <form id="admit" hidden><label>Stable tag <input name="tag" required placeholder="v1.2.3"></label><button>Admit tag</button></form>
-<div id="build-actions" hidden></div><div id="restore-actions" hidden><label>Rollback point <select id="point"></select></label><button id="restore">Restore</button></div></div>
-<div id="measures"><div id="tl-counts"></div><div id="operating"></div></div>
-<section id="attention"><h2>Needs attention</h2><div class="section-body"></div></section>
-<section id="relations"><h2 id="relations-title">What holds the wave up</h2><div class="section-body" id="relation-list"></div>
-<details id="graph-panel"><summary>Dependency graph</summary><div class="commands"><button id="tl-zoom-in" aria-label="Zoom graph in">+</button><button id="tl-zoom-out" aria-label="Zoom graph out">−</button><button id="tl-graph-fit">Fit graph</button></div>
-<svg id="tl-graph" aria-label="Downstream releases and target readiness"></svg></details></section>
-<section id="timeline" hidden aria-labelledby="timeline-title"><div class="timeline-heading"><h2 id="timeline-title">Timeline <span role="status" id="timeline-notice"></span></h2><p id="tl-detail" role="status"></p></div>
-<div id="timeline-views">
-<div class="commands transport"><button id="tl-first" aria-label="First event" title="First event (Home)">⏮︎</button><button id="tl-back" aria-label="Previous event" title="Previous event (←)">◀︎</button>
-<button id="tl-play" aria-label="Run" title="Run or pause (Space)">▶</button><button id="tl-next" aria-label="Next event" title="Next event (→)">▸│</button>
-<span class="mode"><button id="tl-live" title="Following the current state">Live</button><select id="tl-speed" aria-label="Playback mode and factor" hidden><option value="live">Live</option><option value="1">×1</option><option value="10">×10</option><option value="100">×100</option><option value="1000" selected>×1000</option><option value="10000">×10000</option></select></span>
-<label>Cursor <input type="datetime-local" step="1" id="tl-time"></label>
-<span id="timeline-window"><label>Window <select id="window-choice"><option value="active">Active and last 7 days</option><option value="all">All</option><option value="since">Since</option></select></label>
-<label id="since-label" hidden>Since <input id="since-time" type="datetime-local" step="1"></label></span>
-<button id="tl-fit">Fit time axis</button><span id="tl-range"></span></div>
-<svg id="tl-axis" preserveAspectRatio="none" aria-label="Slot use over time; drag to move the cursor"></svg>
-<div class="scroll matrix-window"><table id="tl-matrix"><colgroup><col><col><col></colgroup><thead><tr></tr></thead><tbody></tbody></table></div><div id="breakdown" role="tooltip" hidden></div></div></section>
-<details id="details"><summary>Details <span id="detail-summary"></span></summary><div id="content"></div></details>
-<details id="lanes-panel"><summary>Runner lanes <span id="tl-capacity"></span></summary><div id="tl-lanes"></div></details>
-<section id="dispatch-list" hidden></section>
-</main><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
+<div id="build-actions" hidden></div><div id="restore-actions" hidden><label>Rollback point <select id="point"></select></label><button id="restore">Restore</button></div></div></div>
+  <div class="kpi" id="kpi"><div id="tl-counts"></div><div id="operating"></div></div>
+</section>
+
+<div class="wrap">
+  <section class="box" id="attention" aria-label="Needs attention"><h2>Needs attention</h2><div class="rows2" id="attRows"></div></section>
+  <section class="box" id="relations" aria-label="Relations"><h2 id="relTitle">What holds the wave up</h2><div class="rows3" id="relRows"></div>
+    <details id="dg" class="inner"><summary><span class="t">Dependency graph</span><span class="s" id="gsum"></span></summary>
+      <div id="graph"><div class="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit">Fit</button></div><svg id="gsvg"></svg></div>
+    </details>
+  </section>
+
+  <section id="timeline" aria-label="Timeline" hidden><span id="timeline-notice" role="status"></span>
+  <div class="scrub">
+    <div class="ctl" role="group" aria-label="Playback">
+      <button id="first" title="Start (Home)"><svg viewBox="0 0 16 16"><path d="M2 2h2v12H2zM14 2v12L5 8z"/></svg></button>
+      <button id="back" title="Previous event (←)"><svg viewBox="0 0 16 16"><path d="M12 2v12L3 8z"/></svg></button>
+      <button id="play" title="Run / pause (Space)">Run</button>
+      <button id="fwd" title="Next event (→)"><svg viewBox="0 0 16 16"><path d="M4 2v12l9-6z"/></svg></button>
+      <span class="mode"><span id="liveTag" class="ctlbox on" title="Showing the live state">Live</span><select id="speed" class="ctlbox" aria-label="Playback speed" title="Playback speed relative to real time; drag to the end of the timeline or press End to return to live"><option value="live">Live</option><option value="1">×1</option><option value="10">×10</option><option value="100">×100</option><option value="1000">×1000</option><option value="10000">×10000</option></select></span>
+    </div>
+    <div class="track" id="track"><svg preserveAspectRatio="none" id="tsvg" aria-label="Slot use over time; drag to move the cursor"></svg></div>
+    <span class="clock num" id="clock" title="Edit cursor time (UTC)"><span></span><input aria-label="Cursor time (UTC)" type="datetime-local" step="1" id="tl-time"></span>
+  </div>
+
+  <div class="gridbox" id="gridbox">
+    <table class="grid" id="tl-matrix"><colgroup><col style="width:168px"><col style="width:96px"><col style="width:660px"></colgroup><thead><tr><th class="name" id="gname"><span id="scope-label">Repository · release</span><span id="timeline-window"><select id="window-choice" aria-label="Window"><option value="active">Active and last 7 days</option><option value="all">All</option><option value="since">Since …</option></select><input id="since-time" type="datetime-local" step="1" aria-label="Since (UTC)" hidden></span></th><th id="gcount">Published</th><th id="ghead"></th></tr></thead><tbody id="gbody"></tbody></table>
+  </div>
+
+  </section>
+  <details id="dd"><summary><span class="t">Details</span><span class="s" id="dsum"></span></summary><div class="dbody" id="dbody"></div></details>
+  <details id="dl"><summary><span class="t">Runner lanes</span><span class="s num" id="lsum"></span></summary><div class="lanes" id="lanes"></div></details>
+</div>
+
+<section id="dispatch-list" hidden></section></main><div id="tip" role="tooltip" hidden></div><div id="toast" role="status"></div><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
 <span id="session"></span><span>Online since <time id="online">—</time> · <time id="uptime">—</time></span></footer></body></html>

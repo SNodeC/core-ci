@@ -79,7 +79,7 @@ export async function checkTimeline(evaluate, waitFor) {
         const history = {
             version: 1,
             generated_at: 185,
-            slots: 2,
+            slots: 3,
             releases: [release(producer.release), release(consumer.release)],
             builds: [producer, consumer, otherProducer, otherConsumer],
             links: [
@@ -87,7 +87,7 @@ export async function checkTimeline(evaluate, waitFor) {
                 { producer: otherProducer.id, consumer: otherConsumer.id },
             ],
             other: [],
-            publications: [],
+            publications: [{id:9,number:1,dispatched_at:113,completed_at:116,plan:[]}],
         };
         byId.set(consumer.id,{id:consumer.id,attempt:2,revision:1,actions:["retry","acknowledge"],stage:"failed"});
         const original = window.fetch;
@@ -131,18 +131,18 @@ export async function checkTimeline(evaluate, waitFor) {
         evaluate(
             '(()=>{const e=$("tl-time"),d=new Date(' +
                 t +
-                '*1000);e.value=new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
+                '*1000);e.value=d.toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
         );
-    await click("tl-first");
+    await click("first");
     assert.equal(await evaluate('document.querySelector(' + JSON.stringify('.tl-cell[href="#/build/library/1/secondary"]') + ').dataset.state'),"unavailable");
-    assert.match(await evaluate('$("headline-rest").textContent'),/1 unknown/);
+    assert.match(await evaluate('$("hlRest").textContent'),/1 unknown/);
     assert.equal(await state("library"), "Queued");
     assert.equal(await state("package"), "Waiting");
-    await click("tl-next");
+    await click("fwd");
     assert.equal(await state("library"), "Queued");
-    await click("tl-next");
+    await click("fwd");
     assert.equal(await state("library"), "Building");
-    await click("tl-back");
+    await click("back");
     assert.equal(await state("library"), "Queued");
     for (const [t, status, ready] of [
         [120, "To publish", "0/2"],
@@ -152,7 +152,7 @@ export async function checkTimeline(evaluate, waitFor) {
     ]) {
         await seek(t);
         assert.equal(await state("library"), status);
-        assert(await evaluate('$("tl-graph").textContent.includes("library ' + ready + '")'));
+        assert(await evaluate('$("gsvg").textContent.includes("library ' + ready + '")'));
     }
     for (const [t, status] of [
         [150, "Building"],
@@ -168,49 +168,58 @@ export async function checkTimeline(evaluate, waitFor) {
         }
     }
     await evaluate(cell("package") + ".focus()");
-    const summary = await evaluate('$("tl-detail").textContent');
+    const summary = await evaluate(cell("package")+".title");
     for (const fact of ["#1", "failed", "retry", "operator", "#2", "Producer library/1/native"]) {
         assert(summary.includes(fact), fact);
     }
     assert.equal(await evaluate('document.querySelectorAll(".tl-cell.producer").length'), 1);
-    assert.equal(
-        await evaluate(
-            '[...document.querySelectorAll(".tl-track i")].filter(b=>b.title.includes("package/1/native")).length',
-        ),
-        2,
-    );
+    await seek(114);
+    const slots = () => evaluate('Array.from($("lanes").children,l=>[l.firstChild.textContent,l.querySelector(".job").textContent])');
+    const running=await slots();
+    assert.deepEqual(running.map(([name])=>name),["Slot 1","Slot 2","Slot 3"]);
+    assert.match(running[2][1],/Publication №1/);
+    await seek(118);
+    assert.deepEqual((await slots())[2],["Slot 3","idle"]);
+    for (const t of [152,183]) {
+        await seek(t);
+        assert.match((await slots())[0][1],/package 1 · native/);
+    }
     await evaluate('document.querySelector(".fold").click()');
     assert.match(await evaluate('$("tl-matrix").innerText'), /1 versions?/);
-    await click("tl-zoom-in");
+    await click("zin");
     await evaluate(
-        '(()=>{const el=$("tl-axis"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,deltaY:-150,cancelable:true}));})()',
+        '(()=>{const el=$("tsvg"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,deltaY:-150,cancelable:true}));})()',
     );
     const view = await evaluate(
-        '({query:location.search,graph:$("tl-scene").getAttribute("transform"),range:$("tl-range").textContent,time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
+        '({query:location.search,graph:$("gview").getAttribute("transform"),time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
     );
     assert(/range=/.test(view.query) && /graph=/.test(view.query) && /expanded=/.test(view.query));
     await evaluate('Timeline.open("")', true);
     await evaluate('Timeline.open("release/library/1")', true);
     assert.deepEqual(
         await evaluate(
-            '({query:location.search,graph:$("tl-scene").getAttribute("transform"),range:$("tl-range").textContent,time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
+            '({query:location.search,graph:$("gview").getAttribute("transform"),time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
         ),
         view,
     );
     await evaluate('document.querySelector(".fold").click()');
     assert.equal(await evaluate('document.querySelector(".fold").getAttribute("aria-expanded")'), "true");
-    await click("tl-fit");
-    await evaluate('$("tl-speed").value="live";$("tl-speed").dispatchEvent(new Event("change"))');
+    const shifted=await evaluate(`(()=>{const track=$("tsvg"), rect=track.getBoundingClientRect();
+        track.dispatchEvent(new WheelEvent("wheel",{shiftKey:true,deltaY:-150,clientX:rect.x+10,clientY:rect.y+10,cancelable:true}));
+        return new URL(location).searchParams.get("range");})()`);
+    assert.notEqual(shifted,new URLSearchParams(view.query).get("range"));
+    await evaluate('$("tsvg").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+    await evaluate('$("speed").value="live";$("speed").dispatchEvent(new Event("change"))');
     await evaluate("window.focusedTarget="+cell("package")+";focusedTarget.focus();window.historyBeforePatch=historyRequests;finishTimelineBuild()");
     assert(await evaluate("document.activeElement===focusedTarget && focusedTarget.isConnected"));
     await waitFor(cell("package") + '.getAttribute("aria-label").endsWith("To publish")');
     assert.equal(await evaluate("historyRequests"), await evaluate("historyBeforePatch"));
     await seek(185);
-    await evaluate('$("tl-speed").value="10000";$("tl-play").click()');
-    await waitFor('!$("tl-live").hidden');
-    assert.equal(await evaluate('$("tl-play").getAttribute("aria-label")'),"Run");
+    await evaluate('$("speed").value="10000";$("play").click()');
+    await waitFor('!$("liveTag").hidden');
+    assert.equal(await evaluate('$("play").getAttribute("aria-label")'),"Run");
     await evaluate('location.hash="#/build/package/1/native"');
-    await waitFor('$("page-title").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    await waitFor('$("hlText").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
     await seek(100);
     assert.match(await evaluate('$("tl-counts").innerText'),/Queued —/);
     await seek(150);
@@ -218,7 +227,7 @@ export async function checkTimeline(evaluate, waitFor) {
     assert.match(timings,/Queued (?!—|unavailable)[^\n]+/);
     for (const label of ["Claimed","Finished","Published"]) { assert(timings.includes(label+" —")); }
     await evaluate('location.hash="#/build/library/1/secondary"');
-    await waitFor('$("page-title").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    await waitFor('$("hlText").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
     await seek(100);
     assert.match(await evaluate('$("tl-counts").innerText'),/Queued unavailable/);
 

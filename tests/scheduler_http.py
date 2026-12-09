@@ -280,7 +280,7 @@ def check_dashboard(build):
             for package in ("owner/a", "owner/b", "owner/c"):
                 fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
         fx.ready()
-        assert b'id="content"' in fx.request("/").read()
+        assert b'id="dbody"' in fx.request("/").read()
         assert fx.request("/style.css").headers.get_content_type() == "text/css"
         assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
         assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
