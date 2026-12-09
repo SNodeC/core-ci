@@ -572,10 +572,10 @@ function lanes(step) {
   const busy = step.slots.filter((j) => j !== -1).length, w = run.publications[step.writer - 1];
   $('lsum').textContent = `${busy}/${run.slots} slots busy · ${w ? `publishing №${w.id} (${w.plan.length} builds)` : 'writer idle'}`;
   if (!$('dl').open) return;
-  const order = [...step.slots.keys()].sort((a, b) => (step.slots[b] === -2) - (step.slots[a] === -2));
-  $('lanes').innerHTML = order.map((s) => {
+  // One row per slot in fixed slot order: the writer shares the slots and appears in the slot it holds, so rows never reorder or change in number.
+  $('lanes').innerHTML = [...step.slots.keys()].map((s) => {
     const j = step.slots[s];
-    if (j === -2) return `<div class="lane writer" data-j="-2"><span class="id">Writer</span><span class="job">Publication №${w.id} · ${w.plan.length} builds</span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
+    if (j === -2) return `<div class="lane writer" data-j="-2"><span class="id num">Slot ${s + 1}</span><span class="job">Publication №${w.id} · ${w.plan.length} builds</span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
     if (j === -1) return `<div class="lane idle" data-j="-1"><span class="id num">Slot ${s + 1}</span><span class="job">idle</span><span class="lb"><i style="width:0"></i></span><span class="rem"></span></div>`;
     return `<div class="lane${view !== null && j !== view ? ' other' : ''}" data-j="${j}"><span class="id num">Slot ${s + 1}</span><span class="job"><a href="#" data-build="${j}">${esc(itemLabel(j))}</a></span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
   }).join('');
