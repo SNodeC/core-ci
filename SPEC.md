@@ -226,6 +226,14 @@ click to select one, Ctrl or Cmd+click to toggle, Shift+click for a range, selec
 none. Acknowledge selected acknowledges each selected item's current state record in one
 commit; an item whose state changed meanwhile is skipped and reported. Live updates keep
 the selection; items that leave the list leave the selection.
+Owner amendment (10 December 2026, waves): Take-on records each request's cause:
+the event that started it (a release admission, or a catalog or target change), or a
+refresh, for which frozen_bindings marks the bound outputs whose new binding triggered
+it. A wave is one starting event plus every request caused by it transitively through
+triggering outputs. Waves may overlap; a build shared by several waves belongs to each
+and counts once in combined totals. Requests recorded before this amendment have an
+unknown cause. The Timeline track opens on the current wave, or on the most recent
+wave when the runners are idle.
 
 ---
 
