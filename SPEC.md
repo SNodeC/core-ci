@@ -220,6 +220,12 @@ horizontal swipes and Shift+wheel scroll the track; pinch and Ctrl or Cmd+wheel 
 around the pointer; click-drag pans; a click sets the cursor; double-click or Shift+Z
 fits the whole history; End returns to Live. The track marks where recorded build-state
 history starts; before it, counts read unknown and never count as failed or waiting.
+Owner amendment (10 December 2026, acknowledging several builds): What is wrong
+supports selecting items like a file browser: a checkbox per item and per root group,
+click to select one, Ctrl or Cmd+click to toggle, Shift+click for a range, select all and
+none. Acknowledge selected acknowledges each selected item's current state record in one
+commit; an item whose state changed meanwhile is skipped and reported. Live updates keep
+the selection; items that leave the list leave the selection.
 
 ---
 
