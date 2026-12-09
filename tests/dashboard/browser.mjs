@@ -71,9 +71,10 @@ async function route(hash) {
     await evaluate(`location.hash=${JSON.stringify(hash)}`);
     await waitFor(`location.hash===${JSON.stringify(hash)} && $("timeline-notice").textContent!== "Loading Timeline…"`);
 }
+const setWidth = width => command("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
 async function capture(page) {
     for (const width of [1440,900,760]) {
-        await command("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
+        await setWidth(width);
         await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         assert(await evaluate('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth'),page+" exceeds "+width);
         if (page==="build" || page==="overview") {
@@ -189,7 +190,7 @@ try {
     await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');
     await waitFor('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length===historyBeforeReconnect+1');
     assert.equal(await evaluate('$("speed").value'),"10");
-    await checkTimeline(evaluate,waitFor);
+    await checkTimeline(evaluate,waitFor,setWidth);
     console.log("Verified page template, recorded history, filters, attempt actions, navigation and playback at 1440 and 760.");
 } finally {
     const exited = once(chrome,"exit");

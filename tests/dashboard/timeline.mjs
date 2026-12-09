@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Feed a short committed history to the dashboard so that every event has a distinct second.
-export async function checkTimeline(evaluate, waitFor) {
+export async function checkTimeline(evaluate, waitFor, setWidth) {
     const setup = () => {
         events.close();
         const release = (id) => ({ id, repository: id.split("/")[0], admitted_at: 100, admitted_by: "operator" });
@@ -223,14 +223,49 @@ export async function checkTimeline(evaluate, waitFor) {
     await evaluate('location.hash="#/build/package/1/native"');
     await waitFor('$("hlText").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
     await seek(100);
-    assert.match(await evaluate('$("tl-counts").innerText'),/Queued —/);
+    const value = label => evaluate(`document.querySelector('.tm [data-key="${label}"] b').textContent`);
+    assert.equal(await value("Queued"),"—");
     await seek(150);
-    const timings=await evaluate('$("tl-counts").innerText');
-    assert.match(timings,/Queued (?!—|unavailable)[^\n]+/);
-    for (const label of ["Claimed","Finished","Published"]) { assert(timings.includes(label+" —")); }
+    assert.match(await value("Queued"),/\d{2}:\d{2} UTC$/);
+    for (const label of ["Claimed","Finished","Published"]) { assert.equal(await value(label),"—"); }
     await evaluate('location.hash="#/build/library/1/secondary"');
     await waitFor('$("hlText").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
     await seek(100);
-    assert.match(await evaluate('$("tl-counts").innerText'),/Queued unavailable/);
+    assert.equal(await value("Queued"),"unavailable");
 
+    await evaluate('location.hash="#/build/library/1/native"');
+    await waitFor('$("hlText").textContent==="library 1 · native" && $("tl-counts").children.length===7');
+    for (const width of [1440,900,760]) {
+        await setWidth(width);
+        await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",true);
+        let baseline;
+        for (const second of [100,110,111,120,130,140,145]) {
+            await seek(second);
+            const geometry=await evaluate(`(()=>{
+                const row=$("tl-counts"), box=row.getBoundingClientRect();
+                return {height:box.height, reserve:$("kpi").getBoundingClientRect().height,
+                    tiles:Array.from(row.children,tile=>{
+                        const r=tile.getBoundingClientRect(), label=tile.firstChild, value=tile.lastChild;
+                        return [r.x-box.x,r.y-box.y,r.width,r.height,getComputedStyle(label).fontSize,
+                            getComputedStyle(value).fontSize,getComputedStyle(value).fontWeight,
+                            label.getBoundingClientRect().bottom<=value.getBoundingClientRect().top];
+                    })};
+            })()`);
+            if (second===100) {
+                baseline=geometry;
+                assert.equal(await value("Dispatched"),"—");
+                assert.equal(await value("Published"),"—");
+                assert.equal(geometry.tiles.length,7);
+                assert.equal(new Set(geometry.tiles.map(tile=>tile[1])).size,width===760 ? 2 : 1);
+                for (const tile of geometry.tiles) {
+                    assert.equal(tile[2],104);
+                    assert.deepEqual(tile.slice(4),["11px","13px","600",true]);
+                }
+            } else { assert.deepEqual(geometry,baseline,`${width} px at ${second}`); }
+        }
+        for (const label of ["Admitted","Queued","Dispatched","Claimed","Finished","Published"]) {
+            assert.match(await value(label),/\d{2}:\d{2} UTC$/);
+        }
+        console.log(`Build lifetime at ${width} px: timing grid ${baseline.height} px, reserve ${baseline.reserve} px, shift 0 px`);
+    }
 }

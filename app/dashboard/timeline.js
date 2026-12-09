@@ -663,16 +663,15 @@ const Timeline = (() => {
             attemptActions($("build-actions"),build,t);
             const dispatched = attempt && build.changes.findIndex(c=>c.attempt===attempt.id && c.state==="processing");
             const queue = state==="Queued" ? current : dispatched>0 ? build.changes[dispatched-1] : null;
-            const timings = [["Admitted",releaseRows.get(build.release)?.admitted_at],["Queued",recordedState(queue)==="Queued" ? queue.at : null],
-                ["Dispatched",attempt?.dispatched_at],["Claimed",attempt?.claimed_at],["Finished",attempt?.completed_at],
-                ["Published",build.changes.findLast(c=>recordedState(c)==="Published" && c.at<=t)?.at]];
             const beforeHistory = !current && !(t<build.enrolled_at);
-            const facts = timings.map(([label,at])=>[label,when(at,t,
-                beforeHistory || label==="Admitted" || (label==="Queued" && attempt) ? "unavailable" : "—",timeFact)]);
+            const stamp = (at,legacy=false)=>when(at,t,beforeHistory || legacy ? "unavailable" : "—",timeFact);
             const past = build.attempts.findLast(a=>a.outcome==="built" && a.completed_at<=t);
             const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target] ?? currentBuild?.previous_seconds) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
-            facts.push(["Last successful",previous==null ? (beforeHistory ? "unavailable" : "—") : duration(previous)]);
-            syncRows($("tl-counts"),facts,([label])=>label,([label])=>container("span",element("span",label+" "),element("b",undefined,"num")),(node,[label,value])=>{
+            syncRows($("tl-counts"),[["Admitted",stamp(releaseRows.get(build.release)?.admitted_at,true)],["Queued",stamp(recordedState(queue)==="Queued" ? queue.at : null,Boolean(attempt))],
+                ["Dispatched",stamp(attempt?.dispatched_at)],["Claimed",stamp(attempt?.claimed_at)],["Finished",stamp(attempt?.completed_at)],
+                ["Published",stamp(build.changes.findLast(c=>recordedState(c)==="Published" && c.at<=t)?.at)],
+                ["Last successful",previous==null ? (beforeHistory ? "unavailable" : "—") : duration(previous)]],([label])=>label,([label])=>container("span",element("span",label),element("b",undefined,"num")),(node,[label,value])=>{
+                node.className="tl";
                 writeText(node.lastChild,value.text ?? value);
                 node.title=label+" "+(value.title ?? value);
             });
