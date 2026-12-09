@@ -1,0 +1,98 @@
+{
+  "scenario": "GitHubSim default",
+  "seed": 1,
+  "slots": 20,
+  "sse": {
+    "seconds": 60.51871941599529,
+    "bytes": {
+      "snapshot": 44196,
+      "patch": 146433
+    },
+    "frames": {
+      "snapshot": 1,
+      "patch": 62
+    },
+    "patch_bytes_per_minute": 145178,
+    "with_snapshot_B_per_min": 188995
+  },
+  "all": {
+    "bytes": 289426,
+    "local_https_ms": 62.18,
+    "builds": 173,
+    "releases": 6,
+    "headers": {
+      "Server-Timing": "timeline;dur=8.122337"
+    }
+  },
+  "chrome": {
+    "1440": {
+      "samples": 61,
+      "patches": 2,
+      "heading_names": [
+        "All 173 builds published\n\u00b7 nothing to do",
+        "NEEDS ATTENTION",
+        "WHAT HOLDS THE WAVE UP",
+        "Dependency graph\nevery dependency of the waiting builds is published",
+        "Details\nDispatch enabled",
+        "Runner lanes\n0/20 slots busy \u00b7 writer idle \u00b7 next 0"
+      ],
+      "max_heading_shift_px": [
+        0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max_release_shift_px": 0,
+      "retained_focus": true,
+      "retained_target_under_pointer": true
+    },
+    "900": {
+      "samples": 61,
+      "patches": 2,
+      "heading_names": [
+        "All 173 builds published\n\u00b7 nothing to do",
+        "NEEDS ATTENTION",
+        "WHAT HOLDS THE WAVE UP",
+        "Dependency graph\nevery dependency of the waiting builds is published",
+        "Details\nDispatch enabled",
+        "Runner lanes\n0/20 slots busy \u00b7 writer idle \u00b7 next 0"
+      ],
+      "max_heading_shift_px": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max_release_shift_px": 0,
+      "retained_focus": true,
+      "retained_target_under_pointer": true
+    },
+    "760": {
+      "samples": 61,
+      "patches": 2,
+      "heading_names": [
+        "All 173 builds published\n\u00b7 nothing to do",
+        "NEEDS ATTENTION",
+        "WHAT HOLDS THE WAVE UP",
+        "Dependency graph\nevery dependency of the waiting builds is published",
+        "Details\nDispatch enabled",
+        "Runner lanes\n0/20 slots busy \u00b7 writer idle \u00b7 next 0"
+      ],
+      "max_heading_shift_px": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max_release_shift_px": 0,
+      "retained_focus": true,
+      "retained_target_under_pointer": true
+    }
+  }
+}
