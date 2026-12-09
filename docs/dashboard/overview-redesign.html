@@ -41,7 +41,10 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .hl .rest{font-weight:500;color:var(--mute)}
 .kpi{display:flex;gap:4px 18px;flex-wrap:wrap;white-space:nowrap;margin-top:6px;color:var(--mute)}
 .kpi .k{flex:none}.kpi .k b{display:inline-block;min-width:3ch}
-.kpi .tm{display:flex !important;flex-wrap:wrap;gap:4px 22px}
+/* Build timings: fixed-width tiles, so wrapping depends on the window width only, never on which times are known yet. */
+.kpi .tm{display:grid !important;grid-template-columns:repeat(auto-fill,104px);gap:4px 12px;width:100%}
+.kpi .tm .tl{display:flex;flex-direction:column;line-height:1.3}
+.kpi .tm .tl span{font-size:11px}.kpi .tm .tl b{font-weight:600;color:var(--ink)}
 .kpi b{color:var(--ink);font-weight:600}
 .kpi .k{display:flex;align-items:center;gap:6px}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
@@ -513,7 +516,7 @@ function buildPage(step) {
   const failed = st === 5 && !acked.has(i);
   $('acts').innerHTML = `<button data-retry="${i}"${st === 5 ? '' : ' disabled'}>Retry</button><button data-ack="${i}"${failed ? '' : ' disabled'}>Acknowledge</button>`;
   // 2 · how long: fixed timing slots
-  const slot = (l, v) => `<span>${l} <b class="num">${v}</b></span>`;
+  const slot = (l, v, tip) => `<span class="tl" title="${tip || l}"><span>${l}</span><b class="num">${v}</b></span>`;
   $('kpi').innerHTML = `<span class="tm">${slot('Admitted', '05:00 UTC')}${slot('Queued', at(queuedAt, step))}${slot('Dispatched', at(it.start, step))}${slot('Claimed', at(it.start >= 0 ? it.start + 15 : -1, step))}${slot('Finished', at(it.end, step))}${slot('Published', st === 4 ? clock(it.publishedAt) : '—')}${slot('Last successful', dur(it.seconds))}</span>`;
   // 3 · what is wrong
   $('attRows').innerHTML = st === 5 ? `<div class="brow fail"><span class="what"><b>compile error</b> · attempt 1 failed at ${clock(it.end)}${(() => { const n = blocksCount(step, i); return n ? ` · blocks <b class="num">${n}</b> builds` : ''; })()}</span><span></span><span></span></div>` : st === 6 ? `<div class="brow fail"><span class="what"><b>blocked</b> · prerequisite failed: <a href="#" data-build="${failedGate}">${esc(itemLabel(failedGate))}</a></span><span></span><span></span></div>` : '<div class="empty">No failure.</div>';
