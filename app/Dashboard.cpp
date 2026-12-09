@@ -107,6 +107,10 @@ namespace coreci::app {
     void Dashboard::changed(const Changes* changes) {
         if (changes) {
             Json patch;
+            auto allowed = ownerActions(changes->base, changes, actions);
+            if (!allowed.empty()) {
+                patch["actions"] = std::move(allowed);
+            }
             auto rows = persistence::rowChanges(*changes);
             if (!rows.empty()) {
                 patch["rows"] = std::move(rows);
@@ -120,6 +124,9 @@ namespace coreci::app {
             }
         } else {
             // A reload can follow an uncertain database commit.
+            if (auto state = queue.state()) {
+                ownerActions(*state, nullptr, actions);
+            }
             ++version;
             history.clear();
             historyBytes = 0;
@@ -136,16 +143,17 @@ namespace coreci::app {
         historyBytes += frame.size();
         history.push_back(std::move(frame));
         constexpr std::size_t limit = 1024 * 1024;
-        if (historyBytes > limit) {
-            // Deliver before eviction, including a single transaction larger than the retention budget.
-            flush();
-            while (historyBytes > limit) {
-                historyBytes -= history.front().size();
-                history.pop_front();
+        while (historyBytes > limit) {
+            const auto oldest = version - history.size() + 1;
+            if (std::ranges::any_of(streams, [&](const auto& stream) {
+                    return !stream->snapshot && stream->through < oldest;
+                })) {
+                flush();
             }
-        } else {
-            schedule();
+            historyBytes -= history.front().size();
+            history.pop_front();
         }
+        schedule();
     }
     void Dashboard::flush() {
         removeClosedStreams();
@@ -219,7 +227,9 @@ namespace coreci::app {
                 if (resource == "timeline") {
                     try {
                         const auto started = std::chrono::steady_clock::now();
-                        auto history = timelinePage(*state, queue.scheduler().options(), name, req->query("window"), now());
+                        auto scope = timelineWindow(*state, name, req->query("window"), now());
+                        auto history = persistence::rowSnapshot(*state, scope, false);
+                        history["run"] = run;
                         history["version"] = version;
                         const auto body = history.dump();
                         const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - started;
@@ -247,6 +257,15 @@ namespace coreci::app {
             } else {
                 auto stream = std::make_shared<Stream>();
                 stream->res = res;
+                stream->window = req->query("window");
+                if (!stream->window.empty() && stream->window != "active" && stream->window != "all") {
+                    Time since{};
+                    const auto end = stream->window.data() + stream->window.size();
+                    const auto parsed = std::from_chars(stream->window.data(), end, since);
+                    if (parsed.ec != std::errc{} || parsed.ptr != end) {
+                        stream->window = "active";
+                    }
+                }
                 req->getAttribute<UserContext>([&](const auto& user) {
                     stream->user = user;
                 });
@@ -387,7 +406,9 @@ namespace coreci::app {
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
                 model["discovery_ready"] = state->recovered && !state->rows<Repository>().empty();
-                model.update(persistence::rowSnapshot(*state));
+                model["actions"] = actions;
+                model["run"] = run;
+                model.update(persistence::rowSnapshot(*state, timelineWindow(*state, "overview", stream.window, now()), true));
                 frame = "event: snapshot\ndata: " + model.dump() + "\nid: " + run + ":" + std::to_string(version) + "\n\n";
             } else {
                 for (auto index = history.size() - (version - stream.through); index < history.size(); ++index) {

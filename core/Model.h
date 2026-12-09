@@ -79,7 +79,8 @@ namespace coreci {
                                  T<Member>,
                                  T<AvailabilityChange>,
                                  T<ItemStateChange>,
-                                 T<WriterStateChange>>;
+                                 T<WriterStateChange>,
+                                 T<Selection>>;
     struct Declaration {
         struct Requirement {
             Text package;
@@ -187,6 +188,7 @@ namespace coreci {
     struct Node {
         const Item& item;
         std::vector<const ItemStateChange*> history;
+        std::map<Text, const Selection*> selections;
         const Output* newest{};
         const Stored<Request>* current{};
         std::vector<const Stored<Request>*> requests;
@@ -315,8 +317,9 @@ namespace coreci {
             return staged == declarations.end() ? base.rows<Release>().at(id).parsed : staged->second;
         }
         std::map<Pair, bool> links;
+        std::map<Id, std::map<Text, Pair>> selections;
         std::map<Id, std::pair<bool, Id>> waits;
-        bool recovered, graphChanged = false, writerChanged = false;
+        bool recovered, graphChanged = false;
         template <class R>
         auto& delta() {
             return std::get<Edits<R>>(edits);

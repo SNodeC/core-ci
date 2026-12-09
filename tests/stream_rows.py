@@ -22,12 +22,12 @@ def apply(store, keys, tables):
                 rows[key].update(values)
 
 
-def committed(cli, keys):
+def committed(cli, keys, database="probe"):
     def sql(statement):
-        return subprocess.check_output([*cli, '-B', '-N', '--raw', 'probe', '-e', statement], text=True).splitlines()
+        return subprocess.check_output([*cli, '-B', '-N', '--raw', database, '-e', statement], text=True).splitlines()
 
     columns = sql("SELECT table_name,column_name,column_type FROM information_schema.columns "
-                  "WHERE table_schema='probe' ORDER BY table_name,ordinal_position")
+                  "WHERE table_schema=DATABASE() ORDER BY table_name,ordinal_position")
     schema = {}
     for entry in columns:
         table, name, kind = entry.split('\t')

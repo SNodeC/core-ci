@@ -316,7 +316,7 @@ namespace coreci {
             }
             return pick;
         }
-        Pick select(const Changes& s, const Item& enrollment, Id cutoff) {
+        Pick select(Changes& s, const Item& enrollment, Id cutoff) {
             if (enrollment.state != ItemState::Enrolled) {
                 throw std::logic_error("selection requires enrollment");
             }
@@ -326,9 +326,12 @@ namespace coreci {
             auto pick = enrollment.eligible <= cutoff ? n.support : Pick{Disposition::None};
             if (pick.disposition == Disposition::Queued) {
                 for (const auto& dep : n.declaration.requirements) {
+                    Bound best{};
+                    auto part = prerequisite(s, n, dep.package, cutoff, best);
+                    auto& binding = s.selections[enrollment.id][dep.package];
+                    binding = part.disposition == Disposition::Queued && best.output ? Pair{best.producer->item.id, best.output->id}
+                                                                                     : Pair{part.blocker, 0};
                     if (pick.cause != Cause::Waiting) {
-                        Bound best{};
-                        auto part = prerequisite(s, n, dep.package, cutoff, best);
                         if (part.disposition != Disposition::Queued) {
                             if (part.cause != Cause::None || pick.disposition == Disposition::Queued) {
                                 pick = part;
@@ -440,6 +443,11 @@ namespace coreci {
             return {item.release_id, item.id};
         }
         void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh) {
+            if (n.item.state == ItemState::Enrolled) {
+                for (const auto& requirement : n.declaration.requirements) {
+                    s.selections[n.item.id][requirement.package] = {};
+                }
+            }
             const auto& prior = s.item(n);
             Pick condition{};
             if ((refresh || prior.state == ItemState::Enrolled) && prior.reason != "cycle" &&
@@ -1454,31 +1462,14 @@ namespace coreci {
                     {"publication", wire(s.get<Point>(r.point_id).publication_id)},
                     {"target", s.get<Point>(r.point_id).name}};
         }
-        Json rollbackPoints(const State& state, bool dashboard = false) {
+        Json rollbackPoints(const State& state) {
             Json points = Json::array();
             for (const Point* point : state.retained) {
-                points.push_back(
-                    dashboard ? Json{{"name", point->name}, {"publication", wire(point->publication_id)}, {"commit", point->target_commit}}
-                              : Json(point->name));
+                points.push_back(point->name);
             }
             return points;
         }
     } // namespace
-    std::vector<Bound> pendingProducers(const Changes& s, const Node& n) {
-        std::vector<Bound> result;
-        if (n.item.state == ItemState::Enrolled && n.support.disposition == Disposition::Queued && n.item.reason != "cycle") {
-            for (const auto& requirement : n.declaration.requirements) {
-                Bound best{};
-                const auto pick = prerequisite(s, n, requirement.package, s.pass(), best);
-                if (pick.cause == Cause::Waiting) {
-                    result.push_back({nullptr, s.base.byId.at(pick.blocker)});
-                } else if (pick.disposition == Disposition::Queued && best.producer) {
-                    result.push_back(best);
-                }
-            }
-        }
-        return result;
-    }
     Json repositoryPage(const State& state, const Text& name) {
         Changes s(state);
         Json rows = Json::array();
@@ -1489,154 +1480,50 @@ namespace coreci {
         }
         return rows;
     }
-    void dashboardRows(Json& patch, const State& state, const Changes* changes) {
-        Changes s(state);
-        auto visit = [&]<class R>(auto project) {
-            if (changes) {
-                for (const auto& [id, edit] : changes->delta<R>()) {
-                    project(state.get<R>(id));
+    Json ownerActions(const State& state, const Changes* changes, Json& previous) {
+        Json delta = Json::object();
+        std::set<Id> candidates;
+        Changes committed(state);
+        if (!changes) {
+            previous = Json::object();
+            for (const auto& node : state.nodes) {
+                if (node->item.state == ItemState::Failed) {
+                    candidates.insert(node->item.id);
                 }
-            } else {
-                for (const auto& [id, row] : state.rows<R>()) {
-                    project(row);
+            }
+        } else {
+            for (auto id : changes->delta<Item>() | std::views::keys) {
+                candidates.insert(id);
+            }
+            for (const auto& key : changes->delta<AttemptAction>() | std::views::keys) {
+                const auto* request = state.rows<Attempt>().at(key.first).document->request;
+                if (request) {
+                    candidates.insert(request->item_id);
                 }
             }
-        };
-        auto size = [&](const Release& release) {
-            const auto& pkg = state.get<Package>(release.package_id);
-            const auto& repo = state.rows<Repository>().at(pkg.repository_id);
-            patch["repo_sizes"][repo.name] = repo.nodes.size();
-            patch["release_sizes"][pkg.name + "/" + release.version] = state.rows<Release>().at(release.id).builds;
-        };
-        visit.template operator()<Repository>([&](const Repository& repo) {
-            patch["declarations"][repo.name] = {
-                {"commit", repo.ci_commit}, {"branch", repo.branch}, {"declaration", repo.declaration.value_or(Json(nullptr))}};
-            patch["repo_sizes"][repo.name] = state.rows<Repository>().at(repo.id).nodes.size();
-        });
-        visit.template operator()<Release>([&](const Release& release) {
-            size(release);
-            if (changes) {
-                auto facts = timelineRelease(state, release);
-                const auto key = facts.at("id").get<Text>();
-                patch["timeline_releases"][key] = std::move(facts);
-            }
-        });
-        if (changes) {
-            for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {
-                size(state.get<Release>(key.first));
-            }
-        }
-        auto node = [&](Id id) {
-            const auto* n = state.byId.at(id);
-            if (changes || n->item.state != ItemState::Published || n->waiting || n->item.disposition != Disposition::None) {
-                patch["items"][std::to_string(id)] = itemView(s, n, changes != nullptr);
-            }
-        };
-        visit.template operator()<Item>([&](const Item& i) {
-            node(i.id);
-        });
-        visit.template operator()<AttemptAction>([&](const AttemptAction& action) {
-            const auto* request = state.rows<Attempt>().at(action.attempt_id).document->request;
-            if (changes && request) {
-                node(request->item_id);
-            }
-        });
-        if (changes) {
-            for (const auto& [link, added] : changes->links) {
-                node(link.first);
-            }
-            for (const auto& [id, edit] : changes->delta<AvailabilityChange>()) {
-                node(state.rows<Output>().at(edit.row->output_id).request->item_id);
-            }
-            auto updateOlderFailures = [&](const Node& candidate) {
-                state.versions(candidate, [&](const Node& peer) {
-                    if (failure(peer.item) && peer.version < candidate.version) {
-                        node(peer.item.id);
+            for (auto id : changes->delta<Output>() | std::views::keys) {
+                state.versions(*state.rows<Output>().at(id).request->node, [&](const Node& peer) {
+                    if (peer.item.state == ItemState::Failed) {
+                        candidates.insert(peer.item.id);
                     }
                     return true;
                 });
-            };
-            for (const auto& [id, edit] : changes->delta<Output>()) {
-                updateOlderFailures(*state.rows<Output>().at(id).request->node);
-            }
-            for (const auto& [key, id] : std::get<Unique<Item>>(changes->catalog)) {
-                updateOlderFailures(*state.byId.at(id));
             }
         }
-        auto attempt = [&](const Stored<Attempt>& a) {
-            const auto kind = a.document->kind;
-            patch["attempts"][std::to_string(a.id)] = reserved(a) || (!a.settled && kind != Kind::Build) ? slotView(s, a) : Json();
-            if (changes && kind == Kind::Build) {
-                node(a.document->request->item_id);
-            }
-        };
-        if (changes) {
-            for (const auto& [id, edit] : changes->delta<Attempt>()) {
-                if (dashboardAttemptChanged(edit.columns)) {
-                    attempt(state.rows<Attempt>().at(id));
+        for (Id id : candidates) {
+            const Text key = std::to_string(id);
+            const auto* node = state.byId.at(id);
+            const Json allowed = node->item.state == ItemState::Failed ? itemView(committed, node).at("actions") : Json::array();
+            if (previous.value(key, Json::array()) != allowed) {
+                delta[key] = allowed;
+                if (allowed.empty()) {
+                    previous.erase(key);
+                } else {
+                    previous[key] = allowed;
                 }
             }
-            for (const auto& [id, condition] : changes->waits) {
-                node(id);
-            }
-        } else {
-            for (Id id : state.open) {
-                attempt(state.rows<Attempt>().at(id));
-            }
         }
-        visit.template operator()<Target>([&](const Target& t) {
-            const auto& env = t.environment;
-            auto& platform = patch["platforms"][t.name];
-            platform = {{"distribution", env ? env->value("distribution", t.name) : t.name},
-                        {"release", env ? env->value("release", t.name) : t.name},
-                        {"arch", env ? env->value("arch", t.name) : t.name}};
-            if (env && env->contains("distribution_label")) {
-                platform["distribution_label"] = env->at("distribution_label");
-            }
-        });
-        visit.template operator()<Package>([&](const Package& p) {
-            patch["packages"][p.name] = state.get<Repository>(p.repository_id).name;
-        });
-        visit.template operator()<Publication>([&](const Publication& p) {
-            if (changes) {
-                const auto& attempts = state.rows<Document>().at(p.document_id).attempts;
-                if (!attempts.empty() && reserved(*attempts.back())) {
-                    attempt(*attempts.back());
-                }
-            }
-            if (p.status == PublicationStatus::Published && p.settled_at &&
-                (!patch.contains("last_publication") || *p.settled_at >= patch.at("last_publication").at("at").get<Time>())) {
-                patch["last_publication"] = {{"id", p.id}, {"at", *p.settled_at}};
-            }
-            if (changes || p.status == PublicationStatus::Failed) {
-                patch["publications"][std::to_string(p.id)] = p.status == PublicationStatus::Failed ? publicationView(s, p) : Json();
-            }
-        });
-        visit.template operator()<Restore>([&](const Restore& r) {
-            patch["restores"][std::to_string(r.id)] = restoreView(s, r);
-        });
-        if (!changes || !changes->delta<Point>().empty()) {
-            patch["rollback_points"] = rollbackPoints(state, true);
-        }
-        if (!changes || changes->writerChanged) {
-            patch["writer"] = s.base.writerOccupied(s.writerRun);
-        }
-        if (!changes || !changes->delta<Pass>().empty()) {
-            patch["pass"] = state.pass();
-        }
-        visit.template operator()<DispatchChange>([&](const DispatchChange& change) {
-            patch["dispatch_changes"][std::to_string(change.id)] = {
-                {"changed_at", wire(change.changed_at)}, {"changed_by", change.changed_by}, {"paused", change.paused}};
-        });
-        if (!changes || !changes->delta<DispatchChange>().empty()) {
-            const auto* latest = s.find<DispatchChange>(s.next<DispatchChange>() - 1);
-            patch["paused"] = s.paused();
-            patch["paused_at"] = latest && latest->paused ? wire(latest->changed_at) : Json(nullptr);
-            patch["paused_by"] = latest && latest->paused ? Json(latest->changed_by) : Json(nullptr);
-        }
-        if (!changes || !changes->delta<Repository>().empty() || (!changes->durable() && changes->waits.empty())) {
-            patch["discovery_ready"] = state.recovered && !state.rows<Repository>().empty();
-        }
+        return delta;
     }
     Json view(const State& state, const Options& options, Time now) {
         Changes s(state);

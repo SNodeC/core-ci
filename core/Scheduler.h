@@ -24,13 +24,15 @@ namespace coreci {
     bool stableTag(const std::string& tag);
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     Json namedTimings(const State& state, Id attempt);
-    bool dashboardAttemptChanged(uint64_t columns);
-    void dashboardRows(Json& patch, const State& state, const Changes* changes);
+    Json ownerActions(const State&, const Changes* changes, Json& previous);
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
-    std::vector<Bound> pendingProducers(const Changes&, const Node&);
-    Json timelineRelease(const State& state, const Release& release);
-    Json timelinePage(const State&, const Options&, const Text& scope, const Text& window, Time now);
+    struct TimelineWindow {
+        std::set<Id> releases, items, attempts;
+        Time first{}, last{}, writerSince = std::numeric_limits<Time>::max();
+        bool all{};
+    };
+    TimelineWindow timelineWindow(const State&, const Text& scope, const Text& window, Time now);
     constexpr Time retentionWindow = 7 * 86400;
     using Plan = std::vector<const Stored<Attempt>*>;
     using Retirements = std::vector<const Stored<Output>*>;

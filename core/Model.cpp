@@ -196,6 +196,9 @@ namespace coreci {
             s.object<Attempt>(r.attempt_id).artifacts.push_back(&artifact);
             compileTerms(artifact);
         }
+        void attach(State& s, const Selection& row) {
+            s.byId.at(row.item_id)->selections[row.prerequisite] = &row;
+        }
         void attach(State& s, const ItemStateChange& change) {
             s.byId.at(change.item_id)->history.push_back(&change);
         }
@@ -364,6 +367,30 @@ namespace coreci {
         for (auto id : waits | std::views::keys) {
             touched.insert(id);
         }
+        for (const auto& [id, edit] : delta<Item>()) {
+            if (edit.row && edit.row->state != ItemState::Enrolled && base.byId.contains(id)) {
+                for (const auto& [package, row] : base.byId.at(id)->selections) {
+                    if (row->producer_id) {
+                        selections[id][package] = {};
+                    }
+                }
+            }
+        }
+        for (const auto& [id, choices] : selections) {
+            const auto& prior = base.byId.at(id)->selections;
+            for (auto [package, binding] : choices) {
+                if (get<Item>(id).state != ItemState::Enrolled) {
+                    binding = {};
+                }
+                const auto old = prior.find(package);
+                const std::optional<Id> producer = binding.first ? std::optional{binding.first} : std::nullopt;
+                const std::optional<Id> output = binding.second ? std::optional{binding.second} : std::nullopt;
+                if ((old == prior.end() && get<Item>(id).state == ItemState::Enrolled) ||
+                    (old != prior.end() && (old->second->producer_id != producer || old->second->output_id != output))) {
+                    put(Selection{next<Selection>(), id, package, producer, output, at});
+                }
+            }
+        }
         for (auto id : touched) {
             recordItemState(id, at);
         }
@@ -391,11 +418,11 @@ namespace coreci {
     bool State::writerOccupied(Id reservedRun) const {
         const auto restores = pendingRestores();
         return reservedRun || (!restores.empty() && restores.front().status == RestoreStatus::Active) ||
-               std::ranges::any_of(writers, [&](Id id) { return get<Publication>(id).status == PublicationStatus::Active; });
+               std::ranges::any_of(writers, [&](Id id) {
+                   return get<Publication>(id).status == PublicationStatus::Active;
+               });
     }
     void Changes::apply(State& state) {
-        const bool writerEdited = state.writerRun != writerRun || !delta<Publication>().empty() || !delta<Restore>().empty();
-        const bool wasOccupied = writerEdited && state.writerOccupied(state.writerRun);
         std::apply(
             [&](auto&... rows) {
                 (applyRows(state, rows), ...);
@@ -424,7 +451,6 @@ namespace coreci {
             auto& n = *state.byId.at(id);
             std::tie(n.waiting, n.blocker) = value;
         }
-        writerChanged = writerEdited && wasOccupied != state.writerOccupied(state.writerRun);
         state.recovered = recovered;
     }
     void Changes::graph() {

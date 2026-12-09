@@ -216,3 +216,13 @@ CREATE TABLE IF NOT EXISTS writer_state_changes (
     at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, reason TEXT NOT NULL,
     INDEX (document_id,id)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS prerequisite_selections (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    prerequisite VARCHAR(100) NOT NULL,
+    producer_id BIGINT UNSIGNED REFERENCES items(id),
+    output_id BIGINT UNSIGNED REFERENCES outputs(id),
+    bound_at BIGINT NOT NULL,
+    INDEX (item_id,prerequisite,id)
+) ENGINE=InnoDB;

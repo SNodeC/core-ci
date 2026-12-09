@@ -19,6 +19,11 @@ from checks import Stream, auth_checks
 from database import database, eventually
 
 
+def rendered(model):
+    script = Path(__file__).parent / "dashboard/read_rows.cjs"
+    return json.loads(subprocess.check_output(["node", script], input=json.dumps(model), text=True))
+
+
 def restart(fx, *documents, hard=False):
     def identities():
         status = fx.status()
@@ -83,11 +88,11 @@ def check_sse_coalescing(fx, cli):
             assert all(stream.messages.empty() for stream in streams)
             freeze(wall + 251_000_000)
             for stream in streams:
-                _, kind, model = stream.next()
-                assert kind == "patch" and model["paused"] == paused
-                assert len(model["dispatch_changes"]) == 100
-                assert {"daemon_version", "daemon_started_at"}.isdisjoint(model)
-                assert not {"items", "publications", "attempts", "packages", "rollback_points"} & model.keys()
+                commits = [stream.next() for _ in range(100)]
+                assert all(kind == "patch" and set(model["rows"]) == {"dispatch_changes"} for _,kind,model in commits)
+                assert [m["version"] for _,_,m in commits] == list(range(commits[0][2]["version"], commits[0][2]["version"]+100))
+                assert [m["rows"]["dispatch_changes"][0][1]["paused"] for _,_,m in commits] == [not paused,paused]*50
+                assert all({"daemon_version","daemon_started_at"}.isdisjoint(m) for _,_,m in commits)
             freeze(wall + 1_000_000_000)
             assert all(stream.messages.empty() for stream in streams)
     finally:
@@ -113,7 +118,9 @@ def check_sse_unchanged_run(fx, cli):
                 freeze(wall + second * 1_000_000_000)
                 assert eventually(lambda: fx.api_requests.count(path) > before)
                 freeze(wall + second * 1_000_000_000 + 251_000_000)
-                assert stream.messages.empty()
+                _, kind, delta = stream.next()
+                assert kind=="patch" and set(delta["rows"])=={"attempts"}
+                assert set(delta["rows"]["attempts"][0][1])=={"poll_at"}
             def poll_deadline():
                 return subprocess.check_output([*cli, "probe", "-Nse", "SELECT poll_at FROM attempts LIMIT 1"], text=True).strip()
 
@@ -124,24 +131,30 @@ def check_sse_unchanged_run(fx, cli):
                 assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
                 joined = Stream(fx)
             try:
-                assert joined.next()[2]["paused"]
+                cutoff = joined.next()[2]
+                assert cutoff["rows"]["dispatch_changes"][-1][1]["paused"]
                 assert eventually(lambda: poll_deadline() != deadline)
                 freeze(wall + 6_251_000_000)
-                _, kind, data = stream.next()
-                assert kind == "patch" and len(data["dispatch_changes"]) == 1
-                assert not {"attempts", "writer"} & data.keys()
-                assert joined.messages.empty()
+                commits = []
+                while not commits or commits[-1]["version"] < cutoff["version"]:
+                    commits.append(stream.next()[2])
+                assert [v for c in commits for _, v in c["rows"].get("dispatch_changes", [])] == [
+                    cutoff["rows"]["dispatch_changes"][-1][1]]
+                assert all(set(fields) == {"poll_at"} for c in commits for _, fields in c["rows"].get("attempts", []))
+                assert all(set(c["rows"]) <= {"attempts", "dispatch_changes"} for c in commits)
             finally:
                 joined.close()
             assert fx.callback(build, "report", **owner, status="finished", outcome="failed", reason="compiler failed",
                                timings=json.dumps({"compile_probe": 17})).status == 200
             freeze(wall + 7_000_000_000)
             _, kind, data = stream.next()
+            while set(data["rows"]) == {"attempts"}:
+                assert all(set(fields) == {"poll_at"} for _, fields in data["rows"]["attempts"])
+                _, kind, data = stream.next()
             assert kind == "patch"
-            changes = data["timeline_changes"]["a/1.0.0/t1"]
-            assert [row["state"] for row in changes.values()] == ["failed"]
-            item = next(row for row in data["items"].values() if row["id"] == "a/1.0.0/t1")
-            assert item["timeline"]["attempts"][-1]["timings"] == {"compile_probe": 17}
+            assert [row["state"] for _,row in data["rows"]["item_state_changes"]] == ["failed"]
+            assert data["rows"]["attempt_timings"][0][0][1]=="compile_probe"
+            assert data["rows"]["attempt_timings"][0][1]=={"seconds":17}
         finally:
             stream.close()
 
@@ -302,9 +315,9 @@ def check_dashboard(build):
         with fx.request("/events") as stream:
             assert stream.readline().strip() == b"event: snapshot"
             snapshot = json.loads(stream.readline().removeprefix(b"data: "))
-            assert snapshot["attempts"] and any(item.get("blocker") for item in snapshot["items"].values())
-            assert not snapshot.get("publications")
-            assert all("identity" not in row and "attempts" not in row for row in snapshot["items"].values())
+            assert snapshot["rows"]["attempts"] and any(r["blocker_id"] for _,r in snapshot["rows"]["item_state_changes"])
+            assert not snapshot["rows"].get("publications")
+            assert all("body" not in row for _,row in snapshot["rows"]["documents"])
             page = json.loads(fx.request("/api/dashboard/repository/owner%2Fa").read())
             expected = [r for r in fx.status()["items"] if r["repo"] == "owner/a"]
             assert {r["id"] for r in page["items"]} == {r["id"] for r in expected}
@@ -366,7 +379,7 @@ def check_dashboard(build):
         custom.mkdir()
         shutil.copyfile(assets / "index.html", custom / "index.html")
         (custom / "style.css").write_bytes((assets / "style.css").read_bytes() + b"\n/* custom fixture */\n")
-        for script in ("app.js", "timeline.js"):
+        for script in ("app.js", "timeline.js", "rows.js"):
             shutil.copyfile(assets / script, custom / script)
         (custom / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
         (custom / "symlink.txt").symlink_to(fx.work / "fixture.crt")
@@ -429,7 +442,7 @@ def check(build):
             assert stream.readline().strip() == b"event: snapshot"
             payload = stream.readline()
             model = json.loads(payload.removeprefix(b"data: "))
-            assert any(slot and slot["run"] == run and slot["stage"] == "running" for slot in model["attempts"].values())
+            assert any(row["run_id"] == run and row["run_state"] == "claimed" for _,row in model["rows"]["attempts"])
         assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
         assert fx.callback(values, "report", **facts, status="finished", outcome="built", artifact_id=5,
                            artifact_digest="a" * 64, inventory=native_inventory(fx, values)).status == 200
@@ -583,7 +596,7 @@ def check_dashboard_guidance(build):
             assert kind == 'snapshot'
         finally:
             stream.close()
-        return model
+        return rendered(model)
 
     def setup(fx, dependencies):
         fx.registry['repositories'] = ['owner/' + publication for publication in dependencies]
@@ -622,17 +635,17 @@ def check_dashboard_guidance(build):
         paused = snapshot(fx)
         assert paused['paused'] and paused['paused_by'] == 'Fixture' and paused['paused_at'] > 0
         assert fx.post('/api/dispatch-paused', {'paused': True, 'paused_by': 'forged', 'paused_at': 1})[0] == 200
-        assert snapshot(fx)['dispatch_changes'] == paused['dispatch_changes']
+        assert snapshot(fx)['history'] == paused['history']
         assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
         assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
-        history = snapshot(fx)['dispatch_changes']
+        history = snapshot(fx)['history']
         assert [(history[str(i)]['changed_by'], history[str(i)]['paused']) for i in range(1,4)] == [
             ('Fixture', True), ('Fixture', False), ('Fixture', True)]
         assert len(history) == 3
         fx.restart(hard=True)
         assert eventually(lambda: fx.status()['discovery_ready'])
         assert fx.request('/').status == 200
-        assert snapshot(fx)['dispatch_changes'] == history and fx.status()['paused']
+        assert snapshot(fx)['history'] == history and fx.status()['paused']
         assert fx.api_requests.count(settled_run) == observations
         assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
         assert fx.webhook('owner/a', 'v1.1.0') == 200
@@ -641,15 +654,15 @@ def check_dashboard_guidance(build):
         assert fx.webhook('owner/a', 'v1.3.0') == 200
         assert eventually(lambda: len(fx.status()['ready']) == 2)
         model = snapshot(fx)
-        queued = sorted((i for i in model['items'].values() if i['stage'] == 'queued'), key=lambda i: i['queue_order'])
+        queued = sorted((i for i in model['items'].values() if i['stage'] == 'queued'), key=lambda i: (i['release_id'],i['item_id']))
         assert [i['id'] for i in queued] == ['a/1.2.0/t1', 'a/1.3.0/t1']
-        pending = next((first for first in model['attempts'].values() if first and first['item'] == 'a/1.1.0/t1'))
+        pending = next((first for first in model['slots'] if first and first['item'] == 'a/1.1.0/t1'))
         assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= 130
         owner = claim(fx, run, dispatch)
         fx.advance(37)
         assert fx.post('/api/reconcile', {})[0] == 200
         model = snapshot(fx)
-        current = next((first for first in model['attempts'].values() if first and first['item'] == 'a/1.1.0/t1'))
+        current = next((first for first in model['slots'] if first and first['item'] == 'a/1.1.0/t1'))
         assert current['stage'] == 'running' and current['previous_seconds'] == pending['previous_seconds']
         assert 37 <= model['generated_at'] - current['since'] < current['previous_seconds']
         fx.runs[run].update(status='completed', conclusion='failure')
@@ -661,9 +674,9 @@ def check_dashboard_guidance(build):
         assert next(i for i in fx.status()['items'] if i.get('request') == dispatch['request_id']) == first
         next_run, next_build = fx.dispatches.get(timeout=12)
         assert fx.plan(next_build)['version'] == '1.2.0'
-        next_slot = next(a for a in snapshot(fx)['attempts'].values() if a and a['item'] == 'a/1.2.0/t1')
+        next_slot = next(a for a in snapshot(fx)['slots'] if a and a['item'] == 'a/1.2.0/t1')
         assert next_slot['previous_seconds'] == pending['previous_seconds']
-        assert all(not job or job['item'] != first['id'] for job in snapshot(fx)['attempts'].values())
+        assert all(not job or job['item'] != first['id'] for job in snapshot(fx)['slots'])
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={'github_slots': '3', 'batch-delay': '0'}) as fx:
         setup(fx, {'a': [], 'b': [], 'c': ['a'], 'd': [], 'e': ['d']})
@@ -684,8 +697,8 @@ def check_dashboard_guidance(build):
         assert eventually(lambda: any((i['stage'] == 'blocked' for i in fx.status()['items'])))
         model = snapshot(fx)
         rows = {i['id']: i for i in model['items'].values()}
-        slot = next((first for first in model['attempts'].values() if first and first['kind'] == 'publication'))
-        assert slot['plan'] == ['a/1.0.0/t1'] and slot['item_count'] == 1
+        slot = next(first for first in model['publications'] if first['completed_at'] is None)
+        assert [entry['item'] for entry in slot['plan']] == ['a/1.0.0/t1']
         assert rows['b/1.0.0/t1']['stage'] == 'built'
         assert rows['c/1.0.0/t1']['blocker'] == 'a/1.0.0/t1'
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
@@ -958,7 +971,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "22"
+            assert sql("SELECT version FROM control").strip() == "23"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -966,15 +979,14 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=22") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=23") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
             stream = Stream(fx)
             try:
                 legacy = stream.next()[2]
-                assert legacy["paused"] and legacy["dispatch_changes"] == {
-                    "1": {"changed_at": None, "changed_by": "unavailable", "paused": True}}
+                assert legacy["rows"]["dispatch_changes"] == [[[1],{"changed_at": None,"changed_by":"unavailable","paused":True}]]
             finally:
                 stream.close()
             item = before[0]["id"]
@@ -989,9 +1001,9 @@ def check_rerun(build):
             assert "actions" not in json.load(fx.request("/api/v1/items/" + quote(item,safe=""),browser=False))["attempts"][0]
             stream = Stream(fx)
             try:
-                def projected(data):
-                    return next(row for row in data["items"].values() if row["id"] == item)
-                allowed = projected(stream.next()[2])["actions"]
+                snap = stream.next()[2]
+                key = next(k for k,r in rendered(snap)["items"].items() if r["id"]==item)
+                allowed = snap["actions"][key]
                 assert allowed == ["retry","acknowledge"] and public["attention"]
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == allowed
                 detail = json.load(fx.request("/api/dashboard/repository/owner%2Fa"))
@@ -1000,7 +1012,7 @@ def check_rerun(build):
                 assert fx.post("/api/acknowledge",dict(action,attempt=2))[0] == 409
                 assert fx.post("/api/acknowledge",action)[0] == 200
                 _, event, delta = stream.next()
-                assert event == "patch" and projected(delta)["actions"] == ["retry"] and not projected(delta)["attention"]
+                assert event == "patch" and delta["actions"] == {key:["retry"]} and delta["rows"]["attempt_actions"][0][0][1]=="acknowledge"
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == ["retry"]
             finally:
                 stream.close()
@@ -1009,7 +1021,7 @@ def check_rerun(build):
             with fx.request("/events") as stream:
                 assert stream.readline().strip() == b"event: snapshot"
                 snapshot = json.loads(stream.readline().removeprefix(b"data: "))
-                failure = next(row for row in snapshot["items"].values() if row["id"] == item)
+                failure = next(row for row in rendered(snapshot)["items"].values() if row["id"] == item)
                 assert failure["stage"] == "failed" and failure["acknowledged"] and not failure["attention"]
             history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
             assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
@@ -1024,7 +1036,7 @@ def check_rerun(build):
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=22") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=23") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "
@@ -1197,7 +1209,7 @@ def check_restore(build):
         assert fx.status()["paused"] and fx.dispatches.empty()
         stream = Stream(fx)
         try:
-            paused = stream.next()[2]
+            paused = rendered(stream.next()[2])
             assert paused["paused_by"] == "restore" and paused["paused_at"] > 0
         finally:
             stream.close()
@@ -1238,20 +1250,22 @@ def check_restore(build):
                 assert fx.callback(restore, "claim", **owner).status == 200
                 assert fx.callback(restore, "report", **owner, status="finished", outcome="restored", **fx.plan(restore)).status == 200
                 freeze(at + 251_000_000)
-                _, kind, data = stream.next()
-                order = data["timeline_order"]
-                assert kind == "patch" and order == sorted(set(order))
-                records = data["timeline_writer_changes"]
-                restore_states = [records[str(i)] for i in order if str(i) in records]
-                assert [r["state"] for r in restore_states] == ["waiting", "active", "restored"]
+                restore_states = []
+                while not restore_states or restore_states[-1][1]["state"]!="restored":
+                    _,kind,data=stream.next()
+                    assert kind=="patch"
+                    restore_states.extend(data.get("rows",{}).get("writer_state_changes",[]))
+                assert [r["state"] for _,r in restore_states]==["waiting","active","restored"]
+                assert [key for key,_ in restore_states]==sorted(key for key,_ in restore_states)
             finally:
                 stream.close()
         def writer_history():
-            return json.load(fx.request("/api/dashboard/timeline/publication?window=all"))["writer_changes"]
-        history = writer_history()
-        assert [r for r in history if r["id"] in {c["id"] for c in restore_states}] == restore_states
-        assert [(r["number"], r["state"]) for r in history if r["kind"] == "publish"] == [
-            (1, "active"), (1, "published"), (2, "active"), (2, "published")]
+            rows=json.load(fx.request("/api/dashboard/timeline/publication?window=all"))["rows"]
+            return rows["writer_state_changes"]
+        history=writer_history()
+        assert [r for r in history if r[0] in [c[0] for c in restore_states]]==restore_states
+        pub_docs = {r["document_id"] for _,r in history if r["state"]=="published"}
+        assert [r["state"] for _,r in history if r["document_id"] in pub_docs]==["active","published","active","published"]
         fx.restart(hard=True)
         assert eventually(lambda: fx.status()["discovery_ready"])
         fx.request("/").read()
@@ -1263,8 +1277,8 @@ def check_restore(build):
         assert eventually(lambda: fx.status()["discovery_ready"])
         fx.request("/").read()
         seeded = writer_history()
-        assert len(seeded) == len({(r["kind"], r["number"]) for r in history})
-        assert {(r["kind"], r["state"]) for r in seeded} == {("publish","published"), ("restore","restored")}
+        assert len(seeded) == len({r["document_id"] for _,r in history})
+        assert {("publish" if r["document_id"] in pub_docs else "restore",r["state"]) for _,r in seeded} == {("publish","published"), ("restore","restored")}
 
 
 def check_legacy_retry_placement(build):

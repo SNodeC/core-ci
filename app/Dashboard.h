@@ -38,6 +38,7 @@ namespace coreci::app {
             std::chrono::steady_clock::time_point checked;
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
             bool snapshot = true;
+            Text window;
             Id through{};
             bool open() const;
             void close();
@@ -64,6 +65,7 @@ namespace coreci::app {
         const Text run;
         std::deque<Text> history;
         std::size_t historyBytes{};
+        Json actions = Json::object();
         bool discoveryReady{};
         Id version{};
     };

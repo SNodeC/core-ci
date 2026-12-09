@@ -137,11 +137,49 @@ namespace coreci::persistence {
                 }
             });
         }
+        bool currentAttempt(const State& state, const Stored<Attempt>& a) {
+            const auto* request = a.document->request;
+            bool current = !a.settled || (request && request->node->item.attempt_id == a.id);
+            current |= request && request->output && request->output->artifact_attempt_id == a.id;
+            if (!current && request && a.settled && a.outcome == Outcome::Built && a.completed_at) {
+                const auto last = state.lastBuildDuration.find({request->node->package.id, request->node->item.target_id});
+                current = last != state.lastBuildDuration.end() && last->second.first == a.completed_at;
+            }
+            return current;
+        }
         template <class R>
-        void snapshot(Json& result, const Rows<R>& rows) {
+        void snapshot(Json& result, const Rows<R>& rows, const State& state, const TimelineWindow& scope, bool current) {
             describe<R>(result);
             for (const auto& [key, row] : rows) {
-                result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});
+                bool include = current;
+                if constexpr (std::is_same_v<R, ItemStateChange>) {
+                    include =
+                        scope.all || scope.items.contains(row.item_id) || (current && state.byId.at(row.item_id)->history.back() == &row);
+                } else if constexpr (std::is_same_v<R, Selection>) {
+                    include = scope.all || scope.items.contains(row.item_id) ||
+                              (current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row);
+                } else if constexpr (std::is_same_v<R, AvailabilityChange>) {
+                    const auto& output = state.rows<Output>().at(row.output_id);
+                    include = scope.all || scope.items.contains(output.request->item_id) || (current && output.availability.back() == &row);
+                } else if constexpr (std::is_same_v<R, Pass>) {
+                    include =
+                        scope.all || (scope.first <= row.opened_at && row.opened_at <= scope.last) || (current && row.id == state.pass());
+                } else if constexpr (std::is_same_v<R, WriterStateChange>) {
+                    include = row.at >= scope.writerSince || (scope.first <= row.at && row.at <= scope.last);
+                } else if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
+                                     std::is_same_v<R, AttemptAction>) {
+                    const Stored<Attempt>& attempt = [&]() -> const Stored<Attempt>& {
+                        if constexpr (std::is_same_v<R, Attempt>) {
+                            return row;
+                        } else {
+                            return state.rows<Attempt>().at(row.attempt_id);
+                        }
+                    }();
+                    include = scope.all || scope.attempts.contains(attempt.id) || (current && currentAttempt(state, attempt));
+                }
+                if (include) {
+                    result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});
+                }
             }
         }
         template <class R>
@@ -180,17 +218,19 @@ namespace coreci::persistence {
             Relations<Rows>{});
         return schema;
     }
-    Json rowSnapshot(const State& state) {
+    Json rowSnapshot(const State& state, const TimelineWindow& scope, bool current) {
         Json result{{"rows", Json::object()}};
         std::apply(
             [&](const auto&... rows) {
-                (snapshot(result, rows), ...);
+                (snapshot(result, rows, state, scope, current), ...);
             },
             state.tables);
         describe<Edge>(result);
-        for (const auto& consumer : state.nodes) {
-            for (const auto* producer : consumer->dependencies) {
-                result["rows"][Edge::table].push_back({primaryKey(Pair{consumer->item.id, producer->item.id}), Json::object()});
+        if (current) {
+            for (const auto& consumer : state.nodes) {
+                for (const auto* producer : consumer->dependencies) {
+                    result["rows"][Edge::table].push_back({primaryKey(Pair{consumer->item.id, producer->item.id}), Json::object()});
+                }
             }
         }
         return result;

@@ -4,122 +4,75 @@ import assert from "node:assert/strict";
 export async function checkTimeline(evaluate, waitFor, setWidth) {
     const setup = () => {
         events.close();
-        const release = (id) => ({ id, repository: id.split("/")[0], admitted_at: 100, admitted_by: "operator" });
-        const build = (id, state) => ({
-            id,
-            release: id.split("/").slice(0, 2).join("/"),
-            target: id.split("/").at(-1),
-            distribution: "Linux",
-            architecture: "amd64",
-            state,
-            reason: "",
-            revision: 1,
-            enrolled_at: 100,
-            published_at: null,
-            attempts: [],
-            outputs: [],
-            pending: [],
-        });
-        const attempt = (id, number, dispatched_at, claimed_at, completed_at, outcome, bound = []) => ({
-            id,
-            number,
-            revision: 1,
-            dispatched_at,
-            claimed_at,
-            completed_at,
-            outcome,
-            bound,
-            reason: "",
-        });
-        const producer = build("library/1/native", "published"),
-            consumer = build("package/1/native", "processing");
-        producer.attempts = [attempt(1, 1, 110, 111, 120, "built")];
-        producer.outputs = [
-            {
-                id: 1,
-                revision: 1,
-                published_at: 145,
-                effective: true,
-                changes: [
-                    { at: 130, available: true },
-                    { at: 140, available: false },
-                    { at: 145, available: true },
-                ],
-            },
-        ];
-        producer.published_at = 145;
-        const bound = [{ producer: producer.id, output: 1, published_at: 145, direct: true }];
-        const failed = attempt(2, 1, 150, 151, 160, "failed", bound);
-        failed.retry = { acted_at: 170, acted_by: "operator" };
-        consumer.attempts = [failed, attempt(3, 2, 180, 181, null, "dispatched", bound)];
-        const otherProducer = build("library/1/secondary", "published");
-        const otherConsumer = build("package/1/secondary", "queued");
-        otherProducer.revision = 2;
-        otherProducer.attempts = [
-            attempt(4, 1, 112, 113, 117, "built"),
-            { ...attempt(5, 1, 121, 122, 128, "built"), revision: 2 },
-        ];
-        otherProducer.outputs = [1, 2].map((revision, index) => ({
-            id: revision + 1,
-            revision,
-            effective: true,
-            published_at: [118, 135][index],
-            changes: [{ at: [118, 135][index], available: true }],
-        }));
-        otherConsumer.pending = [{ producer: otherProducer.id, revision: 2, output: null }];
-        const historyOf = (b,values)=> {
-            b.changes=values.map(([at,state,attempt=null,blocker=null],i)=>({id:i+1,at,state,attempt,blocker,reason:""}));
+        const keys = rowStore.keys, rows = {};
+        const insert = (table, key, fields) => (rows[table] ||= []).push([Array.isArray(key) ? key : [key], fields]);
+        for (const [id, name] of [[1,"library"],[2,"package"]]) {
+            insert("repositories",id,{name});
+            insert("packages",id,{name,repository_id:id});
+            insert("releases",id,{version:"1",package_id:id,admitted_at:100,admitted_by:"operator"});
+        }
+        for (const [id,name] of [[1,"native"],[2,"secondary"]]) {
+            insert("targets",id,{name,environment:{distribution:name,distribution_label:"Linux",arch:"amd64"}});
+        }
+        let changeId=0;
+        const change = (item_id,at,value,attempt_id=null,blocker_id=null) => {
+            const disposition=["waiting","queued"].includes(value) ? value : null;
+            insert("item_state_changes",++changeId,{item_id,at,state:disposition ? "enrolled" : value,disposition,attempt_id,blocker_id,reason:""});
         };
-        historyOf(producer,[[100,"queued"],[110,"processing",1],[120,"built",1],[130,"published",1],[140,"built",1],[145,"published",1]]);
-        historyOf(consumer,[[100,"waiting",null,producer.id],[145,"queued"],[150,"processing",2],[160,"failed",2],[170,"queued"],[180,"processing",3]]);
-        consumer.pending=[{producer:producer.id,revision:1,output:1}];
-        historyOf(otherProducer,[[101,"queued"],[112,"processing",4],[117,"built",4],[118,"published",4],
-            [121,"processing",5],[128,"built",5],[135,"published",5]]);
-        historyOf(otherConsumer,[[100,"waiting"],[135,"queued"]]);
-        const history = {
-            version: 1,
-            generated_at: 185,
-            slots: 3,
-            releases: [release(producer.release), release(consumer.release)],
-            builds: [producer, consumer, otherProducer, otherConsumer],
-            links: [
-                { producer: producer.id, consumer: consumer.id },
-                { producer: otherProducer.id, consumer: otherConsumer.id },
-            ],
-            other: [],
-            publications: [{id:9,number:1,dispatched_at:113,completed_at:116,plan:[]}],
-        };
-        byId.set(consumer.id,{id:consumer.id,attempt:2,revision:1,actions:["retry","acknowledge"],stage:"failed"});
+        for (const [id,release_id,target_id,selected_revision,attempt_id,history] of [
+            [1,1,1,1,1,[[100,"queued"],[110,"processing",1],[120,"built",1],[130,"published",1],[140,"built",1],[145,"published",1]]],
+            [2,2,1,1,3,[[100,"waiting",null,1],[145,"queued"],[150,"processing",2],[160,"failed",2],[170,"queued"],[180,"processing",3]]],
+            [3,1,2,2,5,[[101,"queued"],[112,"processing",4],[117,"built",4],[118,"published",4],[121,"processing",5],[128,"built",5],[135,"published",5]]],
+            [4,2,2,1,null,[[100,"waiting"],[135,"queued"]]]
+        ]) {
+            for (const record of history) { change(id,...record); }
+            insert("items",id,{release_id,target_id,selected_revision,attempt_id,enrolled_at:100,state:history.at(-1)[1]});
+        }
+        for (const [id,item_id,revision] of [[1,1,1],[2,2,1],[4,3,1],[5,3,2]]) {
+            insert("documents",id,{kind:"build",operation:"build-"+id});
+            insert("requests",id,{item_id,revision,identity:"build-"+id});
+        }
+        insert("documents",9,{kind:"publish",operation:"publication-1"});
+        insert("publications",1,{document_id:9,status:"published",settled_at:116});
+        for (const [id,document_id,number,dispatched_at,claimed_at,completed_at,outcome] of [
+            [1,1,1,110,111,120,"built"],[2,2,1,150,151,160,"failed"],[3,2,2,180,181,null,null],
+            [4,4,1,112,113,117,"built"],[5,5,1,121,122,128,"built"],[9,9,1,113,114,116,"published"]
+        ]) {
+            insert("attempts",id,{document_id,number,dispatched_at,claimed_at,completed_at,outcome,
+                run_state:completed_at ? "completed" : "claimed",settled:Boolean(completed_at)});
+        }
+        insert("attempt_actions",[2,"retry"],{acted_at:170,acted_by:"operator"});
+        let membership=0;
+        for (const [id,request_id,intervals] of [[1,1,[[130,true],[140,false],[145,true]]],[2,4,[[118,true]]],[3,5,[[135,true]]]]) {
+            insert("outputs",id,{request_id,effective:true,published_at:intervals.at(-1)[0]});
+            for (const [at,available] of intervals) { insert("availability_changes",++membership,{output_id:id,at,available}); }
+        }
+        insert("edges",[2,1],{});
+        insert("edges",[4,3],{});
+        insert("frozen_bindings",[2,1],{position:0});
+        insert("prerequisite_selections",1,{item_id:2,prerequisite:"library",producer_id:1,output_id:1,bound_at:100});
+        insert("prerequisite_selections",2,{item_id:4,prerequisite:"library",producer_id:3,output_id:3,bound_at:100});
         const original = window.fetch;
         window.historyRequests = 0;
         window.fetch = (url, ...options) => {
             let result;
             if (String(url).startsWith("/api/dashboard/timeline/")) {
                 window.historyRequests++;
-                result = Promise.resolve(Response.json(history));
+                result = Promise.resolve(Response.json({run:"fixture",version:snapshot.version,rows:{},keys}));
             } else {
-                result = original(url, ...options);
+                result = original(url,...options);
             }
             return result;
         };
-        window.finishTimelineBuild = () => {
-            consumer.attempts[1].outcome = "built";
-            consumer.attempts[1].completed_at = 190;
-            consumer.state = "built";
-            consumer.parents = [producer.id];
-            const edit = { id: consumer.id, state: "built", stage: "built", timeline: consumer };
-            events.dispatchEvent(
-                new MessageEvent("patch", {
-                    lastEventId: String(sequence + 1),
-                    data: JSON.stringify({
-                        version: snapshot.version + 1,
-                        generated_at: 190,
-                        items: { 2: edit },
-                        timeline_changes:{[consumer.id]:{7:{id:7,at:190,state:"built",attempt:3}}},
-                    }),
-                }),
-            );
-        };
+        window.finishTimelineBuild = () => receive(new MessageEvent("patch",{lastEventId:"fixture:2",data:JSON.stringify({
+            version:2,generated_at:190,rows:{
+                attempts:[[[3],{outcome:"built",completed_at:190,run_state:"completed",settled:true}]],
+                items:[[[2],{state:"built"}]],
+                item_state_changes:[[[changeId+1],{item_id:2,at:190,state:"built",attempt_id:3}]]
+            }
+        })}));
+        receive(new MessageEvent("snapshot",{data:JSON.stringify({keys,rows,actions:{},capacity:3,run:"fixture",version:1,
+            generated_at:185,daemon_started_at:99,discovery_ready:true})}));
         window.history.replaceState(null, "", location.pathname + location.hash);
         return Timeline.open("release/library/1");
     };

@@ -13,162 +13,11 @@ namespace coreci {
         return timings;
     }
     namespace {
-        template <class T>
-        Json nullable(const std::optional<T>& value) {
-            return value ? Json(*value) : Json(nullptr);
-        }
         Text releaseKey(const State& state, const Release& release) {
             return state.get<Package>(release.package_id).name + "/" + release.version;
         }
         Text buildKey(const State& state, const Node& node) {
             return releaseKey(state, state.get<Release>(node.item.release_id)) + "/" + state.get<Target>(node.item.target_id).name;
-        }
-        Json attemptFacts(const State& state, const Options& options, const Attempt& a) {
-            Json row{{"id", a.id},
-                     {"number", a.number},
-                     {"dispatched_at", a.dispatched_at},
-                     {"claimed_at", nullable(a.claimed_at)},
-                     {"completed_at", nullable(a.completed_at)},
-                     {"outcome", a.outcome ? label(*a.outcome) : label(a.run_state)},
-                     {"reason", a.reason},
-                     {"run",
-                      a.run_id ? Json("https://github.com/" + options.workflowRepository + "/actions/runs/" + std::to_string(*a.run_id))
-                               : Json(nullptr)}};
-            auto timings = namedTimings(state, a.id);
-            if (!timings.empty()) {
-                row["timings"] = std::move(timings);
-            }
-            for (auto action : {Action::Retry, Action::Acknowledge}) {
-                const auto at = state.rows<AttemptAction>().find({a.id, action});
-                if (at != state.rows<AttemptAction>().end()) {
-                    row[label(action)] = {{"acted_at", nullable(at->second.acted_at)}, {"acted_by", nullable(at->second.acted_by)}};
-                }
-            }
-            return row;
-        }
-        std::set<const Node*> producers(const Changes& facts, const Node& node) {
-            std::set<const Node*> result;
-            for (const auto binding : pendingProducers(facts, node)) {
-                result.insert(binding.producer);
-            }
-            for (const auto* request : node.requests) {
-                for (auto binding : request->bound) {
-                    if (std::ranges::find(node.dependencies, binding.producer) != node.dependencies.end()) {
-                        result.insert(binding.producer);
-                    }
-                }
-            }
-            return result;
-        }
-        Json transition(const State& state, const ItemStateChange& change) {
-            return {{"id", change.id},
-                    {"at", change.at},
-                    {"state", change.state},
-                    {"disposition", change.disposition},
-                    {"reason", change.reason},
-                    {"attempt", nullable(change.attempt_id)},
-                    {"blocker", change.blocker_id ? Json(buildKey(state, *state.byId.at(*change.blocker_id))) : Json(nullptr)}};
-        }
-        Json writerTransition(const State& state, const WriterStateChange& change) {
-            const auto& doc = state.rows<Document>().at(change.document_id);
-            return {{"id", change.id},
-                    {"at", change.at},
-                    {"kind", label(doc.kind)},
-                    {"number", doc.publication ? doc.publication->id : doc.restore->id},
-                    {"state", change.state},
-                    {"reason", change.reason}};
-        }
-        Json buildFacts(const Changes& facts, const Options& options, const Node& node) {
-            const auto& state = facts.base;
-            const auto& item = node.item;
-            const auto& target = state.get<Target>(item.target_id);
-            const auto& release = state.get<Release>(item.release_id);
-            Json row{{"id", buildKey(state, node)},
-                     {"release", releaseKey(state, release)},
-                     {"target", target.name},
-                     {"distribution", target.name},
-                     {"architecture", target.name},
-                     {"enrolled_at", nullable(item.enrolled_at)},
-                     {"state",
-                      node.waiting                            ? "waiting"
-                      : item.disposition == Disposition::None ? label(item.state)
-                                                              : label(item.disposition)},
-                     {"reason", item.reason},
-                     {"revision", item.selected_revision},
-                     {"published_at", nullptr},
-                     {"attempts", Json::array()},
-                     {"outputs", Json::array()},
-                     {"pending", Json::array()}};
-            if (target.environment) {
-                const auto& env = *target.environment;
-                row["distribution"] = env.value("distribution_label", env.value("distribution", target.name));
-                row["architecture"] = env.value("arch", target.name);
-            }
-            for (const auto binding : pendingProducers(facts, node)) {
-                row["pending"].push_back(
-                    {{"producer", buildKey(state, *binding.producer)},
-                     {"revision", binding.output ? binding.output->request->revision : binding.producer->item.selected_revision},
-                     {"output", binding.output ? Json(binding.output->id) : Json(nullptr)}});
-            }
-            for (const auto* request : node.requests) {
-                Json bindings = Json::array();
-                for (const auto binding : request->bound) {
-                    bindings.push_back({{"producer", buildKey(state, *binding.producer)},
-                                        {"output", binding.output->id},
-                                        {"direct", std::ranges::find(node.dependencies, binding.producer) != node.dependencies.end()}});
-                }
-                for (const auto* attempt : request->document->attempts) {
-                    auto detail = attemptFacts(state, options, *attempt);
-                    detail["revision"] = request->revision;
-                    detail["bound"] = bindings;
-                    row["attempts"].push_back(std::move(detail));
-                }
-                if (const auto* output = request->output) {
-                    Json intervals = Json::array();
-                    for (auto* change : output->availability) {
-                        intervals.push_back({{"id", change->id},
-                                             {"at", change->at},
-                                             {"available", change->available},
-                                             {"publication", nullable(change->publication_id)},
-                                             {"restore", nullable(change->restore_id)}});
-                    }
-                    row["outputs"].push_back({{"id", output->id},
-                                              {"revision", request->revision},
-                                              {"published_at", output->published_at},
-                                              {"effective", output->effective},
-                                              {"changes", std::move(intervals)}});
-                    if (item.selected_revision == request->revision) {
-                        row["published_at"] = output->published_at;
-                    }
-                }
-            }
-            return row;
-        }
-        Json writerFacts(const State& state, const Options& options, const Stored<Attempt>& a) {
-            auto row = attemptFacts(state, options, a);
-            const auto& publication = *a.document->publication;
-            row["number"] = publication.id;
-            row["commit"] = nullable(publication.resulting_commit);
-            row["attempt"] = a.number;
-            row["settled_at"] = nullable(publication.settled_at);
-            row["plan"] = Json::array();
-            std::uint32_t position = 0;
-            for (auto* build : publication.plan) {
-                const auto& plan = state.get<PlanItem>({publication.id, position++});
-                row["plan"].push_back({{"item", buildKey(state, *build->document->request->node)},
-                                       {"attempt", build->id},
-                                       {"result", plan.result ? Json(label(*plan.result)) : Json(nullptr)},
-                                       {"failure", nullable(plan.failure)},
-                                       {"reason", nullable(plan.reason)}});
-            }
-            return row;
-        }
-        Json occupancy(const State& state, const Stored<Attempt>& a) {
-            Json row{{"id", a.id}, {"start", a.dispatched_at}, {"end", nullable(a.completed_at)}, {"kind", label(a.document->kind)}};
-            if (a.document->request) {
-                row["item"] = buildKey(state, *a.document->request->node);
-            }
-            return row;
         }
         bool recent(const Node& n, Time since, bool active) {
             bool include = active && n.item.state != ItemState::Published && n.item.disposition != Disposition::Unsupported;
@@ -184,15 +33,9 @@ namespace coreci {
         }
     } // namespace
 
-    Json timelineRelease(const State& state, const Release& release) {
-        const auto& pkg = state.get<Package>(release.package_id);
-        return {{"id", releaseKey(state, release)},
-                {"repository", state.get<Repository>(pkg.repository_id).name},
-                {"commit", release.source_commit},
-                {"admitted_at", nullable(release.admitted_at)},
-                {"admitted_by", nullable(release.admitted_by)}};
-    }
-    Json timelinePage(const State& state, const Options& options, const Text& scope, const Text& window, Time now) {
+    TimelineWindow timelineWindow(const State& state, const Text& scope, const Text& window, Time now) {
+        TimelineWindow result;
+        result.all = window == "all" && scope == "overview";
         const bool active = window.empty() || window == "active";
         Time since = active ? now - retentionWindow : std::numeric_limits<Time>::min();
         if (!active && window != "all") {
@@ -201,9 +44,13 @@ namespace coreci {
                 throw std::invalid_argument("invalid Timeline window");
             }
         }
+        if (scope == "overview" || scope == "publication") {
+            result.writerSince = since;
+        }
         Changes facts(state);
         const bool windowed = scope == "overview" || scope == "publication" || scope.starts_with("repository/");
-        std::set<Id> releases, seen;
+        auto& releases = result.releases;
+        auto& seen = result.items;
         std::deque<const Node*> queue;
         for (const auto& [id, r] : state.rows<Release>()) {
             const auto& package = state.get<Package>(r.package_id);
@@ -229,14 +76,19 @@ namespace coreci {
                 seen.insert(node->item.id);
             }
         }
-        Json result{{"releases", Json::array()},
-                    {"builds", Json::array()},
-                    {"links", Json::array()},
-                    {"publications", Json::array()},
-                    {"other", Json::array()},
-                    {"slots", options.slots},
-                    {"generated_at", now}};
-        std::map<Id, std::set<const Node*>> parents;
+        std::map<Id, std::set<Id>> children;
+        for (const auto& [id, selection] : state.rows<Selection>()) {
+            if (selection.producer_id) {
+                children[*selection.producer_id].insert(selection.item_id);
+            }
+        }
+        for (const auto& [id, request] : state.rows<Request>()) {
+            for (const auto& binding : request.bound) {
+                if (std::ranges::find(request.node->dependencies, binding.producer) != request.node->dependencies.end()) {
+                    children[binding.producer->item.id].insert(request.item_id);
+                }
+            }
+        }
         Time first = now, last = std::numeric_limits<Time>::min();
         while (!queue.empty()) {
             const Node& n = *queue.front();
@@ -272,59 +124,29 @@ namespace coreci {
             if (n.item.state != ItemState::Published && n.item.state != ItemState::Failed) {
                 last = now;
             }
-            auto build = buildFacts(facts, options, n);
-            build["changes"] = Json::array();
             for (const auto* change : n.history) {
-                build["changes"].push_back(transition(state, *change));
                 first = std::min(first, change->at);
                 last = std::max(last, change->at);
             }
-            result["builds"].push_back(std::move(build));
-            for (auto* child : n.dependents) {
-                auto [entry, added] = parents.try_emplace(child->item.id);
-                if (added) {
-                    entry->second = producers(facts, *child);
+            for (auto child : children[n.item.id]) {
+                if (seen.insert(child).second) {
+                    queue.push_back(state.byId.at(child));
                 }
-                if (entry->second.contains(&n)) {
-                    result["links"].push_back({{"producer", buildKey(state, n)}, {"consumer", buildKey(state, *child)}});
-                    if (seen.insert(child->item.id).second) {
-                        queue.push_back(child);
+            }
+        }
+        result.first = first;
+        result.last = last;
+        for (const auto& [id, a] : state.rows<Attempt>()) {
+            if ((a.document->request && seen.contains(a.document->request->item_id)) ||
+                (a.dispatched_at <= last && a.completed_at.value_or(now) >= first)) {
+                result.attempts.insert(id);
+                if (a.document->publication) {
+                    for (auto* build : a.document->publication->plan) {
+                        result.attempts.insert(build->id);
                     }
                 }
             }
         }
-        for (Id id : releases) {
-            result["releases"].push_back(timelineRelease(state, state.get<Release>(id)));
-        }
-        for (const auto& [id, a] : state.rows<Attempt>()) {
-            if (a.dispatched_at <= last && a.completed_at.value_or(now) >= first) {
-                if (a.document->publication) {
-                    result["publications"].push_back(writerFacts(state, options, a));
-                } else if (!a.document->request || !seen.contains(a.document->request->item_id)) {
-                    result["other"].push_back(occupancy(state, a));
-                }
-            }
-        }
-        auto& history = result["writer_changes"] = Json::array();
-        for (const auto& [id, change] : state.rows<WriterStateChange>()) {
-            if ((change.at >= first && change.at <= last) || ((scope == "overview" || scope == "publication") && change.at >= since)) {
-                history.push_back(writerTransition(state, change));
-            }
-        }
         return result;
-    }
-
-    bool dashboardAttemptChanged(uint64_t columns) {
-        static const auto visible = [] {
-            uint64_t mask{};
-            Attempt::bind([&](unsigned i, std::string_view column, auto) {
-                if (column == "number" || column == "settled" || column == "outcome" || column == "reason" ||
-                    column == "claimed_at" || column == "completed_at" || column == "run_id" || column == "run_state") {
-                    mask |= uint64_t{1} << i;
-                }
-            });
-            return mask;
-        }();
-        return (columns & visible) != 0;
     }
 } // namespace coreci

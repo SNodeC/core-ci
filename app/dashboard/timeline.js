@@ -68,9 +68,7 @@ const Timeline = (() => {
     let scope = "",
         windowValue = "",
         serial = 0,
-        baseline = -1,
         recording = false,
-        buffered = [],
         mounted = false;
     let buildRows = new Map(),
         releaseRows = new Map(),
@@ -111,6 +109,7 @@ const Timeline = (() => {
         releases.forEach(r=>add(r.admitted_at));
         for (const b of rows) {
             add(b.enrolled_at);
+            for (const c of b.selections) { add(c.bound_at); }
             for (const c of b.changes) { add(c.at); }
             for (const a of b.attempts) {
                 [a.dispatched_at,a.claimed_at,a.completed_at,a.retry?.acted_at,a.acknowledge?.acted_at].forEach(add);
@@ -122,13 +121,19 @@ const Timeline = (() => {
                 }
             }
         }
+        const buildTimes = [...all].sort((a,b)=>a-b);
+        const first = buildTimes[0] ?? asOf, last = active ? asOf : buildTimes.at(-1);
+        const since = windowValue==="active" ? asOf-7*86400 : windowValue==="all" ? -Infinity : Number(windowValue);
         for (const p of publications.values()) {
-            if (scope === "overview" || p.plan.some((item) => scopeIds.has(item.item))) {
+            const overlaps = p.dispatched_at<=last && (p.completed_at ?? asOf)>=first;
+            if ((scope==="overview" && overlaps) || p.plan.some(item=>scopeIds.has(item.item))) {
                 [p.dispatched_at,p.claimed_at,p.completed_at,p.settled_at].forEach(add);
             }
         }
         for (const change of writerChanges.values()) {
-            if (scope==="overview" || scope==="publication") { add(change.at); }
+            if ((scope==="overview" || scope==="publication") && (change.at>=since || (change.at>=first && change.at<=last))) {
+                add(change.at);
+            }
         }
         steps = [...all].sort((a, b) => a - b);
         lower = steps[0] ?? asOf;
@@ -245,7 +250,11 @@ const Timeline = (() => {
     function producersAt(b, t) {
         const attempt = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
         const blocker = factAt(b,t)?.blocker;
-        const selected = attempt ? attempt.bound.filter(d=>d.direct) : b.pending;
+        const choices = new Map();
+        if (!attempt) {
+            for (const c of b.selections) { if (c.bound_at<=t) { choices.set(c.prerequisite,c); } }
+        }
+        const selected = attempt ? attempt.bound.filter(d=>d.direct) : [...choices.values()].filter(c=>c.producer);
         return !attempt && blocker && !selected.some(d=>d.producer===blocker) ? [...selected,{producer:blocker}] : selected;
     }
     function ready(p, dep, t) {
@@ -563,7 +572,7 @@ const Timeline = (() => {
         const item = byId.get(b.id), shown = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
         const revision = scope.startsWith("build/") && splitRoute()[4];
         syncRows(host,["retry","acknowledge"],identity,createTag("button"),(node,name)=>{
-            const enabled = stateAt(b,t)==="Failed" && shown && shown.id===b.changes.at(-1)?.attempt && shown.number===item?.attempt && shown.revision===item.revision &&
+            const enabled = live && stateAt(b,t)==="Failed" && shown && shown.id===b.changes.at(-1)?.attempt && shown.number===item?.attempt && shown.revision===item.revision &&
                 (!revision || Number(revision)===shown.revision) && item.actions?.includes(name);
             writeText(node,name==="retry" ? "Retry" : "Acknowledge");
             node.className="mini-btn";
@@ -666,7 +675,7 @@ const Timeline = (() => {
             const beforeHistory = !current && !(t<build.enrolled_at);
             const stamp = (at,legacy=false)=>when(at,t,beforeHistory || legacy ? "unavailable" : "—",timeFact);
             const past = build.attempts.findLast(a=>a.outcome==="built" && a.completed_at<=t);
-            const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target] ?? currentBuild?.previous_seconds) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
+            const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target]) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
             syncRows($("tl-counts"),[["Admitted",stamp(releaseRows.get(build.release)?.admitted_at,true)],["Queued",stamp(recordedState(queue)==="Queued" ? queue.at : null,Boolean(attempt))],
                 ["Dispatched",stamp(attempt?.dispatched_at)],["Claimed",stamp(attempt?.claimed_at)],["Finished",stamp(attempt?.completed_at)],
                 ["Published",stamp(build.changes.findLast(c=>recordedState(c)==="Published" && c.at<=t)?.at)],
@@ -1121,7 +1130,7 @@ const Timeline = (() => {
     }
     function loadHistory(history) {
         buildRows = mapRows(history.builds);
-        releaseRows = mapRows([...Object.values(snapshot.timeline_releases), ...history.releases]);
+        releaseRows = mapRows(history.releases);
         publications = mapRows(history.publications);
         writerChanges = mapRows(history.writer_changes || []);
         other = mapRows(history.other);
@@ -1133,47 +1142,19 @@ const Timeline = (() => {
             scopeParents.get(consumer).add(producer);
         }
     }
-    function applyPatch(delta) {
-        for (const edit of Object.values(delta.items || {})) {
-            if (edit.timeline) {
-                const b = {...edit.timeline,changes:buildRows.get(edit.timeline.id)?.changes || []};
-                buildRows.set(b.id, b);
-                scopeParents.set(b.id, new Set(b.parents));
-            }
+    let pendingHistory;
+    function merge() {
+        if (pendingHistory?.token===serial && pendingHistory.data.version<=snapshot.version) {
+            rowStore.apply(pendingHistory.data.rows,true);
+            projectRows();
+            show(pendingHistory.w);
+            pendingHistory=null;
         }
-        for (const [id,changes] of Object.entries(delta.timeline_changes || {})) {
-            const b = buildRows.get(id);
-            if (b) { const last = b.changes.at(-1)?.id || 0; b.changes.push(...Object.values(changes).filter(c=>c.id>last).sort((a,b)=>a.id-b.id)); }
-        }
-        for (const [field, map] of [
-            ["timeline_releases", releaseRows],
-            ["timeline_publications", publications],
-            ["timeline_writer_changes", writerChanges],
-            ["timeline_slots", other],
-        ]) {
-            for (const row of Object.values(delta[field] || {})) {
-                map.set(row.id, row);
-            }
-        }
-    }
-    function merge(delta, initial) {
-        if (scope && initial) {
-            recording = false;
-            buffered = [];
-            fetchHistory(++serial,windowValue);
-        } else if (scope && !recording) {
-            buffered.push(delta);
-        } else if (
-            scope &&
-            (initial || delta.version > baseline) &&
-            (delta.declarations || Object.keys(delta).some((k) => k.startsWith("timeline_")) ||
-                Object.values(delta.items || {}).some((row) => row.timeline))
-        ) {
+        if (scope && recording) {
             const full = left <= lower && right >= upper;
             const followFirstBuild = !rows.length && !parameter("t");
-            applyPatch(delta);
-            baseline = delta.version;
-            asOf = delta.generated_at;
+            loadHistory(pageHistory);
+            asOf = snapshot.generated_at;
             index();
             live ||= followFirstBuild && active;
             if (live) {
@@ -1187,19 +1168,10 @@ const Timeline = (() => {
             structure(true);
         }
     }
-    function show(data, w) {
-        loadHistory(data);
-        cap = data.slots;
-        asOf = data.generated_at;
-        baseline = data.version;
-        for (const d of buffered) {
-            if (d.version > baseline) {
-                applyPatch(d);
-                asOf = d.generated_at;
-                baseline = d.version;
-            }
-        }
-        buffered = [];
+    function show(w) {
+        loadHistory(pageHistory);
+        cap=snapshot.capacity;
+        asOf=snapshot.generated_at;
         index();
         const t = parameter("t"),
             view = parameter("range")?.split(",").map(Number),
@@ -1251,11 +1223,16 @@ const Timeline = (() => {
                 throw Error("Timeline unavailable (" + response.status + ")");
             }
             const data = await response.json();
-            if (token === serial && scope === "overview") {
-                await Promise.all([...new Set(data.releases.map((r) => r.repository))].map(repository));
-            }
-            if (token === serial) {
-                show(data, w);
+            if (token===serial && data.run===snapshot.run) {
+                // Older history fills missing rows. Commits already received keep their values.
+                if (data.version>snapshot.version) {
+                    pendingHistory={data,token,w};
+                } else {
+                    rowStore.apply(data.rows,true);
+                    projectRows();
+                    show(w);
+                    render();
+                }
             }
         } catch (e) {
             if (token === serial) {
@@ -1275,7 +1252,7 @@ const Timeline = (() => {
             windowValue = w;
             $("tl-matrix").parentElement.style.height = "";
             recording = false;
-            buffered = [];
+            pendingHistory=null;
             selection = null;
             const host = $("timeline");
             host.hidden = !scope;
@@ -1305,5 +1282,5 @@ const Timeline = (() => {
             }
         }
     }
-    return { open, merge, tick, refresh() { if (recording) { dirty=true; paint(); } } };
+    return { open, merge, tick, reload() { if (scope) { recording=false; pendingHistory=null; fetchHistory(++serial,windowValue); } }, refresh() { if (recording) { dirty=true; paint(); } } };
 })();

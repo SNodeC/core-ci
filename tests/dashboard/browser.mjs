@@ -171,12 +171,12 @@ try {
     if (publicationId) {
         const failed = await evaluate('$("attention").querySelector("a").hash');
         await route(failed);
+        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         await waitFor('$("build-actions").querySelector("[data-key=acknowledge]")?.getAttribute("aria-disabled")==="false"');
         await evaluate('$("first").click()');
         const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
-        const displayed = await evaluate('document.querySelector(".tl-cell")?.dataset.state');
-        assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),displayed==="Failed" ? "false" : "true");
-        if (displayed!=="Failed") { assert.equal(await evaluate(disabled+'.title'),"acts on the current attempt — return to Live"); }
+        assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),"true");
+        assert.equal(await evaluate(disabled+'.title'),"acts on the current attempt — return to Live");
         await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("liveTag").hidden');
         await evaluate(disabled+'.click()');
@@ -186,7 +186,7 @@ try {
     }
     await evaluate('$("back").click();$("speed").value="10";$("speed").dispatchEvent(new Event("change"));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));$("back").click()');
     assert.equal(await evaluate('$("speed").value'),"10");
-    await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+2),data:"{}"}))');
+    await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:snapshot.run+":"+(snapshot.version+2),data:"{}"}))');
     await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');
     await waitFor('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length===historyBeforeReconnect+1');
     assert.equal(await evaluate('$("speed").value'),"10");

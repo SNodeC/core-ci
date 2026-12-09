@@ -15,7 +15,7 @@ namespace {
         Options options;
         Scheduler scheduler;
         State state;
-        Json* dashboardChanges{};
+        Json* changedRows{};
         Time now = 123456;
         Json declarations = Json::object(), tags = Json::array();
         Json target{{"id", "native"},
@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 22, "fixture"});
+            initial.put(Control{controlName, 23, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -46,11 +46,12 @@ namespace {
             if (result.code < 400) {
                 change.finish(now);
                 change.apply(state);
-                if (dashboardChanges && change.changed()) {
-                    Json patch;
-                    dashboardRows(patch, state, &change);
-                    if (patch.contains("items")) {
-                        dashboardChanges->update(patch.at("items"));
+                if (changedRows && change.changed()) {
+                    const auto delta = persistence::rowChanges(change);
+                    for (const auto& [table, records] : delta.items()) {
+                        for (const auto& record : records) {
+                            (*changedRows)[table].push_back(record);
+                        }
                     }
                 }
             }
@@ -352,6 +353,23 @@ namespace {
         CHECK_EQ(s.scheduler.report(late, "build", op.at("operation"), Report(fields), s.now++).code, 409);
         CHECK(!late.durable());
     }
+    Text nodeName(const State& state, Id item) {
+        const auto* node = state.byId.at(item);
+        return node->package.name + "/" + node->version.text() + "/" + state.get<Target>(node->item.target_id).name;
+    }
+    Json scopeHistory(const Scenario& s, const Text& scope) {
+        const auto window = timelineWindow(s.state, scope, "all", s.now);
+        Json history = Json::array();
+        for (auto record : persistence::rowSnapshot(s.state, window, false)["rows"].value("item_state_changes", Json::array())) {
+            auto change = record.at(1);
+            change["id"] = record.at(0).at(0);
+            if (!change.at("blocker_id").is_null()) {
+                change["blocker"] = nodeName(s.state, change.at("blocker_id"));
+            }
+            history.push_back(std::move(change));
+        }
+        return history;
+    }
     void timelineScope() {
         Scenario s(2, 0);
         s.add("consumer", {"left", "right"});
@@ -359,26 +377,30 @@ namespace {
         s.add("right", {});
         s.load();
         const auto timeline = [&](const Text& scope, const Text& window = "all") {
-            return timelinePage(s.state, s.options, scope, window, s.now);
+            return timelineWindow(s.state, scope, window, s.now);
         };
-        for (auto producer : {"left", "right"}) {
-            const auto view = timeline("build/" + Text(producer) + "/1.0.0/native");
-            CHECK_EQ(view.at("builds").size(), 2U);
-            const auto& build = *std::ranges::find_if(view.at("builds"), [&](const Json& row) {
-                return row.at("id") == Text(producer) + "/1.0.0/native";
-            });
-            const auto& changes = build.at("changes");
-            CHECK_EQ(changes.at(changes.size() - 2).at("disposition"), "queued");
-            CHECK_EQ(changes.back().at("state"), "processing");
-            CHECK_EQ(changes.at(changes.size() - 2).at("at"), build.at("attempts").front().at("dispatched_at"));
-            CHECK_EQ(view.at("links"),
-                     Json::array({{{"producer", Text(producer) + "/1.0.0/native"}, {"consumer", "consumer/1.0.0/native"}}}));
+        for (const Text producer : {"left", "right"}) {
+            const auto view = timeline("build/" + producer + "/1.0.0/native");
+            CHECK_EQ(view.items.size(), 2U);
+            for (Id id : view.items) {
+                const auto& node = *s.state.byId.at(id);
+                if (node.package.name == producer) {
+                    const auto& changes = node.history;
+                    CHECK_EQ(changes.at(changes.size() - 2)->disposition, "queued");
+                    CHECK_EQ(changes.back()->state, "processing");
+                    CHECK_EQ(changes.at(changes.size() - 2)->at, s.state.get<Attempt>(*node.item.attempt_id).dispatched_at);
+                } else {
+                    CHECK_EQ(node.package.name, "consumer");
+                    const auto* selection = node.selections.at(producer);
+                    CHECK_EQ(nodeName(s.state, *selection->producer_id), producer + "/1.0.0/native");
+                    CHECK(selection->bound_at <= s.now);
+                }
+            }
         }
-        CHECK_EQ(timeline("release/consumer/1.0.0").at("builds").size(), 1U);
+        CHECK_EQ(timeline("release/consumer/1.0.0").items.size(), 1U);
         const auto all = timeline("overview");
-        CHECK_EQ(all.at("builds").size(), 3U);
-        CHECK_EQ(all.at("links").size(), 2U);
-        CHECK(timeline("overview", "9999999999").at("releases").empty());
+        CHECK_EQ(all.items.size(), 3U);
+        CHECK(timeline("overview", "9999999999").releases.empty());
         auto sources = Changes(s.state);
         CHECK_EQ(s.scheduler.admit(sources, "example/left", "v2.0.0", "sha", "operator").code, 200);
         CHECK_EQ(sources.delta<Release>().size(), 1U);
@@ -400,7 +422,7 @@ namespace {
         update.finish(++s.now);
         CHECK_EQ(update.delta<ItemStateChange>().size(), 1U);
         update.apply(s.state);
-        auto history = timeline("build/left/2.0.0/native").at("builds").front().at("changes");
+        auto history = scopeHistory(s, "build/left/2.0.0/native");
         CHECK_EQ(history.back().at("state"), label(item.state));
         CHECK_EQ(history.back().at("disposition"), "blocked");
         CHECK_EQ(history.back().at("at"), s.now);
@@ -412,8 +434,8 @@ namespace {
         for (const auto name : {"at", "state", "disposition", "reason"}) {
             CHECK_EQ(recorded.at(1).at(name), history.back().at(name));
         }
-        for (const auto& r : all.at("releases")) {
-            CHECK_EQ(r.at("admitted_by"), "reconcile");
+        for (Id id : all.releases) {
+            CHECK_EQ(*s.state.get<Release>(id).admitted_by, "reconcile");
         }
     }
     void waitingProducerHistory() {
@@ -423,20 +445,35 @@ namespace {
         s.load();
         const auto scope = "build/consumer/1.0.0/native";
         const auto history = [&] {
-            return timelinePage(s.state, s.options, scope, "all", s.now).at("builds").front().at("changes");
+            return scopeHistory(s, scope);
         };
         const auto first = history().back();
         CHECK_EQ(first.at("disposition"), "waiting");
         CHECK_EQ(first.at("blocker"), "producer/1.0.0/native");
         CHECK_EQ(s.apply([&](Changes& tx) {
-                     return s.scheduler.admit(tx, "example/producer", "v2.0.0", "sha", "operator");
-                 }).code,
+                      return s.scheduler.admit(tx, "example/producer", "v2.0.0", "sha", "operator");
+                  }).code,
                  200);
         s.turn();
         const auto second = history().back();
         CHECK_EQ(second.at("disposition"), first.at("disposition"));
         CHECK_EQ(second.at("blocker"), "producer/2.0.0/native");
         CHECK(second.at("id") > first.at("id"));
+        const auto oldRoot = timelineWindow(s.state, "build/producer/1.0.0/native", "all", s.now);
+        CHECK(oldRoot.items.contains(second.at("item_id").get<Id>()));
+        const auto snapshot = persistence::rowSnapshot(s.state, oldRoot, false);
+        std::vector<Text> producers;
+        for (const auto& entry : snapshot.at("rows").at("prerequisite_selections")) {
+            const auto& row = entry.at(1);
+            if (row.at("item_id") == second.at("item_id") && !row.at("producer_id").is_null()) {
+                CHECK_EQ(row.at("prerequisite"), "producer");
+                producers.push_back(nodeName(s.state, row.at("producer_id")));
+            }
+        }
+        CHECK_EQ(producers, (std::vector<Text>{"producer/1.0.0/native", "producer/2.0.0/native"}));
+        const auto count = s.state.rows<Selection>().size();
+        s.turn();
+        CHECK_EQ(s.state.rows<Selection>().size(), count);
     }
     void newestFailedPrerequisite() {
         Scenario s(4, 0);
@@ -465,7 +502,7 @@ namespace {
                  200);
         s.turn();
         const auto last = [&] {
-            return timelinePage(s.state, s.options, "build/" + consumer, "all", s.now).at("builds").front().at("changes").back();
+            return scopeHistory(s, "build/" + consumer).back();
         };
         CHECK_EQ(last().at("blocker"), "snodec/4.2.2/" + target);
         std::map<Text, Id> attempts;
@@ -500,13 +537,13 @@ namespace {
                   }).code,
                  200);
         const auto window = [&](Time now, const Text& choice) {
-            return timelinePage(s.state, s.options, "repository/example/pkg", choice, now).at("releases");
+            return timelineWindow(s.state, "repository/example/pkg", choice, now).releases;
         };
         CHECK_EQ(window(published + retentionWindow, "active").size(), 2U);
         const auto recent = window(published + retentionWindow + 1, "active");
         CHECK_EQ(recent.size(), 1U);
-        CHECK_EQ(recent.front().at("id"), "pkg/2.0.0");
-        CHECK_EQ(recent.front().at("admitted_by"), "webhook");
+        CHECK_EQ(s.state.get<Release>(*recent.begin()).version, "2.0.0");
+        CHECK_EQ(*s.state.get<Release>(*recent.begin()).admitted_by, "webhook");
         CHECK_EQ(window(published + retentionWindow + 1, "all").size(), 2U);
     }
     void failureAttention() {
@@ -563,9 +600,11 @@ namespace {
         CHECK_EQ(acknowledge(1), 409);
         const auto history = itemHistory(s.state, item).at("attempts");
         CHECK_EQ(history.size(), 2U);
-        CHECK_EQ(std::ranges::count_if(history, [](const Json& attempt) {
-                     return attempt.value("acknowledged", false);
-                 }), 1);
+        CHECK_EQ(std::ranges::count_if(history,
+                                       [](const Json& attempt) {
+                                           return attempt.value("acknowledged", false);
+                                       }),
+                 1);
     }
     void replacementPublication() {
         Scenario s(2, 0);
@@ -576,8 +615,8 @@ namespace {
         other["id"] = "other";
         const Json platforms{{"native", s.target}, {"other", other}};
         CHECK_EQ(s.apply([&](Changes& tx) {
-                     return s.scheduler.declarations(tx, platforms, s.declarations, s.tags);
-                 }).code,
+                      return s.scheduler.declarations(tx, platforms, s.declarations, s.tags);
+                  }).code,
                  200);
         s.turn();
         for (Id attempt : {1, 2}) {
@@ -586,16 +625,15 @@ namespace {
             s.complete(attempt);
         }
         CHECK_EQ(s.apply([&](Changes& tx) {
-                     return s.scheduler.admit(tx, "example/pkg", "v1.10.0", std::string(40, 'b'));
-                 }).code,
+                      return s.scheduler.admit(tx, "example/pkg", "v1.10.0", std::string(40, 'b'));
+                  }).code,
                  200);
         s.turn();
         const Id native = Json::parse(s.op(3).at("body").get<Text>()).at("target").at("id") == "native" ? 3 : 4;
         const auto checkFailures = [&](bool published) {
-            Json snapshot;
-            dashboardRows(snapshot, s.state, nullptr);
+            auto items = repositoryPage(s.state, "example/pkg");
             unsigned failed{};
-            for (const auto& row : snapshot.at("items")) {
+            for (const auto& row : items) {
                 if (row.at("stage") == "failed") {
                     ++failed;
                     CHECK_EQ(row.at("attention"), !published || row.at("id") != "pkg/1.9.0/native");
@@ -612,16 +650,15 @@ namespace {
         s.build(native);
         checkFailures(false);
         Json changed = Json::object();
-        s.dashboardChanges = &changed;
+        s.changedRows = &changed;
         s.publish(5);
-        s.dashboardChanges = nullptr;
+        s.changedRows = nullptr;
         checkFailures(true);
-        CHECK(std::ranges::any_of(changed, [](const Json& row) {
-            return row.at("id") == "pkg/1.9.0/native" && row.value("superseded_by", Text()) == "pkg/1.10.0/native";
-        }));
-        CHECK(std::ranges::none_of(changed, [](const Json& row) {
-            return row.at("id") == "pkg/1.9.0/other";
-        }));
+        CHECK(changed.contains("outputs"));
+        for (const auto& record : changed.at("outputs")) {
+            CHECK_EQ(s.state.rows<Output>().at(record.at(0).at(0)).request->node->item.target_id,
+                     s.state.rows<Attempt>().at(native).document->request->node->item.target_id);
+        }
     }
     void newerPublicationSupersedesBlockedItem() {
         Scenario s(2, 0);
@@ -647,14 +684,13 @@ namespace {
         s.build(2);
         CHECK_EQ(older().at("attention"), true);
         Json changed = Json::object();
-        s.dashboardChanges = &changed;
+        s.changedRows = &changed;
         s.publish(3);
         CHECK_EQ(older().at("stage"), "blocked");
         CHECK_EQ(older().at("superseded_by"), "consumer/2.0.0/native");
         CHECK_EQ(older().at("attention"), false);
-        CHECK(std::ranges::any_of(changed, [](const Json& row) {
-            return row.at("id") == "consumer/1.0.0/native" && !row.at("attention").get<bool>();
-        }));
+        CHECK(changed.contains("outputs"));
+        CHECK_EQ(s.state.rows<Output>().at(changed.at("outputs").back().at(0).at(0)).request->node->version.text(), "2.0.0");
     }
     void writerFence() {
         Scenario s(3, 0);
@@ -755,10 +791,10 @@ namespace {
         CHECK_EQ(history.at("attempts").size(), 2U);
         CHECK_EQ(history.at("entries").size(), 1U);
         for (auto version : {"1.0.0", "2.0.0"}) {
-            const auto tree = timelinePage(s.state, s.options, "release/sdk/" + Text(version), "all", s.now);
-            CHECK_EQ(std::ranges::count_if(tree.at("builds"),
-                                           [](const auto& b) {
-                                               return b.at("id") == "client/1.0.0/native";
+            const auto tree = timelineWindow(s.state, "release/sdk/" + Text(version), "all", s.now);
+            CHECK_EQ(std::ranges::count_if(tree.items,
+                                           [&](Id id) {
+                                               return nodeName(s.state, id) == "client/1.0.0/native";
                                            }),
                      1);
         }
@@ -1182,11 +1218,11 @@ int main() {
     graph.load();
     CHECK_EQ(graph.state.rows<Item>(), std::get<Rows<Item>>(committed));
     CHECK_EQ(graph.state.rows<Request>().size(), 3U);
-    Json snapshot;
-    dashboardRows(snapshot, graph.state, nullptr);
-    CHECK_EQ(snapshot.at("release_sizes").at("consumer/1.0.0"), 1);
-    CHECK_EQ(snapshot.at("repo_sizes").at("example/consumer"), 1);
-    CHECK_EQ(snapshot.at("platforms").at("native").at("distribution_label"), "Renamed distribution");
+    const auto full = timelineWindow(graph.state, "overview", "all", graph.now);
+    const auto snapshot = persistence::rowSnapshot(graph.state, full, true);
+    CHECK_EQ(timelineWindow(graph.state, "release/consumer/1.0.0", "all", graph.now).items.size(), 1U);
+    CHECK_EQ(timelineWindow(graph.state, "repository/example/consumer", "all", graph.now).items.size(), 1U);
+    CHECK_EQ(snapshot.at("rows").at("targets").front().at(1).at("environment").at("distribution_label"), "Renamed distribution");
     graph.target["runner"] = "new-host";
     graph.load();
     CHECK_EQ(graph.state.rows<Item>(), std::get<Rows<Item>>(committed));

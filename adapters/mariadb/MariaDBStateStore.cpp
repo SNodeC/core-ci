@@ -75,7 +75,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',22)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',23)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -87,12 +87,13 @@ namespace coreci::mariadb {
                         });
                     } else if (present.size() + !present.contains(DispatchChange::table) + !present.contains(AttemptAction::table) +
                                        !present.contains(AvailabilityChange::table) + !present.contains(ItemStateChange::table) +
-                                       !present.contains(WriterStateChange::table) ==
+                                       !present.contains(WriterStateChange::table) + !present.contains(Selection::table) ==
                                    expected.size() &&
                                std::ranges::all_of(expected, [this](const auto& table) {
                                    return table.name == DispatchChange::table || table.name == AttemptAction::table ||
                                           table.name == AvailabilityChange::table || table.name == ItemStateChange::table ||
-                                          table.name == WriterStateChange::table || present.contains(table.name);
+                                          table.name == WriterStateChange::table || table.name == Selection::table ||
+                                          present.contains(table.name);
                                })) {
                         client.query(
                             "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
@@ -181,7 +182,8 @@ namespace coreci::mariadb {
                             });
                         });
             });
-        } else if (version == "21" && present.size() + !present.contains(WriterStateChange::table) == persistence::tables().size()) {
+        } else if (version == "21" && present.size() + !present.contains(WriterStateChange::table) + !present.contains(Selection::table) ==
+                                          persistence::tables().size()) {
             createSchema(schema.find("CREATE TABLE IF NOT EXISTS writer_state_changes"), [this, done] {
                 execute("INSERT INTO writer_state_changes (id,document_id,at,state,reason) "
                         "SELECT (SELECT COALESCE(MAX(id),0) FROM item_state_changes) + ROW_NUMBER() OVER (ORDER BY document_id),"
@@ -194,12 +196,18 @@ namespace coreci::mariadb {
                             });
                         });
             });
-        } else if (version == "22" && present.size() == persistence::tables().size()) {
+        } else if (version == "22") {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS prerequisite_selections"), [this, done] {
+                execute("UPDATE control SET version=23 WHERE name='scheduler' AND version=22", [this, done] {
+                    load(done);
+                });
+            });
+        } else if (version == "23" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 22 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 23 scheduler control row"});
         }
     }
 
