@@ -210,6 +210,16 @@ wrong and keep their state and count, marked as acknowledged. Existing attempt
 acknowledgements remain recorded and visible in history; an upgrade turns an
 acknowledgement of an item's current failed attempt into an acknowledgement of its
 current state record with the same time and operator.
+Owner amendment (10 December 2026, local time and Timeline track): The dashboard
+shows every time in the browser's local time zone and names that zone; the time control
+and its inputs use it too. MariaDB, the stream, the REST endpoints and shared URLs keep
+UTC epoch seconds. The Timeline track spans from the start of the recorded history to
+the end of the shown history and stretches and shrinks with a scroll-zoom bar: dragging
+its thumb scrolls, dragging its ends zooms. The plain vertical wheel scrolls the page;
+horizontal swipes and Shift+wheel scroll the track; pinch and Ctrl or Cmd+wheel zoom
+around the pointer; click-drag pans; a click sets the cursor; double-click or Shift+Z
+fits the whole history; End returns to Live. The track marks where recorded build-state
+history starts; before it, counts read unknown and never count as failed or waiting.
 
 ---
 
