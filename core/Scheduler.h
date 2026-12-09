@@ -31,7 +31,6 @@ namespace coreci {
     std::vector<Bound> pendingProducers(const Changes&, const Node&);
     Json timelineRelease(const State& state, const Release& release);
     Json timelinePage(const State&, const Options&, const Text& scope, const Text& window, Time now);
-    void timelinePatch(Json&, const State&, const Changes&, const Options&);
     constexpr Time retentionWindow = 7 * 86400;
     using Plan = std::vector<const Stored<Attempt>*>;
     using Retirements = std::vector<const Stored<Output>*>;

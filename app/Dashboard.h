@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <core/timer/Timer.h>
+#include <deque>
 #include <set>
 namespace coreci::app {
     class Dashboard {
@@ -37,13 +38,15 @@ namespace coreci::app {
             std::chrono::steady_clock::time_point checked;
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
             bool snapshot = true;
-            Id sequence{}, through{};
+            Id through{};
             bool open() const;
             void close();
         };
         void keepAlive();
         void revalidate();
-        void sendState(Stream& stream, const Text& patch = {}) const;
+        void sendState(Stream& stream) const;
+        void publish(Json data);
+        void flush();
         void schedule();
         void removeClosedStreams();
         static void armExpiry(const std::shared_ptr<Stream>& stream);
@@ -58,7 +61,10 @@ namespace coreci::app {
         core::timer::Timer heartbeat, authentication;
         std::optional<core::timer::Timer> update;
         std::string loadError;
-        Json pending;
+        const Text run;
+        std::deque<Text> history;
+        std::size_t historyBytes{};
+        bool discoveryReady{};
         Id version{};
     };
 } // namespace coreci::app

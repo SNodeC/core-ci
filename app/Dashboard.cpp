@@ -3,10 +3,13 @@
 #include "Http.h"
 #include "auth/OAuth2CallbackHandler.h"
 #include "core/file/FileReader.h"
+#include "persistence/StateSql.h"
 #include "web/http/MimeTypes.h"
 #include "web/http/server/SocketContext.h"
 
+#include <charconv>
 #include <fcntl.h>
+#include <openssl/rand.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -16,6 +19,13 @@ namespace coreci::app {
         using Timer = core::timer::Timer;
         using WallClock = std::chrono::system_clock;
 
+        Text runId() {
+            unsigned char bytes[16];
+            if (RAND_bytes(bytes, sizeof(bytes)) != 1) {
+                throw std::runtime_error("cannot generate dashboard run id");
+            }
+            return hex(bytes, sizeof(bytes));
+        }
         void result(const Dashboard::Res& res, int status, const std::string& message) {
             res->status(status).set("Cache-Control", "no-store").json({{"message", message}, {"error", status >= 400}});
         }
@@ -28,7 +38,7 @@ namespace coreci::app {
             }
             return fd;
         }
-        constexpr const char* files[] = {"index.html", "style.css", "app.js", "timeline.js"};
+        constexpr const char* files[] = {"index.html", "style.css", "rows.js", "app.js", "timeline.js"};
         void asset(const Dashboard::Res& res, const std::string& directory, const std::string& name, const std::string& type) {
             const auto allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
             if (directory.empty() || name.empty() || name.front() == '.' || name.find_first_not_of(allowed) != std::string::npos) {
@@ -62,7 +72,8 @@ namespace coreci::app {
         , reload(std::move(reload))
         , admit(std::move(admit))
         , heartbeat(Timer::intervalTimer(std::bind_front(&Dashboard::keepAlive, this), 30))
-        , authentication(Timer::intervalTimer(std::bind_front(&Dashboard::revalidate, this), 1)) {
+        , authentication(Timer::intervalTimer(std::bind_front(&Dashboard::revalidate, this), 1))
+        , run(runId()) {
     }
     Dashboard::~Dashboard() {
         heartbeat.cancel();
@@ -90,56 +101,64 @@ namespace coreci::app {
     void Dashboard::failed(const std::string& message) {
         if (loadError != message) {
             loadError = message;
-            pending["load_error"] = message;
-            schedule();
+            publish({{"load_error", message}});
         }
     }
     void Dashboard::changed(const Changes* changes) {
-        removeClosedStreams();
-        if (!streams.empty() && changes) {
-            Json delta;
-            dashboardRows(delta, changes->base, changes);
-            timelinePatch(delta, changes->base, *changes, queue.scheduler().options());
-            if (!delta.empty()) {
-                for (auto& [key, value] : delta.items()) {
-                    if (key == "timeline_order" && pending.contains(key)) {
-                        pending[key].insert(pending[key].end(), value.begin(), value.end());
-                    } else if (!value.is_object() || !pending.contains(key)) {
-                        pending[key] = std::move(value);
-                    } else if (key == "timeline_changes") {
-                        pending[key].update(value, true);
-                    } else {
-                        for (auto& [id, row] : value.items()) {
-                            auto& prior = pending[key][id];
-                            if (key == "items" && prior.contains("timeline") && !row.contains("timeline")) {
-                                row["timeline"] = std::move(prior["timeline"]);
-                            }
-                            prior = std::move(row);
-                        }
-                    }
-                }
-                schedule();
+        if (changes) {
+            Json patch;
+            auto rows = persistence::rowChanges(*changes);
+            if (!rows.empty()) {
+                patch["rows"] = std::move(rows);
             }
-        } else if (!changes) {
+            const bool ready = changes->base.recovered && !changes->base.rows<Repository>().empty();
+            if (std::exchange(discoveryReady, ready) != ready) {
+                patch["discovery_ready"] = ready;
+            }
+            if (!patch.empty()) {
+                publish(std::move(patch));
+            }
+        } else {
+            // A reload can follow an uncertain database commit.
+            ++version;
+            history.clear();
+            historyBytes = 0;
             for (const auto& stream : streams) {
                 stream->snapshot = true;
             }
             schedule();
         }
     }
+    void Dashboard::publish(Json data) {
+        data["version"] = ++version;
+        data["generated_at"] = now();
+        auto frame = "event: patch\ndata: " + data.dump() + "\nid: " + run + ":" + std::to_string(version) + "\n\n";
+        historyBytes += frame.size();
+        history.push_back(std::move(frame));
+        constexpr std::size_t limit = 1024 * 1024;
+        if (historyBytes > limit) {
+            // Deliver before eviction, including a single transaction larger than the retention budget.
+            flush();
+            while (historyBytes > limit) {
+                historyBytes -= history.front().size();
+                history.pop_front();
+            }
+        } else {
+            schedule();
+        }
+    }
+    void Dashboard::flush() {
+        removeClosedStreams();
+        for (const auto& stream : streams) {
+            sendState(*stream);
+        }
+    }
     void Dashboard::schedule() {
-        ++version;
         if (!update && !streams.empty()) {
             update.emplace(Timer::singleshotTimer(
                 [this] {
                     update.reset();
-                    removeClosedStreams();
-                    pending["version"] = version;
-                    pending["generated_at"] = now();
-                    const auto patch = std::exchange(pending, Json()).dump();
-                    for (const auto& stream : streams) {
-                        sendState(*stream, patch);
-                    }
+                    flush();
                 },
                 0.25));
         }
@@ -231,6 +250,16 @@ namespace coreci::app {
                 req->getAttribute<UserContext>([&](const auto& user) {
                     stream->user = user;
                 });
+                const auto token = req->get("Last-Event-ID");
+                if (token.starts_with(run + ":")) {
+                    const auto end = token.data() + token.size();
+                    Id requested{};
+                    const auto parsed = std::from_chars(token.data() + run.size() + 1, end, requested);
+                    if (parsed.ec == std::errc{} && parsed.ptr == end && requested <= version && version - requested <= history.size()) {
+                        stream->through = requested;
+                        stream->snapshot = false;
+                    }
+                }
                 stream->checked = std::chrono::steady_clock::now();
                 streams.push_back(stream);
                 res->getSocketContext()->setOnDisconnected([weak = std::weak_ptr(stream)] {
@@ -340,7 +369,7 @@ namespace coreci::app {
             }
         }
     }
-    void Dashboard::sendState(Stream& stream, const Text& patch) const {
+    void Dashboard::sendState(Stream& stream) const {
         if (stream.user.expiresAt <= WallClock::now()) {
             stream.close();
         } else if (stream.authorization != Auth::Accepted) {
@@ -357,12 +386,15 @@ namespace coreci::app {
                            {"version", version},
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
-                dashboardRows(model, *state, nullptr);
-                frame = "event: snapshot\ndata: " + model.dump();
+                model["discovery_ready"] = state->recovered && !state->rows<Repository>().empty();
+                model.update(persistence::rowSnapshot(*state));
+                frame = "event: snapshot\ndata: " + model.dump() + "\nid: " + run + ":" + std::to_string(version) + "\n\n";
             } else {
-                frame = "event: patch\ndata: " + patch;
+                for (auto index = history.size() - (version - stream.through); index < history.size(); ++index) {
+                    frame += history[index];
+                }
             }
-            stream.res->sendFragment(frame + "\nid: " + std::to_string(++stream.sequence) + "\n\n");
+            stream.res->sendFragment(frame);
             stream.through = version;
             stream.snapshot = false;
         }

@@ -74,6 +74,76 @@ namespace coreci::persistence {
         Text value(const std::optional<T>& n) {
             return n ? value(*n) : "NULL";
         }
+        template <class T>
+        Json field(const T& value) {
+            Json result;
+            if constexpr (std::is_enum_v<T>) {
+                result = label(value);
+            } else if constexpr (std::is_integral_v<T> && sizeof(T) == 8) {
+                // JavaScript can represent consecutive integers exactly only up to 2^53 - 1.
+                constexpr auto limit = 9007199254740991LL;
+                result = std::cmp_greater(value, limit) || std::cmp_less(value, -limit) ? Json(std::to_string(value)) : Json(value);
+            } else {
+                result = value;
+            }
+            return result;
+        }
+        template <class T>
+        Json field(const std::optional<T>& value) {
+            return value ? field(*value) : Json(nullptr);
+        }
+        template <class K>
+        Json primaryKey(const K& key) {
+            Json result;
+            if constexpr (requires { std::tuple_size<K>::value; }) {
+                result = std::apply(
+                    [](const auto&... parts) {
+                        return Json::array({field(parts)...});
+                    },
+                    key);
+            } else {
+                result = Json::array({field(key)});
+            }
+            return result;
+        }
+        template <class R>
+        Json columns(const R& row, uint64_t mask) {
+            Json values = Json::object();
+            R::bind([&](unsigned n, std::string_view name, auto member) {
+                if (n >= R::keySize && (mask & (uint64_t{1} << n)) && !(std::is_same_v<Document, R> && name == "body")) {
+                    values[name] = field(row.*member);
+                }
+            });
+            return values;
+        }
+        template <class R>
+        void project(Json& tables, const Edits<R>& edits, const State& installed) {
+            for (const auto& [key, edit] : edits) {
+                Json values;
+                if (edit.row) {
+                    values = columns(installed.get<R>(key), edit.columns);
+                }
+                // A key column is dirty on insertion, including for tables containing only keys.
+                if (!edit.row || !values.empty() || (edit.columns & 1)) {
+                    tables[R::table].push_back({primaryKey(key), std::move(values)});
+                }
+            }
+        }
+        template <class R>
+        void describe(Json& result) {
+            R::bind([&](unsigned n, const char* name, auto) {
+                if (n < R::keySize) {
+                    result["keys"][R::table].push_back(name);
+                }
+            });
+        }
+        template <class R>
+        void snapshot(Json& result, const Rows<R>& rows) {
+            describe<R>(result);
+            for (const auto& [key, row] : rows) {
+                result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});
+            }
+        }
         template <class R>
         void append(const Edits<R>& edits, const Changes& c, std::vector<Text>& writes, std::vector<Text>& deletes) {
             for (const auto& [key, edit] : edits) {
@@ -109,6 +179,33 @@ namespace coreci::persistence {
             },
             Relations<Rows>{});
         return schema;
+    }
+    Json rowSnapshot(const State& state) {
+        Json result{{"rows", Json::object()}};
+        std::apply(
+            [&](const auto&... rows) {
+                (snapshot(result, rows), ...);
+            },
+            state.tables);
+        describe<Edge>(result);
+        for (const auto& consumer : state.nodes) {
+            for (const auto* producer : consumer->dependencies) {
+                result["rows"][Edge::table].push_back({primaryKey(Pair{consumer->item.id, producer->item.id}), Json::object()});
+            }
+        }
+        return result;
+    }
+    Json rowChanges(const Changes& changes) {
+        Json tables = Json::object();
+        std::apply(
+            [&](const auto&... edits) {
+                (project(tables, edits, changes.base), ...);
+            },
+            changes.edits);
+        for (auto [key, added] : changes.links) {
+            tables[Edge::table].push_back({primaryKey(key), added ? Json::object() : Json(nullptr)});
+        }
+        return tables;
     }
     std::vector<Text> statements(const Changes& c) {
         std::vector<Text> writes, deletes;

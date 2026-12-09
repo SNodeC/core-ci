@@ -405,9 +405,13 @@ namespace {
         CHECK_EQ(history.back().at("disposition"), "blocked");
         CHECK_EQ(history.back().at("at"), s.now);
         CHECK_EQ(history.back().at("reason"), item.reason);
-        Json patch;
-        timelinePatch(patch, s.state, update, s.scheduler.options());
-        CHECK_EQ(patch.at("timeline_changes").at("left/2.0.0/native").begin().value(), history.back());
+        const auto patch = persistence::rowChanges(update);
+        const auto& recorded = patch.at("item_state_changes").at(0);
+        CHECK_EQ(recorded.at(0), Json::array({history.back().at("id")}));
+        CHECK_EQ(recorded.at(1).at("item_id"), item.id);
+        for (const auto name : {"at", "state", "disposition", "reason"}) {
+            CHECK_EQ(recorded.at(1).at(name), history.back().at(name));
+        }
         for (const auto& r : all.at("releases")) {
             CHECK_EQ(r.at("admitted_by"), "reconcile");
         }

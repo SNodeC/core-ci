@@ -15,7 +15,7 @@ ROWS = {
     "writer_state_changes": "WriterStateChange",
     "item_state_changes": "ItemStateChange", "availability_changes": "AvailabilityChange", "attempt_actions": "AttemptAction", "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
     "requests": "Request", "publications": "Publication", "rollback_points": "Point", "restores": "Restore",
-    "outputs": "Output", "frozen_bindings": "Binding", "inventory": "Inventory", "publication_items": "PlanItem",
+    "edges": "Edge", "outputs": "Output", "frozen_bindings": "Binding", "inventory": "Inventory", "publication_items": "PlanItem",
     "publication_retirements": "Retirement", "retention_marks": "Mark", "rollback_members": "Member",
 }
 ENUMS = {"result": "PublicationItemResult", "action": "Action","state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
@@ -65,8 +65,7 @@ def generate(sql):
                 if "NOT NULL" not in attrs and field not in primary:
                     cpp = f"std::optional<{cpp}>"
                 fields.append(f"    {cpp} {field}{{{'1' if 'DEFAULT 1' in attrs else ''}}};")
-                if name != "edges":
-                    bindings.append(f'        visit({len(columns)}, "{field}", &{ROWS[name]}::{field});')
+                bindings.append(f'        visit({len(columns)}, "{field}", &{ROWS[name]}::{field});')
                 columns.append(field)
         if len(columns) > 64 or not primary or primary != columns[:len(primary)]:
             raise ValueError(f"unsupported primary key in {name}")
@@ -74,14 +73,13 @@ def generate(sql):
             if columns != ["consumer_id", "producer_id"] or primary != columns:
                 raise ValueError("edges must contain only the two node ids")
             result.append(f'inline constexpr char edgeProjection[] = "{",".join(columns)}";')
-        else:
-            keys = ", ".join(primary)
-            if len(primary) > 1:
-                keys = ("std::pair" if len(primary) == 2 else "std::tuple") + "{" + keys + "}"
-            row = ROWS[name]
-            result += [f"struct {row} {{", f"    using Row = {row};", *fields, f'    static constexpr char table[] = "{name}";',
-                       f"    static constexpr unsigned keySize = {len(primary)};", f"    auto key() const {{ return {keys}; }}",
-                       f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]
+        keys = ", ".join(primary)
+        if len(primary) > 1:
+            keys = ("std::pair" if len(primary) == 2 else "std::tuple") + "{" + keys + "}"
+        row = ROWS[name]
+        result += [f"struct {row} {{", f"    using Row = {row};", *fields, f'    static constexpr char table[] = "{name}";',
+                   f"    static constexpr unsigned keySize = {len(primary)};", f"    auto key() const {{ return {keys}; }}",
+                   f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]
     return "\n".join([*result, "}", ""])
 
 

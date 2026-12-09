@@ -1351,7 +1351,16 @@ if __name__ == "__main__":
     failures = {"Http_Dispatch_4xx": 422, "Http_Dispatch_5xx": 503, "Http_Dispatch_Connection": 0}
     streams = {"Http_SseCoalescing": check_sse_coalescing, "Http_SseExpiry": check_sse_expiry,
                "Http_SseUnchangedRun": check_sse_unchanged_run, "Http_SseRevocation": check_sse_revocation, "Http_SseKeepalive": check_sse_keepalive}
-    if mode == "Http_Recovery":
+    if mode in {"Http_StreamRows", "Http_StreamResume"}:
+        from stream_rows import compare, resume_limits
+        with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
+            fx.ready()
+            with sse_clock(fx) as (freeze, wall):
+                if mode == "Http_StreamRows":
+                    compare(fx, cli, freeze, wall)
+                else:
+                    resume_limits(fx, freeze, wall)
+    elif mode == "Http_Recovery":
         check_recovery(build)
     elif mode == "Http_Auth":
         with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:

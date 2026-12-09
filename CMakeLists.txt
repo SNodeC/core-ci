@@ -133,7 +133,7 @@ if(CORECI_WITH_SNODEC)
     target_link_libraries(core-ci PRIVATE coreci_app)
     install(TARGETS core-ci RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES app/dashboard/index.html app/dashboard/style.css
-                  app/dashboard/app.js app/dashboard/timeline.js
+                  app/dashboard/rows.js app/dashboard/app.js app/dashboard/timeline.js
                   app/dashboard/geist-latin.woff2 app/dashboard/Geist-OFL.txt
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard
     )
@@ -167,6 +167,8 @@ if(CORECI_WITH_SNODEC)
         ClaimDeadline
         DispatchTitles
         DashboardGuidance
+        Http_StreamResume
+        Http_StreamRows
         Http_SseCoalescing
         Http_SseUnchangedRun
         Http_SseExpiry
