@@ -90,3 +90,30 @@ The comparison establishes equality at a cutoff. It cannot prove that every past
 The production diff added 699 lines and removed 707. Tests added 412 and removed 234. Generated bindings are 627 lines, counted separately by the existing gate. The production ceiling remains 8,781.
 
 The queued state-bound acknowledgement and root-cause presentation are separate work. The line-numbered amendment inventory reproduces the existing SPEC passages for the owner. [Acknowledgement amendment inputs](acknowledgement-spec-passages.md)
+
+## State acknowledgements and A4 review
+
+Schema 24 ties an acknowledgement to the primary key of an item state change. Failed and blocked builds use the same operation. Retrying targets the current failed attempt. Schema 23's attempt actions remain readable. The upgrade also carries an acknowledgement of the current failed attempt onto its current state record. A copied GitHubSim database preserved state 378, attempt 1, operator `simulator`, and Unix timestamp 1796850393. The older migration fixture verified the case with an unknown operator and time. [Schema](../../../adapters/mariadb/Schema.sql) · [Upgrade checks](../../../tests/scheduler_http.py)
+
+The scheduler records cycle member IDs and conflicting output IDs when it discovers them. A change to a prerequisite selection or revision gives the item a new state record even if its state label stays the same. The scoped endpoint includes the blocker history needed to follow a chain at the cursor. Tests cover a four-member cycle, its downstream consumer, a closure with two different outputs of the same package, and two consumers of one dependency missing OpenWrt registration. A separate declaration names `not-yet-registered` when the consumer is the only package row. This is the concrete case for keeping `prerequisite_selections.prerequisite` as a VARCHAR. [Scheduler cases](../../../tests/SchedulerTests.cpp) · [Chrome playback checks](../../../tests/dashboard/timeline.mjs)
+
+In the failure scenario, the operator acknowledged `snodec/4.2.2/debian-trixie-amd64` after compilation failed and `aisuite/2.0.0/debian-trixie-amd64` while it lacked an in-range producer. Retrying the first build ended its acknowledgement. The second stayed acknowledged until the fixture exposed the existing SNode.C 5.0.0 tag to reconciliation. Its selected producer became `snodec/5.0.0/debian-trixie-amd64` and its acknowledgement lapsed. The fixture controlled tag visibility through the local simulator API. The subscriber received both acknowledgement inserts and matched MariaDB across all 31 tables and 2,561 rows at version 453, excluding the signed execution document. A separate default wave matched 3,672 rows at version 1,162.
+
+With the default scenario, seed 1 and 20 slots, the final wire capture contained 64,138 patch bytes in 177 frames over 60.147 seconds, or **63,981 B/min**. The initial All snapshot was 214,045 bytes for 1,262 rows. The earlier capture on this branch was 63,210 B/min and 189,488 snapshot bytes for 1,155 rows. The 1 MiB history buffer covers about 16.4 minutes at the latest measured rate.
+
+| Change since the first stable wave at `f14ae6d` | Net production lines |
+|---|---:|
+| Schema, generated-row registration and upgrade | +6 |
+| Scheduler facts and transitive blocker history | +71 |
+| State-bound acknowledgement, action eligibility and playback markers | +47 |
+| Root grouping in the browser | +26 |
+| Shared header and favicon | +7 |
+| **Total** | **+157** |
+
+The implementation removes the attempt-bound acknowledgement write path, the browser's inference of current acknowledgement from attempt history and repeated migration version callbacks. Production totals are 6,460 C++ lines, 1,911 JavaScript, 177 CSS, 57 HTML, 91 generator and 234 DDL. The sum is **8,930**. The existing ceiling is **8,781**. The proposed ceiling is **8,930**, pending owner decision. Tests grew by 167 net lines. Generated bindings account for a separate 644 lines.
+
+Chrome measured an 18 × 18 px header mark, a 6 px gap to the text and a 44 px header. The blue C remains discernible at 1×. The favicon uses the supplied data URL. The dashboard response had no Content-Security-Policy header, and the light and dark native tabs rendered the icon. The authorization entry returned a 302 redirect and a failed callback returned plain text with status 401. [1× header](../screenshots/logo/header-1x.png) · [2× header](../screenshots/logo/header-2x.png) · [Light tab](../screenshots/logo/tab-light.png) · [Dark tab](../screenshots/logo/tab-dark.png)
+
+The six headings and the selected SNode.C 5.0.0 matrix row each moved **0 px** at 1440, 900 and 760 px. Chrome recorded 61 samples per width through 183 patches. The Debian forky amd64 target retained focus and stayed under the pointer. [All 183 samples](a4-live-layout.csv)
+
+[Overview](../screenshots/logo/page-overview.png) · [Repository](../screenshots/logo/page-repository.png) · [Release](../screenshots/logo/page-release.png) · [Build](../screenshots/logo/page-build.png) · [Publication](../screenshots/logo/page-publication.png) · [Dispatch history](../screenshots/logo/page-dispatch.png)
