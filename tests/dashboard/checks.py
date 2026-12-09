@@ -13,7 +13,7 @@ from fixture import fixture
 class Stream:
     def __init__(self, fx, headers=None):
         self.response = fx.request('/events', headers={'Accept': 'text/event-stream', **(headers or {})})
-        assert self.response.status == 200
+        assert self.response.status == 200, (self.response.status, self.response.reason)
         assert self.response.headers['Content-Type'] == 'text/event-stream'
         assert self.response.headers['Cache-Control'] == 'no-store'
         self.response.fp.raw._sock.settimeout(90)

@@ -105,9 +105,12 @@ namespace coreci::app {
         }
     }
     void Dashboard::changed(const Changes* changes) {
+        const auto state = queue.state();
+        const bool ready = state->recovered && !state->rows<Repository>().empty();
+        const bool readinessChanged = std::exchange(discoveryReady, ready) != ready;
+        auto allowed = ownerActions(*state, changes, actions);
         if (changes) {
             Json patch;
-            auto allowed = ownerActions(changes->base, changes, actions);
             if (!allowed.empty()) {
                 patch["actions"] = std::move(allowed);
             }
@@ -115,8 +118,7 @@ namespace coreci::app {
             if (!rows.empty()) {
                 patch["rows"] = std::move(rows);
             }
-            const bool ready = changes->base.recovered && !changes->base.rows<Repository>().empty();
-            if (std::exchange(discoveryReady, ready) != ready) {
+            if (readinessChanged) {
                 patch["discovery_ready"] = ready;
             }
             if (!patch.empty()) {
@@ -124,9 +126,6 @@ namespace coreci::app {
             }
         } else {
             // A reload can follow an uncertain database commit.
-            if (auto state = queue.state()) {
-                ownerActions(*state, nullptr, actions);
-            }
             ++version;
             history.clear();
             historyBytes = 0;
@@ -405,7 +404,7 @@ namespace coreci::app {
                            {"version", version},
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
-                model["discovery_ready"] = state->recovered && !state->rows<Repository>().empty();
+                model["discovery_ready"] = discoveryReady;
                 model["actions"] = actions;
                 model["run"] = run;
                 model.update(persistence::rowSnapshot(*state, timelineWindow(*state, "overview", stream.window, now()), true));

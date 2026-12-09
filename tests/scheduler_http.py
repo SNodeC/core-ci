@@ -1369,6 +1369,9 @@ if __name__ == "__main__":
         from stream_rows import compare, resume_limits
         with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
             fx.ready()
+            # Issue the real fixture login before freezing the daemon clock at the cutoff.
+            with fx.request("/") as page:
+                assert page.status == 200
             with sse_clock(fx) as (freeze, wall):
                 if mode == "Http_StreamRows":
                     compare(fx, cli, freeze, wall)
