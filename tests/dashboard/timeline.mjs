@@ -9,7 +9,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         for (const [id, name] of [[1,"library"],[2,"package"]]) {
             insert("repositories",id,{name});
             insert("packages",id,{name,repository_id:id});
-            insert("releases",id,{version:"1",package_id:id,admitted_at:100,admitted_by:"operator"});
+            insert("releases",id,{version:"1",package_id:id,admitted_at:99,admitted_by:"operator"});
         }
         for (const [id,name] of [[1,"native"],[2,"secondary"]]) {
             insert("targets",id,{name,environment:{distribution:name,distribution_label:"Linux",arch:"amd64"}});
@@ -89,9 +89,14 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         evaluate(
             '(()=>{const e=$("tl-time"),d=new Date(' +
                 t +
-                '*1000);e.value=d.toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
+                '*1000);e.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
         );
     await click("first");
+    const unknownCounts = await evaluate('[...$("gbody").rows].map(row=>row.cells[1].textContent.trim())');
+    assert(unknownCounts.length > 0);
+    assert(unknownCounts.every(count=>count==="2 unknown"), JSON.stringify(unknownCounts));
+    assert.match(await evaluate('$("hlRest").textContent'),/4 unknown/);
+    await click("fwd");
     assert.equal(await evaluate('document.querySelector(' + JSON.stringify('.tl-cell[href="#/build/library/1/secondary"]') + ').dataset.state'),"unavailable");
     assert.match(await evaluate('$("hlRest").textContent'),/1 unknown/);
     assert.equal(await state("library"), "Queued");
@@ -149,7 +154,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert.match(await evaluate('$("tl-matrix").innerText'), /1 versions?/);
     await click("zin");
     await evaluate(
-        '(()=>{const el=$("tsvg"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,deltaY:-150,cancelable:true}));})()',
+        '(()=>{const el=$("tsvg"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,ctrlKey:true,deltaY:-150,cancelable:true}));})()',
     );
     const view = await evaluate(
         '({query:location.search,graph:$("gview").getAttribute("transform"),time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
@@ -185,7 +190,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     const value = label => evaluate(`document.querySelector('.tm [data-key="${label}"] b').textContent`);
     assert.equal(await value("Queued"),"—");
     await seek(150);
-    assert.match(await value("Queued"),/\d{2}:\d{2} UTC$/);
+    assert.match(await value("Queued"),/\d{2}:\d{2} \S+$/);
     for (const label of ["Claimed","Finished","Published"]) { assert.equal(await value(label),"—"); }
     await evaluate('location.hash="#/build/library/1/secondary"');
     await waitFor('$("hlText").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
@@ -223,7 +228,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
             } else { assert.deepEqual(geometry,baseline,`${width} px at ${second}`); }
         }
         for (const label of ["Admitted","Queued","Dispatched","Claimed","Finished","Published"]) {
-            assert.match(await value(label),/\d{2}:\d{2} UTC$/);
+            assert.match(await value(label),/\d{2}:\d{2} \S+$/);
         }
         console.log(`Build lifetime at ${width} px: timing grid ${baseline.height} px, reserve ${baseline.reserve} px, shift 0 px`);
     }
