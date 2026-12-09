@@ -193,7 +193,10 @@ function record(parent,entries) {
         {key:label+"/label",text:label},{key:label+"/value",value,mono:["Target","Request","Identity","Source commit","CI commit"].includes(label)}]);
     syncRows(parent,cells,cell=>cell.key,createTag("span"),(node,cell)=>{
         if (cell.text) { writeText(node,cell.text); }
-        else { node.className=cell.mono ? "mono" : ""; fields(node,[cell.value ?? "—"]); }
+        else {
+            node.className=cell.mono ? "mono" : "";
+            if (cell.value?.href) { fields(node,[cell.value]); } else { writeText(node,cell.value); }
+        }
     });
 }
 async function buildView(parent,item,revision,serial) {

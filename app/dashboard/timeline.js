@@ -244,11 +244,6 @@ const Timeline = (() => {
             }
         }
         groups = [...by.values()].sort((a, b) => cmp(a.key, b.key));
-        for (const g of groups) {
-            g.label = g.folded
-                ? repositoryName(g.key) + " · " + g.versions + (g.versions === 1 ? " version" : " versions")
-                : g.key.replace("/", " ");
-        }
         edges = [...links.values()];
     }
     function producersAt(b, t) {
@@ -333,7 +328,7 @@ const Timeline = (() => {
             attribute(node,"transform","translate("+p.x+" "+p.y+")");
             attribute(node.firstChild,"width",nw);
             attribute(node.children[2],"x",nw-6);
-            writeText(node.children[1],g.label);
+            writeText(node.children[1],g.folded ? repositoryName(g.key)+" · "+g.versions+(g.versions===1 ? " version" : " versions") : g.key.replace("/"," "));
             graphNodes.push({g,stateBar:node.lastChild});
         });
         transform();
@@ -738,7 +733,7 @@ const Timeline = (() => {
                     const builds=rows.filter(b=>b.release===id && states.get(b.id)!=="Unsupported");
                     const done=builds.filter(b=>states.get(b.id)==="Published").length;
                     return {...linkFact(id.replace("/"," "),url("release",...id.split("/"))),detail:" · "+(builds.length-done)+" of "+builds.length+
-                        " targets not published · holds up "+waiting.length+" builds",count:done+"/"+builds.length+" published"};
+                        " targets not published · holds up ",held:waiting.length,count:done+"/"+builds.length+" published"};
                 });
             } else if (page==="repository") {
                 for (const [repo,d] of Object.entries(snapshot.declarations)) {
@@ -760,9 +755,11 @@ const Timeline = (() => {
                 if (build) {
                     const holding = new Set(held[0]?.[1] || []);
                     const outgoing = new Set([...holding,...down.map(b=>b.id)]);
-                    relations=[...Array.from(up,id=>buildFact(id,(attempt ? "Built with " : "Waits on ")+id)),
-                        ...Array.from(outgoing,id=>buildFact(id,(holding.has(id) ? "Holds up " : "Downstream ")+id))];
-                    writeText($("relTitle"),"Relations · holds up "+holding.size+" builds");
+                    relations=Array.from(up,id=>buildFact(id,(attempt ? "↑ built with " : "↑ waits on ")+id));
+                    if (!up.size) { relations.push({text:"↑ no dependencies"}); }
+                    relations.push({text:"↓ holds up ",held:holding.size,after:" of "+outgoing.size+" downstream builds",
+                        links:[...outgoing].map(id=>buildFact(id))});
+                    writeText($("relTitle"),"Relations");
                 } else {
                     for (const [prefix,keys] of [["↑",up],["↓",down.map(b=>b.id)]]) {
                         const releases = new Set(Array.from(keys,id=>id.split("/").slice(0,2).join("/")));
@@ -770,16 +767,19 @@ const Timeline = (() => {
                     }
                 }
             }
-            syncRows($("relRows"),relations.length ? relations : [null],r=>r?.text || "empty",
-                r=>r ? container("div",container("span",anchor("",r.href),element("span")),element("span"),element("span",undefined,"num")) : element("div"),
+            syncRows($("relRows"),relations.length ? relations : [null],r=>r?.href || r?.text || "empty",
+                r=>r ? container("div",element("span",undefined,"what"),element("span"),element("span",undefined,"num")) : element("div"),
                 (node,r)=>{
                     node.className=r ? "brow" : "empty";
                     if (r) {
-                        node.firstChild.className="what";
-                        const link=node.firstChild.firstChild;
-                        if (!link.firstChild) { link.append(element("b")); }
-                        writeText(link.firstChild,r.text);
-                        writeText(node.firstChild.lastChild,r.detail || "");
+                        const pieces=[r,r.detail,r.held==null ? null : {number:r.held},r.after || (r.held==null ? "" : " builds")];
+                        for (const [i,link] of (r.links || []).entries()) { pieces.push(i ? ", " : ": ",link); }
+                        syncRows(node.firstChild,pieces.filter(Boolean),(v,i)=>v.href || i,
+                            v=>v.href ? container("a",element("b")) : element(v.number!=null ? "b" : "span"),
+                            (part,v)=>{
+                                if (v.href) { attribute(part,"href",v.href); writeText(part.firstChild,v.text); }
+                                else { part.className=v.number!=null ? "num" : ""; writeText(part,v.number ?? v.text ?? v); }
+                            });
                         writeText(node.lastChild,r.count || "");
                     } else { writeText(node,page ? "None recorded." : "Nothing waits on a dependency."); }
                 });
@@ -1247,11 +1247,7 @@ const Timeline = (() => {
         recording = true;
         structure();
         const matrix = $("tl-matrix").parentElement;
-        if (!matrix.style.height) {
-            for (const body of [$("attention").lastChild,$("relRows"),matrix,$("kpi"),$("play").parentElement]) {
-                reserveHeight(body);
-            }
-        }
+        if (!matrix.style.height) { [matrix,$("kpi")].forEach(reserveHeight); }
     }
     async function fetchHistory(token, w) {
         $("timeline-window").hidden = !windowed();
