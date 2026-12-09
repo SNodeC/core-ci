@@ -438,6 +438,18 @@ namespace {
             CHECK_EQ(*s.state.get<Release>(id).admitted_by, "reconcile");
         }
     }
+    void prerequisiteWithoutPackage() {
+        Scenario s(1, 0);
+        s.add("consumer", {"not-yet-registered"});
+        s.load();
+        CHECK_EQ(s.state.rows<Package>().size(), 1U);
+        CHECK_EQ(s.state.rows<Package>().begin()->second.name, "consumer");
+        CHECK_EQ(s.state.rows<Selection>().size(), 1U);
+        const auto& choice = s.state.rows<Selection>().begin()->second;
+        CHECK_EQ(choice.prerequisite, "not-yet-registered");
+        CHECK(!choice.producer_id && !choice.output_id);
+        CHECK_EQ(s.state.get<Item>(choice.item_id).disposition, Disposition::Blocked);
+    }
     void waitingProducerHistory() {
         Scenario s(2, 0);
         s.add("consumer", {"producer"});
@@ -1271,6 +1283,7 @@ int main() {
              3);
     completedBuildWithoutReport();
     timelineScope();
+    prerequisiteWithoutPackage();
     waitingProducerHistory();
     newestFailedPrerequisite();
     timelineWindow();
