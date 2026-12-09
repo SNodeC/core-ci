@@ -189,6 +189,24 @@ unchanged rows. Only an explicit deny list stays out of the stream: the signed
 execution document and other secrets stay on the workflow claim path. The browser
 builds its views from the rows. The snapshot carries the current state and the
 selected window; older history comes from the scoped endpoint.
+Owner amendment (9 December 2026, selections, resume and acknowledgement): Before
+take-on the scheduler records each prerequisite's selected producer and output in
+prerequisite_selections, append-only, in the commit that changes the selection;
+take-on's frozen_bindings remain the immutable binding of a request. Event ids carry
+the daemon run and the version. A reconnect resumes from the retained in-memory
+history of the same daemon run; a different run, a version older than that history
+or a database reload receives a fresh snapshot. This replaces per-stream numbering.
+Acknowledge attaches to the item's current state record in item_state_changes, not
+to an attempt, and applies to Failed and Blocked alike. It holds only while that
+record is the item's current state; any later state change ends it without an
+explicit clear. Retry stays bound to the current failed attempt and is offered only
+for a real failure. What is wrong lists root causes: real failures with Retry and
+Acknowledge; blocked items grouped under their root, a failed or cancelled producer
+or no producer in range, with Acknowledge only. Acknowledged items leave What is
+wrong and keep their state and count, marked as acknowledged. Existing attempt
+acknowledgements remain recorded and visible in history; an upgrade turns an
+acknowledgement of an item's current failed attempt into an acknowledgement of its
+current state record with the same time and operator.
 
 ---
 
