@@ -200,7 +200,7 @@ export async function checkTimeline(evaluate, waitFor) {
     await evaluate('document.querySelector(".fold").click()');
     assert.equal(await evaluate('document.querySelector(".fold").getAttribute("aria-expanded")'), "true");
     await click("tl-fit");
-    await click("tl-last");
+    await evaluate('$("tl-speed").value="live";$("tl-speed").dispatchEvent(new Event("change"))');
     await evaluate("window.focusedTarget="+cell("package")+";focusedTarget.focus();window.historyBeforePatch=historyRequests;finishTimelineBuild()");
     assert(await evaluate("document.activeElement===focusedTarget && focusedTarget.isConnected"));
     await waitFor(cell("package") + '.getAttribute("aria-label").endsWith("To publish")');
@@ -208,5 +208,18 @@ export async function checkTimeline(evaluate, waitFor) {
     await seek(185);
     await evaluate('$("tl-speed").value="10000";$("tl-play").click()');
     await waitFor('!$("tl-live").hidden');
-    assert.equal(await evaluate('$("tl-play").textContent'),"Run");
+    assert.equal(await evaluate('$("tl-play").getAttribute("aria-label")'),"Run");
+    await evaluate('location.hash="#/build/package/1/native"');
+    await waitFor('$("page-title").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    await seek(100);
+    assert.match(await evaluate('$("tl-counts").innerText'),/Queued —/);
+    await seek(150);
+    const timings=await evaluate('$("tl-counts").innerText');
+    assert.match(timings,/Queued (?!—|unavailable)[^\n]+/);
+    for (const label of ["Claimed","Finished","Published"]) { assert(timings.includes(label+" —")); }
+    await evaluate('location.hash="#/build/library/1/secondary"');
+    await waitFor('$("page-title").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    await seek(100);
+    assert.match(await evaluate('$("tl-counts").innerText'),/Queued unavailable/);
+
 }

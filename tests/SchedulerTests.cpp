@@ -364,6 +364,13 @@ namespace {
         for (auto producer : {"left", "right"}) {
             const auto view = timeline("build/" + Text(producer) + "/1.0.0/native");
             CHECK_EQ(view.at("builds").size(), 2U);
+            const auto& build = *std::ranges::find_if(view.at("builds"), [&](const Json& row) {
+                return row.at("id") == Text(producer) + "/1.0.0/native";
+            });
+            const auto& changes = build.at("changes");
+            CHECK_EQ(changes.at(changes.size() - 2).at("disposition"), "queued");
+            CHECK_EQ(changes.back().at("state"), "processing");
+            CHECK_EQ(changes.at(changes.size() - 2).at("at"), build.at("attempts").front().at("dispatched_at"));
             CHECK_EQ(view.at("links"),
                      Json::array({{{"producer", Text(producer) + "/1.0.0/native"}, {"consumer", "consumer/1.0.0/native"}}}));
         }

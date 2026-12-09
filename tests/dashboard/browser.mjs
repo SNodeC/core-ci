@@ -74,14 +74,29 @@ async function route(hash) {
 async function capture(page) {
     for (const width of [1440,760]) {
         await command("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
-        await evaluate('$("tl-last").click()');
+        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         assert(await evaluate('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth'),page+" exceeds "+width);
+        if (page==="build" || page==="overview") {
+            const grid = await evaluate(`(()=>{
+                const table=$("tl-matrix"), cell=table.querySelector(".tl-cell"), row=cell.closest("tr");
+                const x=Array.from(row.cells).slice(2).map(td=>td.getBoundingClientRect().x);
+                return {width:cell.offsetWidth,height:cell.offsetHeight,radius:getComputedStyle(cell).borderRadius,
+                    pitch:x.slice(1).map((value,i)=>value-x[i]),grid:table.offsetWidth,
+                    mode:[$("tl-live").offsetWidth,$("tl-live").offsetHeight]};
+            })()`);
+            assert.deepEqual([grid.width,grid.height,grid.radius],[14,14,"3px"]);
+            assert(grid.pitch.every(p=>p===16));
+            if (page==="build") { assert.equal(grid.grid,280); }
+            await evaluate('$("tl-back").click()');
+            assert.deepEqual(await evaluate('[$("tl-speed").offsetWidth,$("tl-speed").offsetHeight]'),grid.mode);
+            await evaluate('$("tl-speed").value="live";$("tl-speed").dispatchEvent(new Event("change"))');
+        }
         await shot(page+"-live-"+width);
         await evaluate('$("tl-back").click()');
         assert(await evaluate('!$("tl-speed").hidden'));
         await shot(page+"-history-"+width);
     }
-    await evaluate('$("tl-last").click()');
+    await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
 }
 try {
     const {targetId} = await command("Target.createTarget",{url:"about:blank"});
@@ -149,14 +164,14 @@ try {
         const displayed = await evaluate('document.querySelector(".tl-cell")?.dataset.state');
         assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),displayed==="Failed" ? "false" : "true");
         if (displayed!=="Failed") { assert.equal(await evaluate(disabled+'.title'),"acts on the current attempt — return to Live"); }
-        await evaluate('$("tl-last").click()');
+        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("tl-live").hidden');
         await evaluate(disabled+'.click()');
         await waitFor('$("content").textContent.includes("Acknowledged") && '+disabled+'.getAttribute("aria-disabled")==="true"');
         await route("#/");
         await waitFor('$("attention").textContent.includes("Nothing needs attention")');
     }
-    await evaluate('$("tl-back").click();$("tl-speed").value="10";$("tl-speed").dispatchEvent(new Event("change"));$("tl-last").click();$("tl-back").click()');
+    await evaluate('$("tl-back").click();$("tl-speed").value="10";$("tl-speed").dispatchEvent(new Event("change"));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));$("tl-back").click()');
     assert.equal(await evaluate('$("tl-speed").value'),"10");
     await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:String(sequence+2),data:"{}"}))');
     await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');

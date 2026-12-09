@@ -365,18 +365,27 @@ namespace coreci {
             touched.insert(id);
         }
         for (auto id : touched) {
-            const auto& item = get<Item>(id);
-            auto node = base.byId.find(id);
-            const Node* prior = node == base.byId.end() ? nullptr : node->second;
-            auto [waiting, blocker] = waits.contains(id) ? waits.at(id) : std::pair{prior && prior->waiting, prior ? prior->blocker : Id{}};
-            const ItemStateChange* last = prior && !prior->history.empty() ? prior->history.back() : nullptr;
-            const auto disposition = waiting ? "waiting" : label(item.disposition);
-            const auto dependency = blocker ? std::optional{blocker} : std::nullopt;
-            if (!last || last->state != label(item.state) || last->disposition != disposition || last->reason != item.reason ||
-                last->attempt_id != item.attempt_id || last->blocker_id != dependency) {
-                put(ItemStateChange{
-                    sequence++, id, at, Text(label(item.state)), Text(disposition), item.reason, item.attempt_id, dependency});
-            }
+            recordItemState(id, at);
+        }
+    }
+    void Changes::recordItemState(Id id, Time at) {
+        const auto& item = get<Item>(id);
+        auto node = base.byId.find(id);
+        const Node* prior = node == base.byId.end() ? nullptr : node->second;
+        auto [waiting, blocker] = waits.contains(id) ? waits.at(id) : std::pair{prior && prior->waiting, prior ? prior->blocker : Id{}};
+        const ItemStateChange* last = prior && !prior->history.empty() ? prior->history.back() : nullptr;
+        const auto disposition = waiting ? "waiting" : label(item.disposition);
+        const auto dependency = blocker ? std::optional{blocker} : std::nullopt;
+        if (!last || last->state != label(item.state) || last->disposition != disposition || last->reason != item.reason ||
+            last->attempt_id != item.attempt_id || last->blocker_id != dependency) {
+            put(ItemStateChange{std::max(next<ItemStateChange>(), next<WriterStateChange>()),
+                                id,
+                                at,
+                                Text(label(item.state)),
+                                Text(disposition),
+                                item.reason,
+                                item.attempt_id,
+                                dependency});
         }
     }
     bool State::writerOccupied(Id reservedRun) const {

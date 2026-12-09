@@ -454,6 +454,7 @@ namespace coreci {
         void apply(State& state);
         void cycles();
         void graph();
+        void recordItemState(Id id, Time at);
         void finish(Time at);
     };
 } // namespace coreci

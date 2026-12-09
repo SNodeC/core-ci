@@ -512,6 +512,7 @@ namespace coreci {
                         s.put(Binding{doc, s.base.plan.bound[pos].output->id, pos});
                     }
                 }
+                s.recordItemState(i.id, now);
                 i.state = ItemState::Processing;
                 i.disposition = Disposition::None;
                 i.reason.clear();

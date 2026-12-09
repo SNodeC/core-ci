@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const stages = {
     build_running: "Building", queued_on_github: "Building",
+    processing: "Building", enrolled: "Waiting",
     queued: "Queued", waiting: "Waiting", built: "To publish",
     published: "Published", failed: "Failed", blocked: "Blocked", unsupported: "Unsupported",
     "publication failed": "Publication failed"
@@ -82,18 +83,6 @@ function fields(parent, facts) {
             attribute(node,"title",node.textContent);
         });
 }
-function category(item) {
-    let key = "other";
-    if (["build_running","queued_on_github"].includes(item.stage)) { key = "active"; }
-    else if (item.stage === "publication failed") { key = "failed"; }
-    else if (item.stage === "failed" || item.stage === "blocked") { key = item.stage; }
-    else if (item.stage === "queued") { key = "ready"; }
-    else if (item.stage === "waiting") { key = "waiting"; }
-    else if (item.state === "built") { key = "built"; }
-    else if (item.state === "published") { key = "published"; }
-    else if (item.stage === "unsupported") { key = "unsupported"; }
-    return key;
-}
 function readable(stage) {
     return stages[stage] || String(stage).replaceAll("_", " ");
 }
@@ -125,7 +114,7 @@ function slotEstimate() {
         ? (Number.isFinite(finish) ? "next slot in ~" + duration(finish-now) : running.every(job => job.previous_seconds != null) ? "next slot any moment" : "") : "";
 }
 function explain(item) {
-    const key = category(item), dep = byId.get(item.blocker), job = slotsByItem.get(item.id);
+    const key = item.stage, dep = byId.get(item.blocker), job = slotsByItem.get(item.id);
     let text = item.reason || readable(item.stage);
     if ((key === "waiting" || key === "blocked") && dep) {
         const platform = snapshot.platforms[dep.target];
@@ -134,7 +123,7 @@ function explain(item) {
             " (" + readable(dep.stage) + ")";
     } else if ((key === "waiting" || key === "blocked") && item.blocker) {
         text += " · " + item.blocker;
-    } else if (key === "ready") {
+    } else if (key === "queued") {
         text = ["#" + queuePositions.get(item.id) + " for next slot", snapshot.paused ? "dispatch paused" : slotEstimate()].filter(Boolean).join(" · ");
     } else if (job) {
         text = job.stage === "queued_on_github" ? "Waiting for a GitHub runner · " + elapsed(job.since)
@@ -166,10 +155,6 @@ function operations(delta) {
         if (delta.rollback_points.some(p => p.name === selected)) { point.value = selected; }
         $("restore").disabled = !point.value;
     }
-    if (delta.restores) {
-        syncRows($("restores"),Object.entries(snapshot.restores),([id])=>id,createTag("p"),(p,[,r])=>
-            writeText(p,"Restore to " + (r.publication ? "publication " + r.publication : r.target) + " · " + r.status + (r.reason ? " · " + r.reason : "")));
-    }
 }
 function setConnection(label, reason = "") {
     const status = $("connection");
@@ -187,6 +172,11 @@ function connect() {
     events.addEventListener("patch",receive);
     events.onerror = () => setConnection("Reconnecting…");
 }
+function reserveHeight(body) {
+    body.style.height = "";
+    const height = body.getBoundingClientRect().height;
+    if (height) { body.style.height = height+"px"; }
+}
 function section(parent, name, label) {
     let node = parent.querySelector(":scope > ."+name);
     if (!node) {
@@ -199,7 +189,7 @@ function section(parent, name, label) {
 }
 function publicationSummary() {
     const job = Object.values(snapshot.attempts).find(j => j.kind === "publication");
-    const count = Array.from(byId.values()).filter(i => category(i) === "built" && !publishing.has(i.id)).length;
+    const count = Array.from(byId.values()).filter(i => i.stage === "built" && !publishing.has(i.id)).length;
     return [job ? "№"+job.publication+" · "+job.item_count+" builds" : "Idle",String(count)];
 }
 function record(parent,entries) {
@@ -264,12 +254,18 @@ async function buildView(parent,item,revision,serial) {
         writeText(attempts.lastChild,entries.length ? "" : revision ? "Revision no longer retained." : "No attempts recorded.");
     }
 }
+$("details").ontoggle = ()=>{
+    const body = $("content");
+    if ($("details").open && body.childElementCount && !body.style.height) { reserveHeight(body); }
+};
 function publication(parent) {
     const points = snapshot.rollback_points || [];
     table(section(parent,"rollback","Rollback points"),["Point","Commit"],points,p=>p.name,p=>[p.name,p.commit]);
     const failures = Object.entries(snapshot.publications);
     table(section(parent,"publication-failures","Publication failures"),["Publication","Reason","Action"],failures,([serial])=>serial,
         ([serial,p])=>[serial,p.reason,{key:"retry",text:"Retry",action:()=>action("retry",{publication:p.id})}]);
+    syncRows(section(parent,"restores"),Object.entries(snapshot.restores),([id])=>id,createTag("p"),(p,[,r])=>
+        writeText(p,"Restore to " + (r.publication ? "publication " + r.publication : r.target) + " · " + r.status + (r.reason ? " · " + r.reason : "")));
 }
 function dispatch(parent) {
     table(parent,["Changed at","Operator","Dispatch"],Object.entries(snapshot.dispatch_changes).sort(([a],[b])=>Number(b)-Number(a)),
@@ -308,6 +304,7 @@ async function render(navigate=false) {
         $("tl-counts").replaceChildren();
         $("relation-list").replaceChildren();
         parent.replaceChildren();
+        parent.style.height = $("dispatch-list").style.height = "";
         const crumb = [anchor("Overview",url())];
         if (repo && page!=="repository") { crumb.push(anchor(repositoryName(repo),url("repository",repo))); }
         if (page==="build") { crumb.push(anchor(release,url("release",...parts.slice(0,2)))); }
@@ -319,7 +316,7 @@ async function render(navigate=false) {
         $("wave-actions").hidden = Boolean(page);
         $("build-actions").hidden = page!=="build";
         $("admit").hidden = page!=="repository";
-        $("restore-actions").hidden = $("restores").hidden = page!=="publication";
+        $("restore-actions").hidden = page!=="publication";
         $("attention").hidden = $("relations").hidden = ["publication","dispatch"].includes(page);
         $("measures").hidden = ["dispatch","publication"].includes(page);
         $("operating").hidden = Boolean(page);
@@ -347,7 +344,11 @@ async function render(navigate=false) {
             record(section(parent,"declaration","Pinned declaration"),facts);
         } else if (page==="publication") { publication(parent); }
         else if (page==="dispatch") { dispatch($("dispatch-list")); }
-        if (current===renderId) { Timeline.refresh(); }
+        if (current===renderId) {
+            Timeline.refresh();
+            const body = page==="dispatch" ? $("dispatch-list") : parent;
+            if ((page==="dispatch" || $("details").open) && !body.style.height && body.childElementCount) { reserveHeight(body); }
+        }
     } catch (error) { if (current===renderId) { writeText($("notice"),error.message); } }
 }
 function tick() {
@@ -381,7 +382,7 @@ function receive(event) {
             item.blocker === selected || byId.get(item.id)?.blocker === selected);
         for (const item of edits) { storeRow(item,delta.version); }
         if (initial || delta.items) {
-            const queued = [...byId.values()].filter(i => category(i) === "ready").sort((a,b) => a.queue_order[0]-b.queue_order[0] || a.queue_order[1]-b.queue_order[1]);
+            const queued = [...byId.values()].filter(i => i.stage === "queued").sort((a,b) => a.queue_order[0]-b.queue_order[0] || a.queue_order[1]-b.queue_order[1]);
             queuePositions = new Map(queued.map((i,k) => [i.id,k+1]));
         }
         if (initial || delta.attempts) {

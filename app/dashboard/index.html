@@ -3,28 +3,27 @@
 <title>Overview · core-ci</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script defer src="/timeline.js"></script><script defer src="/app.js"></script></head>
 <body><header><a class="brand" href="#/">core-ci</a><nav id="crumb" aria-label="Breadcrumb"></nav>
 <span id="connection" role="status">Connecting</span><time id="stamp"></time></header>
-<main><div class="headline"><h1 id="page-title"></h1><span id="headline-rest"></span>
+<main><div class="headline"><h1 id="page-title"></h1><span id="headline-rest"></span><span role="status" id="notice"></span>
 <div id="wave-actions"><button id="pause" disabled>Pause</button><button id="reconcile" disabled>Reconcile</button></div>
 <form id="admit" hidden><label>Stable tag <input name="tag" required placeholder="v1.2.3"></label><button>Admit tag</button></form>
 <div id="build-actions" hidden></div><div id="restore-actions" hidden><label>Rollback point <select id="point"></select></label><button id="restore">Restore</button></div></div>
-<p role="status" id="notice"></p>
 <div id="measures"><div id="tl-counts"></div><div id="operating"></div></div>
 <section id="attention"><h2>Needs attention</h2><div class="section-body"></div></section>
 <section id="relations"><h2 id="relations-title">What holds the wave up</h2><div class="section-body" id="relation-list"></div>
 <details id="graph-panel"><summary>Dependency graph</summary><div class="commands"><button id="tl-zoom-in" aria-label="Zoom graph in">+</button><button id="tl-zoom-out" aria-label="Zoom graph out">−</button><button id="tl-graph-fit">Fit graph</button></div>
 <svg id="tl-graph" aria-label="Downstream releases and target readiness"></svg></details></section>
-<section id="timeline" hidden aria-labelledby="timeline-title"><h2 id="timeline-title">Timeline</h2>
-<p role="status" id="timeline-notice"></p><div id="timeline-views">
-<div class="commands transport"><button id="tl-first" title="First event (Home)">First</button><button id="tl-back" title="Previous event (←)">Back</button>
-<button id="tl-play" title="Run or pause (Space)">Run</button><button id="tl-next" title="Next event (→)">Forward</button><button id="tl-last" title="Live (End)">Last</button>
-<span class="mode"><button id="tl-live">Live</button><select id="tl-speed" aria-label="Playback factor" hidden><option value="1">×1</option><option value="10">×10</option><option value="100">×100</option><option value="1000" selected>×1000</option><option value="10000">×10000</option></select></span>
+<section id="timeline" hidden aria-labelledby="timeline-title"><div class="timeline-heading"><h2 id="timeline-title">Timeline <span role="status" id="timeline-notice"></span></h2><p id="tl-detail" role="status"></p></div>
+<div id="timeline-views">
+<div class="commands transport"><button id="tl-first" aria-label="First event" title="First event (Home)">⏮︎</button><button id="tl-back" aria-label="Previous event" title="Previous event (←)">◀︎</button>
+<button id="tl-play" aria-label="Run" title="Run or pause (Space)">▶</button><button id="tl-next" aria-label="Next event" title="Next event (→)">▸│</button>
+<span class="mode"><button id="tl-live" title="Following the current state">Live</button><select id="tl-speed" aria-label="Playback mode and factor" hidden><option value="live">Live</option><option value="1">×1</option><option value="10">×10</option><option value="100">×100</option><option value="1000" selected>×1000</option><option value="10000">×10000</option></select></span>
 <label>Cursor <input type="datetime-local" step="1" id="tl-time"></label>
 <span id="timeline-window"><label>Window <select id="window-choice"><option value="active">Active and last 7 days</option><option value="all">All</option><option value="since">Since</option></select></label>
 <label id="since-label" hidden>Since <input id="since-time" type="datetime-local" step="1"></label></span>
 <button id="tl-fit">Fit time axis</button><span id="tl-range"></span></div>
 <svg id="tl-axis" preserveAspectRatio="none" aria-label="Slot use over time; drag to move the cursor"></svg>
-<div class="scroll matrix-window"><table id="tl-matrix"><thead><tr></tr></thead><tbody></tbody></table></div><div id="breakdown" role="tooltip" hidden></div><p id="tl-detail" role="status"></p></div></section>
-<details id="details"><summary>Details <span id="detail-summary"></span></summary><div id="content"></div><div id="restores"></div></details>
+<div class="scroll matrix-window"><table id="tl-matrix"><colgroup><col><col><col></colgroup><thead><tr></tr></thead><tbody></tbody></table></div><div id="breakdown" role="tooltip" hidden></div></div></section>
+<details id="details"><summary>Details <span id="detail-summary"></span></summary><div id="content"></div></details>
 <details id="lanes-panel"><summary>Runner lanes <span id="tl-capacity"></span></summary><div id="tl-lanes"></div></details>
 <section id="dispatch-list" hidden></section>
 </main><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
