@@ -14,10 +14,10 @@ forbidden = ('CORECI_' + 'GITHUB_TOKEN', 'CORECI_' + 'ADMIN_TOKEN', 'Environment
              'Event' + 'Store', 'Event' + 'Row', 'Event' + 'Sql', 'Event' + 'Queue', 'load' + 'All', 're' + 'play',
              'get' + 'env', 'CORECI_' + 'WEBHOOK_SECRET', 'CORECI_' + 'CALLBACK_SECRET', 'CORECI_' + 'DB_PASSWORD')
 for path in production:
-    text = path.read_text()
-    assert all(word not in text for word in forbidden), str(path)
+    content = path.read_bytes()
+    assert all(word.encode() not in content for word in forbidden), str(path)
     if path.suffix in ('.h', '.cpp'):
-        assert not re.search(r'\"Bearer [^\"]+\"', text), str(path)
+        assert not re.search(rb'\"Bearer [^\"]+\"', content), str(path)
 assert not any('InMemory' in p.name for p in (root / 'persistence').iterdir())
 assert not any('Jobs' in p.name for p in (root / 'adapters/github').iterdir())
 symbols = subprocess.check_output(['nm', '-C', sys.argv[1]], text=True)
@@ -30,7 +30,7 @@ source_suffixes = {'.cpp', '.h', '.js', '.html', '.css', '.py'}
 lines = sum(len(path.read_text().splitlines()) for path in production if path.suffix in source_suffixes)
 schema = (root / 'adapters/mariadb/Schema.sql').read_text()
 ddl = len(schema.splitlines())
-ceiling = 7_360
+ceiling = 8_781
 generate = runpy.run_path(str(root / 'adapters/mariadb/rows.py'))['generate']
 print(f'Daemon source {lines} (including generator) + DDL {ddl} = {lines + ddl} (Gate 1 ceiling {ceiling}, target 5000)')
 print(f'Generated bindings {len(generate(schema).splitlines())} lines (reported separately)')

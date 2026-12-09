@@ -1,0 +1,81 @@
+{
+  "scenario": "GitHubSim default",
+  "seed": 1,
+  "slots": 20,
+  "queue": {
+    "states": {
+      "published": 150,
+      "built": 23
+    },
+    "with_recorded_queue": 173,
+    "queued_at_dispatch_second": 57,
+    "missing": []
+  },
+  "sse": {
+    "seconds": 60.178794816019945,
+    "bytes": {
+      "snapshot": 44196,
+      "patch": 130813
+    },
+    "frames": {
+      "snapshot": 1,
+      "patch": 63
+    },
+    "patch_bytes_per_minute": 130424,
+    "bytes_per_minute_with_snapshot": 174489
+  },
+  "layout": {
+    "1440": {
+      "samples": 61,
+      "patches": 48,
+      "heading_names": [
+        "Wave running",
+        "Needs attention",
+        "What holds the wave up",
+        "Dependency graph",
+        "Timeline",
+        "Details",
+        "",
+        "Runner lanes 8/20"
+      ],
+      "max_heading_shift_px": [
+        0.0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_release_shift_px": 0,
+      "focused_target": "#/build/snodec/5.0.0/debian-forky-amd64"
+    },
+    "760": {
+      "samples": 61,
+      "patches": 41,
+      "heading_names": [
+        "Wave running",
+        "Needs attention",
+        "What holds the wave up",
+        "Dependency graph",
+        "Timeline",
+        "Details",
+        "",
+        "Runner lanes 4/20"
+      ],
+      "max_heading_shift_px": [
+        0.0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_release_shift_px": 0,
+      "focused_target": "#/build/snodec/5.0.0/debian-forky-amd64"
+    }
+  }
+}

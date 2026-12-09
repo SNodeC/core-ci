@@ -28,7 +28,7 @@ namespace coreci::app {
             }
             return fd;
         }
-        constexpr const char* files[] = {"index.html", "style.css", "app.js"};
+        constexpr const char* files[] = {"index.html", "style.css", "app.js", "timeline.js"};
         void asset(const Dashboard::Res& res, const std::string& directory, const std::string& name, const std::string& type) {
             const auto allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
             if (directory.empty() || name.empty() || name.front() == '.' || name.find_first_not_of(allowed) != std::string::npos) {
@@ -53,7 +53,7 @@ namespace coreci::app {
                          std::string assetDirectory,
                          persistence::StateSession& queue,
                          std::function<void(std::function<void(bool)>)> reload,
-                         std::function<void(const Json&, persistence::StateSession::Reply)> admit)
+                         std::function<void(const Json&, const Text&, persistence::StateSession::Reply)> admit)
         : client(std::move(client))
         , users(std::move(users))
         , startedAt(startedAt)
@@ -97,13 +97,35 @@ namespace coreci::app {
     void Dashboard::changed(const Changes* changes) {
         removeClosedStreams();
         if (!streams.empty() && changes) {
-            dashboardRows(pending, changes->base, changes);
+            Json delta;
+            dashboardRows(delta, changes->base, changes);
+            timelinePatch(delta, changes->base, *changes, queue.scheduler().options());
+            if (!delta.empty()) {
+                for (auto& [key, value] : delta.items()) {
+                    if (key == "timeline_order" && pending.contains(key)) {
+                        pending[key].insert(pending[key].end(), value.begin(), value.end());
+                    } else if (!value.is_object() || !pending.contains(key)) {
+                        pending[key] = std::move(value);
+                    } else if (key == "timeline_changes") {
+                        pending[key].update(value, true);
+                    } else {
+                        for (auto& [id, row] : value.items()) {
+                            auto& prior = pending[key][id];
+                            if (key == "items" && prior.contains("timeline") && !row.contains("timeline")) {
+                                row["timeline"] = std::move(prior["timeline"]);
+                            }
+                            prior = std::move(row);
+                        }
+                    }
+                }
+                schedule();
+            }
         } else if (!changes) {
             for (const auto& stream : streams) {
                 stream->snapshot = true;
             }
+            schedule();
         }
-        schedule();
     }
     void Dashboard::schedule() {
         ++version;
@@ -133,7 +155,8 @@ namespace coreci::app {
                 client->authenticate(token, bearer, [this, req, res, next, token, bearer](Auth status, const auto& claims) {
                     if (status == Auth::Accepted && claims.expiresAt > WallClock::now()) {
                         if (users.contains(claims.subject)) {
-                            req->setAttribute<UserContext>({claims.email, claims.username, token, claims.expiresAt, bearer});
+                            req->setAttribute<UserContext>(
+                                {claims.email, claims.username, claims.subject, token, claims.expiresAt, bearer});
                             next();
                         } else {
                             res->status(403).send("Forbidden");
@@ -158,7 +181,8 @@ namespace coreci::app {
         for (const std::string name : files) {
             const auto path = name == "index.html" ? "/" : "/" + name;
             router.get(path, auth, [this, name](const auto&, const Res& res) {
-                asset(res, assetDirectory, name, name == "app.js" ? "application/javascript" : web::http::MimeTypes::contentType(name));
+                asset(
+                    res, assetDirectory, name, name.ends_with(".js") ? "application/javascript" : web::http::MimeTypes::contentType(name));
             });
             router.all(path, auth, method);
         }
@@ -173,10 +197,26 @@ namespace coreci::app {
             if (const auto state = queue.state()) {
                 const auto name = github::decodePath(req->param("name")).value_or("");
                 const auto resource = req->param("resource");
-                const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
-                                    : resource == "items"    ? itemHistory(*state, name, true)
-                                                             : Json();
-                res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store").json(detail);
+                if (resource == "timeline") {
+                    try {
+                        const auto started = std::chrono::steady_clock::now();
+                        auto history = timelinePage(*state, queue.scheduler().options(), name, req->query("window"), now());
+                        history["version"] = version;
+                        const auto body = history.dump();
+                        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - started;
+                        res->set("Cache-Control", "no-store")
+                            .set("Content-Type", "application/json")
+                            .set("Server-Timing", "timeline;dur=" + std::to_string(elapsed.count()))
+                            .send(body);
+                    } catch (const std::invalid_argument& error) {
+                        answer(res, 400, error.what());
+                    }
+                } else {
+                    const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
+                                        : resource == "items"    ? itemHistory(*state, name, true)
+                                                                 : Json();
+                    res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store").json(detail);
+                }
             } else {
                 answer(res, 503, "unavailable");
             }
@@ -222,17 +262,20 @@ namespace coreci::app {
                     auto reply = [res](const auto& value) {
                         result(res, value.code, value.text);
                     };
-                    if (operation == "admit-tag") {
-                        admit(body, std::move(reply));
-                    } else {
-                        req->template getAttribute<UserContext>([&](const auto& user) {
+                    req->template getAttribute<UserContext>([&](const auto& user) {
+                        if (operation == "admit-tag") {
+                            admit(body, user.subject, std::move(reply));
+                        } else {
                             queue.enqueue(
-                                [this, operation, body, login = user.login](auto& state) {
+                                [this,
+                                 operation,
+                                 body,
+                                 login = operation == "retry" || operation == "acknowledge" ? user.subject : user.login](auto& state) {
                                     return queue.scheduler().action(state, operation, body, login);
                                 },
                                 std::move(reply));
-                        });
-                    }
+                        }
+                    });
                 } catch (const std::exception&) {
                     result(res, 400, "invalid dashboard request");
                 }

@@ -130,6 +130,58 @@ Project passes, per-repository queues, waiting items, reservations, the writer,
 restore status, reasons, versions, revisions, bindings, run links and measured
 timings. Public status and badges use the same committed facts.
 
+Owner amendment (8 December 2026): The dashboard uses one visual language around
+a Timeline. Where earlier dashboard text in this SPEC prescribes presentation,
+this amendment takes precedence; the state names and state colors stay. It
+supersedes the earlier owner requirement that the dashboard stay pixel-identical
+to the previous core-ci dashboard. Every page keeps all of its information; the
+layout amendment below decides its order. The overview, repository, release and build pages show a Timeline
+below at full width: the scope's entity as root (the overview: every release in
+its window) and the builds it triggered downstream, consumers whose requests
+bound its outputs, transitively, plus unpicked consumers the scheduler would bind
+to it. Views: an interactive release dependency graph (zoom, move, fit,
+collapsible repositories) with readiness per target, runner lanes with the
+writer, and a release x target matrix. Finished scopes play back from committed
+facts with step forward/back, run mode, speed and time-axis zoom; active scopes
+open live and follow the existing patches. Every attempt, including failed ones
+and retries, stays visible. The overview and repository pages select their
+window: active and last 7 days (default), all, or since a point in time to the
+second. Window, visible range, cursor and view state are part of the URL.
+GET /api/dashboard/timeline/{scope} serves the history from the committed
+in-memory state. Record every fact: releases.admitted_at and admitted_by,
+items.enrolled_at, and attempt_actions (retry, acknowledge) with time and
+operator. Acknowledgements that existed before attempt_actions keep an unknown
+time and operator, displayed as "unavailable".
+
+Owner amendment (8 December 2026, layout): The page must not jump. Live updates
+change the affected rows and cells in place and keep scroll positions, the row under
+the pointer and keyboard focus. Every section has a reserved height and scrolls
+inside itself; no section is shown or hidden depending on its content, and empty
+states keep their space. A section grows only when configuration changes (a
+repository added, slots changed) and only up to its maximum height; live state never
+changes a size. Elements of stable height precede elements whose height changes,
+and counts use fixed-width columns.
+Owner amendment (8 December 2026, page template): Every page uses one template whose
+positions answer the same question for the page's entity: (1) headline: entity,
+state and the actions on that entity; (2) measures: counts per state, on a build page
+its timings; clicking a state filters the grid; (3) what is wrong; (4) relations:
+what it depends on and what depends on it, with the dependency graph; (5) time
+control and grid; (6) the entity's own recorded facts; (7) runner lanes. A position
+appears only on pages where it has content of its own. Every fact has one home page;
+elsewhere it appears at most as a short reference with a link. Actions sit next to
+the headline of the entity they act on: Pause and Reconcile on the overview, Admit
+tag on the repository page, Retry and Acknowledge on the build page and in the
+overview's attention list, Restore on the publication page. The state filter
+replaces the lists filtered by state. Repository rows summarise all their versions
+in the window as one bar in pipeline order (published, to publish, building,
+queued, waiting, blocked, failed) and expand to release rows with one cell per
+target; progress is shown as counts, the breakdown on hover. The time control shows
+Live while following the current state and the playback factor (x1 to x10000,
+remembered per page for the browser session) during playback; playback that
+reaches the present returns to Live. Every change of an item's state or
+disposition is recorded in item_state_changes in the commit that makes it; the
+Timeline reads the state at any time from these records.
+
 ---
 
 ## 7. Scheduling, execution and publication (authoritative)
@@ -664,8 +716,9 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 7,360
-for the production sources and assets. The index audit is recorded in PR #105.
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 8,781
+for the production sources and assets (raised on 9 December 2026 for the dashboard page
+template; any further growth needs a new owner decision). The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

@@ -159,6 +159,7 @@ namespace coreci {
             doc.request = &request;
             request.document = &doc;
             request.node = s.byId.at(r.item_id);
+            request.node->requests.push_back(&request);
         }
         void newest(State& s, Node& node, Id unmark = 0) {
             auto at = std::ranges::find_if(node.outputs, [&](const auto& out) {
@@ -194,6 +195,12 @@ namespace coreci {
             auto& artifact = s.object<Artifact>(r.id);
             s.object<Attempt>(r.attempt_id).artifacts.push_back(&artifact);
             compileTerms(artifact);
+        }
+        void attach(State& s, const ItemStateChange& change) {
+            s.byId.at(change.item_id)->history.push_back(&change);
+        }
+        void attach(State& s, const AvailabilityChange& change) {
+            s.object<Output>(change.output_id).availability.push_back(&change);
         }
         void attach(State& s, const Inventory& r) {
             auto& bin = s.object<Inventory>(r.id);
@@ -334,7 +341,61 @@ namespace coreci {
         }
         return result;
     }
+    void Changes::finish(Time at) {
+        if (graphChanged) {
+            graph();
+        }
+        Id sequence = std::max(next<ItemStateChange>(), next<WriterStateChange>());
+        auto recordWriter = [&]<class R>() {
+            for (const auto& [id, edit] : delta<R>()) {
+                const auto old = base.rows<R>().find(id);
+                const auto& row = *edit.row;
+                if (old == base.rows<R>().end() || old->second.status != row.status || old->second.reason != row.reason) {
+                    put(WriterStateChange{sequence++, row.document_id, at, Text(label(row.status)), row.reason});
+                }
+            }
+        };
+        recordWriter.template operator()<Publication>();
+        recordWriter.template operator()<Restore>();
+        std::set<Id> touched;
+        for (auto id : delta<Item>() | std::views::keys) {
+            touched.insert(id);
+        }
+        for (auto id : waits | std::views::keys) {
+            touched.insert(id);
+        }
+        for (auto id : touched) {
+            recordItemState(id, at);
+        }
+    }
+    void Changes::recordItemState(Id id, Time at) {
+        const auto& item = get<Item>(id);
+        auto node = base.byId.find(id);
+        const Node* prior = node == base.byId.end() ? nullptr : node->second;
+        auto [waiting, blocker] = waits.contains(id) ? waits.at(id) : std::pair{prior && prior->waiting, prior ? prior->blocker : Id{}};
+        const ItemStateChange* last = prior && !prior->history.empty() ? prior->history.back() : nullptr;
+        const auto disposition = waiting ? "waiting" : label(item.disposition);
+        const auto dependency = blocker ? std::optional{blocker} : std::nullopt;
+        if (!last || last->state != label(item.state) || last->disposition != disposition || last->reason != item.reason ||
+            last->attempt_id != item.attempt_id || last->blocker_id != dependency) {
+            put(ItemStateChange{std::max(next<ItemStateChange>(), next<WriterStateChange>()),
+                                id,
+                                at,
+                                Text(label(item.state)),
+                                Text(disposition),
+                                item.reason,
+                                item.attempt_id,
+                                dependency});
+        }
+    }
+    bool State::writerOccupied(Id reservedRun) const {
+        const auto restores = pendingRestores();
+        return reservedRun || (!restores.empty() && restores.front().status == RestoreStatus::Active) ||
+               std::ranges::any_of(writers, [&](Id id) { return get<Publication>(id).status == PublicationStatus::Active; });
+    }
     void Changes::apply(State& state) {
+        const bool writerEdited = state.writerRun != writerRun || !delta<Publication>().empty() || !delta<Restore>().empty();
+        const bool wasOccupied = writerEdited && state.writerOccupied(state.writerRun);
         std::apply(
             [&](auto&... rows) {
                 (applyRows(state, rows), ...);
@@ -363,6 +424,7 @@ namespace coreci {
             auto& n = *state.byId.at(id);
             std::tie(n.waiting, n.blocker) = value;
         }
+        writerChanged = writerEdited && wasOccupied != state.writerOccupied(state.writerRun);
         state.recovered = recovered;
     }
     void Changes::graph() {

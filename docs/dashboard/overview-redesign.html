@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>core-ci overview redesign — mockup</title>
+<meta name="claude:search" content="Mockup of a redesigned core-ci dashboard overview: a headline that says whether the operator must act, the bottlenecks holding the wave up, and a release-by-target build grid with a time scrubber, plus collapsible runner lanes and dependency graph. Replays a 647-build wave.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an operator's instrument — answers "must I act?" and "what holds the wave up?" before anything else
+   IDEA information ordered by the operator's questions: headline, bottlenecks, the grid as the map, details on demand
+   TYPE Geist; headline 26px/600, body 13px, tabular numbers
+   COLOUR core-ci state colours only; red only when something needs the operator */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111315);--ink:light-dark(#14171a,#e7e9eb);--mute:light-dark(#5d6670,#9aa3ab);--rule:light-dark(#e3e6e9,#2a2e33);--panel:light-dark(#f6f7f8,#181b1e);--build:#257de0;--pub:#e89a00;--done:#2f8f5b;--queue:#8996a0;--wait:#b3bec4;--fail:#d9363e}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 Geist,system-ui,-apple-system,"Segoe UI",sans-serif}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit;color:inherit}
+a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--build);outline-offset:2px}
+.wrap{padding:0 24px}
+/* header */
+.top{display:flex;align-items:center;gap:16px;height:44px;border-bottom:1px solid var(--rule)}
+.logo{font-weight:700;font-size:15px}
+.crumb{color:var(--mute)}
+.top .sp{flex:1}
+.acts{display:flex;gap:4px}
+.acts button,.ctl button,.mini-btn{height:26px;padding:0 9px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px}
+.acts button:hover,.ctl button:hover{border-color:var(--mute)}
+.live{display:flex;align-items:center;gap:6px;color:var(--mute)}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--done)}
+/* headline */
+.head{padding-top:18px;padding-bottom:12px}
+.hl{font-size:clamp(18px,2.2vw,26px);line-height:1.25;height:1.3em;font-weight:600;letter-spacing:-.01em;margin:0;display:flex;gap:10px;align-items:baseline;white-space:nowrap;overflow:hidden}
+.hl #hlText{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;min-width:6ch}.hl .rest{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;font-size:.78em}
+.hl .mark{width:12px;height:12px;border-radius:50%;flex:none;align-self:center}
+.hl.ok .mark{background:var(--done)}.hl.run .mark{background:var(--build)}.hl.act .mark{background:var(--fail)}
+.hl.act{color:var(--fail)}
+.hl .rest{font-weight:500;color:var(--mute)}
+.kpi{display:flex;gap:4px 18px;flex-wrap:wrap;white-space:nowrap;margin-top:6px;color:var(--mute)}
+.kpi .k{flex:none}.kpi .k b{display:inline-block;min-width:3ch}
+/* Build timings: fixed-width tiles, so wrapping depends on the window width only, never on which times are known yet. */
+.kpi .tm{display:grid !important;grid-template-columns:repeat(auto-fill,104px);gap:4px 12px;width:100%}
+.kpi .tm .tl{display:flex;flex-direction:column;line-height:1.3}
+.kpi .tm .tl span{font-size:11px}.kpi .tm .tl b{font-weight:600;color:var(--ink)}
+.kpi b{color:var(--ink);font-weight:600}
+.kpi .k{display:flex;align-items:center;gap:6px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.d0{border:2px solid var(--wait)}.d1{background:var(--queue)}.d2{background:var(--build)}.d3{background:var(--pub)}.d4{background:var(--done)}.d5{background:var(--fail)}.d6{border:2px solid var(--fail)}
+/* attention + bottlenecks: fixed three-row reserve */
+.box{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
+.box h2{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin:0;padding:8px 12px 4px}
+.rows3{height:84px;overflow:auto;scrollbar-gutter:stable;padding:0 12px 6px}
+.brow{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:12px;align-items:center;height:26px;border-top:1px solid var(--rule)}
+.brow:first-child{border-top:0}
+.brow .what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brow .what b{font-weight:600}
+.brow.fail .what b{color:var(--fail)}
+.empty{color:var(--mute);height:26px;display:flex;align-items:center}
+.bar{display:flex;height:6px;border-radius:3px;overflow:hidden;background:var(--rule);width:100%}
+.bar i{display:block;height:100%}
+/* scrubber */
+.scrub{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin-bottom:6px}
+.ctl{display:flex;gap:4px;align-items:center}
+.ctl button{min-width:30px;padding:0 6px}
+.ctl button.on{border-color:var(--build);color:var(--build)}
+.ctl svg{width:12px;height:12px;fill:currentColor;vertical-align:-1px}
+.ctl .ctlbox{box-sizing:border-box;height:26px;width:76px;border:1px solid var(--rule);border-radius:5px;background:var(--bg);font:inherit;font-size:12px;padding:0 6px;display:inline-flex;align-items:center}
+.ctl .ctlbox.on{border-color:var(--build);color:var(--build);font-weight:600;justify-content:center}
+.ctl .mode{display:inline-flex}.ctl [hidden]{display:none}
+.track{position:relative;height:34px;cursor:ew-resize;touch-action:none;border-radius:5px;background:var(--panel);overflow:hidden}
+.track svg{position:absolute;inset:0;width:100%;height:100%}
+.clock{font-size:14px;font-weight:600;min-width:13ch;text-align:right}
+.ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;margin:0 0 10px;padding-left:calc(var(--ctlw,0px))}
+/* grid */
+.gridbox{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px;overflow:auto}
+table{border-collapse:separate;border-spacing:0;font-size:13px}
+table.grid{table-layout:fixed;width:924px}
+th,td{padding:0 10px 0 0;height:24px;text-align:left;font-weight:400;white-space:nowrap}
+thead th{color:var(--mute);font-size:11px;height:26px;position:sticky;top:0;background:var(--bg);z-index:1;border-bottom:1px solid var(--rule)}
+tbody td{border-bottom:1px solid var(--rule)}
+td.name,th.name{position:sticky;left:0;background:var(--bg);padding-left:12px;width:168px;min-width:168px;max-width:168px;overflow:hidden;text-overflow:ellipsis}
+td.prog{width:96px;min-width:96px;max-width:96px}
+.flag{color:var(--fail);margin-left:5px;font-size:12px}
+td.prog .pp{display:grid;grid-template-columns:80px auto;gap:8px;align-items:center}
+tr.rel td.name{padding-left:30px;color:var(--mute)}
+tr.rel td.name b{color:var(--ink);font-weight:500}
+tr.repo td.name b{font-weight:600}
+tr.hot td{background:light-dark(#eef5fd,#14212f)}
+.caret{display:inline-block;width:14px;color:var(--mute);cursor:pointer;user-select:none}
+.cells{display:grid;grid-template-columns:repeat(40,14px);gap:2px;padding-right:12px}
+.groups{display:grid;grid-template-columns:repeat(40,14px);gap:2px}
+.groups span{border-left:1px solid var(--rule);padding-left:3px;overflow:hidden;text-overflow:clip}
+.c{width:14px;height:14px;border-radius:3px}
+.c.s0{border:2px solid var(--wait)}.c.s1{background:var(--queue)}.c.s2{background:var(--build)}.c.s3{background:var(--pub)}.c.s4{background:var(--done)}.c.s5{background:var(--fail)}.c.s6{border:2px solid var(--fail)}
+.c.none{border:0;background:none}
+.pipe{display:flex;height:14px;width:638px;border-radius:3px;overflow:hidden;background:var(--rule);gap:1px}
+.pipe i{display:block;height:100%}
+.pipe-l{display:grid;grid-template-columns:5ch repeat(4,6ch);gap:4px;color:var(--mute);font-size:12px;margin-left:10px}
+.sumtip{display:grid;grid-template-columns:auto auto auto;gap:1px 10px;margin-top:4px}.sumtip i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}.sumtip .r{text-align:right}
+.pipe-l i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:0}
+.pipe-l .z{opacity:.35}
+.pipe-l b{color:var(--ink);font-weight:600}
+.c.lit{outline:2px solid var(--ink);outline-offset:1px}
+/* details panels */
+details{border:1px solid var(--rule);border-radius:8px;margin-bottom:10px}
+summary{cursor:pointer;list-style:none;display:flex;gap:10px;align-items:center;height:36px;padding:0 12px}
+summary::-webkit-details-marker{display:none}
+summary .t{font-weight:600;white-space:nowrap;flex:none}
+summary .s{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+summary::before{content:"▸";color:var(--mute);width:10px}
+details[open] summary::before{content:"▾"}
+.lanes{padding:0 12px 10px;display:grid;gap:2px}
+.lane{display:grid;grid-template-columns:330px minmax(0,1fr) 70px;gap:10px;align-items:center;height:20px}
+.lane .id{color:var(--mute)}
+.lane .job{overflow:hidden;text-overflow:ellipsis}
+.lane .lb{height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
+.lane .lb i{display:block;height:100%;background:var(--build)}
+.lane.writer .lb i{background:var(--pub)}.lane.writer .job{font-weight:600}
+.lane.idle .job{color:var(--mute)}
+.lane .rem{text-align:right;color:var(--mute)}
+#graph{position:relative;height:420px;margin:0 12px 12px;background:var(--panel);border-radius:6px;overflow:hidden}
+#graph svg{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+.zoom{position:absolute;right:6px;top:6px;display:flex;gap:4px;z-index:1}
+.zoom button{height:24px;min-width:26px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);cursor:pointer;font-size:12px}
+svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
+.node rect{stroke:var(--rule)}.node text{fill:var(--ink);font-size:12px}
+.edge{fill:none;stroke:var(--wait);stroke-opacity:.14}.edge.gate{stroke:var(--queue);stroke-opacity:.9;stroke-width:1.6}
+.edge.gate.open{stroke:var(--done)}.edge.gate.part{stroke:var(--done);stroke-dasharray:4 3}.edge.gate.fail{stroke:var(--fail);stroke-dasharray:none}
+.node.failed rect{stroke:var(--fail);stroke-width:2}.node .fl{fill:var(--fail);font-size:11px;font-weight:600}.elab.fail{fill:var(--fail)}
+.elab{font-size:11px;paint-order:stroke;stroke:var(--panel);stroke-width:3px}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:6px 9px;border-radius:6px;max-width:340px;display:none;line-height:1.4}
+.note{color:var(--mute);font-size:12px;border-top:1px solid var(--rule);padding:10px 24px 18px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.note label{display:flex;gap:6px;align-items:center}
+.hrow{display:flex;align-items:center;gap:16px}.hrow .hl{flex:1}
+.hrow .acts{display:flex;gap:4px;flex:none}
+.hrow .acts button{height:28px;padding:0 10px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px}
+.hrow .acts button[disabled]{opacity:.35;cursor:default}
+.rows2{height:58px;overflow:auto;scrollbar-gutter:stable;padding:0 12px 6px}
+.kpi .k[data-filter]{cursor:pointer;border-bottom:2px solid transparent}.kpi .k.on{border-bottom-color:var(--ink);color:var(--ink)}
+.kpi .tm{display:grid;grid-template-columns:repeat(7,auto);gap:22px}
+.c.dim{opacity:.15}
+.crumb a{color:var(--mute)}.crumb a:hover{color:var(--ink)}.crumb b{color:var(--ink);font-weight:500}
+.box details.inner{border:0;border-top:1px solid var(--rule);border-radius:0;margin:0}
+.lane.other .job,.lane.other .job a{color:var(--mute)}.lane.other .lb i{background:var(--wait)}
+.dbody{padding:0 12px 12px;display:grid;gap:14px}
+.dbody h3{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin:0 0 4px}
+.dbody table td,.dbody table th{height:22px;padding-right:18px}
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:2px 12px}.kv span:nth-child(odd){color:var(--mute)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.paused{color:var(--fail);font-weight:600}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:6px 12px;border-radius:6px;font-size:12px;display:none}
+</style>
+</head>
+<body>
+<header class="top wrap">
+  <span class="logo">core-ci</span><span class="crumb" id="crumb"></span><span class="sp"></span>
+  <span class="live"><i></i><span class="num" id="hclock"></span></span>
+</header>
+
+<section class="head wrap" aria-live="polite">
+  <div class="hrow"><h1 class="hl run" id="hl"><span class="mark"></span><span id="hlText"></span><span class="rest" id="hlRest"></span></h1><div class="acts" id="acts" role="group" aria-label="Actions"></div></div>
+  <div class="kpi" id="kpi"></div>
+</section>
+
+<div class="wrap">
+  <section class="box" aria-label="Needs attention"><h2>Needs attention</h2><div class="rows2" id="attRows"></div></section>
+  <section class="box" aria-label="Relations"><h2 id="relTitle">What holds the wave up</h2><div class="rows3" id="relRows"></div>
+    <details id="dg" class="inner"><summary><span class="t">Dependency graph</span><span class="s" id="gsum"></span></summary>
+      <div id="graph"><div class="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit">Fit</button></div><svg id="gsvg"></svg></div>
+    </details>
+  </section>
+
+  <div class="scrub">
+    <div class="ctl" role="group" aria-label="Playback">
+      <button id="first" title="Start (Home)"><svg viewBox="0 0 16 16"><path d="M2 2h2v12H2zM14 2v12L5 8z"/></svg></button>
+      <button id="back" title="Previous event (←)"><svg viewBox="0 0 16 16"><path d="M12 2v12L3 8z"/></svg></button>
+      <button id="play" title="Run / pause (Space)">Run</button>
+      <button id="fwd" title="Next event (→)"><svg viewBox="0 0 16 16"><path d="M4 2v12l9-6z"/></svg></button>
+      <span class="mode"><span id="liveTag" class="ctlbox on" title="Showing the live state">Live</span><select id="speed" class="ctlbox" aria-label="Playback speed" title="Playback speed relative to real time; drag to the end of the timeline or press End to return to live"><option value="1">×1</option><option value="10">×10</option><option value="100">×100</option><option value="1000">×1000</option><option value="10000">×10000</option></select></span>
+    </div>
+    <div class="track" id="track"><svg id="tsvg" aria-label="Slot use over time; drag to move the cursor"></svg></div>
+    <span class="clock num" id="clock"></span>
+  </div>
+
+  <div class="gridbox" id="gridbox">
+    <table class="grid"><colgroup><col style="width:168px"><col style="width:96px"><col style="width:660px"></colgroup><thead><tr><th class="name" id="gname">Repository · release</th><th id="gcount">Published</th><th id="ghead"></th></tr></thead><tbody id="gbody"></tbody></table>
+  </div>
+
+  <details id="dd"><summary><span class="t">Details</span><span class="s" id="dsum"></span></summary><div class="dbody" id="dbody"></div></details>
+  <details id="dl"><summary><span class="t">Runner lanes</span><span class="s num" id="lsum"></span></summary><div class="lanes" id="lanes"></div></details>
+</div>
+
+<div class="note">
+  <span><b>Mockup</b> · the 8 December wave (647 builds, 20 slots) replayed from the scheduling model; the real dashboard shows recorded facts.</span>
+  <label><input type="checkbox" id="fails"> show two failed builds</label><span>Click any grid cell for its build page; the breadcrumb leads back.</span>
+</div>
+<div id="tip" role="tooltip"></div><div id="toast"></div>
+
+<script>
+// core-ci wave simulator — a deterministic model of SPEC §7 (Y2, Y4, Y8):
+//  - one item per (package, version, target); a release's items enter the wave together
+//  - selection per depends_on on the same target: while the newest in-range producer is
+//    not yet published the consumer waits (no failures are modelled, so it is always bound)
+//  - fill order: oldest ready item across all repositories (admission order, then item id)
+//  - builds and the single writer share the execution slots; pending writer work takes a
+//    freed slot before builds; a publication freezes everything "To publish" at its start
+(function (root) {
+  const WAITING = 0, QUEUED = 1, BUILDING = 2, TO_PUBLISH = 3, PUBLISHED = 4;
+  const semver = (v) => v.split('.').map(Number);
+  const cmp = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+
+  function model(data) {
+    const releases = data.releases.map((r, i) => ({ ...r, index: i }));
+    const items = [];
+    const byKey = new Map();
+    for (const r of releases) {
+      r.items = [];
+      for (const [t, seconds] of r.t) {
+        const item = { index: items.length, release: r.index, target: t, seconds, gates: [], start: -1, end: -1, pub: -1, publishedAt: -1 };
+        items.push(item); r.items.push(item.index); byKey.set(r.pkg + '/' + r.ver + '/' + t, item.index);
+      }
+    }
+    // The gate of a dependency is the newest in-range producer version on the same target.
+    for (const item of items) {
+      const r = releases[item.release];
+      for (const [pkg, versions] of Object.entries(r.deps)) {
+        const newest = [...versions].sort(cmp).pop();
+        const gate = byKey.get(pkg + '/' + newest + '/' + item.target);
+        if (gate !== undefined) item.gates.push(gate);
+      }
+    }
+    // Fill order: admission order, then item id (= target name, alphabetical).
+    const fill = items.map((i) => i.index).sort((a, b) => (releases[items[a].release].order - releases[items[b].release].order) || (items[a].target - items[b].target));
+    return { releases, items, fill, targets: data.targets };
+  }
+
+  function simulate(data, options) {
+    const m = model(data);
+    const { items, fill } = m;
+    const slots = Math.max(1, options.slots | 0);
+    const pubSeconds = options.publicationSeconds;
+    const dispatchSeconds = options.dispatchSeconds ?? 15;
+    const state = new Uint8Array(items.length);
+    const slotJob = new Int16Array(slots).fill(-1);            // -1 idle, -2 writer, else item index
+    const steps = [];
+    const publications = [];
+    let writer = null;                                          // { id, start, end, plan, slot }
+    let t = 0;
+
+    const freeSlot = () => slotJob.indexOf(-1);
+    function turn() {
+      for (const i of fill) {
+        if (state[i] === WAITING && items[i].gates.every((g) => state[g] === PUBLISHED)) state[i] = QUEUED;
+      }
+      if (!writer && freeSlot() >= 0) {
+        const plan = fill.filter((i) => state[i] === TO_PUBLISH);
+        if (plan.length) {
+          const slot = freeSlot();
+          writer = { id: publications.length + 1, start: t, end: t + pubSeconds, plan, slot };
+          slotJob[slot] = -2;
+          publications.push(writer);
+          for (const i of plan) items[i].pub = writer.id;
+        }
+      }
+      for (const i of fill) {
+        if (state[i] !== QUEUED) continue;
+        const slot = freeSlot();
+        if (slot < 0) break;
+        state[i] = BUILDING; slotJob[slot] = i;
+        items[i].start = t; items[i].end = t + dispatchSeconds + items[i].seconds; items[i].slot = slot;
+      }
+    }
+    function record(events) {
+      steps.push({ t, state: state.slice(), slots: slotJob.slice(), writer: writer ? writer.id : 0, events });
+    }
+
+    turn();
+    record([{ kind: 'start' }]);
+    for (let guard = 0; guard < 100000; guard++) {
+      let next = Infinity;
+      for (let s = 0; s < slots; s++) { const j = slotJob[s]; if (j >= 0) next = Math.min(next, items[j].end); }
+      if (writer) next = Math.min(next, writer.end);
+      if (next === Infinity) break;
+      t = next;
+      const events = [];
+      for (let s = 0; s < slots; s++) {
+        const j = slotJob[s];
+        if (j >= 0 && items[j].end <= t) { state[j] = TO_PUBLISH; slotJob[s] = -1; events.push({ kind: 'built', item: j }); }
+      }
+      if (writer && writer.end <= t) {
+        for (const i of writer.plan) { state[i] = PUBLISHED; items[i].publishedAt = t; }
+        slotJob[writer.slot] = -1;
+        events.push({ kind: 'published', publication: writer.id, count: writer.plan.length });
+        writer = null;
+      }
+      const before = state.slice();
+      turn();
+      for (let i = 0; i < items.length; i++) if (before[i] !== BUILDING && state[i] === BUILDING) events.push({ kind: 'started', item: i });
+      if (writer && writer.start === t) events.push({ kind: 'publishing', publication: writer.id, count: writer.plan.length });
+      record(events);
+    }
+    const done = state.every((s) => s === PUBLISHED);
+    return { model: m, slots, steps, publications, makespan: t, done };
+  }
+
+  const api = { simulate, model, WAITING, QUEUED, BUILDING, TO_PUBLISH, PUBLISHED };
+  if (typeof module !== 'undefined') module.exports = api; else root.CoreCiSim = api;
+})(this);
+
+</script>
+<script>
+{
+const data = {"capturedAt":"2026-12-08T13:45:00Z","slots":20,"publicationSeconds":300,"targets":["debian-forky-amd64","debian-forky-arm64","debian-forky-armhf","debian-forky-riscv64","debian-sid-amd64","debian-sid-arm64","debian-sid-armhf","debian-sid-riscv64","debian-trixie-amd64","debian-trixie-arm64","debian-trixie-armhf","debian-trixie-riscv64","fedora-43-aarch64","fedora-43-x86_64","fedora-44-aarch64","fedora-44-x86_64","openwrt-24.10-aarch64_cortex-a53","openwrt-24.10-aarch64_generic","openwrt-24.10-arm_cortex-a7_neon-vfpv4","openwrt-24.10-arm_cortex-a9","openwrt-24.10-mips_24kc","openwrt-24.10-mipsel_24kc","openwrt-24.10-x86_64","openwrt-25.12-aarch64_cortex-a53","openwrt-25.12-aarch64_generic","openwrt-25.12-arm_cortex-a7_neon-vfpv4","openwrt-25.12-arm_cortex-a9","openwrt-25.12-mips_24kc","openwrt-25.12-mipsel_24kc","openwrt-25.12-x86_64","raspberrypios-bookworm-arm64","raspberrypios-trixie-arm64","rocky-10-aarch64","rocky-10-x86_64","rocky-9-aarch64","rocky-9-x86_64","ubuntu-noble-amd64","ubuntu-noble-arm64","ubuntu-resolute-amd64","ubuntu-resolute-arm64"],
+"releases":[
+{"pkg":"aisuite","repo":"AISuite","ver":"1.0.0","order":1,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,431],[1,316],[2,592],[3,2991],[4,594],[5,593],[6,593],[7,2991],[8,402],[9,313],[10,592],[11,2393],[12,270],[13,313],[14,306],[15,386],[30,359],[31,353],[32,347],[33,290],[34,287],[35,289],[36,351],[37,312],[38,442],[39,342]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.4.3","order":2,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,594],[1,594],[2,893],[4,589],[5,591],[6,893],[8,894],[9,592],[10,592],[12,593],[13,587],[14,592],[15,585],[31,592],[38,589],[39,592]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.0","order":3,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,387],[1,292],[2,292],[3,1495],[4,292],[5,293],[6,292],[7,1195],[8,294],[9,293],[10,392],[11,895],[12,292],[13,295],[14,292],[15,289],[31,292],[32,290],[33,294],[34,152],[35,110],[36,293],[37,316],[38,292],[39,297]]},
+{"pkg":"mqttsuite","repo":"mqttsuite","ver":"1.2.4","order":4,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,151],[1,160],[2,293],[3,1790],[4,166],[5,158],[6,290],[7,1487],[8,146],[9,165],[10,292],[11,1190],[12,151],[13,154],[14,165],[15,147],[16,1496],[17,1615],[18,1189],[19,1189],[20,1890],[21,1889],[22,1190],[23,1490],[24,2281],[25,1296],[26,1486],[27,1792],[28,1702],[29,2171],[30,170],[31,166],[32,157],[33,205],[34,166],[35,231],[36,197],[37,154],[38,154],[39,160]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.0.0","order":5,"deps":{},"t":[[0,1495],[1,1494],[2,1193],[3,13323],[4,1490],[5,1493],[6,1193],[7,13627],[8,1485],[9,1492],[10,1192],[11,10617],[12,1496],[13,1494],[14,1496],[15,1495],[16,1799],[17,1188],[18,1197],[19,1497],[20,1798],[21,1497],[22,1191],[23,1189],[24,1189],[25,1191],[26,1188],[27,1496],[28,1191],[29,1188],[30,1496],[31,1496],[32,1495],[33,1489],[34,1495],[35,1491],[36,1799],[37,1494],[38,1488],[39,1494]]},
+{"pkg":"snodec-idp","repo":"snode.c-idp","ver":"2.1.0","order":6,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,120],[1,112],[2,291],[3,1196],[4,123],[5,126],[6,291],[7,890],[8,112],[9,125],[10,291],[11,896],[12,233],[13,99],[14,129],[15,127],[30,121],[31,121],[32,116],[33,110],[34,259],[35,114],[36,123],[37,124],[38,156],[39,124]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.1","order":7,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,290],[1,292],[2,293],[3,1191],[4,288],[5,293],[6,293],[7,1496],[8,287],[9,293],[10,291],[11,895],[12,293],[13,294],[14,292],[15,289],[31,292],[32,292],[33,291],[34,293],[35,293],[36,293],[37,292],[38,289],[39,291]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.2","order":8,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,291],[1,292],[2,293],[3,1193],[4,295],[5,293],[6,292],[7,1496],[8,295],[9,291],[10,291],[11,890],[12,292],[13,294],[14,292],[15,293],[31,293],[32,294],[33,294],[34,293],[35,294],[36,293],[37,292],[38,295],[39,292]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.3","order":9,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,295],[1,293],[2,291],[3,1189],[4,293],[5,292],[6,291],[7,1192],[8,287],[9,292],[10,279],[11,1192],[12,292],[13,294],[14,292],[15,288],[31,293],[32,292],[33,294],[34,293],[35,288],[36,287],[37,293],[38,288],[39,292]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.4","order":10,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,286],[1,292],[2,292],[3,1498],[4,287],[5,292],[6,290],[7,1190],[8,287],[9,290],[10,291],[11,1193],[12,293],[13,289],[14,281],[15,294],[31,292],[32,292],[33,295],[34,292],[35,290],[36,293],[37,292],[38,287],[39,292]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.5","order":11,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,176],[1,119],[2,124],[3,1532],[4,108],[5,113],[6,138],[7,1447],[8,136],[9,117],[10,118],[11,742],[12,122],[13,141],[14,99],[15,157],[31,118],[32,129],[33,149],[34,147],[35,122],[36,153],[37,132],[38,154],[39,122]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.6","order":12,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,118],[1,185],[2,981],[3,960],[4,99],[5,93],[6,888],[7,975],[8,102],[9,113],[10,832],[11,1125],[12,128],[13,159],[14,130],[15,94],[31,119],[32,90],[33,99],[34,139],[35,124],[36,95],[37,100],[38,157],[39,114]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.4.4","order":13,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,509],[1,551],[2,6402],[4,646],[5,592],[6,5668],[8,484],[9,536],[10,5181],[12,564],[13,499],[14,541],[15,561],[31,551],[38,598],[39,518]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.7","order":14,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,133],[1,115],[2,1362],[3,940],[4,111],[5,117],[6,880],[7,837],[8,97],[9,113],[10,849],[11,1208],[12,114],[13,111],[14,157],[15,155],[31,125],[32,129],[33,121],[34,145],[35,147],[36,120],[37,132],[38,151],[39,108]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.1.0","order":15,"deps":{},"t":[[0,1334],[1,1255],[2,10337],[3,13323],[4,1340],[5,1283],[6,1193],[7,13627],[8,1344],[9,1371],[10,10531],[11,10513],[12,1369],[13,1462],[14,891],[15,1884],[16,1079],[17,1041],[18,898],[19,1106],[20,1577],[21,1041],[22,1484],[23,1461],[24,1130],[25,986],[26,1485],[27,1851],[28,1278],[29,1830],[30,1377],[31,903],[32,1323],[33,1393],[34,1327],[35,1386],[36,1283],[37,1319],[38,1990],[39,1405]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.1.1","order":16,"deps":{},"t":[[0,1279],[1,1283],[2,10337],[3,13323],[4,1782],[5,921],[6,1193],[7,13627],[8,1432],[9,1360],[10,10531],[11,10513],[12,940],[13,1281],[14,1237],[15,1799],[16,1458],[17,1062],[18,1068],[19,1291],[20,976],[21,1002],[22,1627],[23,1115],[24,1158],[25,1054],[26,1490],[27,1692],[28,1658],[29,1168],[30,1259],[31,1259],[32,1338],[33,1350],[34,1374],[35,1839],[36,1256],[37,1229],[38,1927],[39,1338]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.2.0","order":17,"deps":{},"t":[[0,1344],[1,1304],[2,10337],[3,13323],[4,1670],[5,1350],[6,1193],[7,13627],[8,1325],[9,1284],[10,10531],[11,10513],[12,1441],[13,1256],[14,1352],[15,1503],[16,1251],[17,1581],[18,2815],[19,2435],[20,1882],[21,3285],[22,1344],[23,1789],[24,1531],[25,2328],[26,3936],[27,2564],[28,2767],[29,1105],[30,1377],[31,1354],[32,1401],[33,1855],[34,1414],[35,1518],[36,1322],[37,1349],[38,1572],[39,1439]]},
+{"pkg":"core-ci","repo":"core-ci","ver":"2.0.8","order":18,"deps":{"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"],"snodec-idp":["2.1.0"]},"t":[[0,151],[1,136],[2,1016],[3,1426],[4,129],[5,115],[6,869],[7,985],[8,149],[9,138],[10,823],[11,1179],[12,162],[13,148],[14,142],[15,110],[31,105],[32,141],[33,137],[34,152],[35,122],[36,102],[37,151],[38,155],[39,153]]},
+{"pkg":"aisuite","repo":"AISuite","ver":"1.1.0","order":19,"deps":{"snodec":["4.2.0","4.2.1","4.2.2"]},"t":[[0,314],[1,302],[2,592],[3,2991],[4,318],[5,287],[6,593],[7,2991],[8,397],[9,364],[10,592],[11,2393],[12,267],[13,260],[14,289],[15,364],[30,320],[31,190],[32,292],[33,377],[34,292],[35,283],[36,312],[37,392],[38,301],[39,316]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.5.0","order":20,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,684],[1,582],[2,3829],[4,655],[5,537],[6,4435],[8,483],[9,536],[10,5879],[12,567],[13,500],[14,483],[15,504],[31,559],[38,652],[39,438]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.2.1","order":21,"deps":{},"t":[[0,1302],[1,1360],[2,10337],[3,13323],[4,1351],[5,1280],[6,1193],[7,13627],[8,1469],[9,1419],[10,10531],[11,10513],[12,1489],[13,2087],[14,1242],[15,1354],[16,1251],[17,2223],[18,2815],[19,2435],[20,1018],[21,2943],[22,2852],[23,1697],[24,2608],[25,2328],[26,3511],[27,2396],[28,3853],[29,1105],[30,979],[31,923],[32,1403],[33,1516],[34,947],[35,1403],[36,1301],[37,1334],[38,1490],[39,1311]]},
+{"pkg":"codexui","repo":"CodexUI","ver":"0.5.1","order":22,"deps":{"aisuite":["1.0.0","1.1.0"],"snodec":["4.0.0","4.1.0","4.1.1","4.2.0","4.2.1","4.2.2"]},"t":[[0,684],[1,582],[2,3829],[4,655],[5,537],[6,4435],[8,523],[9,536],[10,5879],[12,567],[13,565],[14,525],[15,645],[31,559],[38,652],[39,521]]},
+{"pkg":"snodec","repo":"snode.c","ver":"4.2.2","order":23,"deps":{},"t":[[0,1334],[1,1255],[2,10337],[3,13323],[4,1340],[5,1283],[6,1193],[7,13627],[8,1344],[9,1371],[10,10531],[11,10513],[12,1369],[13,1462],[14,891],[15,1884],[16,1251],[17,2223],[18,2815],[19,2435],[20,1018],[21,2943],[22,2852],[23,1697],[24,2608],[25,2328],[26,3936],[27,2396],[28,3853],[29,1226],[30,1377],[31,903],[32,1323],[33,1393],[34,1327],[35,1386],[36,1283],[37,1319],[38,1990],[39,1405]]}
+]};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const NAMES = ['Waiting', 'Queued', 'Building', 'To publish', 'Published', 'Failed', 'Blocked'];
+const COLORS = ['var(--wait)', 'var(--queue)', 'var(--build)', 'var(--pub)', 'var(--done)', 'var(--fail)', 'light-dark(#f3b5b8,#5a2427)'];
+const REPO = { snodec: 'snode.c', 'snodec-idp': 'snode.c-idp', mqttsuite: 'mqttsuite', aisuite: 'AISuite', 'core-ci': 'core-ci', codexui: 'CodexUI' };
+const DEPTH = { snodec: 0, 'snodec-idp': 1, mqttsuite: 1, aisuite: 1, 'core-ci': 2, codexui: 2 };
+const FAMILY = { debian: 'Debian', fedora: 'Fedora', openwrt: 'OpenWrt', raspberrypios: 'RPi', rocky: 'Rocky', ubuntu: 'Ubuntu' };
+const T0 = Date.UTC(2026, 11, 8, 5, 0, 0) / 1000;
+const semv = (v) => v.split('.').map(Number);
+const vcmp = (a, b) => { const x = semv(a), y = semv(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+const clock = (t) => new Date((T0 + t) * 1000).toISOString().slice(11, 16) + ' UTC';
+const dur = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${String(m).padStart(2, '0')} m` : `${m} m ${String(s % 60).padStart(2, '0')} s`; };
+const targetLabel = (t) => { const p = data.targets[t].split('-'); return `${FAMILY[p[0]] || p[0]} ${p.slice(1, -1).join(' ')} · ${p[p.length - 1]}`; };
+
+const run = CoreCiSim.simulate(data, { slots: 20, publicationSeconds: 300 });
+const items = run.model.items, rels = run.model.releases;
+let NOW = run.makespan * 0.56;             // the mockup's "now": the wave is in progress; it advances in live mode
+let now = NOW, k = -1, playing = false, live = true, last = 0, lastTrack = 0, highlight = -1, factor = 1000;   // one control: Live, or the playback factor
+const expanded = new Set();
+let view = null, filter = -1;          // view: null = overview, otherwise the item index of a build page
+const relLabel = (r) => `${r.pkg} ${r.ver}`;
+const itemLabel = (i) => `${relLabel(rels[items[i].release])} · ${targetLabel(items[i].target)}`;
+
+// Two injected failures for the attention state (builds nothing depends on).
+const failSet = new Set();
+const pick = (pkg, ver, target) => items.findIndex((it) => rels[it.release].pkg === pkg && rels[it.release].ver === ver && data.targets[it.target] === target);
+const gated = new Set(items.flatMap((it) => it.gates));
+const FAILS = [];
+const blocking = items.filter((it) => gated.has(it.index) && it.end > 0 && it.end < NOW - 60).sort((a, b) => a.end - b.end)[0];
+if (blocking) FAILS.push(blocking.index);
+for (const it of items) { if (FAILS.length < 2 && !gated.has(it.index) && it.end > 0 && it.end < NOW * 0.9) FAILS.push(it.index); }
+const acked = new Set();
+
+function stepAt(t) { let lo = 0, hi = run.steps.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (run.steps[m].t <= t) lo = m; else hi = m - 1; } return lo; }
+// A failed build blocks every downstream build that had not started when it failed (core-ci: blocked, prerequisite failed).
+const dependents = items.map(() => []);
+for (const it of items) for (const g of it.gates) dependents[g].push(it.index);
+let blockedAt = new Map();
+function computeBlocked() {
+  blockedAt = new Map();
+  for (const f of failSet) {
+    const t = items[f].end, todo = [...dependents[f]];
+    while (todo.length) { const i = todo.pop(); if (items[i].start >= 0 && items[i].start < t) continue; if (!blockedAt.has(i) || blockedAt.get(i) > t) { blockedAt.set(i, t); todo.push(...dependents[i]); } }
+  }
+}
+function stateOf(step, i) { if (failSet.has(i) && step.t >= items[i].end) return 5; if (blockedAt.has(i) && step.t >= blockedAt.get(i)) return 6; return step.state[i]; }
+const blocksCount = (step, f) => [...blockedAt.keys()].filter((i) => step.t >= blockedAt.get(i) && reaches(f, i)).length;
+function reaches(f, i) { const seen = new Set([f]), todo = [f]; while (todo.length) { const x = todo.pop(); for (const d of dependents[x]) { if (d === i) return true; if (!seen.has(d) && blockedAt.has(d)) { seen.add(d); todo.push(d); } } } return false; }
+
+// Repositories, newest release first inside each.
+const repos = [...new Set(rels.map((r) => r.pkg))].sort((a, b) => DEPTH[a] - DEPTH[b] || REPO[a].localeCompare(REPO[b]));
+const relsOf = (pkg) => rels.filter((r) => r.pkg === pkg).sort((a, b) => vcmp(b.ver, a.ver));
+
+// Root blockers: for every waiting build follow unpublished gates to the build actually in progress.
+function bottlenecks(step) {
+  const memo = new Map();
+  const roots = (i) => {
+    if (memo.has(i)) return memo.get(i);
+    memo.set(i, new Set());
+    const out = new Set();
+    for (const g of items[i].gates) {
+      const s = stateOf(step, g);
+      if (s === 4) continue;
+      if (s === 0) for (const r of roots(g)) out.add(r); else out.add(items[g].release);
+    }
+    memo.set(i, out); return out;
+  };
+  const count = new Map();
+  for (let i = 0; i < items.length; i++) if (stateOf(step, i) === 0) for (const r of roots(i)) count.set(r, (count.get(r) || 0) + 1);
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([r, n]) => {
+    const left = rels[r].items.filter((i) => stateOf(step, i) !== 4).length;
+    return { r, n, left };
+  });
+}
+
+// Priority across versions on one target: failed, blocked, building, to publish, queued, waiting, published.
+const PRIORITY = [5, 6, 2, 3, 1, 0, 4];
+function aggState(step, list) { const ss = new Set(list.map((i) => stateOf(step, i))); return PRIORITY.find((p) => ss.has(p)); }
+function stateBar(step, list) {
+  const cs = [0, 0, 0, 0, 0, 0, 0]; for (const i of list) cs[stateOf(step, i)]++;
+  // Progress is a meter of one quantity only: the published share. States are shown by the cells, failures as text.
+  return { cs, html: `<i style="width:${cs[4] / list.length * 100}%;background:var(--done)"></i>` };
+}
+
+function chainOf(i) { const out = [i], seen = new Set([i]); for (let x = 0; x < out.length; x++) for (const d of dependents[out[x]]) if (!seen.has(d)) { seen.add(d); out.push(d); } return out.sort((a, b) => DEPTH[rels[items[a].release].pkg] - DEPTH[rels[items[b].release].pkg] || rels[items[a].release].pkg.localeCompare(rels[items[b].release].pkg) || vcmp(rels[items[b].release].ver, rels[items[a].release].ver)); }
+function buildGrid() {
+  if (view !== null) {
+    $('gname').textContent = 'Release (this target)'; $('gcount').textContent = 'State';
+    $('ghead').innerHTML = `<div class="groups" style="grid-template-columns:120px"><span>${esc(targetLabel(items[view].target))}</span></div>`;
+    $('gbody').innerHTML = chainOf(view).map((i) => { const r = rels[items[i].release]; return `<tr class="rel${i === view ? ' hot' : ''}"><td class="name">${esc(REPO[r.pkg])} <b class="num">${esc(r.ver)}</b></td><td class="prog"><span class="num" data-one="${i}"></span></td><td><div class="cells"><div class="c" data-i="${i}"></div></div></td></tr>`; }).join('');
+    k = -1; render(); return;
+  }
+  $('gname').textContent = 'Repository · release'; $('gcount').textContent = 'Published';
+  const groups = [];
+  data.targets.forEach((t) => { const g = FAMILY[t.split('-')[0]] || t; const l = groups[groups.length - 1]; if (l && l.n === g) l.c++; else groups.push({ n: g, c: 1 }); });
+  $('ghead').innerHTML = `<div class="groups">${groups.map((g) => `<span style="grid-column:span ${g.c}">${esc(g.n)}</span>`).join('')}</div>`;
+  let html = '';
+  const cellsFor = (r, key) => { const byT = new Map(r.items.map((i) => [items[i].target, i])); return data.targets.map((_, t) => byT.has(t) ? `<div class="c" data-i="${byT.get(t)}" data-k="${key}"></div>` : '<div class="c none"></div>').join(''); };
+  for (const pkg of repos) {
+    const list = relsOf(pkg), newest = list[0], open = expanded.has(pkg);
+    // A repository row summarises all its versions: per target the state that matters most across them.
+    const multi = true; // every repository row has the same structure, also with a single version
+    const repoCells = data.targets.map((_, t) => { const its = list.flatMap((r) => r.items.filter((i) => items[i].target === t)); return its.length ? `<div class="c" data-agg="${its.join(',')}"></div>` : '<div class="c none"></div>'; }).join('');
+    html += `<tr class="repo" data-pkg="${pkg}"><td class="name" data-sum="repo:${pkg}"><span class="caret" data-toggle="${pkg}">${multi ? (open ? '▾' : '▸') : ''}</span><b>${esc(REPO[pkg])}</b> <span style="color:var(--mute)">· ${list.length} version${list.length > 1 ? 's' : ''}</span></td><td class="prog"><span class="num" data-p="repo:${pkg}" ${multi ? '' : `data-cnt="repo:${pkg}"`}></span></td><td>${multi ? `<div class="pipe" data-pipe="${pkg}"></div>` : `<div class="cells">${cellsFor(newest, 'n')}</div>`}</td></tr>`;
+    if (open) for (const r of list) html += `<tr class="rel" data-rel="${r.index}"><td class="name" data-sum="rel:${r.index}">${esc(REPO[pkg])} <b class="num">${esc(r.ver)}</b></td><td class="prog"><span class="num" data-p="rel:${r.index}" data-cnt="rel:${r.index}"></span></td><td><div class="cells">${cellsFor(r, 'r')}</div></td></tr>`;
+  }
+  $('gbody').innerHTML = html;
+  k = -1; render();
+}
+
+function headline(step, counts) {
+  if (view !== null) return buildPage(step);
+  $('crumb').innerHTML = '<b>Overview</b>';
+  $('acts').innerHTML = '<button data-act="Pause">Pause</button><button data-act="Reconcile">Reconcile</button>';
+  $('dg').hidden = false;
+  const open = FAILS.filter((i) => failSet.has(i) && stateOf(step, i) === 5 && !acked.has(i));
+  const total = items.length, b = bottlenecks(step);
+  const hl = $('hl');
+  if (open.length) {
+    hl.className = 'hl act';
+    $('hlText').textContent = `${open.length} build${open.length > 1 ? 's' : ''} failed and need${open.length > 1 ? '' : 's'} attention`;
+    $('hlRest').textContent = `· ${counts[4]} of ${total} published`;
+  } else if (counts[4] + counts[5] + counts[6] === total) {
+    hl.className = 'hl ok';
+    $('hlText').textContent = counts[5] ? `Wave finished · ${counts[5]} failed, acknowledged` : `All ${total} builds published`;
+    $('hlRest').textContent = counts[5] ? '' : '· nothing to do';
+  } else {
+    hl.className = 'hl run';
+    $('hlText').textContent = `Wave running · ${counts[4]} of ${total} published`;
+    $('hlRest').textContent = b.length ? `· ${b[0].n} builds wait on ${relLabel(rels[b[0].r])} (${b[0].left} target${b[0].left > 1 ? 's' : ''} left)` : '· nothing waits on a dependency';
+  }
+  const w = run.publications[step.writer - 1];
+  const nextPlan = items.filter((it, i) => stateOf(step, i) === 3 && it.pub !== (w && w.id)).length;
+  const busy = step.slots.filter((j) => j !== -1).length;
+  const fk = (st, label) => `<span class="k${filter === st ? ' on' : ''}" data-filter="${st}" title="Show only ${label.toLowerCase()} builds in the grid"><span class="dot d${st}"></span>${label} <b class="num">${counts[st]}</b></span>`;
+  $('kpi').innerHTML = [fk(4, 'Published'), fk(3, 'To publish'), fk(2, 'Building'), fk(1, 'Queued'), fk(0, 'Waiting'), fk(6, 'Blocked'), fk(5, 'Failed'), `<span class="k" title="Tag outside the declaration's releases range"><span class="dot" style="border:0;color:var(--mute);text-align:center;line-height:9px">–</span>Unsupported <b class="num">0</b></span>`,
+    `<span class="k">Slots <b class="num">${busy}/${run.slots}</b></span>`,
+    `<span class="k">${w ? `Publishing <b>№${w.id}</b> · ${w.plan.length} builds` : 'Writer idle'} · next <b class="num">${nextPlan}</b></span>`,
+    `<span class="k">Dispatch enabled</span>`].join('');
+  // 3 · what is wrong (fixed two rows), 4 · relations: what holds the wave up (fixed three rows) plus the graph.
+  $('attRows').innerHTML = open.map((i) => `<div class="brow fail"><span class="what"><a href="#" data-build="${i}"><b>${esc(itemLabel(i))}</b></a> · failed at ${clock(items[i].end)} · compile error${(() => { const n = blocksCount(step, i); return n ? ` · blocks <b class="num">${n}</b> builds` : ''; })()}</span><span></span><span><button class="mini-btn" data-retry="${i}">Retry</button> <button class="mini-btn" data-ack="${i}">Acknowledge</button></span></div>`).join('') || '<div class="empty">Nothing needs attention.</div>';
+  $('relTitle').textContent = 'What holds the wave up';
+  $('relRows').innerHTML = b.slice(0, 3).map(bRow).join('') || '<div class="empty">Nothing waits on a dependency.</div>';
+  $('dsum').textContent = 'dispatch enabled since 05:00 UTC by me@vchrist.at';
+  $('dbody').innerHTML = `<div class="kv"><span>Dispatch</span><span>enabled since 05:00 UTC by me@vchrist.at · <a href="#">history</a></span><span>Daemon</span><span>core-ci 2.0.8 · online since 04:58 UTC</span><span>Slots</span><span>${run.slots}</span></div>`;
+  function bRow(x) {
+    const r = rels[x.r], bar = stateBar(step, r.items);
+    return `<div class="brow"><span class="what"><a href="#" data-hot="${x.r}"><b>${esc(relLabel(r))}</b></a> · ${x.left} of ${r.items.length} targets not published · holds up <b class="num">${x.n}</b> builds</span><span></span><span class="num" style="color:var(--mute)">${r.items.length - x.left}/${r.items.length} published</span></div>`;
+  }
+}
+
+const fakeHex = (i, n) => { let h = 2166136261 ^ i, out = ''; while (out.length < n) { h = Math.imul(h ^ (h >>> 13), 16777619) >>> 0; out += h.toString(16).padStart(8, '0'); } return out.slice(0, n); };
+const at = (t, step) => (t >= 0 && t <= step.t ? clock(t) : '—');
+function buildPage(step) {
+  const i = view, it = items[i], r = rels[it.release], st = stateOf(step, i), t = step.t;
+  $('crumb').innerHTML = `<a href="#" data-home>Overview</a> › ${esc(REPO[r.pkg])} › ${esc(r.ver)} › <b>${esc(targetLabel(it.target))}</b>`;
+  $('dg').hidden = true; $('dg').open = false;
+  const queuedAt = Math.max(0, ...it.gates.map((g) => items[g].publishedAt));
+  const queue = run.model.fill.filter((x) => stateOf(step, x) === 1), pos = queue.indexOf(i) + 1;
+  const nextSlot = Math.min(...step.slots.filter((j) => j >= 0).map((j) => items[j].end - t));
+  const pub = run.publications[it.pub - 1];
+  const blocker = it.gates.find((g) => stateOf(step, g) !== 4);
+  const failedGate = it.gates.find((g) => stateOf(step, g) >= 5);
+  const sentence = [
+    () => `waits for ${itemLabel(blocker)} (${NAMES[stateOf(step, blocker)].toLowerCase()})`,
+    () => `queued · position ${pos} of ${queue.length} · next slot in ≈ ${dur(nextSlot)}`,
+    () => t < it.start + 15 ? 'dispatched · waiting for a runner' : `building · ${dur(t - it.start - 15)} elapsed · last successful ${dur(it.seconds)}`,
+    () => pub && pub.start <= t ? `built · in publication №${pub.id}` : 'built · waits for the next publication',
+    () => `published at ${clock(it.publishedAt)} in publication №${it.pub}`,
+    () => `failed at ${clock(it.end)} · compile error`,
+    () => `blocked · prerequisite ${itemLabel(failedGate ?? it.gates[0])} failed`][st]();
+  const hl = $('hl'); hl.className = 'hl ' + (st === 5 ? 'act' : st === 4 ? 'ok' : 'run');
+  $('hlText').textContent = `${relLabel(r)} · ${targetLabel(it.target)}`;
+  $('hlRest').textContent = '· ' + sentence;
+  const failed = st === 5 && !acked.has(i);
+  $('acts').innerHTML = `<button data-retry="${i}"${st === 5 ? '' : ' disabled'}>Retry</button><button data-ack="${i}"${failed ? '' : ' disabled'}>Acknowledge</button>`;
+  // 2 · how long: fixed timing slots
+  const slot = (l, v, tip) => `<span class="tl" title="${tip || l}"><span>${l}</span><b class="num">${v}</b></span>`;
+  $('kpi').innerHTML = `<span class="tm">${slot('Admitted', '05:00 UTC')}${slot('Queued', at(queuedAt, step))}${slot('Dispatched', at(it.start, step))}${slot('Claimed', at(it.start >= 0 ? it.start + 15 : -1, step))}${slot('Finished', at(it.end, step))}${slot('Published', st === 4 ? clock(it.publishedAt) : '—')}${slot('Last successful', dur(it.seconds))}</span>`;
+  // 3 · what is wrong
+  $('attRows').innerHTML = st === 5 ? `<div class="brow fail"><span class="what"><b>compile error</b> · attempt 1 failed at ${clock(it.end)}${(() => { const n = blocksCount(step, i); return n ? ` · blocks <b class="num">${n}</b> builds` : ''; })()}</span><span></span><span></span></div>` : st === 6 ? `<div class="brow fail"><span class="what"><b>blocked</b> · prerequisite failed: <a href="#" data-build="${failedGate}">${esc(itemLabel(failedGate))}</a></span><span></span><span></span></div>` : '<div class="empty">No failure.</div>';
+  // 4 · relations: ↑ what it depends on, ↓ what depends on it
+  $('relTitle').textContent = 'Relations';
+  const down = chainOf(i).filter((x) => x !== i);
+  const up = it.gates.map((g) => `<div class="brow"><span class="what">↑ ${st >= 2 && st <= 4 ? 'built with' : 'waits on'} <a href="#" data-build="${g}"><b>${esc(itemLabel(g))}</b></a> · ${NAMES[stateOf(step, g)].toLowerCase()}</span><span></span><span class="num" style="color:var(--mute)">${items[g].publishedAt >= 0 && items[g].publishedAt <= t ? 'published ' + clock(items[g].publishedAt) : ''}</span></div>`).join('') || '<div class="brow"><span class="what">↑ no dependencies</span><span></span><span></span></div>';
+  const direct = dependents[i];
+  $('relRows').innerHTML = up + `<div class="brow"><span class="what">↓ holds up <b class="num">${down.filter((x) => stateOf(step, x) !== 4).length}</b> of ${down.length} downstream builds${direct.length ? ': ' + direct.slice(0, 4).map((d) => `<a href="#" data-build="${d}">${esc(relLabel(rels[items[d].release]))}</a>`).join(', ') + (direct.length > 4 ? ' …' : '') : ''}</span><span></span><span></span></div>`;
+  // 6 · own facts
+  $('dsum').textContent = `revision 1 · attempt 1 · ${it.gates.length} frozen input${it.gates.length === 1 ? '' : 's'}`;
+  const finished = it.end >= 0 && it.end <= t;
+  $('dbody').innerHTML = `<div><h3>Build record</h3><div class="kv"><span>Target</span><span class="mono">${esc(data.targets[it.target])}</span><span>Request</span><span class="mono">b.${fakeHex(i, 8)}-${fakeHex(i + 7, 4)}.${i}</span><span>Revision</span><span>1</span><span>Identity</span><span class="mono">${fakeHex(i + 3, 64)}</span><span>Source commit</span><span class="mono"><a href="#">${fakeHex(it.release + 11, 12)}</a></span><span>CI commit</span><span class="mono"><a href="#">b148bc283171</a></span></div></div>
+  <div><h3>Attempts</h3><table><thead><tr><th>#</th><th>Dispatched</th><th>Claimed</th><th>Finished</th><th>Outcome</th><th>GitHub run</th></tr></thead><tbody><tr><td>1</td><td class="num">${at(it.start, step)}</td><td class="num">${at(it.start >= 0 ? it.start + 15 : -1, step)}</td><td class="num">${at(it.end, step)}</td><td>${finished ? (st === 5 ? 'failed' : 'built') : '—'}</td><td>${it.start >= 0 && it.start <= t ? `<a href="#">${2000 + i}</a>` : '—'}</td></tr></tbody></table></div>
+  <div><h3>Frozen inputs</h3>${it.gates.length ? it.gates.map((g) => `<div><a href="#" data-build="${g}">${esc(itemLabel(g))}</a> · revision 1</div>`).join('') : '<div class="empty">none</div>'}</div>`;
+}
+
+function render() {
+  const nk = stepAt(now), step = run.steps[nk];
+  if (nk !== k) {
+    k = nk;
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < items.length; i++) counts[stateOf(step, i)]++;
+    headline(step, counts);
+    for (const c of document.querySelectorAll('.c[data-i]')) { const i = +c.dataset.i, sv = stateOf(step, i); c.className = 'c s' + sv + (highlight >= 0 && items[i].release === highlight ? ' lit' : '') + (filter >= 0 && sv !== filter ? ' dim' : ''); }
+    for (const el of document.querySelectorAll('[data-one]')) el.textContent = NAMES[stateOf(step, +el.dataset.one)];
+    for (const c of document.querySelectorAll('.c[data-agg]')) c.className = 'c s' + aggState(step, c.dataset.agg.split(',').map(Number));
+    // Repository rows: one continuous pipeline bar over all versions — published, to publish, building; the rest has not started.
+    for (const el of document.querySelectorAll('[data-pipe]')) {
+      const list = relsOf(el.dataset.pipe).flatMap((r) => r.items), cs = stateBar(step, list).cs, n = list.length;
+      el.innerHTML = [[4, 'var(--done)'], [3, 'var(--pub)'], [2, 'var(--build)'], [1, 'var(--queue)'], [0, 'repeating-linear-gradient(135deg,var(--wait) 0 2px,transparent 2px 5px)'], [6, 'repeating-linear-gradient(135deg,var(--fail) 0 2px,transparent 2px 5px)'], [5, 'var(--fail)']].map(([st, col]) => cs[st] ? `<i style="width:${cs[st] / n * 100}%;background:${col}" title="${NAMES[st]} ${cs[st]}"></i>` : '').join('');
+      document.querySelector(`[data-p="repo:${el.dataset.pipe}"]`).innerHTML = `${cs[4]}/${n}${cs[5] ? `<span class="flag" title="${cs[5]} failed">✕${cs[5]}</span>` : ''}${cs[6] ? `<span class="flag" title="${cs[6]} blocked">⊘${cs[6]}</span>` : ''}`;
+    }
+    for (const el of document.querySelectorAll('[data-cnt]')) {
+      const [kind, id] = el.dataset.cnt.split(':');
+      const list = kind === 'repo' ? relsOf(id).flatMap((r) => r.items) : rels[+id].items;
+      const bar = stateBar(step, list);
+      el.innerHTML = `${bar.cs[4]}/${list.length}${bar.cs[5] ? `<span class="flag" title="${bar.cs[5]} failed">✕${bar.cs[5]}</span>` : ''}${bar.cs[6] ? `<span class="flag" title="${bar.cs[6]} blocked">⊘${bar.cs[6]}</span>` : ''}`;
+    }
+    for (const tr of document.querySelectorAll('tr.repo')) tr.classList.toggle('hot', highlight >= 0 && rels[highlight].pkg === tr.dataset.pkg && !expanded.has(tr.dataset.pkg));
+    for (const tr of document.querySelectorAll('tr.rel')) tr.classList.toggle('hot', +tr.dataset.rel === highlight);
+    lanes(step); graphState(step);
+  }
+  for (const lane of document.querySelectorAll('.lane[data-j]')) {
+    const j = +lane.dataset.j, bar = lane.querySelector('.lb i'), rem = lane.querySelector('.rem');
+    if (j >= 0) { const it = items[j]; bar.style.width = Math.min(100, (now - it.start) / (it.end - it.start) * 100) + '%'; rem.textContent = dur(it.end - now); }
+    else if (j === -2) { const p = run.publications[step.writer - 1]; bar.style.width = Math.min(100, (now - p.start) / (p.end - p.start) * 100) + '%'; rem.textContent = dur(p.end - now); }
+  }
+  $('clock').textContent = clock(now) + (live ? ' · live' : '');
+  $('hclock').textContent = clock(NOW);
+  $('speed').value = String(factor); $('speed').hidden = live; $('liveTag').hidden = !live;
+  const cur = $('tcur'); if (cur) { const x = tx(now); cur.setAttribute('x1', x); cur.setAttribute('x2', x); }
+}
+
+function lanes(step) {
+  const busy = step.slots.filter((j) => j !== -1).length, w = run.publications[step.writer - 1];
+  $('lsum').textContent = `${busy}/${run.slots} slots busy · ${w ? `publishing №${w.id} (${w.plan.length} builds)` : 'writer idle'}`;
+  if (!$('dl').open) return;
+  // One row per slot, without numbers (core-ci counts capacity; slots have no identity). The writer shares the slots; rows never reorder or change in number.
+  $('lanes').innerHTML = [...step.slots.keys()].map((s) => {
+    const j = step.slots[s];
+    if (j === -2) return `<div class="lane writer" data-j="-2"><span class="job">Publication №${w.id} · ${w.plan.length} builds</span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
+    if (j === -1) return `<div class="lane idle" data-j="-1"><span class="job">idle</span><span class="lb"><i style="width:0"></i></span><span class="rem"></span></div>`;
+    return `<div class="lane${view !== null && j !== view ? ' other' : ''}" data-j="${j}"><span class="job"><a href="#" data-build="${j}">${esc(itemLabel(j))}</a></span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
+  }).join('');
+}
+
+// Scrubber: slot use as the track background, publications as a thin line, the cursor on top.
+let tx = () => 0;
+function drawTrack() {
+  const s = $('tsvg'), W = s.clientWidth, H = s.clientHeight, end = run.makespan;
+  if (W < 50) return;
+  tx = (t) => W * t / Math.max(1, NOW);
+  const y = (n) => H - 4 - (H - 8) * n / run.slots;
+  let d = `M0,${H}`;
+  run.steps.forEach((st, i) => { if (st.t > NOW) return; const n = st.slots.filter((j) => j !== -1).length; d += `L${tx(st.t)},${y(n)}L${tx(Math.min(NOW, i + 1 < run.steps.length ? run.steps[i + 1].t : end))},${y(n)}`; });
+  d += `L${W},${H}Z`;
+  const pubs = run.publications.filter((p) => p.start <= NOW).map((p) => `<rect x="${tx(p.start)}" y="${H - 3}" width="${Math.max(1, tx(Math.min(p.end, NOW)) - tx(p.start))}" height="3" fill="var(--pub)"/>`).join('');
+  s.innerHTML = `<path d="${d}" fill="var(--build)" fill-opacity=".25"/>${pubs}<line id="tcur" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--ink)" stroke-width="2"/>`;
+}
+
+// Dependency graph (on demand), as in the reference: zoom, move, fit, readiness per target.
+const gv = { k: 1, x: 0, y: 0 };
+const applyView = () => { const v = $('gview'); if (v) v.setAttribute('transform', `translate(${gv.x},${gv.y}) scale(${gv.k})`); };
+const zoomAt = (f, px, py) => { const z = Math.min(8, Math.max(0.3, gv.k * f)); gv.x = px - (px - gv.x) * z / gv.k; gv.y = py - (py - gv.y) * z / gv.k; gv.k = z; applyView(); };
+function drawGraph() {
+  const s = $('gsvg'), W = s.clientWidth, H = s.clientHeight;
+  if (W < 120) return;
+  const cols = [[], [], []];
+  for (const pkg of repos) for (const r of relsOf(pkg).reverse()) cols[DEPTH[pkg]].push(r);
+  const nw = Math.min(160, (W - 40) / 3.4), nh = 30, pos = {};
+  cols.forEach((col, c) => { const x = c === 0 ? 10 : (W - nw - 10) * c / 2, gap = Math.min(10, (H - col.length * nh) / Math.max(1, col.length - 1)), total = col.length * nh + (col.length - 1) * gap; col.forEach((r, i) => { pos[r.index] = { x, y: (H - total) / 2 + i * (nh + gap) }; }); });
+  let edges = '', labels = '';
+  for (const r of rels) for (const [j, [pkg, vers]] of Object.entries(r.deps).entries()) {
+    const newest = [...vers].sort(vcmp).pop(), m = Object.keys(r.deps).length;
+    for (const v of vers) {
+      const p = rels.find((q) => q.pkg === pkg && q.ver === v); if (!p) continue;
+      const a = pos[r.index], b = pos[p.index], x1 = a.x, y1 = a.y + nh / 2, x2 = b.x + nw, y2 = b.y + nh / 2, mx = (x1 + x2) / 2;
+      edges += `<path class="edge${v === newest ? ' gate' : ''}" data-c="${r.index}" data-p="${p.index}" d="M${x1},${y1}C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+      if (v === newest) labels += `<text class="elab" data-c="${r.index}" data-p="${p.index}" data-pkg="${esc(pkg)}" x="${x1 - 4}" y="${y1 + 4 + (j - (m - 1) / 2) * 12}" text-anchor="end"></text>`;
+    }
+  }
+  const nodes = rels.map((r) => { const p = pos[r.index]; return `<g class="node" id="gn${r.index}" transform="translate(${p.x},${p.y})"><rect width="${nw}" height="${nh}" rx="4" fill="var(--bg)"/><text x="8" y="13">${esc(relLabel(r))}</text><text class="fl" id="gf${r.index}" x="${nw - 6}" y="13" text-anchor="end"></text><g id="gm${r.index}" transform="translate(8,19)"></g></g>`; }).join('');
+  s.innerHTML = `<g id="gview">${edges}${nodes}${labels}</g>`;
+  applyView(); k = -1; render();
+}
+function graphState(step) {
+  const top = bottlenecks(step)[0];
+  $('gsum').textContent = top ? `${relLabel(rels[top.r])} gates ${top.n} waiting builds; per-target readiness on every dependency` : 'every dependency of the waiting builds is published';
+  if (!$('dg').open) return;
+  for (const r of rels) { const g = document.getElementById('gm' + r.index); if (!g) continue; const bar = stateBar(step, r.items); document.getElementById('gn' + r.index).classList.toggle('failed', bar.cs[5] > 0); document.getElementById('gf' + r.index).textContent = [bar.cs[5] ? `${bar.cs[5]} failed` : '', bar.cs[6] ? `${bar.cs[6]} blocked` : ''].filter(Boolean).join(' · '); g.innerHTML = `<rect width="72" height="5" rx="2" fill="var(--rule)"/><rect width="${bar.cs[4] / r.items.length * 72}" height="5" rx="2" fill="var(--done)"/>`; }
+  for (const e of document.querySelectorAll('.edge.gate')) {
+    const prod = new Set(rels[+e.dataset.p].items); let n = 0, kk = 0, f = 0;
+    for (const i of rels[+e.dataset.c].items) for (const g of items[i].gates) if (prod.has(g)) { n++; const st = stateOf(step, g); if (st === 4) kk++; else if (st >= 5) f++; }
+    e.classList.toggle('open', n > 0 && kk === n); e.classList.toggle('part', kk > 0 && kk < n); 
+    const l = document.querySelector(`.elab[data-c="${e.dataset.c}"][data-p="${e.dataset.p}"]`); if (l) l.innerHTML = `${esc(l.dataset.pkg)} ${kk}/${n}${f ? `<tspan style="fill:var(--fail)"> · ${f} blocked</tspan>` : ''}`;
+  }
+}
+
+// Interaction
+// Live mode: the mockup's clock runs 120× faster than real time so the live state visibly moves; the real dashboard advances in real time.
+function setPlaying(p) { playing = p; $('play').textContent = playing ? 'Pause' : 'Run'; if (playing) { last = performance.now(); requestAnimationFrame(frame); } }
+function frame(ts) {
+  const dt = (ts - last) / 1000 * factor, liveDt = (ts - last) / 1000 * 120; last = ts;
+  if (live) { NOW = Math.min(run.makespan, NOW + liveDt); now = NOW; }
+  else if (playing) { now = Math.min(NOW, now + dt); if (now >= NOW) { live = true; setPlaying(false); } }
+  if (ts - lastTrack > 250) { lastTrack = ts; drawTrack(); }
+  render();
+  if (live || playing) requestAnimationFrame(frame);
+}
+function leaveLive() { live = false; }
+function stepTo(d) { setPlaying(false); const nk = Math.max(0, Math.min(run.steps.length - 1, stepAt(now) + d)); if (run.steps[nk].t > NOW) { goLive(); return; } leaveLive(); now = run.steps[nk].t; render(); }
+function seek(e) { const b = $('track').getBoundingClientRect(), x = (e.clientX - b.left) / b.width; if (x >= 0.995) { goLive(); return; } leaveLive(); now = Math.max(0, x * NOW); render(); }
+$('play').onclick = () => { if (live) { live = false; now = 0; } setPlaying(!playing); };
+// The playback factor is remembered per page for the browser session.
+const pageKey = () => 'core-ci.speed.' + (view === null ? 'overview' : 'build.' + view);
+function loadFactor() { try { factor = +(sessionStorage.getItem(pageKey()) || 1000); } catch { factor = 1000; } }
+function saveFactor() { try { sessionStorage.setItem(pageKey(), String(factor)); } catch { /* storage unavailable: keep it for this view only */ } }
+function goLive() { setPlaying(false); live = true; last = performance.now(); render(); requestAnimationFrame(frame); }
+$('speed').onchange = (e) => { factor = +e.target.value; saveFactor(); render(); };
+$('fwd').onclick = () => stepTo(1); $('back').onclick = () => stepTo(-1);
+$('first').onclick = () => { leaveLive(); setPlaying(false); now = 0; render(); };
+
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input,select')) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); stepTo(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); stepTo(-1); }
+  else if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); } else if (e.key === 'Home') $('first').click(); else if (e.key === 'End') goLive();
+});
+let drag = false; const tr = $('track');
+tr.addEventListener('pointerdown', (e) => { drag = true; tr.setPointerCapture(e.pointerId); setPlaying(false); seek(e); });
+tr.addEventListener('pointermove', (e) => { if (drag) seek(e); }); tr.addEventListener('pointerup', () => { drag = false; });
+function go(v) { view = v; loadFactor(); filter = -1; highlight = -1; $('dd').open = v !== null; buildGrid(); scrollTo(0, 0); }
+document.addEventListener('click', (e) => {
+  const nb = e.target.closest('[data-build]'); if (nb) { e.preventDefault(); go(+nb.dataset.build); return; }
+  const cell = e.target.closest('#gbody .c[data-i]'); if (cell) { go(+cell.dataset.i); return; }
+  const home = e.target.closest('[data-home]'); if (home) { e.preventDefault(); go(null); return; }
+  const fl = e.target.closest('[data-filter]'); if (fl) { filter = filter === +fl.dataset.filter ? -1 : +fl.dataset.filter; k = -1; render(); return; }
+  const t = e.target.closest('[data-toggle]'); if (t) { const p = t.dataset.toggle; expanded.has(p) ? expanded.delete(p) : expanded.add(p); buildGrid(); return; }
+  const h = e.target.closest('[data-hot]'); if (h) { e.preventDefault(); highlight = highlight === +h.dataset.hot ? -1 : +h.dataset.hot; expanded.add(rels[+h.dataset.hot].pkg); buildGrid(); return; }
+  const a = e.target.closest('[data-ack]'); if (a) { acked.add(+a.dataset.ack); k = -1; render(); return; }
+  const r = e.target.closest('[data-retry]'); if (r) { failSet.delete(+r.dataset.retry); computeBlocked(); k = -1; render(); return; }
+  const act = e.target.closest('[data-act]'); if (act) { const t = $('toast'); t.textContent = `${act.dataset.act}: an operator action in the real dashboard`; t.style.display = 'block'; setTimeout(() => { t.style.display = 'none'; }, 1600); }
+  if (e.target.closest('a[href="#"]')) e.preventDefault();
+});
+$('fails').onchange = (e) => { failSet.clear(); acked.clear(); if (e.target.checked) for (const i of FAILS) failSet.add(i); computeBlocked(); k = -1; render(); };
+$('dl').addEventListener('toggle', () => { k = -1; render(); });
+$('dd').addEventListener('toggle', () => { k = -1; render(); });
+$('dg').addEventListener('toggle', () => { if ($('dg').open) requestAnimationFrame(drawGraph); });
+const g = $('gsvg'); let gd = null;
+g.addEventListener('wheel', (e) => { e.preventDefault(); const b = g.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+g.addEventListener('pointerdown', (e) => { gd = { x: e.clientX - gv.x, y: e.clientY - gv.y }; g.setPointerCapture(e.pointerId); });
+g.addEventListener('pointermove', (e) => { if (gd) { gv.x = e.clientX - gd.x; gv.y = e.clientY - gd.y; applyView(); } });
+g.addEventListener('pointerup', () => { gd = null; }); g.addEventListener('dblclick', () => { gv.k = 1; gv.x = 0; gv.y = 0; applyView(); });
+$('zin').onclick = () => zoomAt(1.25, g.clientWidth / 2, g.clientHeight / 2); $('zout').onclick = () => zoomAt(0.8, g.clientWidth / 2, g.clientHeight / 2); $('zfit').onclick = () => { gv.k = 1; gv.x = 0; gv.y = 0; applyView(); };
+$('gbody').addEventListener('mousemove', (e) => {
+  const t = $('tip'), sum = e.target.closest('[data-sum]');
+  if (sum) {
+    const [kind, id] = sum.dataset.sum.split(':'), step = run.steps[k];
+    const list = kind === 'repo' ? relsOf(id).flatMap((r) => r.items) : rels[+id].items, cs = stateBar(step, list).cs, n = list.length;
+    const title = kind === 'repo' ? `${REPO[id]} · ${relsOf(id).length} version${relsOf(id).length > 1 ? 's' : ''}` : relLabel(rels[+id]);
+    const SW = ['repeating-linear-gradient(135deg,var(--wait) 0 2px,transparent 2px 4px)', 'var(--queue)', 'var(--build)', 'var(--pub)', 'var(--done)', 'var(--fail)', 'repeating-linear-gradient(135deg,var(--fail) 0 2px,transparent 2px 4px)'];
+    t.innerHTML = `<b>${esc(title)}</b> · ${n} builds<div class="sumtip num">` + [4, 3, 2, 1, 0, 6, 5].filter((st) => cs[st]).map((st) => `<span><i style="background:${SW[st]}"></i>${NAMES[st]}</span><span class="r">${cs[st]}</span><span class="r">${Math.round(cs[st] / n * 100)} %</span>`).join('') + '</div>';
+    t.style.display = 'block'; t.style.left = Math.min(e.clientX + 14, innerWidth - 350) + 'px'; t.style.top = (e.clientY + 14) + 'px'; return;
+  }
+  const ag = e.target.closest('.c[data-agg]');
+  if (ag) {
+    const its = ag.dataset.agg.split(',').map(Number), step = run.steps[k];
+    its.sort((a, b) => vcmp(rels[items[b].release].ver, rels[items[a].release].ver));
+    t.innerHTML = `<b>${esc(REPO[rels[items[its[0]].release].pkg])} · ${esc(targetLabel(items[its[0]].target))}</b><br>` + its.map((i) => `${esc(rels[items[i].release].ver)}: ${NAMES[stateOf(step, i)]}`).join('<br>');
+    t.style.display = 'block'; t.style.left = Math.min(e.clientX + 14, innerWidth - 350) + 'px'; t.style.top = (e.clientY + 14) + 'px'; return;
+  }
+  const c = e.target.closest('.c[data-i]'); if (!c) { t.style.display = 'none'; return; }
+  const i = +c.dataset.i, step = run.steps[k], st = stateOf(step, i), it = items[i];
+  const waits = it.gates.filter((gg) => stateOf(step, gg) !== 4).map((gg) => `${itemLabel(gg)} (${NAMES[stateOf(step, gg)].toLowerCase()})`);
+  t.innerHTML = `<b>${esc(itemLabel(i))}</b><br>${NAMES[st]}${st === 2 ? ` · ${dur(it.end - now)} left` : ''} · build ${dur(it.seconds)}${waits.length ? '<br>waits on ' + waits.map(esc).join('; ') : ''}<br><span style="opacity:.7">click: build page</span>`;
+  t.style.display = 'block'; t.style.left = Math.min(e.clientX + 14, innerWidth - 350) + 'px'; t.style.top = (e.clientY + 14) + 'px';
+});
+$('gbody').addEventListener('mouseleave', () => { $('tip').style.display = 'none'; });
+new ResizeObserver(() => { drawTrack(); render(); }).observe($('track'));
+loadFactor(); buildGrid(); drawTrack(); render(); last = performance.now(); requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

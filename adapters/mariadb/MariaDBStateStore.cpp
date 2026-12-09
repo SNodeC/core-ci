@@ -75,7 +75,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',19)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',22)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -85,9 +85,14 @@ namespace coreci::mariadb {
                                 initialize();
                             }
                         });
-                    } else if (present.size() + !present.contains(DispatchChange::table) == expected.size() &&
+                    } else if (present.size() + !present.contains(DispatchChange::table) + !present.contains(AttemptAction::table) +
+                                       !present.contains(AvailabilityChange::table) + !present.contains(ItemStateChange::table) +
+                                       !present.contains(WriterStateChange::table) ==
+                                   expected.size() &&
                                std::ranges::all_of(expected, [this](const auto& table) {
-                                   return table.name == DispatchChange::table || present.contains(table.name);
+                                   return table.name == DispatchChange::table || table.name == AttemptAction::table ||
+                                          table.name == AvailabilityChange::table || table.name == ItemStateChange::table ||
+                                          table.name == WriterStateChange::table || present.contains(table.name);
                                })) {
                         client.query(
                             "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
@@ -137,11 +142,64 @@ namespace coreci::mariadb {
             };
             createSchema(schema.find("CREATE TABLE IF NOT EXISTS dispatch_changes"), seed);
         } else if (version == "19" && present.contains(DispatchChange::table)) {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS attempt_actions"), [this, done] {
+                execute(
+                    "ALTER TABLE releases ADD COLUMN IF NOT EXISTS admitted_at BIGINT, ADD COLUMN IF NOT EXISTS admitted_by VARCHAR(255)",
+                    [this, done] {
+                        execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS enrolled_at BIGINT", [this, done] {
+                            execute(
+                                "IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND "
+                                "table_name='attempts' "
+                                "AND column_name='acknowledged') THEN INSERT INTO attempt_actions (attempt_id,action) SELECT "
+                                "id,'acknowledge' "
+                                "FROM attempts WHERE acknowledged ON DUPLICATE KEY UPDATE attempt_id=VALUES(attempt_id); END IF",
+                                [this, done] {
+                                    execute("ALTER TABLE attempts DROP COLUMN IF EXISTS acknowledged", [this, done] {
+                                        execute(
+                                            "ALTER TABLE publication_items ADD COLUMN IF NOT EXISTS result ENUM('published','rejected'), "
+                                            "ADD COLUMN IF NOT EXISTS failure VARCHAR(64), ADD COLUMN IF NOT EXISTS reason TEXT",
+                                            [this, done] {
+                                                execute("UPDATE control SET version=20 WHERE name='scheduler' AND version=19",
+                                                        [this, done] {
+                                                            load(done);
+                                                        });
+                                            });
+                                    });
+                                });
+                        });
+                    });
+            });
+        } else if (version == "20" && present.contains(DispatchChange::table) && present.contains(AttemptAction::table) &&
+                   present.contains(AvailabilityChange::table)) {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS item_state_changes"), [this, done] {
+                execute("INSERT INTO item_state_changes (item_id,at,state,disposition,reason,attempt_id) "
+                        "SELECT id,UNIX_TIMESTAMP(),state,disposition,reason,attempt_id FROM items "
+                        "WHERE NOT EXISTS (SELECT 1 FROM item_state_changes WHERE item_id=items.id)",
+                        [this, done] {
+                            execute("UPDATE control SET version=21 WHERE name='scheduler' AND version=20", [this, done] {
+                                load(done);
+                            });
+                        });
+            });
+        } else if (version == "21" && present.size() + !present.contains(WriterStateChange::table) == persistence::tables().size()) {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS writer_state_changes"), [this, done] {
+                execute("INSERT INTO writer_state_changes (id,document_id,at,state,reason) "
+                        "SELECT (SELECT COALESCE(MAX(id),0) FROM item_state_changes) + ROW_NUMBER() OVER (ORDER BY document_id),"
+                        "document_id,UNIX_TIMESTAMP(),status,reason FROM (SELECT document_id,status,reason FROM publications "
+                        "UNION ALL SELECT document_id,status,reason FROM restores) writers WHERE NOT EXISTS (SELECT 1 FROM "
+                        "writer_state_changes)",
+                        [this, done] {
+                            execute("UPDATE control SET version=22 WHERE name='scheduler' AND version=21", [this, done] {
+                                load(done);
+                            });
+                        });
+            });
+        } else if (version == "22" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 19 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 22 scheduler control row"});
         }
     }
 

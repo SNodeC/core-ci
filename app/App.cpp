@@ -233,8 +233,8 @@ namespace coreci::app {
                         [this](auto done) {
                             reload(std::move(done));
                         },
-                        [this](const auto& body, auto done) {
-                            admit(body, std::move(done));
+                        [this](const auto& body, const Text& subject, auto done) {
+                            admit(body, subject, std::move(done));
                         });
                     routes();
                     if (!redirect.getConfig()->net::config::ConfigInstance::getDisabled()) {
@@ -504,6 +504,7 @@ namespace coreci::app {
                 });
                 server.use(apiRouter(*queue, callbackSecret));
                 server.use(webhookRouter(*queue, registryDefinition, webhookSecret, [this](auto done) {
+                    pendingAdmissions.scan = "webhook";
                     reload(std::move(done));
                 }));
                 dashboard->routes(server);
@@ -538,7 +539,7 @@ namespace coreci::app {
                         [this](std::string path, bool raw, auto done) {
                             github->request(std::move(path), std::move(done), {}, raw);
                         },
-                        [this](auto result) {
+                        [this, sources = std::exchange(pendingAdmissions, {})](auto result) {
                             if (const auto* problem = std::get_if<gh::Error>(&result)) {
                                 std::cerr << problem->reason << '\n';
                                 finishLoad(false, problem->reason);
@@ -546,8 +547,9 @@ namespace coreci::app {
                                 auto loaded = std::get<gh::LoadedDeclarations>(std::move(result));
                                 discovered = loaded.releases;
                                 queue->enqueue(
-                                    [this, loaded = std::move(loaded)](auto& state) {
-                                        return queue->scheduler().declarations(state, loaded.catalog, loaded.declarations, loaded.releases);
+                                    [this, loaded = std::move(loaded), sources = std::move(sources)](auto& state) {
+                                        return queue->scheduler().declarations(
+                                            state, loaded.catalog, loaded.declarations, loaded.releases, sources);
                                     },
                                     [this](const auto& outcome) {
                                         finishLoad(outcome.code == 200, outcome.text);
@@ -557,10 +559,11 @@ namespace coreci::app {
                 }
             }
 
-            void admit(const Json& body, ps::StateSession::Reply done) {
+            void admit(const Json& body, const Text& subject, ps::StateSession::Reply done) {
                 const auto repo = body.at("repo").get<std::string>();
                 const auto tag = body.at("tag").get<std::string>();
-                reload([this, repo, tag, done = std::move(done)](bool loaded) {
+                pendingAdmissions.tags.try_emplace({repo, tag}, subject);
+                reload([this, repo, tag, subject, done = std::move(done)](bool loaded) {
                     const auto release = std::ranges::find_if(discovered, [&](const auto& value) {
                         return value.at("repo") == repo && value.at("tag") == tag;
                     });
@@ -569,8 +572,8 @@ namespace coreci::app {
                     } else {
                         const auto commit = release->at("commit").get<std::string>();
                         queue->enqueue(
-                            [this, repo, tag, commit](auto& state) {
-                                return queue->scheduler().admit(state, repo, tag, commit);
+                            [this, repo, tag, commit, subject](auto& state) {
+                                return queue->scheduler().admit(state, repo, tag, commit, subject);
                             },
                             done);
                     }
@@ -578,6 +581,7 @@ namespace coreci::app {
             }
 
             gh::DeclarationFile registryDefinition;
+            AdmissionSources pendingAdmissions;
             bool loading = false, reloadPending = false;
             Server server;
             express::legacy::in::WebApp redirect{"coreci-redirect"};

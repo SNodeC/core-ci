@@ -35,7 +35,7 @@ enable_testing()
 
 add_library(
     coreci_core core/Model.cpp core/Version.cpp core/Scheduler.cpp
-                core/Retention.cpp core/Badge.cpp
+                core/Retention.cpp core/Badge.cpp core/Timeline.cpp
 )
 target_include_directories(
     coreci_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
@@ -133,7 +133,8 @@ if(CORECI_WITH_SNODEC)
     target_link_libraries(core-ci PRIVATE coreci_app)
     install(TARGETS core-ci RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES app/dashboard/index.html app/dashboard/style.css
-                  app/dashboard/app.js
+                  app/dashboard/app.js app/dashboard/timeline.js
+                  app/dashboard/geist-latin.woff2 app/dashboard/Geist-OFL.txt
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard
     )
     install(FILES adapters/mariadb/Schema.sql
@@ -167,6 +168,7 @@ if(CORECI_WITH_SNODEC)
         DispatchTitles
         DashboardGuidance
         Http_SseCoalescing
+        Http_SseUnchangedRun
         Http_SseExpiry
         Http_SseRevocation
         Http_SseKeepalive

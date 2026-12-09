@@ -95,6 +95,57 @@ def check_sse_coalescing(fx, cli):
             stream.close()
 
 
+def check_sse_unchanged_run(fx, cli):
+    fx.sources["owner/a"]["targets"] = ["t1"]
+    assert fx.webhook("owner/a") == 200
+    run, build = fx.dispatches.get(timeout=12)
+    owner = dict(attempt=int(build["attempt"]), run_id=run, run_attempt=1)
+    assert fx.callback(build, "claim", **owner).status == 200
+    fx.runs[run].update(status="in_progress")
+    path = f"/repos/Fixture/Workflows/actions/runs/{run}/attempts/1"
+    with sse_clock(fx) as (freeze, wall):
+        freeze()
+        stream = Stream(fx)
+        try:
+            assert stream.next()[1] == "snapshot"
+            for second in (2, 4):
+                before = fx.api_requests.count(path)
+                freeze(wall + second * 1_000_000_000)
+                assert eventually(lambda: fx.api_requests.count(path) > before)
+                freeze(wall + second * 1_000_000_000 + 251_000_000)
+                assert stream.messages.empty()
+            def poll_deadline():
+                return subprocess.check_output([*cli, "probe", "-Nse", "SELECT poll_at FROM attempts LIMIT 1"], text=True).strip()
+
+            before, deadline = fx.api_requests.count(path), poll_deadline()
+            with fx.run_lock:
+                freeze(wall + 6_000_000_000)
+                assert eventually(lambda: fx.api_requests.count(path) > before)
+                assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+                joined = Stream(fx)
+            try:
+                assert joined.next()[2]["paused"]
+                assert eventually(lambda: poll_deadline() != deadline)
+                freeze(wall + 6_251_000_000)
+                _, kind, data = stream.next()
+                assert kind == "patch" and len(data["dispatch_changes"]) == 1
+                assert not {"attempts", "writer"} & data.keys()
+                assert joined.messages.empty()
+            finally:
+                joined.close()
+            assert fx.callback(build, "report", **owner, status="finished", outcome="failed", reason="compiler failed",
+                               timings=json.dumps({"compile_probe": 17})).status == 200
+            freeze(wall + 7_000_000_000)
+            _, kind, data = stream.next()
+            assert kind == "patch"
+            changes = data["timeline_changes"]["a/1.0.0/t1"]
+            assert [row["state"] for row in changes.values()] == ["failed"]
+            item = next(row for row in data["items"].values() if row["id"] == "a/1.0.0/t1")
+            assert item["timeline"]["attempts"][-1]["timings"] == {"compile_probe": 17}
+        finally:
+            stream.close()
+
+
 def check_sse_expiry(fx, _):
     fx.token_lifetime = 10
     assert fx.request("/").status == 200
@@ -229,7 +280,7 @@ def check_dashboard(build):
             for package in ("owner/a", "owner/b", "owner/c"):
                 fx.sources[package]["targets"] = [row["id"] for row in fx.catalog["targets"]]
         fx.ready()
-        assert b'id="content"' in fx.request("/").read()
+        assert b'id="dbody"' in fx.request("/").read()
         assert fx.request("/style.css").headers.get_content_type() == "text/css"
         assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
         assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
@@ -315,7 +366,8 @@ def check_dashboard(build):
         custom.mkdir()
         shutil.copyfile(assets / "index.html", custom / "index.html")
         (custom / "style.css").write_bytes((assets / "style.css").read_bytes() + b"\n/* custom fixture */\n")
-        shutil.copyfile(assets / "app.js", custom / "app.js")
+        for script in ("app.js", "timeline.js"):
+            shutil.copyfile(assets / script, custom / script)
         (custom / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
         (custom / "symlink.txt").symlink_to(fx.work / "fixture.crt")
         fx.settings["coreci"]["dashboard-assets"] = str(custom)
@@ -638,7 +690,7 @@ def check_dashboard_guidance(build):
         assert rows['c/1.0.0/t1']['blocker'] == 'a/1.0.0/t1'
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
         assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
-        assert rows['e/1.0.0/t1']['actions'] == ['retry']
+        assert rows['e/1.0.0/t1']['actions'] == []
 
 
 def check_titles(build, names, omitted):
@@ -906,7 +958,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "19"
+            assert sql("SELECT version FROM control").strip() == "22"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -914,7 +966,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=19") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=22") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -962,6 +1014,24 @@ def check_rerun(build):
             history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
             assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
             assert len(fx.dispatch_posts) == 1
+            assert sql("SELECT COUNT(*) FROM attempt_actions WHERE action='acknowledge' AND acted_at IS NOT NULL AND acted_by IS NOT NULL").strip() == "1"
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            sql("ALTER TABLE attempts ADD acknowledged BOOLEAN NOT NULL DEFAULT FALSE; UPDATE attempts SET acknowledged=TRUE; "
+                "DROP TABLE item_state_changes; DROP TABLE availability_changes; ALTER TABLE publication_items DROP result, DROP failure, DROP reason; DROP TABLE attempt_actions; ALTER TABLE releases DROP admitted_at, DROP admitted_by; "
+                "ALTER TABLE items DROP enrolled_at; UPDATE control SET version=19")
+            proxy.arm("UPDATE control SET version=20", "before")
+            fx.restart()
+            assert proxy.fired.wait(15)
+            assert eventually(lambda: fx.status()["discovery_ready"])
+            assert sql("SELECT epoch FROM control WHERE version=22") == epoch
+            assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
+            assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
+            assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "
+                       "WHERE h.state=i.state AND h.attempt_id=i.attempt_id AND h.at IS NOT NULL").strip() == "1"
+            assert sql("SELECT enrolled_at FROM items").strip() == "NULL"
+            assert not sql("SHOW COLUMNS FROM attempts LIKE 'acknowledged'")
+            assert not fx.status()["items"][0]["attention"]
 
 
 def native_inventory(fx, values):
@@ -1092,7 +1162,7 @@ def check_pending_publication(build):
 
 
 def check_restore(build):
-    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True, virtual_clock=True) as fx:
         def fence(run, values):
             old = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
             fx.advance(121)
@@ -1156,6 +1226,45 @@ def check_restore(build):
         assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
         assert not fx.status()["paused"] and fx.status()["slots"] == []
         assert [int(dispatch["attempt"]) for dispatch, _ in fx.dispatch_posts] == [1,1,2,1,1,1,2,1,2]
+        with sse_clock(fx) as (freeze, _):
+            at = int(fx.now()+2) * 1_000_000_000
+            freeze(at)
+            stream = Stream(fx)
+            try:
+                assert stream.next()[1] == "snapshot"
+                assert fx.post("/api/restore", {"target": pub1["publication_id"]})[0] == 200
+                run, restore = fx.dispatches.get(timeout=10)
+                owner = dict(attempt=int(restore["attempt"]), run_id=run, run_attempt=1)
+                assert fx.callback(restore, "claim", **owner).status == 200
+                assert fx.callback(restore, "report", **owner, status="finished", outcome="restored", **fx.plan(restore)).status == 200
+                freeze(at + 251_000_000)
+                _, kind, data = stream.next()
+                order = data["timeline_order"]
+                assert kind == "patch" and order == sorted(set(order))
+                records = data["timeline_writer_changes"]
+                restore_states = [records[str(i)] for i in order if str(i) in records]
+                assert [r["state"] for r in restore_states] == ["waiting", "active", "restored"]
+            finally:
+                stream.close()
+        def writer_history():
+            return json.load(fx.request("/api/dashboard/timeline/publication?window=all"))["writer_changes"]
+        history = writer_history()
+        assert [r for r in history if r["id"] in {c["id"] for c in restore_states}] == restore_states
+        assert [(r["number"], r["state"]) for r in history if r["kind"] == "publish"] == [
+            (1, "active"), (1, "published"), (2, "active"), (2, "published")]
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        fx.request("/").read()
+        assert writer_history() == history
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        subprocess.run([*cli, "probe", "-e", "DROP TABLE writer_state_changes; UPDATE control SET version=21"], check=True)
+        fx.restart()
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        fx.request("/").read()
+        seeded = writer_history()
+        assert len(seeded) == len({(r["kind"], r["number"]) for r in history})
+        assert {(r["kind"], r["state"]) for r in seeded} == {("publish","published"), ("restore","restored")}
 
 
 def check_legacy_retry_placement(build):
@@ -1241,7 +1350,7 @@ if __name__ == "__main__":
     mode = sys.argv[2] if len(sys.argv) > 2 else "Http"
     failures = {"Http_Dispatch_4xx": 422, "Http_Dispatch_5xx": 503, "Http_Dispatch_Connection": 0}
     streams = {"Http_SseCoalescing": check_sse_coalescing, "Http_SseExpiry": check_sse_expiry,
-               "Http_SseRevocation": check_sse_revocation, "Http_SseKeepalive": check_sse_keepalive}
+               "Http_SseUnchangedRun": check_sse_unchanged_run, "Http_SseRevocation": check_sse_revocation, "Http_SseKeepalive": check_sse_keepalive}
     if mode == "Http_Recovery":
         check_recovery(build)
     elif mode == "Http_Auth":

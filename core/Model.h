@@ -61,6 +61,7 @@ namespace coreci {
                                  T<Pass>,
                                  T<Document>,
                                  T<Attempt>,
+                                 T<AttemptAction>,
                                  T<Timing>,
                                  T<Artifact>,
                                  T<Seed>,
@@ -75,7 +76,10 @@ namespace coreci {
                                  T<PlanItem>,
                                  T<Retirement>,
                                  T<Mark>,
-                                 T<Member>>;
+                                 T<Member>,
+                                 T<AvailabilityChange>,
+                                 T<ItemStateChange>,
+                                 T<WriterStateChange>>;
     struct Declaration {
         struct Requirement {
             Text package;
@@ -168,6 +172,7 @@ namespace coreci {
     template <>
     struct Stored<Output> : Output {
         const Stored<Request>* request{};
+        std::vector<const AvailabilityChange*> availability;
         std::vector<const Stored<Inventory>*> inventory;
     };
     template <>
@@ -181,8 +186,10 @@ namespace coreci {
     void compileTerms(Stored<Artifact>&);
     struct Node {
         const Item& item;
+        std::vector<const ItemStateChange*> history;
         const Output* newest{};
         const Stored<Request>* current{};
+        std::vector<const Stored<Request>*> requests;
         std::vector<Node*> dependencies;
         bool waiting{}, everPublished{};
         Id blocker{};
@@ -266,6 +273,7 @@ namespace coreci {
         }
         void indexOutput(Node& node, const Output& o, Id revision, bool add);
         void indexRuntime(const Stored<Inventory>& bin, bool add);
+        bool writerOccupied(Id reservedRun) const;
         Id lastEligible{};
         const Stored<Attempt>* lastWriter{};
         std::optional<Text> predecessor() const;
@@ -308,7 +316,7 @@ namespace coreci {
         }
         std::map<Pair, bool> links;
         std::map<Id, std::pair<bool, Id>> waits;
-        bool recovered, graphChanged = false;
+        bool recovered, graphChanged = false, writerChanged = false;
         template <class R>
         auto& delta() {
             return std::get<Edits<R>>(edits);
@@ -446,5 +454,7 @@ namespace coreci {
         void apply(State& state);
         void cycles();
         void graph();
+        void recordItemState(Id id, Time at);
+        void finish(Time at);
     };
 } // namespace coreci

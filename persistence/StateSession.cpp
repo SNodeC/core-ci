@@ -95,8 +95,8 @@ namespace coreci::persistence {
                 Result result;
                 try {
                     result = item.apply(*changes);
-                    if (result.code < 400 && changes->graphChanged) {
-                        changes->graph();
+                    if (result.code < 400) {
+                        changes->finish(std::time(nullptr));
                     }
                 } catch (const std::exception&) {
                     result = {400, "invalid transition details"};
