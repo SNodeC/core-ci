@@ -116,18 +116,18 @@ async function checkLocalTimes() {
         await waitFor('document.querySelector(".fold") && $("tl-time").value');
         assert.equal(await evaluate('location.href'), shared);
         const date = new Intl.DateTimeFormat("sv-SE", {timeZone:zone, dateStyle:"short", timeStyle:"medium", hourCycle:"h23"});
-        assert.equal(await evaluate('$("tl-time").value'), date.format(instant * 1000).replace(" ", "T"));
+        assert.equal(await evaluate('$("tl-time").value'), date.format(instant * 1000).replace(" ", "T").slice(0,instant%60 ? 19 : 16));
         for (const [i, iso] of samples.entries()) {
             const stamp = await evaluate("timeFact("+ Date.parse(iso)/1000 +").title");
             assert.equal(stamp.slice(11,16), localHours[i], zone+" "+iso);
-            assert(stamp.slice(19).trim().length > 0);
+            assert(stamp.endsWith(" ("+zone+")"));
         }
         const repeatedHour = Date.parse(samples[zone==="Europe/Vienna" ? 2 : 3])/1000;
         const since = new URL(shared);
         since.searchParams.set("window", repeatedHour);
         await command("Page.navigate", {url:since.href});
-        await waitFor('!$("since-time").hidden && $("since-time").value');
-        assert.equal(await evaluate('$("since-time").value'), date.format(repeatedHour*1000).replace(" ", "T"));
+        await waitFor('typeof $==="function" && !$("since-time").hidden && $("since-time").value');
+        assert.equal(await evaluate('$("since-time").value'), date.format(repeatedHour*1000).replace(" ", "T").slice(0,16));
         await evaluate('$("since-time").dispatchEvent(new Event("change"))');
         assert.equal(await evaluate('new URL(location.href).searchParams.get("window")'), String(repeatedHour));
     }

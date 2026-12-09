@@ -95,7 +95,7 @@ const Timeline = (() => {
         edges = [],
         asOf = 0,
         cap = 0;
-    let lower = 0,
+    let stateStart, windowStart, windowEnd, lower = 0,
         upper = 0,
         left = 0,
         right = 1,
@@ -148,9 +148,35 @@ const Timeline = (() => {
                 add(change.at);
             }
         }
-        steps = [...all].sort((a, b) => a - b);
-        lower = steps[0] ?? asOf;
-        upper = Math.max(lower, steps.at(-1) ?? asOf, active ? asOf : lower);
+        steps = [...all].sort((a,b)=>a-b);
+        lower = windowStart = steps[0] ?? asOf;
+        upper = windowEnd = Math.max(lower,steps.at(-1) ?? asOf,active || live ? asOf : lower);
+        const extend = at => {
+            if (Number.isFinite(at)) {
+                lower = Math.min(lower,at);
+                upper = Math.max(upper,at);
+            }
+        };
+        stateStart = Infinity;
+        for (const build of buildRows.values()) {
+            stateStart = Math.min(stateStart, build.changes[0]?.at ?? Infinity);
+            if (windowed() && !scopeIds.has(build.id)) {
+                extend(build.enrolled_at);
+                for (const attempt of build.attempts) {
+                    extend(attempt.dispatched_at);
+                    extend(attempt.completed_at);
+                }
+                for (const change of build.changes) { extend(change.at); }
+                for (const output of build.outputs) { extend(output.published_at); }
+            }
+        }
+        if (windowed()) {
+            for (const release of releaseRows.values()) { extend(release.admitted_at); }
+            for (const job of other.values()) { extend(job.start); extend(job.end); }
+            for (const job of publications.values()) { extend(job.dispatched_at); extend(job.completed_at); }
+            windowStart = Math.max(lower,Math.min(upper-1,since));
+            windowEnd = upper;
+        }
     }
     let active = false;
     let scopeIds = new Set(),
@@ -552,9 +578,23 @@ const Timeline = (() => {
         }
         path += " H" + w + " V34 Z";
         attribute(axis,"viewBox", "0 0 " + w + " 34");
+        const duration = Math.max(1, upper-lower);
+        $("zoom-thumb").style.left = 100*(left-lower)/duration+"%";
+        $("zoom-thumb").style.width = Math.min(100,100*(right-left)/duration)+"%";
         if (!axis.firstChild) {
             axis.append(svg("path",{fill:"var(--build)","fill-opacity":.25}),svg("g"),
-                svg("line",{id:"tcur",y1:0,y2:34,stroke:"var(--ink)","stroke-width":2}));
+                svg("g",{id:"history-start"}),svg("line",{id:"tcur",y1:0,y2:34,stroke:"var(--ink)","stroke-width":2}));
+            $("history-start").append(svg("line",{y1:0,y2:34,stroke:"var(--mute)","stroke-dasharray":"2 2"}),
+                svg("text",{y:12,"font-size":10,fill:"var(--mute)"},"Build-state history starts here"),
+                svg("title",{},"Build-state history starts here"));
+        }
+        const marker=$("history-start");
+        marker.style.display=stateStart>=left && stateStart<=right ? "" : "none";
+        if (!marker.style.display) {
+            const nearEnd=x(stateStart)>w/2;
+            attribute(marker,"transform","translate("+Math.min(w-1,Math.max(1,x(stateStart)))+",0)");
+            attribute(marker.children[1],"text-anchor",nearEnd ? "end" : "start");
+            attribute(marker.children[1],"x",nearEnd ? -4 : 4);
         }
         attribute(axis.firstChild,"d",path);
         syncRows(axis.children[1],[...publications.values()].filter(p=>x(p.completed_at ?? asOf)>x(p.dispatched_at)),
@@ -681,9 +721,11 @@ const Timeline = (() => {
         const dispatchSince=dispatch?.changed_at ? " since "+clock(dispatch.changed_at)+" by "+(dispatch.changed_by ?? "unavailable") : "";
         const paused = dispatch?.paused ? "Dispatch paused"+(dispatchSince || " since unavailable by "+(dispatch.changed_by ?? "unavailable")) : "";
         const dispatchLabel = paused || "Dispatch enabled";
-        let title = page ? key : "Wave running", rest = published+" of "+supported+" published";
+        const allUnknown = unknown>0 && unknown===rows.length;
+        let title = page ? key : "Wave running", rest = allUnknown ? "" : published+" of "+supported+" published";
         if (!page) {
-            if (failures.length) { title=failures.length+(failures.length===1 ? " build failed and needs attention" : " builds failed and need attention"); }
+            if (allUnknown) { title="Build state unknown"; }
+            else if (failures.length) { title=failures.length+(failures.length===1 ? " build failed and needs attention" : " builds failed and need attention"); }
             else if (paused) { title=paused; }
             else if (supported===published) { title="All "+supported+" builds published"; rest="nothing to do"; }
             if (held.length) {
@@ -764,7 +806,7 @@ const Timeline = (() => {
         if (unknown) {
             const first = rows.filter(b=>!factAt(b,t)).map(b=>b.changes[0]?.at).filter(Number.isFinite);
             restTime=first.length ? Math.min(...first) : null;
-            rest+=" · "+unknown+" unknown (no history before "+when(restTime)+")";
+            rest+=(rest ? " · " : "")+unknown+" unknown (no history before "+when(restTime)+")";
         }
         writeText($("hlText"),title);
         $("hl").className = "hl "+(failures.length ? "act" : (build ? states.get(build.id)==="Published" : supported===published) ? "ok" : "run");
@@ -837,7 +879,7 @@ const Timeline = (() => {
                         writeText(node.lastChild,r.count || "");
                     } else { writeText(node,page ? "None recorded." : "Nothing waits on a dependency."); }
                 });
-            writeText($("gsum"),held.length ? held[0][0].replace("/"," ")+" gates "+held[0][1].length+" waiting builds; per-target readiness on every dependency" : "every dependency of the waiting builds is published");
+            writeText($("gsum"),allUnknown ? unknown+" unknown" : held.length ? held[0][0].replace("/"," ")+" gates "+held[0][1].length+" waiting builds; per-target readiness on every dependency" : "every dependency of the waiting builds is published");
         }
         return plan;
     }
@@ -865,7 +907,9 @@ const Timeline = (() => {
             g.counts = dist;
             const accepted=g.builds.filter(b=>acknowledged(factAt(b,t),t)).length;
             const chain=scope.startsWith("build/");
-            syncRows(g.count,[[chain ? states.get(g.builds[0]?.id) : (dist.Published || 0)+"/"+(g.builds.length-(dist.Unsupported || 0)),""],
+            const progress = dist.unavailable===g.builds.length ? dist.unavailable+" unknown" :
+                chain ? states.get(g.builds[0]?.id) : (dist.Published || 0)+"/"+(g.builds.length-(dist.Unsupported || 0));
+            syncRows(g.count,[[progress,""],
                 ...(!chain && dist.Failed ? [["✕"+dist.Failed,"flag"]] : []),...(!chain && dist.Blocked ? [["⊘"+dist.Blocked,"flag"]] : []),
                 ...(accepted ? [["✓"+accepted,"flag"]] : [])],
                 position,createTag("span"),(node,[value,cls])=>{ writeText(node,value); node.className=cls; });
@@ -876,7 +920,7 @@ const Timeline = (() => {
                 syncRows(g.bar,pipeline.filter(s=>s!=="Unsupported" && dist[s]),identity,createTag("i"),(seg,state)=>{
                     attribute(seg,"data-state",state);
                     seg.style.flexGrow=dist[state];
-                    seg.style.backgroundColor = ["Waiting","Blocked","unavailable"].includes(state) ? "" : colors[state];
+                    seg.style.backgroundColor = ["Waiting","Blocked"].includes(state) ? "" : colors[state];
                     seg.classList.toggle("faded",Boolean(filter && filter!==state));
                 });
             }
@@ -921,7 +965,7 @@ const Timeline = (() => {
                     }
                 }
             }
-            writeText(label,edge.pkg+" "+k+"/"+n);
+            writeText(label,edge.pkg+" "+(t<stateStart ? edge.pairs.size+" unknown" : k+"/"+n));
             attribute(line,"class", "edge gate " + (n && n === k ? "open" : k ? "part" : "closed"));
         }
         for (const lane of $("lanes").children) {
@@ -1013,7 +1057,7 @@ const Timeline = (() => {
         live = true;
         const width = right - left;
         asOf = currentTime();
-        upper = active ? Math.max(upper, asOf) : upper;
+        upper = Math.max(upper, asOf);
         cursor = upper;
         range(upper - width, upper, false);
         save({ t: "live", range: [Math.floor(left), Math.ceil(right)].join(",") });
@@ -1041,6 +1085,8 @@ const Timeline = (() => {
     }
     function bind() {
         mounted = true;
+        attribute($("tl-time"),"aria-label","Cursor time ("+browserZone+")");
+        attribute($("since-time"),"aria-label","Since ("+browserZone+")");
         const graphEl = $("gsvg"),
             axis = $("tsvg");
         $("liveTag").onclick = modeLive;
@@ -1052,7 +1098,6 @@ const Timeline = (() => {
             }
         };
         $("dg").ontoggle = ()=>{ if (recording && $("dg").open) { structure(); } };
-        $("first").onclick = () => seek(left);
         $("back").onclick = () => step(-1);
         $("fwd").onclick = () => step(1);
         $("play").onclick = play;
@@ -1076,38 +1121,69 @@ const Timeline = (() => {
         $("zfit").onclick = graphEl.ondblclick = fit;
         $("zin").onclick = () => zoom(1.25);
         $("zout").onclick = () => zoom(0.8);
-        axis.ondblclick = ()=>{
+        const navigate = (a,b) => {
             stop();
             live=false;
-            range(lower,upper);
+            range(a,b);
         };
+        const fitTrack = () => navigate(lower,upper);
+        const zoomTrack = (factor,focus) => navigate(focus-(focus-left)/factor, focus+(right-focus)/factor);
+        const startHistory = () => {
+            navigate(lower,lower+right-left);
+            seek(lower);
+        };
+        $("first").onclick = startHistory;
+        axis.ondblclick = fitTrack;
         graphEl.addEventListener("wheel",e=>{
             e.preventDefault();
             const p=point(graphEl,e);
             zoomGraph(Math.exp(-e.deltaY*.0015),p.x,p.y);
         },{passive:false});
         axis.addEventListener("wheel",e=>{
-            e.preventDefault();
-            stop();
-            live=false;
-            const width=right-left;
-            if (e.shiftKey) {
-                const dt=(e.deltaY || e.deltaX)*width/axis.clientWidth;
-                range(left+dt,right+dt);
-            } else {
-                const focus=timeUnderPointer(axis,e);
-                const factor=Math.exp(Math.max(-1,Math.min(1,-e.deltaY*.002)));
-                range(focus-(focus-left)/factor,focus+(right-focus)/factor);
+            const zooming=e.ctrlKey || e.metaKey;
+            if (zooming || e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)) {
+                e.preventDefault();
+                const units=e.deltaMode===1 ? 16 : e.deltaMode===2 ? axis.clientWidth : 1;
+                if (zooming) {
+                    zoomTrack(Math.exp(Math.max(-1,Math.min(1,-e.deltaY*units*.002))),timeUnderPointer(axis,e));
+                } else {
+                    const delta=(e.deltaX || e.deltaY)*units*(right-left)/axis.clientWidth;
+                    navigate(left+delta,right+delta);
+                }
             }
         },{passive:false});
-        axis.onpointerdown=e=>{
-            axis.setPointerCapture(e.pointerId);
-            scrub(axis,e);
-        };
-        axis.onpointermove=e=>{
-            axis.parentElement.title=fullClock(left)+" – "+fullClock(right)+" · "+fullClock(timeUnderPointer(axis,e));
-            if (axis.hasPointerCapture(e.pointerId)) { scrub(axis,e); }
-        };
+        let gesture;
+        const bar=$("zoom-bar");
+        for (const host of [axis,bar]) {
+            host.onpointerdown=e=>{
+                if (e.button===0 && (host===axis || $("zoom-thumb").contains(e.target))) {
+                    host.setPointerCapture(e.pointerId);
+                    gesture={x:e.clientX,y:e.clientY,left,right,drag:false,edge:e.target.dataset.edge,scrub:e.target.id==="tcur"};
+                }
+            };
+            host.onpointermove=e=>{
+                if (host===axis) {
+                    axis.parentElement.title=fullClock(left)+" – "+fullClock(right)+" · "+fullClock(timeUnderPointer(axis,e));
+                }
+                if (gesture && host.hasPointerCapture(e.pointerId)) {
+                    const dx=e.clientX-gesture.x;
+                    gesture.drag ||= Math.hypot(dx,e.clientY-gesture.y)>=4;
+                    if (gesture.scrub) { scrub(axis,e); }
+                    else if (gesture.drag) {
+                        const span=host===bar ? upper-lower : gesture.left-gesture.right;
+                        const delta=dx*span/host.clientWidth;
+                        if (gesture.edge==="start") { navigate(Math.max(lower,Math.min(gesture.right-1,gesture.left+delta)),gesture.right); }
+                        else if (gesture.edge==="end") { navigate(gesture.left,Math.min(upper,Math.max(gesture.left+1,gesture.right+delta))); }
+                        else { navigate(gesture.left+delta,gesture.right+delta); }
+                    }
+                }
+            };
+            host.onpointerup=e=>{
+                if (gesture && host===axis && !gesture.drag) { scrub(axis,e); }
+                gesture=null;
+            };
+            host.onlostpointercapture=host.onpointercancel=()=>{ gesture=null; };
+        }
         let origin;
         graphEl.onpointerdown=e=>{
             origin={x:e.clientX,y:e.clientY,g:{...graph}};
@@ -1159,15 +1235,20 @@ const Timeline = (() => {
                 !e.ctrlKey &&
                 !e.metaKey
             ) {
+                const keyZoom = factor => {
+                    if ($("dg").matches(":hover, :focus-within")) { zoom(factor); }
+                    else { zoomTrack(factor,cursor); }
+                };
                 const keys = {
                     ArrowLeft: () => step(-1),
                     ArrowRight: () => step(1),
                     " ": play,
-                    Home: () => seek(left),
+                    Home: startHistory,
+                    Z: () => { if (e.shiftKey) { fitTrack(); } },
                     End: modeLive,
-                    "+": () => zoom(1.25),
-                    "=": () => zoom(1.25),
-                    "-": () => zoom(0.8),
+                    "+": () => keyZoom(1.25),
+                    "=": () => keyZoom(1.25),
+                    "-": () => keyZoom(0.8),
                     0: fit,
                 };
                 if (keys[e.key]) {
@@ -1245,11 +1326,12 @@ const Timeline = (() => {
         $("speed").value = ["1","10","100","1000","10000"].includes(speed) ? speed : "1000";
         graph = g?.length === 3 && g.every(Number.isFinite) ? { k: g[0], x: g[1], y: g[2] } : { k: 1, x: 0, y: 0 };
         live = t === "live" || (!t && active);
-        left = lower;
-        right = Math.max(lower + 1, upper);
+        if (live) { upper = Math.max(upper,currentTime()); }
+        left = windowStart;
+        right = Math.max(left + 1, live ? upper : windowEnd);
         if (view?.length === 2 && view.every(Number.isFinite) && view[0] < view[1]) {
             left = Math.max(lower, Math.min(upper, view[0]));
-            right = Math.max(left + 1, Math.min(right, view[1]));
+            right = Math.max(left + 1, Math.min(upper, view[1]));
         }
         if (live && right < upper) {
             left += upper - right;
@@ -1323,7 +1405,7 @@ const Timeline = (() => {
         }
     }
     function tick() {
-        if (recording && live && active && rows.length) {
+        if (recording && live && rows.length) {
             const t = currentTime(),
                 dt = t - upper;
             if (dt > 0) {

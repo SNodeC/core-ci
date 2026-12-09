@@ -11,10 +11,12 @@ const stages = {
 
 const sortName = new Intl.Collator(undefined, {numeric:true});
 const localTimestamp = new Intl.DateTimeFormat("sv-SE", {dateStyle:"short", timeStyle:"long", hourCycle:"h23"});
-const fullClock = t => localTimestamp.format(t * 1000);
-const localDate = t => fullClock(t).slice(0, 19).replace(" ", "T");
+const browserZone = localTimestamp.resolvedOptions().timeZone;
+const localStamp = t => localTimestamp.format(t * 1000);
+const fullClock = t => localStamp(t)+" ("+browserZone+")";
+const localDate = t => localStamp(t).slice(0, 19).replace(" ", "T");
 const clock = t => {
-    const stamp = fullClock(t), today = localDate(currentTime()).slice(0, 10);
+    const stamp = localStamp(t), today = localDate(currentTime()).slice(0, 10);
     return stamp.slice(stamp.startsWith(today) ? 11 : 0, 16) + stamp.slice(19);
 };
 const timeFact = t => ({text:clock(t),title:fullClock(t)});

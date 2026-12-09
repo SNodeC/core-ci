@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Feed a short committed history to the dashboard so that every event has a distinct second.
-export async function checkTimeline(evaluate, waitFor, setWidth) {
+export async function loadTimelineFixture(evaluate) {
     const setup = () => {
         events.close();
         const keys = rowStore.keys, rows = {};
@@ -82,6 +82,9 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         return Timeline.open("release/library/1");
     };
     await evaluate("(" + setup.toString() + ")()", true);
+}
+export async function checkTimeline(evaluate, waitFor, setWidth) {
+    await loadTimelineFixture(evaluate);
     const cell = (packageName) => "document.querySelector('.tl-cell[href*=\"/" + packageName + "/\"]')";
     const state = (name) => evaluate(cell(name) + '.getAttribute("aria-label").split(" · ").at(-1)');
     const click = (id) => evaluate("document.getElementById(" + JSON.stringify(id) + ").click()");

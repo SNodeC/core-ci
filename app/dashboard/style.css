@@ -67,6 +67,10 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .ctl .ctlbox.on{border-color:var(--build);color:var(--build);font-weight:600;justify-content:center}
 .ctl .mode{display:inline-flex}.ctl [hidden]{display:none}
 .track{position:relative;height:34px;cursor:ew-resize;touch-action:none;border-radius:5px;background:var(--panel);overflow:hidden}
+#zoom-bar{position:relative;height:12px;margin-top:2px;background:var(--panel);border-radius:4px;touch-action:none}
+#zoom-thumb{position:absolute;height:100%;display:flex;justify-content:space-between;border:1px solid var(--wait);background:var(--rule);border-radius:4px;cursor:grab}
+#zoom-thumb span{width:7px;max-width:45%;background:var(--wait);border-radius:3px;cursor:ew-resize}
+#tcur{cursor:ew-resize}
 .track svg{position:absolute;inset:0;width:100%;height:100%}
 .clock{font-size:14px;font-weight:600;min-width:13ch;text-align:right}
 .ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;margin:0 0 10px;padding-left:calc(var(--ctlw,0px))}

@@ -160,7 +160,8 @@ namespace coreci::persistence {
                         change = &state.get<ItemStateChange>(row.state_change_id);
                     }
                     include = scope.all || scope.items.contains(change->item_id) || scope.blockerHistory.contains(change->item_id) ||
-                              (current && state.byId.at(change->item_id)->history.back() == change);
+                              (current && state.byId.at(change->item_id)->history.back() == change) ||
+                              (std::is_same_v<R, ItemStateChange> && !current && key == rows.begin()->first);
                 } else if constexpr (std::is_same_v<R, Selection>) {
                     include = scope.all || scope.items.contains(row.item_id) ||
                               (current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row);
@@ -181,7 +182,8 @@ namespace coreci::persistence {
                             return state.rows<Attempt>().at(row.attempt_id);
                         }
                     }();
-                    include = scope.all || scope.attempts.contains(attempt.id) || (current && currentAttempt(state, attempt));
+                    include = scope.all || scope.attempts.contains(attempt.id) || (current && currentAttempt(state, attempt)) ||
+                              (std::is_same_v<R, Attempt> && !current && scope.windowedTrack);
                 }
                 if (include) {
                     result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});

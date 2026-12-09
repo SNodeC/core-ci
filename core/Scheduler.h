@@ -30,7 +30,7 @@ namespace coreci {
     struct TimelineWindow {
         std::set<Id> releases, items, attempts, blockerHistory;
         Time first{}, last{}, writerSince = std::numeric_limits<Time>::max();
-        bool all{};
+        bool all{}, windowedTrack{};
     };
     TimelineWindow timelineWindow(const State&, const Text& scope, const Text& window, Time now);
     constexpr Time retentionWindow = 7 * 86400;
