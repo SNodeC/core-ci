@@ -18,6 +18,7 @@ namespace coreci {
         std::string text;
         Time deadline = std::numeric_limits<Time>::max();
         std::vector<Id> fencedRuns{};
+        Json details{};
     };
     std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);

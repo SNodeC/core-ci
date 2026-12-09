@@ -671,7 +671,92 @@ const Timeline = (() => {
             }
             if (!failed || item!==root) { groups.get(label).push({key:item.id,item,child:true}); }
         }
+        for (const members of groups.values()) {
+            members[0].members=members.flatMap(entry=>entry.item ? [entry.item] : []);
+        }
         return [...groups.values()].flat();
+    }
+    const pageSelections = new Map();
+    function attentionList(entries,t,page,states) {
+        const route = location.hash.split("?")[0], list = $("attRows");
+        if (!pageSelections.has(route)) { pageSelections.set(route,{pairs:new Map(),anchor:null}); }
+        const selection = pageSelections.get(route), pairs = selection.pairs;
+        const eligible = new Map();
+        const revision = page==="build" && Number(splitRoute()[4]);
+        for (const {item} of entries) {
+            if (item && byId.get(item.id)?.actions.includes("acknowledge") && (!revision || item.revision===revision)) {
+                eligible.set(item.id,item.changes.at(-1)?.id);
+            }
+        }
+        if (live) {
+            for (const id of pairs.keys()) { if (!eligible.has(id)) { pairs.delete(id); } }
+            if (!eligible.has(selection.anchor)) { selection.anchor=null; }
+        }
+        function choose(ids,toggle,extend) {
+            if (live && ids.length) {
+                let targets=ids;
+                if (extend && selection.anchor) {
+                    const order=[...eligible.keys()], a=order.indexOf(selection.anchor), b=order.indexOf(ids.at(-1));
+                    targets=order.slice(Math.min(a,b),Math.max(a,b)+1);
+                }
+                const remove=toggle && targets.every(id=>pairs.has(id));
+                if (!toggle) { pairs.clear(); }
+                for (const id of targets) {
+                    if (remove) { pairs.delete(id); }
+                    else if (!pairs.has(id)) { pairs.set(id,eligible.get(id)); }
+                }
+                if (!extend) { selection.anchor=ids[0]; }
+                refreshChecks();
+            }
+        }
+        function refreshChecks() {
+            for (const box of list.querySelectorAll("input")) {
+                const selected=box.items.filter(id=>pairs.has(id)).length;
+                box.checked=selected>0 && selected===box.items.length;
+                box.indeterminate=selected>0 && !box.checked;
+                box.disabled=!live || !box.items.length;
+                if (box.dataset.key==="item") { attribute(box.closest(".brow"),"aria-selected",box.checked); }
+            }
+            writeText($("ack-selected"),"Acknowledge selected ("+pairs.size+")");
+            $("ack-selected").disabled=$("select-none").disabled=!live || !pairs.size;
+            $("select-all").disabled=!live || !eligible.size;
+        }
+        $("select-all").onclick=()=>choose([...eligible.keys()],false,false);
+        $("select-none").onclick=()=>{ pairs.clear(); selection.anchor=null; refreshChecks(); };
+        $("ack-selected").onclick=()=>{
+            if (live && pairs.size) {
+                action("acknowledge",{items:[...pairs].map(([item,state_change])=>({item,state_change}))});
+            }
+        };
+        list.onkeydown=e=>{
+            if (live && (e.key==="Escape" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="a"))) {
+                e.preventDefault();
+                $(e.key==="Escape" ? "select-none" : "select-all").click();
+            }
+        };
+        syncRows(list,entries,e=>e.key,()=>container("div",element("span",undefined,"checks"),element("span",undefined,"what"),element("span")),(row,e)=>{
+            const b=e.item, group=e.members, ids=b ? [b.id] : (group || []).map(item=>item.id);
+            row.className=b || group ? "brow fail" : "empty";
+            const label=e.root ? buildFact(e.root.id,e.root.id+(acknowledged(factAt(e.root,t),t) ? " · acknowledged" : "")) : e.label;
+            fields(row.children[1],b ? [buildFact(b.id,(e.child ? "↳ " : "")+b.id),factAt(b,t).reason || states.get(b.id)] : [label]);
+            const checks=[];
+            if (group) { checks.push(["group",group.map(item=>item.id)]); }
+            if (b) { checks.push(["item",[b.id]]); }
+            syncRows(row.firstChild,checks,check=>check[0],()=>element("input"),(box,[kind,items])=>{
+                box.type="checkbox";
+                box.items=items.filter(id=>eligible.has(id));
+                attribute(box,"aria-label","Select "+(kind==="group" ? "group " : "")+(b?.id ?? e.label));
+                box.onclick=event=>choose(box.items,!event.shiftKey,event.shiftKey);
+            });
+            row.onclick=event=>{
+                if (!event.target.closest("a,button,input")) {
+                    choose(ids.filter(id=>eligible.has(id)),event.ctrlKey || event.metaKey,event.shiftKey);
+                    list.focus({preventScroll:true});
+                }
+            };
+            if (!page && b) { attemptActions(row.lastChild,b,t); }
+        });
+        refreshChecks();
     }
     function blockers(t,entity) {
         const held = new Map();
@@ -816,13 +901,7 @@ const Timeline = (() => {
         if (page!=="publication") {
             const entries = attentionGroups(page==="build" ? issues.filter(b=>b===build) : issues,t);
             if (!entries.length) { entries.push({key:"empty",label:page==="build" ? "No failure." : "Nothing needs attention."}); }
-            syncRows($("attention").lastChild,entries,e=>e.key,()=>container("div",element("span",undefined,"what"),element("span"),element("span")),(row,e)=>{
-                const b = e.item, fact = b && factAt(b,t);
-                row.className = b ? "brow fail" : "empty";
-                const label = e.root ? buildFact(e.root.id,e.root.id+(acknowledged(factAt(e.root,t),t) ? " · acknowledged" : "")) : e.label;
-                fields(row.firstChild,b ? [buildFact(b.id,(e.child ? "↳ " : "")+b.id),fact.reason || states.get(b.id)] : [label]);
-                if (!page && b) { attemptActions(row.lastChild,b,t); }
-            });
+            attentionList(entries,t,page,states);
             let relations = [];
             if (!page) {
                 relations = held.map(([id,waiting])=>{
@@ -1394,6 +1473,7 @@ const Timeline = (() => {
             recording = false;
             pendingHistory=null;
             selection = null;
+            for (const id of ["ack-selected","select-all","select-none"]) { $(id).disabled=true; }
             const host = $("timeline");
             host.hidden = !scope;
             if (!scope) {

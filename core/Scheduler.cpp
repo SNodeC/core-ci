@@ -1351,7 +1351,42 @@ namespace coreci {
                 s.put(pub);
                 r = {};
             }
-        } else if ((name == "retry" || name == "acknowledge") && !login.empty() && body.contains("item")) {
+        } else if (name == "acknowledge" && !login.empty()) {
+            const bool bulk = body.contains("items");
+            const auto pairs = bulk ? body.at("items") : Json::array({body});
+            const bool valid = pairs.is_array() && std::ranges::all_of(pairs, [](const Json& pair) {
+                                   return pair.is_object() && pair.contains("item") && pair.at("item").is_string() &&
+                                          pair.contains("state_change") &&
+                                          (pair.at("state_change").is_number_unsigned() ||
+                                           (pair.at("state_change").is_number_integer() && pair.at("state_change") > 0));
+                               });
+            if (valid) {
+                Json skipped = Json::array();
+                const auto at = std::time(nullptr);
+                for (const auto& pair : pairs) {
+                    const Id record = pair.at("state_change");
+                    const auto id = namedItem(s, str(pair, "item"));
+                    const Json detail = id ? itemView(s, s.base.byId.at(id)) : Json::object();
+                    if (record && detail.value("state_change", Id{}) == record && !detail.contains("superseded_by")) {
+                        if (!s.find<StateAcknowledgement>(record)) {
+                            s.put(StateAcknowledgement{record, at, login});
+                        }
+                    } else {
+                        skipped.push_back(pair);
+                    }
+                }
+                r = {};
+                if (bulk) {
+                    const auto count = pairs.size() - skipped.size();
+                    r.text = std::to_string(count) + " acknowledged, " + std::to_string(skipped.size()) + " skipped (state changed)";
+                    r.details = {{"acknowledged", count}, {"skipped", std::move(skipped)}};
+                } else if (!skipped.empty()) {
+                    r = {409, "failure is no longer current"};
+                }
+            } else {
+                r = {bulk ? 400 : 409, bulk ? "invalid state selection" : "failure is no longer current"};
+            }
+        } else if (name == "retry" && !login.empty() && body.contains("item")) {
             if (auto id = namedItem(s, str(body, "item"))) {
                 auto i = s.get<Item>(id);
                 const auto detail = itemView(s, s.base.byId.at(id));
@@ -1359,17 +1394,8 @@ namespace coreci {
                 const bool current = i.attempt_id && detail.contains("request") && detail.contains("attempt") &&
                                      detail.at("request") == body.value("request", Text{}) &&
                                      detail.at("attempt") == body.value("attempt", Id{});
-                if (name == "retry" && targeted && !current) {
+                if (targeted && !current) {
                     r = {409, "attempt is no longer current"};
-                } else if (name == "acknowledge") {
-                    r = {409, "failure is no longer current"};
-                    const Id record = body.value("state_change", Id{});
-                    if (record && detail.value("state_change", Id{}) == record && !detail.contains("superseded_by")) {
-                        if (!s.find<StateAcknowledgement>(record)) {
-                            s.put(StateAcknowledgement{record, std::time(nullptr), login});
-                        }
-                        r = {};
-                    }
                 } else if (detail.value("retryable", false)) {
                     s.put(AttemptAction{*i.attempt_id, Action::Retry, std::time(nullptr), login});
                     reset(i, s.pass() + 1);

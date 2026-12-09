@@ -26,8 +26,10 @@ namespace coreci::app {
             }
             return hex(bytes, sizeof(bytes));
         }
-        void result(const Dashboard::Res& res, int status, const std::string& message) {
-            res->status(status).set("Cache-Control", "no-store").json({{"message", message}, {"error", status >= 400}});
+        void result(const Dashboard::Res& res, int status, const std::string& message, Json data = {}) {
+            data["message"] = message;
+            data["error"] = status >= 400;
+            res->status(status).set("Cache-Control", "no-store").json(data);
         }
 
         int openAsset(const std::string& directory, const std::string& name, struct stat& file) {
@@ -307,7 +309,7 @@ namespace coreci::app {
                 try {
                     const auto body = Json::parse(std::string(req->body.begin(), req->body.end()));
                     auto reply = [res](const auto& value) {
-                        result(res, value.code, value.text);
+                        result(res, value.code, value.text, value.details);
                     };
                     req->template getAttribute<UserContext>([&](const auto& user) {
                         if (operation == "admit-tag") {

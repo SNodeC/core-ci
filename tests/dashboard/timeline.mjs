@@ -130,7 +130,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         await seek(t);
         assert.equal(await state("package"), status);
         if (t===160) {
-            assert.deepEqual(await evaluate('Array.from($("attention").querySelectorAll("button"),b=>[b.getAttribute("aria-disabled"),b.title])'),
+            assert.deepEqual(await evaluate('Array.from($("attRows").querySelectorAll("button"),b=>[b.getAttribute("aria-disabled"),b.title])'),
                 [["true","acts on the current attempt — return to Live"],["true","acts on the current state — return to Live"]]);
         }
     }
@@ -250,7 +250,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         }
         insert("state_acknowledgements",115,{acknowledged_at:195,acknowledged_by:"operator"});
         insert("item_state_changes",125,{item_id:15,at:200,state:"enrolled",disposition:"blocked",reason:"no producer in range",blocking_subject:"new-package"});
-        receive(new MessageEvent("patch",{lastEventId:"fixture:3",data:JSON.stringify({version:3,generated_at:201,rows})}));
+        receive(new MessageEvent("patch",{lastEventId:"fixture:3",data:JSON.stringify({version:3,generated_at:201,actions:Object.fromEntries([11,12,13,14,15,16,17].map(id=>[id,["acknowledge"]])),rows})}));
         location.hash="#/";
     })()`);
     await waitFor('$("gcount").textContent==="Published" && $("tl-matrix").textContent.includes("leaf")');
@@ -265,4 +265,47 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert(!await evaluate('$("attention").textContent.includes("leaf/1/native")'));
     await seek(200);
     assert(await evaluate('$("attention").textContent.includes("leaf/1/native") && $("attention").textContent.includes("no producer in range · new-package")'));
+    assert(await evaluate('$("ack-selected").disabled && [...$("attRows").querySelectorAll("input")].every(box=>box.disabled)'));
+    await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
+    const selectionChecks = await evaluate(`(async()=>{
+        const list=$("attRows"), boxes=()=>[...list.querySelectorAll('input[data-key="item"]:not(:disabled)')];
+        const positions=()=>[...document.querySelectorAll('h1,h2,#zoom-bar,#gridbox')].map(e=>e.getBoundingClientRect().top);
+        const initial=positions(), group=list.querySelector('input[aria-label^="Select group cycle"]');
+        group.click();
+        const groupCount=$("ack-selected").textContent;
+        const chosen=[];
+        window.fetch=(url,options)=>{
+            chosen.push(JSON.parse(options.body));
+            return Promise.resolve(Response.json({message:"4 acknowledged, 0 skipped (state changed)"}));
+        };
+        $("ack-selected").click();
+        await Promise.resolve();
+        const items=boxes(), start=items[1], end=items.at(-1);
+        start.closest(".brow").dispatchEvent(new MouseEvent("click",{bubbles:true}));
+        end.closest(".brow").dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}));
+        const range=boxes().map(b=>b.checked);
+        end.closest(".brow").dispatchEvent(new MouseEvent("click",{bubbles:true,metaKey:true}));
+        const toggled=!end.checked;
+        list.focus();
+        list.dispatchEvent(new KeyboardEvent("keydown",{key:"a",ctrlKey:true,bubbles:true}));
+        const all=boxes().every(b=>b.checked);
+        receive(new MessageEvent("patch",{lastEventId:"fixture:4",data:JSON.stringify({version:4,generated_at:202,rows:{
+            item_state_changes:[[[126],{item_id:15,at:202,state:"enrolled",disposition:"blocked",reason:"target missing"}]],
+            state_acknowledgements:[[[116],{acknowledged_at:202,acknowledged_by:"operator"}]]
+        },actions:{16:[]}})}));
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const afterPatch=$("ack-selected").textContent;
+        $("ack-selected").click();
+        list.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+        return {groupCount,chosen,range,toggled,all,afterPatch,none:$("ack-selected").disabled,
+            shift:Math.max(...positions().map((n,i)=>Math.abs(n-initial[i]))),focus:document.activeElement===list};
+    })()`,true);
+    assert.equal(selectionChecks.groupCount,"Acknowledge selected (4)");
+    assert.deepEqual(selectionChecks.chosen[0].items.map(pair=>pair.state_change),[111,112,113,114]);
+    assert.deepEqual(selectionChecks.range,[false,true,true,true,true,true,true]);
+    assert(selectionChecks.toggled && selectionChecks.all && selectionChecks.none && selectionChecks.focus);
+    assert.equal(selectionChecks.afterPatch,"Acknowledge selected (6)");
+    assert.equal(selectionChecks.chosen[1].items.find(pair=>pair.item==="leaf/1/native").state_change,125);
+    assert.equal(selectionChecks.shift,0);
+
 }

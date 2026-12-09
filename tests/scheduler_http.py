@@ -679,7 +679,8 @@ def check_dashboard_guidance(build):
         assert all(not job or job['item'] != first['id'] for job in snapshot(fx)['slots'])
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={'github_slots': '3', 'batch-delay': '0'}) as fx:
-        setup(fx, {'a': [], 'b': [], 'c': ['a'], 'd': [], 'e': ['d']})
+        fx.sources['owner/f'] = dict(fx.sources['owner/d'], package='f')
+        setup(fx, {'a': [], 'b': [], 'c': ['a'], 'd': [], 'e': ['d'], 'f': []})
         for name in ['a', 'b', 'c']:
             assert fx.webhook('owner/' + name) == 200
         pending = [fx.dispatches.get(timeout=12) for _ in range(2)]
@@ -704,6 +705,33 @@ def check_dashboard_guidance(build):
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
         assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
         assert rows['e/1.0.0/t1']['actions'] == ['acknowledge']
+        group = [rows[name+'/1.0.0/t1'] for name in ('d', 'e')]
+        live = {item['id']:item for item in fx.status()['items']}
+        selected = [{'item':item['id'], 'state_change':live[item['id']]['state_change']} for item in group]
+        assert fx.webhook('owner/f') == 200
+        run, dispatch = fx.dispatches.get(timeout=12)
+        assert fx.plan(dispatch)['package'] == 'f'
+        owner = claim(fx, run, dispatch)
+        assert fx.callback(dispatch, 'report', **owner, status='finished', outcome='failed', reason='compile failed').status == 200
+        failed = eventually(lambda: next((i for i in fx.status()['items'] if i['package'] == 'f' and i.get('state_change')), None))
+        stale = {'item': failed['id'], 'state_change': failed['state_change']}
+        assert fx.post('/api/retry', {'item': failed['id'], 'attempt': failed['attempt'], 'request': failed['request']})[0] == 200
+        stream = Stream(fx)
+        try:
+            stream.next()
+            status, result = fx.post('/api/acknowledge', {'items': [stale, *selected]})
+            assert status == 200 and result['acknowledged'] == 2 and result['skipped'] == [stale], result
+            assert result['message'] == '2 acknowledged, 1 skipped (state changed)'
+            expected = {pair['state_change'] for pair in selected}
+            while True:
+                _, event, delta = stream.next()
+                records = delta.get('rows', {}).get('state_acknowledgements', [])
+                if records:
+                    assert event == 'patch' and {key[0] for key, fields in records} == expected
+                    assert len({fields['acknowledged_at'] for key, fields in records}) == 1
+                    break
+        finally:
+            stream.close()
 
 
 def check_titles(build, names, omitted):

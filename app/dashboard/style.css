@@ -48,6 +48,12 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 /* attention + bottlenecks: fixed three-row reserve */
 .box{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
 .box h2{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin:0;padding:8px 12px 4px}
+.selection-tools{display:flex;align-items:center;gap:6px;height:30px;padding:0 12px}
+.selection-tools button{font:inherit;font-variant-numeric:tabular-nums}
+#attRows .brow{grid-template-columns:38px minmax(0,1fr) auto}
+#attRows .checks{display:flex;align-items:center;gap:2px}
+#attRows input{margin:0;width:16px;height:16px}
+#attRows [aria-selected=true]{background:var(--panel)}
 .rows3{height:84px;overflow:auto;scrollbar-gutter:stable;padding:0 12px 6px}
 .brow{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:12px;align-items:center;height:26px;border-top:1px solid var(--rule)}
 .brow:first-child{border-top:0}
