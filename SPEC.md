@@ -181,6 +181,35 @@ remembered per page for the browser session) during playback; playback that
 reaches the present returns to Live. Every change of an item's state or
 disposition is recorded in item_state_changes in the commit that makes it; the
 Timeline reads the state at any time from these records.
+Owner amendment (9 December 2026, complete event stream): Every committed fact
+reaches every dashboard subscriber. Each patch carries the committed row changes of
+every table in commit order, projected generically from the generated row bindings,
+so new tables and columns are included without further code; a patch never resends
+unchanged rows. Only an explicit deny list stays out of the stream: the signed
+execution document and other secrets stay on the workflow claim path. The browser
+builds its views from the rows. The snapshot carries the current state and the
+selected window; older history comes from the scoped endpoint.
+Owner amendment (9 December 2026, selections, resume and acknowledgement): Before
+take-on the scheduler records each prerequisite's selected producer and output in
+prerequisite_selections, append-only, in the commit that changes the selection;
+take-on's frozen_bindings remain the immutable binding of a request. Event ids carry
+the daemon run and the version. A reconnect resumes from the retained in-memory
+history of the same daemon run; a different run, a version older than that history
+or a database reload receives a fresh snapshot. This replaces per-stream numbering.
+Acknowledge attaches to the item's current state record in item_state_changes, not
+to an attempt, and applies to Failed and Blocked alike. It holds only while that
+record is the item's current state; any later state change ends it without an
+explicit clear. Retry stays bound to the current failed attempt and is offered only
+for a real failure. What is wrong lists root causes: real failures with Retry and
+Acknowledge; blocked items grouped under their root, with Acknowledge only. The root
+is a failed or cancelled producer, or the recorded blocking reason with its subject:
+no producer in range for a prerequisite, target missing, the members of a cycle, a
+closure conflict, or a dependency lacking openwrt_register. Items blocked through a
+blocked prerequisite join that prerequisite's root. Acknowledged items leave What is
+wrong and keep their state and count, marked as acknowledged. Existing attempt
+acknowledgements remain recorded and visible in history; an upgrade turns an
+acknowledgement of an item's current failed attempt into an acknowledgement of its
+current state record with the same time and operator.
 
 ---
 
@@ -716,9 +745,10 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 8,781
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 8,930
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
-template; any further growth needs a new owner decision). The index audit is recorded in PR #105.
+template, then for the complete event stream, state-bound acknowledgements, root-cause
+grouping and the logo; any further growth needs a new owner decision). The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

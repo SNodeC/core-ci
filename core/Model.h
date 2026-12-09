@@ -79,7 +79,9 @@ namespace coreci {
                                  T<Member>,
                                  T<AvailabilityChange>,
                                  T<ItemStateChange>,
-                                 T<WriterStateChange>>;
+                                 T<StateAcknowledgement>,
+                                 T<WriterStateChange>,
+                                 T<Selection>>;
     struct Declaration {
         struct Requirement {
             Text package;
@@ -92,11 +94,26 @@ namespace coreci {
         bool deb{}, rpm{}, openwrt{};
         explicit Declaration(const std::optional<Json>& data);
     };
-    enum class Cause { None, Waiting, Missing, OutsideRange, NoDeb, NoRpm, NoIpk, NoApk, Failed, Unregistered, Range, Conflict };
+    enum class Cause {
+        None,
+        Waiting,
+        Missing,
+        OutsideRange,
+        NoDeb,
+        NoRpm,
+        NoIpk,
+        NoApk,
+        Failed,
+        Unregistered,
+        Range,
+        Conflict,
+        NoProducer
+    };
     struct Pick {
         Disposition disposition = Disposition::Queued;
         Cause cause{};
         Id blocker{};
+        std::optional<Json> subject{};
         std::string_view reason() const;
     };
     struct Node;
@@ -187,6 +204,7 @@ namespace coreci {
     struct Node {
         const Item& item;
         std::vector<const ItemStateChange*> history;
+        std::map<Text, const Selection*> selections;
         const Output* newest{};
         const Stored<Request>* current{};
         std::vector<const Stored<Request>*> requests;
@@ -315,8 +333,10 @@ namespace coreci {
             return staged == declarations.end() ? base.rows<Release>().at(id).parsed : staged->second;
         }
         std::map<Pair, bool> links;
+        std::map<Id, std::map<Text, Pair>> selections;
         std::map<Id, std::pair<bool, Id>> waits;
-        bool recovered, graphChanged = false, writerChanged = false;
+        std::map<Id, std::optional<Json>> subjects;
+        bool recovered, graphChanged = false;
         template <class R>
         auto& delta() {
             return std::get<Edits<R>>(edits);
@@ -454,7 +474,7 @@ namespace coreci {
         void apply(State& state);
         void cycles();
         void graph();
-        void recordItemState(Id id, Time at);
+        void recordItemState(Id id, Time at, bool selectionChanged = false);
         void finish(Time at);
     };
 } // namespace coreci

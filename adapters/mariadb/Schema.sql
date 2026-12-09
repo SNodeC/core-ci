@@ -207,6 +207,7 @@ CREATE TABLE IF NOT EXISTS item_state_changes (
     item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
     at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, disposition VARCHAR(32) NOT NULL, reason TEXT NOT NULL,
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id), blocker_id BIGINT UNSIGNED REFERENCES items(id),
+    blocking_subject JSON,
     INDEX (item_id,id)
 ) ENGINE=InnoDB;
 
@@ -215,4 +216,19 @@ CREATE TABLE IF NOT EXISTS writer_state_changes (
     document_id BIGINT UNSIGNED NOT NULL REFERENCES documents(id),
     at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, reason TEXT NOT NULL,
     INDEX (document_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS prerequisite_selections (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    prerequisite VARCHAR(100) NOT NULL,
+    producer_id BIGINT UNSIGNED REFERENCES items(id),
+    output_id BIGINT UNSIGNED REFERENCES outputs(id),
+    bound_at BIGINT NOT NULL,
+    INDEX (item_id,prerequisite,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS state_acknowledgements (
+    state_change_id BIGINT UNSIGNED PRIMARY KEY REFERENCES item_state_changes(id),
+    acknowledged_at BIGINT, acknowledged_by VARCHAR(255)
 ) ENGINE=InnoDB;

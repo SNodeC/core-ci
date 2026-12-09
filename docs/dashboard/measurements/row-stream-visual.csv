@@ -1,0 +1,16 @@
+page,width,height,RGB pixels compared,differing pixels,side-by-side
+overview,1440,1000,1440000,0,../screenshots/complete-stream/overview-1440.png
+overview,900,1000,900000,0,../screenshots/complete-stream/overview-900.png
+overview,760,1000,760000,0,../screenshots/complete-stream/overview-760.png
+repository,1440,1000,1440000,0,../screenshots/complete-stream/repository-1440.png
+repository,900,1000,900000,0,../screenshots/complete-stream/repository-900.png
+repository,760,1000,760000,0,../screenshots/complete-stream/repository-760.png
+release,1440,1000,1440000,0,../screenshots/complete-stream/release-1440.png
+release,900,1000,900000,0,../screenshots/complete-stream/release-900.png
+release,760,1000,760000,0,../screenshots/complete-stream/release-760.png
+build,1440,1000,1440000,0,../screenshots/complete-stream/build-1440.png
+build,900,1000,900000,0,../screenshots/complete-stream/build-900.png
+build,760,1010,752450,0,../screenshots/complete-stream/build-760.png
+publication,1440,1000,1440000,0,../screenshots/complete-stream/publication-1440.png
+publication,900,1000,900000,0,../screenshots/complete-stream/publication-900.png
+publication,760,1000,760000,0,../screenshots/complete-stream/publication-760.png

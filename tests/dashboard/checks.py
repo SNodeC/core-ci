@@ -13,10 +13,11 @@ from fixture import fixture
 class Stream:
     def __init__(self, fx, headers=None):
         self.response = fx.request('/events', headers={'Accept': 'text/event-stream', **(headers or {})})
-        assert self.response.status == 200
+        assert self.response.status == 200, (self.response.status, self.response.reason)
         assert self.response.headers['Content-Type'] == 'text/event-stream'
         assert self.response.headers['Cache-Control'] == 'no-store'
         self.response.fp.raw._sock.settimeout(90)
+        self.ids = queue.Queue()
         self.error = None
         self.closing = False
         self.messages, self.comments = queue.Queue(), queue.Queue()
@@ -34,6 +35,8 @@ class Stream:
                     kind = text[7:]
                 elif text.startswith('data: '):
                     self.messages.put((time.monotonic(), kind, json.loads(text[6:])))
+                elif text.startswith('id: '):
+                    self.ids.put(text[4:])
                 elif text.startswith(':'):
                     self.comments.put(time.monotonic())
                 line = self.response.readline()

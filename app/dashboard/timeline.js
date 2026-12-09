@@ -54,6 +54,10 @@ const Timeline = (() => {
     function factAt(b,t) {
         return b.changes.findLast(change=>change.at<=t);
     }
+    function acknowledged(change,t) {
+        const ack = change?.acknowledgement;
+        return Boolean(ack && (ack.acknowledged_at==null ? live : ack.acknowledged_at<=t));
+    }
     function recordedState(change) {
         const state = change?.disposition || change?.state;
         return state==="publication failed" ? "Failed" : stages[state] || "unavailable";
@@ -68,9 +72,7 @@ const Timeline = (() => {
     let scope = "",
         windowValue = "",
         serial = 0,
-        baseline = -1,
         recording = false,
-        buffered = [],
         mounted = false;
     let buildRows = new Map(),
         releaseRows = new Map(),
@@ -111,7 +113,11 @@ const Timeline = (() => {
         releases.forEach(r=>add(r.admitted_at));
         for (const b of rows) {
             add(b.enrolled_at);
-            for (const c of b.changes) { add(c.at); }
+            for (const c of b.selections) { add(c.bound_at); }
+            for (const c of b.changes) {
+                add(c.at);
+                add(c.acknowledgement?.acknowledged_at);
+            }
             for (const a of b.attempts) {
                 [a.dispatched_at,a.claimed_at,a.completed_at,a.retry?.acted_at,a.acknowledge?.acted_at].forEach(add);
             }
@@ -122,13 +128,19 @@ const Timeline = (() => {
                 }
             }
         }
+        const buildTimes = [...all].sort((a,b)=>a-b);
+        const first = buildTimes[0] ?? asOf, last = active ? asOf : buildTimes.at(-1);
+        const since = windowValue==="active" ? asOf-7*86400 : windowValue==="all" ? -Infinity : Number(windowValue);
         for (const p of publications.values()) {
-            if (scope === "overview" || p.plan.some((item) => scopeIds.has(item.item))) {
+            const overlaps = p.dispatched_at<=last && (p.completed_at ?? asOf)>=first;
+            if ((scope==="overview" && overlaps) || p.plan.some(item=>scopeIds.has(item.item))) {
                 [p.dispatched_at,p.claimed_at,p.completed_at,p.settled_at].forEach(add);
             }
         }
         for (const change of writerChanges.values()) {
-            if (scope==="overview" || scope==="publication") { add(change.at); }
+            if ((scope==="overview" || scope==="publication") && (change.at>=since || (change.at>=first && change.at<=last))) {
+                add(change.at);
+            }
         }
         steps = [...all].sort((a, b) => a - b);
         lower = steps[0] ?? asOf;
@@ -245,7 +257,11 @@ const Timeline = (() => {
     function producersAt(b, t) {
         const attempt = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
         const blocker = factAt(b,t)?.blocker;
-        const selected = attempt ? attempt.bound.filter(d=>d.direct) : b.pending;
+        const choices = new Map();
+        if (!attempt) {
+            for (const c of b.selections) { if (c.bound_at<=t) { choices.set(c.prerequisite,c); } }
+        }
+        const selected = attempt ? attempt.bound.filter(d=>d.direct) : [...choices.values()].filter(c=>c.producer);
         return !attempt && blocker && !selected.some(d=>d.producer===blocker) ? [...selected,{producer:blocker}] : selected;
     }
     function ready(p, dep, t) {
@@ -346,6 +362,10 @@ const Timeline = (() => {
         if (!change) { lines.push("state not recorded before "+stamp(b.changes[0]?.at)); }
         if (change?.blocker) { lines.push("Waits on "+change.blocker); }
         if (change?.reason) { lines.push(change.reason); }
+        if (acknowledged(change,t)) {
+            const ack = change.acknowledgement;
+            lines.push("Acknowledged · "+stamp(ack.acknowledged_at)+" · "+(ack.acknowledged_by ?? "unavailable"));
+        }
         for (const a of b.attempts.filter(a=>a.dispatched_at<=t)) {
             const outcome = a.completed_at!=null && a.completed_at<=t ? a.outcome : "Building";
             lines.push("r"+a.revision+" #"+a.number+" · "+outcome+" · dispatch "+stamp(a.dispatched_at)+
@@ -562,16 +582,50 @@ const Timeline = (() => {
     function attemptActions(host,b,t) {
         const item = byId.get(b.id), shown = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
         const revision = scope.startsWith("build/") && splitRoute()[4];
-        syncRows(host,["retry","acknowledge"],identity,createTag("button"),(node,name)=>{
-            const enabled = stateAt(b,t)==="Failed" && shown && shown.id===b.changes.at(-1)?.attempt && shown.number===item?.attempt && shown.revision===item.revision &&
-                (!revision || Number(revision)===shown.revision) && item.actions?.includes(name);
+        const current = factAt(b,t);
+        const names = stateAt(b,t)==="Blocked" ? ["acknowledge"] : ["retry","acknowledge"];
+        syncRows(host,names,identity,createTag("button"),(node,name)=>{
+            const enabled = live && current && current.id===b.changes.at(-1)?.id && item?.actions.includes(name) &&
+                (!revision || Number(revision)===item.revision) && (name==="acknowledge" || shown?.number===item.attempt);
             writeText(node,name==="retry" ? "Retry" : "Acknowledge");
             node.className="mini-btn";
             node.disabled=!enabled;
             attribute(node,"aria-disabled",!enabled);
-            node.title = enabled ? "" : "acts on the current attempt — return to Live";
-            node.onclick = ()=>{ if (enabled) { action(name,{item:b.id,request:item.request,attempt:item.attempt}); } };
+            node.title = enabled ? "" : "acts on the current "+(name==="retry" ? "attempt" : "state")+" — return to Live";
+            node.onclick = ()=>{
+                if (enabled) {
+                    const subject = name==="acknowledge" ? {state_change:current.id} : {request:item.request,attempt:item.attempt};
+                    action(name,{item:b.id,...subject});
+                }
+            };
         });
+    }
+    function attentionGroups(issues,t) {
+        const groups = new Map(), open = new Set(issues);
+        for (const item of issues) {
+            let root = item, fact = factAt(root,t);
+            const visited = new Set([root.id]);
+            while (fact.reason==="prerequisite failed" && fact.blocker && !visited.has(fact.blocker)) {
+                const producer = buildRows.get(fact.blocker), state = producer && factAt(producer,t);
+                if (!state) { break; }
+                root = producer;
+                fact = state;
+                visited.add(root.id);
+            }
+            const reason = fact.reason, subject = fact.cycleMembers ?? fact.blocking_subject;
+            const failed = recordedState(fact)==="Failed";
+            let label = failed ? root.id : reason;
+            if (reason==="target missing") { label+=" · "+root.target; }
+            else if (reason==="dependency lacks openwrt_register" && fact.blocker) { label+=" · "+fact.blocker.split("/")[0]; }
+            else if (subject!=null) { label+=" · "+(Array.isArray(subject) ? subject.join(" / ") : subject); }
+            else if (!failed) { label+=" · "+root.id; }
+            if (!groups.has(label)) {
+                const heading = failed && open.has(root) ? {key:root.id,item:root} : {key:"group/"+label,label,root:failed ? root : null};
+                groups.set(label,[heading]);
+            }
+            if (!failed || item!==root) { groups.get(label).push({key:item.id,item,child:true}); }
+        }
+        return [...groups.values()].flat();
     }
     function blockers(t,entity) {
         const held = new Map();
@@ -613,11 +667,9 @@ const Timeline = (() => {
         writeText($("lsum"),busy+"/"+cap+" slots busy · "+writerLabel.toLowerCase()+" · next "+next);
         const count = state=>counts.get(state) || 0;
         const supported = rows.length-count("Unsupported"), published = count("Published"), unknown = count("unavailable");
-        const failures = rows.filter(b=>{
-            const a = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
-            return states.get(b.id)==="Failed" && (live ? byId.get(b.id)?.attention!==false :
-                !(a?.acknowledge && a.acknowledge.acted_at!=null && a.acknowledge.acted_at<=t));
-        });
+        const issues = rows.filter(b=>["Failed","Blocked"].includes(states.get(b.id)) &&
+            !acknowledged(factAt(b,t),t) && (!live || byId.get(b.id)?.attention!==false));
+        const failures = issues.filter(b=>states.get(b.id)==="Failed");
         const held = !page || release || build ? blockers(t,key) : [];
         const dispatch = Object.values(snapshot.dispatch_changes).filter(d=>d.changed_at==null || d.changed_at<=t).at(-1);
         const dispatchSince=dispatch?.changed_at ? " since "+clock(dispatch.changed_at)+" by "+(dispatch.changed_by ?? "unavailable") : "";
@@ -654,7 +706,7 @@ const Timeline = (() => {
         } else if (page==="build" && build) {
             const item = byId.get(key), state = recordedState(current);
             title = buildLabel(build.id);
-            rest = state;
+            rest = state+(acknowledged(current,t) ? " · acknowledged" : "");
             if (live && item && (!revision || item.revision===revision) && state!=="Published") { rest+=" · "+explain(item); }
             else if (current?.blocker) { rest+=" · waits on "+current.blocker; }
             else if (state==="Published") { rest+=" at "+when(current.at); }
@@ -666,7 +718,7 @@ const Timeline = (() => {
             const beforeHistory = !current && !(t<build.enrolled_at);
             const stamp = (at,legacy=false)=>when(at,t,beforeHistory || legacy ? "unavailable" : "—",timeFact);
             const past = build.attempts.findLast(a=>a.outcome==="built" && a.completed_at<=t);
-            const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target] ?? currentBuild?.previous_seconds) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
+            const previous = live ? (snapshot.last_build_seconds?.[parts[0]+"/"+build.target]) : past?.claimed_at ? past.completed_at-past.claimed_at : null;
             syncRows($("tl-counts"),[["Admitted",stamp(releaseRows.get(build.release)?.admitted_at,true)],["Queued",stamp(recordedState(queue)==="Queued" ? queue.at : null,Boolean(attempt))],
                 ["Dispatched",stamp(attempt?.dispatched_at)],["Claimed",stamp(attempt?.claimed_at)],["Finished",stamp(attempt?.completed_at)],
                 ["Published",stamp(build.changes.findLast(c=>recordedState(c)==="Published" && c.at<=t)?.at)],
@@ -714,13 +766,13 @@ const Timeline = (() => {
         $("hlRest").title=restTime!=null ? rest.replace(clock(restTime),fullClock(restTime)) : rest;
         $("hlText").title=title===paused && dispatch.changed_at!=null ? title.replace(clock(dispatch.changed_at),fullClock(dispatch.changed_at)) : title;
         if (page!=="publication") {
-            const issues = page==="build" ? (build && ["Failed","Blocked"].includes(states.get(key)) ? [build] : []) : failures;
-            syncRows($("attention").lastChild,issues.length ? issues : [null],b=>b?.id || "empty",b=>b ? container("div",element("span",undefined,"what"),element("span"),element("span")) : element("div",undefined,"empty"),(row,b)=>{
-                const c = b && factAt(b,t);
-                const detail = b ? [buildFact(b.id),c.reason || states.get(b.id)] : [page==="build" ? "No failure." : "Nothing needs attention."];
-                if (c?.blocker) { detail.push(buildFact(c.blocker,"Blocked by "+c.blocker)); }
-                row.className=b ? "brow fail" : "empty";
-                if (b) { fields(row.firstChild,detail); } else { writeText(row,detail[0]); }
+            const entries = attentionGroups(page==="build" ? issues.filter(b=>b===build) : issues,t);
+            if (!entries.length) { entries.push({key:"empty",label:page==="build" ? "No failure." : "Nothing needs attention."}); }
+            syncRows($("attention").lastChild,entries,e=>e.key,()=>container("div",element("span",undefined,"what"),element("span"),element("span")),(row,e)=>{
+                const b = e.item, fact = b && factAt(b,t);
+                row.className = b ? "brow fail" : "empty";
+                const label = e.root ? buildFact(e.root.id,e.root.id+(acknowledged(factAt(e.root,t),t) ? " · acknowledged" : "")) : e.label;
+                fields(row.firstChild,b ? [buildFact(b.id,(e.child ? "↳ " : "")+b.id),fact.reason || states.get(b.id)] : [label]);
                 if (!page && b) { attemptActions(row.lastChild,b,t); }
             });
             let relations = [];
@@ -805,12 +857,14 @@ const Timeline = (() => {
         for (const g of gridRows) {
             const dist = distribution(g.builds,states);
             g.counts = dist;
+            const accepted=g.builds.filter(b=>acknowledged(factAt(b,t),t)).length;
             const chain=scope.startsWith("build/");
             syncRows(g.count,[[chain ? states.get(g.builds[0]?.id) : (dist.Published || 0)+"/"+(g.builds.length-(dist.Unsupported || 0)),""],
-                ...(!chain && dist.Failed ? [["✕"+dist.Failed,"flag"]] : []),...(!chain && dist.Blocked ? [["⊘"+dist.Blocked,"flag"]] : [])],
+                ...(!chain && dist.Failed ? [["✕"+dist.Failed,"flag"]] : []),...(!chain && dist.Blocked ? [["⊘"+dist.Blocked,"flag"]] : []),
+                ...(accepted ? [["✓"+accepted,"flag"]] : [])],
                 position,createTag("span"),(node,[value,cls])=>{ writeText(node,value); node.className=cls; });
             if (scope.startsWith("build/")) { g.count.closest("tr").classList.toggle("hot",g.builds.some(b=>scope==="build/"+b.id)); }
-            g.count.title = (dist.Failed || 0)+" failed · "+(dist.Blocked || 0)+" blocked";
+            g.count.title = (dist.Failed || 0)+" failed · "+(dist.Blocked || 0)+" blocked"+(accepted ? " · "+accepted+" acknowledged" : "");
             if (g.bar) {
                 g.bar.classList.toggle("in-plan",scope==="publication" && g.builds.some(b=>plan.has(b.id)));
                 syncRows(g.bar,pipeline.filter(s=>s!=="Unsupported" && dist[s]),identity,createTag("i"),(seg,state)=>{
@@ -831,16 +885,20 @@ const Timeline = (() => {
                 link.classList.add("s"+stateNames.indexOf(state));
                 link.dataset.state=state;
             }
-            writeText(link,state==="Unsupported" ? "–" : "");
+            const accepted = acknowledged(factAt(b,t),t);
+            writeText(link,accepted ? "✓" : state==="Unsupported" ? "–" : "");
             link.classList.toggle("dim",Boolean(filter && state!==filter));
             link.classList.toggle("in-plan",plan.has(b.id));
-            attribute(link,"aria-label",b.id+" · "+state);
+            attribute(link,"aria-label",b.id+" · "+state+(accepted ? " · acknowledged" : ""));
         }
         for (const { g, stateBar } of graphNodes) {
             const dist = distribution(g.builds,states);
             const node=stateBar.parentNode;
             node.classList.toggle("failed",Boolean(dist.Failed));
-            writeText(node.children[2],["Failed","Blocked"].filter(s=>dist[s]).map(s=>dist[s]+" "+s.toLowerCase()).join(" · "));
+            const summary = ["Failed","Blocked"].filter(s=>dist[s]).map(s=>dist[s]+" "+s.toLowerCase());
+            const accepted = g.builds.filter(b=>acknowledged(factAt(b,t),t)).length;
+            if (accepted) { summary.push(accepted+" acknowledged"); }
+            writeText(node.children[2],summary.join(" · "));
             syncRows(stateBar,[["var(--rule)",72],["var(--done)",72*(dist.Published || 0)/Math.max(1,g.builds.length)]],
                 position,()=>svg("rect",{height:5,rx:2}),(rect,[fill,width])=>{ attribute(rect,"fill",fill); attribute(rect,"width",width); });
         }
@@ -1121,7 +1179,7 @@ const Timeline = (() => {
     }
     function loadHistory(history) {
         buildRows = mapRows(history.builds);
-        releaseRows = mapRows([...Object.values(snapshot.timeline_releases), ...history.releases]);
+        releaseRows = mapRows(history.releases);
         publications = mapRows(history.publications);
         writerChanges = mapRows(history.writer_changes || []);
         other = mapRows(history.other);
@@ -1133,47 +1191,19 @@ const Timeline = (() => {
             scopeParents.get(consumer).add(producer);
         }
     }
-    function applyPatch(delta) {
-        for (const edit of Object.values(delta.items || {})) {
-            if (edit.timeline) {
-                const b = {...edit.timeline,changes:buildRows.get(edit.timeline.id)?.changes || []};
-                buildRows.set(b.id, b);
-                scopeParents.set(b.id, new Set(b.parents));
-            }
+    let pendingHistory;
+    function merge() {
+        if (pendingHistory?.token===serial && pendingHistory.data.version<=snapshot.version) {
+            rowStore.apply(pendingHistory.data.rows,true);
+            projectRows();
+            show(pendingHistory.w);
+            pendingHistory=null;
         }
-        for (const [id,changes] of Object.entries(delta.timeline_changes || {})) {
-            const b = buildRows.get(id);
-            if (b) { const last = b.changes.at(-1)?.id || 0; b.changes.push(...Object.values(changes).filter(c=>c.id>last).sort((a,b)=>a.id-b.id)); }
-        }
-        for (const [field, map] of [
-            ["timeline_releases", releaseRows],
-            ["timeline_publications", publications],
-            ["timeline_writer_changes", writerChanges],
-            ["timeline_slots", other],
-        ]) {
-            for (const row of Object.values(delta[field] || {})) {
-                map.set(row.id, row);
-            }
-        }
-    }
-    function merge(delta, initial) {
-        if (scope && initial) {
-            recording = false;
-            buffered = [];
-            fetchHistory(++serial,windowValue);
-        } else if (scope && !recording) {
-            buffered.push(delta);
-        } else if (
-            scope &&
-            (initial || delta.version > baseline) &&
-            (delta.declarations || Object.keys(delta).some((k) => k.startsWith("timeline_")) ||
-                Object.values(delta.items || {}).some((row) => row.timeline))
-        ) {
+        if (scope && recording) {
             const full = left <= lower && right >= upper;
             const followFirstBuild = !rows.length && !parameter("t");
-            applyPatch(delta);
-            baseline = delta.version;
-            asOf = delta.generated_at;
+            loadHistory(pageHistory);
+            asOf = snapshot.generated_at;
             index();
             live ||= followFirstBuild && active;
             if (live) {
@@ -1187,19 +1217,10 @@ const Timeline = (() => {
             structure(true);
         }
     }
-    function show(data, w) {
-        loadHistory(data);
-        cap = data.slots;
-        asOf = data.generated_at;
-        baseline = data.version;
-        for (const d of buffered) {
-            if (d.version > baseline) {
-                applyPatch(d);
-                asOf = d.generated_at;
-                baseline = d.version;
-            }
-        }
-        buffered = [];
+    function show(w) {
+        loadHistory(pageHistory);
+        cap=snapshot.capacity;
+        asOf=snapshot.generated_at;
         index();
         const t = parameter("t"),
             view = parameter("range")?.split(",").map(Number),
@@ -1251,11 +1272,16 @@ const Timeline = (() => {
                 throw Error("Timeline unavailable (" + response.status + ")");
             }
             const data = await response.json();
-            if (token === serial && scope === "overview") {
-                await Promise.all([...new Set(data.releases.map((r) => r.repository))].map(repository));
-            }
-            if (token === serial) {
-                show(data, w);
+            if (token===serial && data.run===snapshot.run) {
+                // Older history fills missing rows. Commits already received keep their values.
+                if (data.version>snapshot.version) {
+                    pendingHistory={data,token,w};
+                } else {
+                    rowStore.apply(data.rows,true);
+                    projectRows();
+                    show(w);
+                    render();
+                }
             }
         } catch (e) {
             if (token === serial) {
@@ -1275,7 +1301,7 @@ const Timeline = (() => {
             windowValue = w;
             $("tl-matrix").parentElement.style.height = "";
             recording = false;
-            buffered = [];
+            pendingHistory=null;
             selection = null;
             const host = $("timeline");
             host.hidden = !scope;
@@ -1305,5 +1331,5 @@ const Timeline = (() => {
             }
         }
     }
-    return { open, merge, tick, refresh() { if (recording) { dirty=true; paint(); } } };
+    return { open, merge, tick, reload() { if (scope) { recording=false; pendingHistory=null; fetchHistory(++serial,windowValue); } }, refresh() { if (recording) { dirty=true; paint(); } } };
 })();

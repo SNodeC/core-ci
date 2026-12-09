@@ -1,0 +1,12 @@
+table,inserts,updates,deletes,column_bytes,key_and_json_bytes,total_bytes
+attempts,20,151,0,16678,4253,20931
+item_state_changes,39,0,0,4064,1433,5497
+artifact_splits,20,0,0,4431,711,5142
+items,0,39,0,3702,859,4561
+requests,19,0,0,3424,465,3889
+documents,20,0,0,1382,428,1810
+passes,16,16,0,816,640,1456
+publication_items,2,0,0,108,49,157
+publications,1,0,0,121,31,152
+writer_state_changes,1,0,0,58,38,96
+SSE and commit envelopes,,,,,,20671
