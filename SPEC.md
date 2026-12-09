@@ -201,8 +201,11 @@ to an attempt, and applies to Failed and Blocked alike. It holds only while that
 record is the item's current state; any later state change ends it without an
 explicit clear. Retry stays bound to the current failed attempt and is offered only
 for a real failure. What is wrong lists root causes: real failures with Retry and
-Acknowledge; blocked items grouped under their root, a failed or cancelled producer
-or no producer in range, with Acknowledge only. Acknowledged items leave What is
+Acknowledge; blocked items grouped under their root, with Acknowledge only. The root
+is a failed or cancelled producer, or the recorded blocking reason with its subject:
+no producer in range for a prerequisite, target missing, the members of a cycle, a
+closure conflict, or a dependency lacking openwrt_register. Items blocked through a
+blocked prerequisite join that prerequisite's root. Acknowledged items leave What is
 wrong and keep their state and count, marked as acknowledged. Existing attempt
 acknowledgements remain recorded and visible in history; an upgrade turns an
 acknowledgement of an item's current failed attempt into an acknowledgement of its
