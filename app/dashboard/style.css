@@ -20,7 +20,7 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .wrap{padding:0 24px}
 /* header */
 .top{display:flex;align-items:center;gap:16px;height:44px;border-bottom:1px solid var(--rule)}
-.logo{font-weight:700;font-size:15px}
+.logo{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:15px}
 .crumb{color:var(--mute)}
 .top .sp{flex:1}
 .acts{display:flex;gap:4px}
