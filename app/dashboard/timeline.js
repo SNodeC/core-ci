@@ -15,7 +15,13 @@ const Timeline = (() => {
     const terminal = new Set(["published", "failed", "blocked", "unsupported", "publication failed"]);
     const cmp = (a, b) => sortName.compare(a, b);
 
-    const seconds = value => Date.parse(value+"Z") / 1000;
+    function seconds(value, reference) {
+        const wall = Date.parse(value + "Z") / 1000;
+        const candidate = wall + new Date(reference * 1000).getTimezoneOffset() * 60;
+        const matches = t => Number.isFinite(t) && localDate(t) === new Date(wall * 1000).toISOString().slice(0,19);
+        const local = Number.isFinite(wall) && matches(candidate) ? candidate : Date.parse(value) / 1000;
+        return Number.isFinite(wall) && matches(local) ? local : NaN;
+    }
     const when = (at, t=Infinity, missing="unavailable",format=clock) => at == null ? missing : at > t ? "—" : format(at);
     const mapRows = (rows) => new Map(rows.map((row) => [row.id, row]));
     const parameter = (name) => new URL(location.href).searchParams.get(name);
@@ -839,7 +845,7 @@ const Timeline = (() => {
         dirty = false;
         lastDraw = t;
         if (document.activeElement !== $("tl-time")) {
-            $("tl-time").value = utcDate(t);
+            $("tl-time").value = localDate(t);
         }
         $("clock").title=fullClock(t);
         writeText($("clock").firstChild,clock(t)+(live ? " · live" : ""));
@@ -1051,7 +1057,7 @@ const Timeline = (() => {
         $("fwd").onclick = () => step(1);
         $("play").onclick = play;
         $("tl-time").onchange = () => {
-            const t = seconds($("tl-time").value);
+            const t = seconds($("tl-time").value, cursor);
             if (Number.isFinite(t)) {
                 if (t < left || t > right) {
                     range(t - (right - left) / 2, t + (right - left) / 2);
@@ -1134,10 +1140,13 @@ const Timeline = (() => {
             const choice = $("window-choice").value;
             $("since-time").hidden = choice !== "since";
             if (choice === "since" && !$("since-time").value) {
-                $("since-time").value = utcDate(asOf - 7 * 86400);
+                $("since-time").value = localDate(asOf - 7 * 86400);
             }
-            save({ window: choice === "since" ? seconds($("since-time").value) : choice, range: null, t: null });
-            open(scope);
+            const since = seconds($("since-time").value, Number(windowValue));
+            if (choice !== "since" || Number.isFinite(since)) {
+                save({ window: choice === "since" ? since : choice, range: null, t: null });
+                open(scope);
+            }
         };
         $("window-choice").onchange = $("since-time").onchange = windowChanged;
         window.addEventListener("keydown", (e) => {
@@ -1250,7 +1259,7 @@ const Timeline = (() => {
         $("window-choice").value = ["all", "active"].includes(w) ? w : "since";
         $("since-time").hidden = $("window-choice").value !== "since";
         if (!$("since-time").hidden) {
-            $("since-time").value = utcDate(Number(w));
+            $("since-time").value = localDate(Number(w));
         }
 
         $("timeline-notice").textContent = rows.length ? "" : "No builds in this window.";

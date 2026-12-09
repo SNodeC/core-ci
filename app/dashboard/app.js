@@ -10,9 +10,13 @@ const stages = {
 };
 
 const sortName = new Intl.Collator(undefined, {numeric:true});
-const utcDate = t => new Date(t*1000).toISOString().slice(0,19);
-const fullClock = t => utcDate(t).replace("T"," ")+" UTC";
-const clock = t => utcDate(t).slice(Math.floor(t/86400)===Math.floor(currentTime()/86400) ? 11 : 0,16).replace("T"," ")+" UTC";
+const localTimestamp = new Intl.DateTimeFormat("sv-SE", {dateStyle:"short", timeStyle:"long", hourCycle:"h23"});
+const fullClock = t => localTimestamp.format(t * 1000);
+const localDate = t => fullClock(t).slice(0, 19).replace(" ", "T");
+const clock = t => {
+    const stamp = fullClock(t), today = localDate(currentTime()).slice(0, 10);
+    return stamp.slice(stamp.startsWith(today) ? 11 : 0, 16) + stamp.slice(19);
+};
 const timeFact = t => ({text:clock(t),title:fullClock(t)});
 const repositoryName = repo => repo.split("/").at(-1);
 let snapshot, events, receivedAt, rowStore, pageHistory, byId, renderFrame;
