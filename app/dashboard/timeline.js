@@ -54,6 +54,10 @@ const Timeline = (() => {
     function factAt(b,t) {
         return b.changes.findLast(change=>change.at<=t);
     }
+    function acknowledged(change,t) {
+        const ack = change?.acknowledgement;
+        return Boolean(ack && (ack.acknowledged_at==null ? live : ack.acknowledged_at<=t));
+    }
     function recordedState(change) {
         const state = change?.disposition || change?.state;
         return state==="publication failed" ? "Failed" : stages[state] || "unavailable";
@@ -110,7 +114,10 @@ const Timeline = (() => {
         for (const b of rows) {
             add(b.enrolled_at);
             for (const c of b.selections) { add(c.bound_at); }
-            for (const c of b.changes) { add(c.at); }
+            for (const c of b.changes) {
+                add(c.at);
+                add(c.acknowledgement?.acknowledged_at);
+            }
             for (const a of b.attempts) {
                 [a.dispatched_at,a.claimed_at,a.completed_at,a.retry?.acted_at,a.acknowledge?.acted_at].forEach(add);
             }
@@ -355,6 +362,10 @@ const Timeline = (() => {
         if (!change) { lines.push("state not recorded before "+stamp(b.changes[0]?.at)); }
         if (change?.blocker) { lines.push("Waits on "+change.blocker); }
         if (change?.reason) { lines.push(change.reason); }
+        if (acknowledged(change,t)) {
+            const ack = change.acknowledgement;
+            lines.push("Acknowledged · "+stamp(ack.acknowledged_at)+" · "+(ack.acknowledged_by ?? "unavailable"));
+        }
         for (const a of b.attempts.filter(a=>a.dispatched_at<=t)) {
             const outcome = a.completed_at!=null && a.completed_at<=t ? a.outcome : "Building";
             lines.push("r"+a.revision+" #"+a.number+" · "+outcome+" · dispatch "+stamp(a.dispatched_at)+
@@ -571,16 +582,50 @@ const Timeline = (() => {
     function attemptActions(host,b,t) {
         const item = byId.get(b.id), shown = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
         const revision = scope.startsWith("build/") && splitRoute()[4];
-        syncRows(host,["retry","acknowledge"],identity,createTag("button"),(node,name)=>{
-            const enabled = live && stateAt(b,t)==="Failed" && shown && shown.id===b.changes.at(-1)?.attempt && shown.number===item?.attempt && shown.revision===item.revision &&
-                (!revision || Number(revision)===shown.revision) && item.actions?.includes(name);
+        const current = factAt(b,t);
+        const names = stateAt(b,t)==="Blocked" ? ["acknowledge"] : ["retry","acknowledge"];
+        syncRows(host,names,identity,createTag("button"),(node,name)=>{
+            const enabled = live && current && current.id===b.changes.at(-1)?.id && item?.actions.includes(name) &&
+                (!revision || Number(revision)===item.revision) && (name==="acknowledge" || shown?.number===item.attempt);
             writeText(node,name==="retry" ? "Retry" : "Acknowledge");
             node.className="mini-btn";
             node.disabled=!enabled;
             attribute(node,"aria-disabled",!enabled);
-            node.title = enabled ? "" : "acts on the current attempt — return to Live";
-            node.onclick = ()=>{ if (enabled) { action(name,{item:b.id,request:item.request,attempt:item.attempt}); } };
+            node.title = enabled ? "" : "acts on the current "+(name==="retry" ? "attempt" : "state")+" — return to Live";
+            node.onclick = ()=>{
+                if (enabled) {
+                    const subject = name==="acknowledge" ? {state_change:current.id} : {request:item.request,attempt:item.attempt};
+                    action(name,{item:b.id,...subject});
+                }
+            };
         });
+    }
+    function attentionGroups(issues,t) {
+        const groups = new Map(), open = new Set(issues);
+        for (const item of issues) {
+            let root = item, fact = factAt(root,t);
+            const visited = new Set([root.id]);
+            while (fact.reason==="prerequisite failed" && fact.blocker && !visited.has(fact.blocker)) {
+                const producer = buildRows.get(fact.blocker), state = producer && factAt(producer,t);
+                if (!state) { break; }
+                root = producer;
+                fact = state;
+                visited.add(root.id);
+            }
+            const reason = fact.reason, subject = fact.cycleMembers ?? fact.blocking_subject;
+            const failed = recordedState(fact)==="Failed";
+            let label = failed ? root.id : reason;
+            if (reason==="target missing") { label+=" · "+root.target; }
+            else if (reason==="dependency lacks openwrt_register" && fact.blocker) { label+=" · "+fact.blocker.split("/")[0]; }
+            else if (subject!=null) { label+=" · "+(Array.isArray(subject) ? subject.join(" / ") : subject); }
+            else if (!failed) { label+=" · "+root.id; }
+            if (!groups.has(label)) {
+                const heading = failed && open.has(root) ? {key:root.id,item:root} : {key:"group/"+label,label,root:failed ? root : null};
+                groups.set(label,[heading]);
+            }
+            if (!failed || item!==root) { groups.get(label).push({key:item.id,item,child:true}); }
+        }
+        return [...groups.values()].flat();
     }
     function blockers(t,entity) {
         const held = new Map();
@@ -622,11 +667,9 @@ const Timeline = (() => {
         writeText($("lsum"),busy+"/"+cap+" slots busy · "+writerLabel.toLowerCase()+" · next "+next);
         const count = state=>counts.get(state) || 0;
         const supported = rows.length-count("Unsupported"), published = count("Published"), unknown = count("unavailable");
-        const failures = rows.filter(b=>{
-            const a = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
-            return states.get(b.id)==="Failed" && (live ? byId.get(b.id)?.attention!==false :
-                !(a?.acknowledge && a.acknowledge.acted_at!=null && a.acknowledge.acted_at<=t));
-        });
+        const issues = rows.filter(b=>["Failed","Blocked"].includes(states.get(b.id)) &&
+            !acknowledged(factAt(b,t),t) && (!live || byId.get(b.id)?.attention!==false));
+        const failures = issues.filter(b=>states.get(b.id)==="Failed");
         const held = !page || release || build ? blockers(t,key) : [];
         const dispatch = Object.values(snapshot.dispatch_changes).filter(d=>d.changed_at==null || d.changed_at<=t).at(-1);
         const dispatchSince=dispatch?.changed_at ? " since "+clock(dispatch.changed_at)+" by "+(dispatch.changed_by ?? "unavailable") : "";
@@ -663,7 +706,7 @@ const Timeline = (() => {
         } else if (page==="build" && build) {
             const item = byId.get(key), state = recordedState(current);
             title = buildLabel(build.id);
-            rest = state;
+            rest = state+(acknowledged(current,t) ? " · acknowledged" : "");
             if (live && item && (!revision || item.revision===revision) && state!=="Published") { rest+=" · "+explain(item); }
             else if (current?.blocker) { rest+=" · waits on "+current.blocker; }
             else if (state==="Published") { rest+=" at "+when(current.at); }
@@ -723,13 +766,13 @@ const Timeline = (() => {
         $("hlRest").title=restTime!=null ? rest.replace(clock(restTime),fullClock(restTime)) : rest;
         $("hlText").title=title===paused && dispatch.changed_at!=null ? title.replace(clock(dispatch.changed_at),fullClock(dispatch.changed_at)) : title;
         if (page!=="publication") {
-            const issues = page==="build" ? (build && ["Failed","Blocked"].includes(states.get(key)) ? [build] : []) : failures;
-            syncRows($("attention").lastChild,issues.length ? issues : [null],b=>b?.id || "empty",b=>b ? container("div",element("span",undefined,"what"),element("span"),element("span")) : element("div",undefined,"empty"),(row,b)=>{
-                const c = b && factAt(b,t);
-                const detail = b ? [buildFact(b.id),c.reason || states.get(b.id)] : [page==="build" ? "No failure." : "Nothing needs attention."];
-                if (c?.blocker) { detail.push(buildFact(c.blocker,"Blocked by "+c.blocker)); }
-                row.className=b ? "brow fail" : "empty";
-                if (b) { fields(row.firstChild,detail); } else { writeText(row,detail[0]); }
+            const entries = attentionGroups(page==="build" ? issues.filter(b=>b===build) : issues,t);
+            if (!entries.length) { entries.push({key:"empty",label:page==="build" ? "No failure." : "Nothing needs attention."}); }
+            syncRows($("attention").lastChild,entries,e=>e.key,()=>container("div",element("span",undefined,"what"),element("span"),element("span")),(row,e)=>{
+                const b = e.item, fact = b && factAt(b,t);
+                row.className = b ? "brow fail" : "empty";
+                const label = e.root ? buildFact(e.root.id,e.root.id+(acknowledged(factAt(e.root,t),t) ? " · acknowledged" : "")) : e.label;
+                fields(row.firstChild,b ? [buildFact(b.id,(e.child ? "↳ " : "")+b.id),fact.reason || states.get(b.id)] : [label]);
                 if (!page && b) { attemptActions(row.lastChild,b,t); }
             });
             let relations = [];
@@ -814,12 +857,14 @@ const Timeline = (() => {
         for (const g of gridRows) {
             const dist = distribution(g.builds,states);
             g.counts = dist;
+            const accepted=g.builds.filter(b=>acknowledged(factAt(b,t),t)).length;
             const chain=scope.startsWith("build/");
             syncRows(g.count,[[chain ? states.get(g.builds[0]?.id) : (dist.Published || 0)+"/"+(g.builds.length-(dist.Unsupported || 0)),""],
-                ...(!chain && dist.Failed ? [["✕"+dist.Failed,"flag"]] : []),...(!chain && dist.Blocked ? [["⊘"+dist.Blocked,"flag"]] : [])],
+                ...(!chain && dist.Failed ? [["✕"+dist.Failed,"flag"]] : []),...(!chain && dist.Blocked ? [["⊘"+dist.Blocked,"flag"]] : []),
+                ...(accepted ? [["✓"+accepted,"flag"]] : [])],
                 position,createTag("span"),(node,[value,cls])=>{ writeText(node,value); node.className=cls; });
             if (scope.startsWith("build/")) { g.count.closest("tr").classList.toggle("hot",g.builds.some(b=>scope==="build/"+b.id)); }
-            g.count.title = (dist.Failed || 0)+" failed · "+(dist.Blocked || 0)+" blocked";
+            g.count.title = (dist.Failed || 0)+" failed · "+(dist.Blocked || 0)+" blocked"+(accepted ? " · "+accepted+" acknowledged" : "");
             if (g.bar) {
                 g.bar.classList.toggle("in-plan",scope==="publication" && g.builds.some(b=>plan.has(b.id)));
                 syncRows(g.bar,pipeline.filter(s=>s!=="Unsupported" && dist[s]),identity,createTag("i"),(seg,state)=>{
@@ -840,16 +885,20 @@ const Timeline = (() => {
                 link.classList.add("s"+stateNames.indexOf(state));
                 link.dataset.state=state;
             }
-            writeText(link,state==="Unsupported" ? "–" : "");
+            const accepted = acknowledged(factAt(b,t),t);
+            writeText(link,accepted ? "✓" : state==="Unsupported" ? "–" : "");
             link.classList.toggle("dim",Boolean(filter && state!==filter));
             link.classList.toggle("in-plan",plan.has(b.id));
-            attribute(link,"aria-label",b.id+" · "+state);
+            attribute(link,"aria-label",b.id+" · "+state+(accepted ? " · acknowledged" : ""));
         }
         for (const { g, stateBar } of graphNodes) {
             const dist = distribution(g.builds,states);
             const node=stateBar.parentNode;
             node.classList.toggle("failed",Boolean(dist.Failed));
-            writeText(node.children[2],["Failed","Blocked"].filter(s=>dist[s]).map(s=>dist[s]+" "+s.toLowerCase()).join(" · "));
+            const summary = ["Failed","Blocked"].filter(s=>dist[s]).map(s=>dist[s]+" "+s.toLowerCase());
+            const accepted = g.builds.filter(b=>acknowledged(factAt(b,t),t)).length;
+            if (accepted) { summary.push(accepted+" acknowledged"); }
+            writeText(node.children[2],summary.join(" · "));
             syncRows(stateBar,[["var(--rule)",72],["var(--done)",72*(dist.Published || 0)/Math.max(1,g.builds.length)]],
                 position,()=>svg("rect",{height:5,rx:2}),(rect,[fill,width])=>{ attribute(rect,"fill",fill); attribute(rect,"width",width); });
         }

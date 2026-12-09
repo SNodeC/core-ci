@@ -176,7 +176,7 @@ try {
         await evaluate('$("first").click()');
         const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
         assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),"true");
-        assert.equal(await evaluate(disabled+'.title'),"acts on the current attempt — return to Live");
+        assert.equal(await evaluate(disabled+'.title'),"acts on the current state — return to Live");
         await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("liveTag").hidden');
         await evaluate(disabled+'.click()');

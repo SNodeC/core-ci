@@ -210,7 +210,11 @@ function buildView(parent,item,revision) {
     writeText($("dsum"),"revision "+selected+" · "+(latest ? "attempt "+latest.number+" · "+latest.bound.length+" frozen inputs" : "no attempt"));
     const frozen = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
         ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
-    if (item.acknowledged) { frozen.push(["Acknowledgement","Acknowledged"]); }
+    for (const state of item.changes.filter(c=>c.acknowledgement)) {
+        const ack = state.acknowledgement;
+        frozen.push(["Acknowledged state №"+state.id,(ack.acknowledged_at==null ? "unavailable" : fullClock(ack.acknowledged_at))+
+            " · "+(ack.acknowledged_by ?? "unavailable")]);
+    }
     for (const [key,label] of [["replacement","Replacement"],["superseded_by","Superseded by"]]) {
         if (item[key]) { frozen.push([label,buildFact(item[key])]); }
     }
@@ -230,6 +234,10 @@ function buildView(parent,item,revision) {
     },(details,e)=>{
         writeText(details.firstChild,"Revision "+e.revision+" · attempt "+e.number);
         const timings = Object.entries(e.timings).filter(([k])=>!k.endsWith("_at")).map(([k,v])=>[readable(k),duration(v)]);
+        if (e.acknowledge) {
+            timings.push(["Legacy acknowledgement",(e.acknowledge.acted_at==null ? "unavailable" : fullClock(e.acknowledge.acted_at))+
+                " · "+(e.acknowledge.acted_by ?? "unavailable")]);
+        }
         record(details.lastChild,[...(e.reason ? [["Reason",e.reason]] : []),...timings]);
     });
     const inputs=entries.flatMap(e=>e.bound.map(binding=>{

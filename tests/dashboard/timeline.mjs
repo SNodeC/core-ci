@@ -25,7 +25,12 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
             [3,1,2,2,5,[[101,"queued"],[112,"processing",4],[117,"built",4],[118,"published",4],[121,"processing",5],[128,"built",5],[135,"published",5]]],
             [4,2,2,1,null,[[100,"waiting"],[135,"queued"]]]
         ]) {
-            for (const record of history) { change(id,...record); }
+            for (const record of history) {
+                change(id,...record);
+                if (record[1]==="failed") {
+                    insert("state_acknowledgements",changeId,{acknowledged_at:165,acknowledged_by:"operator"});
+                }
+            }
             insert("items",id,{release_id,target_id,selected_revision,attempt_id,enrolled_at:100,state:history.at(-1)[1]});
         }
         for (const [id,item_id,revision] of [[1,1,1],[2,2,1],[4,3,1],[5,3,2]]) {
@@ -110,6 +115,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     for (const [t, status] of [
         [150, "Building"],
         [160, "Failed"],
+        [165, "acknowledged"],
         [170, "Queued"],
         [180, "Building"],
     ]) {
@@ -117,7 +123,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         assert.equal(await state("package"), status);
         if (t===160) {
             assert.deepEqual(await evaluate('Array.from($("attention").querySelectorAll("button"),b=>[b.getAttribute("aria-disabled"),b.title])'),
-                Array(2).fill(["true","acts on the current attempt — return to Live"]));
+                [["true","acts on the current attempt — return to Live"],["true","acts on the current state — return to Live"]]);
         }
     }
     await evaluate(cell("package") + ".focus()");
@@ -221,4 +227,34 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         }
         console.log(`Build lifetime at ${width} px: timing grid ${baseline.height} px, reserve ${baseline.reserve} px, shift 0 px`);
     }
+
+    // One four-member cycle, a transitive consumer and two consumers lacking the same registration.
+    await evaluate(`(()=>{
+        const rows={}, insert=(table,id,fields)=>(rows[table] ||= []).push([[id],fields]);
+        for (const [id,name] of [[11,"a"],[12,"b"],[13,"c"],[14,"d"],[15,"leaf"],[16,"one"],[17,"two"]]) {
+            insert("repositories",id,{name});
+            insert("packages",id,{name,repository_id:id});
+            insert("releases",id,{version:"1",package_id:id,admitted_at:100});
+            insert("items",id,{release_id:id,target_id:1,state:"enrolled",disposition:"blocked",enrolled_at:100});
+            insert("item_state_changes",id+100,{item_id:id,at:191,state:"enrolled",disposition:"blocked",
+                reason:id<=14 ? "cycle" : id===15 ? "prerequisite failed" : "dependency lacks openwrt_register",
+                blocker_id:id===15 ? 11 : id>15 ? 1 : null,blocking_subject:id<=14 ? [11,12,13,14] : null});
+        }
+        insert("state_acknowledgements",115,{acknowledged_at:195,acknowledged_by:"operator"});
+        insert("item_state_changes",125,{item_id:15,at:200,state:"enrolled",disposition:"blocked",reason:"no producer in range",blocking_subject:"new-package"});
+        receive(new MessageEvent("patch",{lastEventId:"fixture:3",data:JSON.stringify({version:3,generated_at:201,rows})}));
+        location.hash="#/";
+    })()`);
+    await waitFor('$("gcount").textContent==="Published" && $("tl-matrix").textContent.includes("leaf")');
+    await seek(192);
+    const groups = await evaluate(`Array.from($("attention").lastChild.children,r=>[r.dataset.key,r.textContent])`);
+    assert.deepEqual(groups.filter(([key])=>key.startsWith("group/")).map(([key])=>key).sort(),
+        ["group/cycle · a/1/native / b/1/native / c/1/native / d/1/native","group/dependency lacks openwrt_register · library"]);
+    const start=groups.findIndex(([key])=>key==="group/cycle · a/1/native / b/1/native / c/1/native / d/1/native");
+    assert.deepEqual(groups.slice(start+1,start+6).map(([key])=>key).sort(),["a","b","c","d","leaf"].map(n=>n+"/1/native"));
+    assert.deepEqual(groups.filter(([key])=>["one/1/native","two/1/native"].includes(key)).map(([,label])=>label.includes("Retry")),[false,false]);
+    await seek(195);
+    assert(!await evaluate('$("attention").textContent.includes("leaf/1/native")'));
+    await seek(200);
+    assert(await evaluate('$("attention").textContent.includes("leaf/1/native") && $("attention").textContent.includes("no producer in range · new-package")'));
 }
