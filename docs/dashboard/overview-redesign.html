@@ -74,6 +74,7 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 /* grid */
 .gridbox{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px;overflow:auto}
 table{border-collapse:separate;border-spacing:0;font-size:13px}
+table.grid{table-layout:fixed;width:924px}
 th,td{padding:0 10px 0 0;height:24px;text-align:left;font-weight:400;white-space:nowrap}
 thead th{color:var(--mute);font-size:11px;height:26px;position:sticky;top:0;background:var(--bg);z-index:1;border-bottom:1px solid var(--rule)}
 tbody td{border-bottom:1px solid var(--rule)}
@@ -182,7 +183,7 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
   </div>
 
   <div class="gridbox" id="gridbox">
-    <table><thead><tr><th class="name" id="gname">Repository · release</th><th id="gcount">Published</th><th id="ghead"></th></tr></thead><tbody id="gbody"></tbody></table>
+    <table class="grid"><colgroup><col style="width:168px"><col style="width:96px"><col style="width:660px"></colgroup><thead><tr><th class="name" id="gname">Repository · release</th><th id="gcount">Published</th><th id="ghead"></th></tr></thead><tbody id="gbody"></tbody></table>
   </div>
 
   <details id="dd"><summary><span class="t">Details</span><span class="s" id="dsum"></span></summary><div class="dbody" id="dbody"></div></details>
