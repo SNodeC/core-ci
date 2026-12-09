@@ -110,7 +110,7 @@ summary .s{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:
 summary::before{content:"▸";color:var(--mute);width:10px}
 details[open] summary::before{content:"▾"}
 .lanes{padding:0 12px 10px;display:grid;gap:2px}
-.lane{display:grid;grid-template-columns:52px 330px minmax(0,1fr) 70px;gap:10px;align-items:center;height:20px}
+.lane{display:grid;grid-template-columns:330px minmax(0,1fr) 70px;gap:10px;align-items:center;height:20px}
 .lane .id{color:var(--mute)}
 .lane .job{overflow:hidden;text-overflow:ellipsis}
 .lane .lb{height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
@@ -471,7 +471,7 @@ function headline(step, counts) {
   const nextPlan = items.filter((it, i) => stateOf(step, i) === 3 && it.pub !== (w && w.id)).length;
   const busy = step.slots.filter((j) => j !== -1).length;
   const fk = (st, label) => `<span class="k${filter === st ? ' on' : ''}" data-filter="${st}" title="Show only ${label.toLowerCase()} builds in the grid"><span class="dot d${st}"></span>${label} <b class="num">${counts[st]}</b></span>`;
-  $('kpi').innerHTML = [fk(2, 'Building'), fk(1, 'Queued'), fk(0, 'Waiting'), fk(3, 'To publish'), fk(4, 'Published'), fk(5, 'Failed'), fk(6, 'Blocked'),
+  $('kpi').innerHTML = [fk(4, 'Published'), fk(3, 'To publish'), fk(2, 'Building'), fk(1, 'Queued'), fk(0, 'Waiting'), fk(6, 'Blocked'), fk(5, 'Failed'), `<span class="k" title="Tag outside the declaration's releases range"><span class="dot" style="border:0;color:var(--mute);text-align:center;line-height:9px">–</span>Unsupported <b class="num">0</b></span>`,
     `<span class="k">Slots <b class="num">${busy}/${run.slots}</b></span>`,
     `<span class="k">${w ? `Publishing <b>№${w.id}</b> · ${w.plan.length} builds` : 'Writer idle'} · next <b class="num">${nextPlan}</b></span>`,
     `<span class="k">Dispatch enabled</span>`].join('');
@@ -572,12 +572,12 @@ function lanes(step) {
   const busy = step.slots.filter((j) => j !== -1).length, w = run.publications[step.writer - 1];
   $('lsum').textContent = `${busy}/${run.slots} slots busy · ${w ? `publishing №${w.id} (${w.plan.length} builds)` : 'writer idle'}`;
   if (!$('dl').open) return;
-  // One row per slot in fixed slot order: the writer shares the slots and appears in the slot it holds, so rows never reorder or change in number.
+  // One row per slot, without numbers (core-ci counts capacity; slots have no identity). The writer shares the slots; rows never reorder or change in number.
   $('lanes').innerHTML = [...step.slots.keys()].map((s) => {
     const j = step.slots[s];
-    if (j === -2) return `<div class="lane writer" data-j="-2"><span class="id num">Slot ${s + 1}</span><span class="job">Publication №${w.id} · ${w.plan.length} builds</span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
-    if (j === -1) return `<div class="lane idle" data-j="-1"><span class="id num">Slot ${s + 1}</span><span class="job">idle</span><span class="lb"><i style="width:0"></i></span><span class="rem"></span></div>`;
-    return `<div class="lane${view !== null && j !== view ? ' other' : ''}" data-j="${j}"><span class="id num">Slot ${s + 1}</span><span class="job"><a href="#" data-build="${j}">${esc(itemLabel(j))}</a></span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
+    if (j === -2) return `<div class="lane writer" data-j="-2"><span class="job">Publication №${w.id} · ${w.plan.length} builds</span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
+    if (j === -1) return `<div class="lane idle" data-j="-1"><span class="job">idle</span><span class="lb"><i style="width:0"></i></span><span class="rem"></span></div>`;
+    return `<div class="lane${view !== null && j !== view ? ' other' : ''}" data-j="${j}"><span class="job"><a href="#" data-build="${j}">${esc(itemLabel(j))}</a></span><span class="lb"><i></i></span><span class="rem num"></span></div>`;
   }).join('');
 }
 
