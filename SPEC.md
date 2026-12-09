@@ -181,6 +181,14 @@ remembered per page for the browser session) during playback; playback that
 reaches the present returns to Live. Every change of an item's state or
 disposition is recorded in item_state_changes in the commit that makes it; the
 Timeline reads the state at any time from these records.
+Owner amendment (9 December 2026, complete event stream): Every committed fact
+reaches every dashboard subscriber. Each patch carries the committed row changes of
+every table in commit order, projected generically from the generated row bindings,
+so new tables and columns are included without further code; a patch never resends
+unchanged rows. Only an explicit deny list stays out of the stream: the signed
+execution document and other secrets stay on the workflow claim path. The browser
+builds its views from the rows. The snapshot carries the current state and the
+selected window; older history comes from the scoped endpoint.
 
 ---
 
