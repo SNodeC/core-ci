@@ -2,13 +2,13 @@
   {
     "width": 1440,
     "view": "overview",
-    "reference": 274,
-    "dashboard": 215,
+    "reference": 278,
+    "dashboard": 224,
     "comparisons": {
-      "equal": 112,
-      "geometry": 68,
-      "reference only": 94,
-      "dashboard only": 35
+      "equal": 119,
+      "geometry": 72,
+      "reference only": 87,
+      "dashboard only": 33
     },
     "shared_box_count": 12,
     "shared_box_differences": [],
@@ -20,17 +20,126 @@
   {
     "width": 1440,
     "view": "expanded",
-    "reference": 976,
-    "dashboard": 475,
+    "reference": 959,
+    "dashboard": 455,
     "comparisons": {
-      "equal": 89,
-      "geometry": 335,
+      "equal": 13,
+      "geometry": 395,
       "reference only": 548,
-      "style": 4,
-      "dashboard only": 47
+      "style": 3,
+      "dashboard only": 44
     },
     "shared_box_count": 12,
-    "shared_box_differences": [],
+    "shared_box_differences": [
+      [
+        "#track",
+        {
+          "y": [
+            836.421875,
+            859.265625
+          ]
+        }
+      ],
+      [
+        "#clock",
+        {
+          "y": [
+            843.265625,
+            866.109375
+          ]
+        }
+      ],
+      [
+        "#attRows",
+        {
+          "y": [
+            165.03125,
+            187.875
+          ]
+        }
+      ],
+      [
+        "#relRows",
+        {
+          "y": [
+            268.421875,
+            291.265625
+          ]
+        }
+      ],
+      [
+        "#gname",
+        {
+          "y": [
+            877.421875,
+            900.265625
+          ]
+        }
+      ],
+      [
+        "#gcount",
+        {
+          "y": [
+            877.421875,
+            900.265625
+          ]
+        }
+      ],
+      [
+        "#ghead",
+        {
+          "y": [
+            877.421875,
+            900.265625
+          ]
+        }
+      ],
+      [
+        "#first",
+        {
+          "y": [
+            840.421875,
+            863.265625
+          ]
+        }
+      ],
+      [
+        "#back",
+        {
+          "y": [
+            840.421875,
+            863.265625
+          ]
+        }
+      ],
+      [
+        "#play",
+        {
+          "y": [
+            840.421875,
+            863.265625
+          ]
+        }
+      ],
+      [
+        "#fwd",
+        {
+          "y": [
+            840.421875,
+            863.265625
+          ]
+        }
+      ],
+      [
+        "#kpi",
+        {
+          "height": [
+            20.84375,
+            43.6875
+          ]
+        }
+      ]
+    ],
     "track_grid_gap": [
       6.0,
       6.0
@@ -40,11 +149,11 @@
     "width": 1440,
     "view": "build",
     "reference": 362,
-    "dashboard": 240,
+    "dashboard": 238,
     "comparisons": {
-      "equal": 86,
-      "geometry": 95,
-      "reference only": 177,
+      "equal": 85,
+      "geometry": 94,
+      "reference only": 179,
       "style": 4,
       "dashboard only": 55
     },
@@ -105,7 +214,7 @@
             146.375
           ],
           "width": [
-            225.0625,
+            225.046875,
             340
           ],
           "y": [
@@ -120,125 +229,16 @@
   {
     "width": 900,
     "view": "overview",
-    "reference": 274,
-    "dashboard": 215,
+    "reference": 277,
+    "dashboard": 224,
     "comparisons": {
-      "equal": 34,
-      "geometry": 146,
-      "reference only": 94,
-      "dashboard only": 35
+      "equal": 119,
+      "geometry": 72,
+      "reference only": 86,
+      "dashboard only": 33
     },
     "shared_box_count": 12,
-    "shared_box_differences": [
-      [
-        "#track",
-        {
-          "y": [
-            421.46875,
-            423.46875
-          ]
-        }
-      ],
-      [
-        "#clock",
-        {
-          "y": [
-            428.3125,
-            430.3125
-          ]
-        }
-      ],
-      [
-        "#attRows",
-        {
-          "y": [
-            182.078125,
-            184.078125
-          ]
-        }
-      ],
-      [
-        "#relRows",
-        {
-          "y": [
-            285.46875,
-            287.46875
-          ]
-        }
-      ],
-      [
-        "#gname",
-        {
-          "y": [
-            462.46875,
-            464.46875
-          ]
-        }
-      ],
-      [
-        "#gcount",
-        {
-          "y": [
-            462.46875,
-            464.46875
-          ]
-        }
-      ],
-      [
-        "#ghead",
-        {
-          "y": [
-            462.46875,
-            464.46875
-          ]
-        }
-      ],
-      [
-        "#first",
-        {
-          "y": [
-            425.46875,
-            427.46875
-          ]
-        }
-      ],
-      [
-        "#back",
-        {
-          "y": [
-            425.46875,
-            427.46875
-          ]
-        }
-      ],
-      [
-        "#play",
-        {
-          "y": [
-            425.46875,
-            427.46875
-          ]
-        }
-      ],
-      [
-        "#fwd",
-        {
-          "y": [
-            425.46875,
-            427.46875
-          ]
-        }
-      ],
-      [
-        "#kpi",
-        {
-          "height": [
-            43.6875,
-            45.6875
-          ]
-        }
-      ]
-    ],
+    "shared_box_differences": [],
     "track_grid_gap": [
       6.0,
       6.0
@@ -247,126 +247,17 @@
   {
     "width": 900,
     "view": "expanded",
-    "reference": 976,
-    "dashboard": 475,
+    "reference": 959,
+    "dashboard": 455,
     "comparisons": {
-      "equal": 34,
-      "geometry": 390,
+      "equal": 98,
+      "geometry": 310,
       "reference only": 548,
-      "style": 4,
-      "dashboard only": 47
+      "style": 3,
+      "dashboard only": 44
     },
     "shared_box_count": 12,
-    "shared_box_differences": [
-      [
-        "#track",
-        {
-          "y": [
-            853.46875,
-            855.46875
-          ]
-        }
-      ],
-      [
-        "#clock",
-        {
-          "y": [
-            860.3125,
-            862.3125
-          ]
-        }
-      ],
-      [
-        "#attRows",
-        {
-          "y": [
-            182.078125,
-            184.078125
-          ]
-        }
-      ],
-      [
-        "#relRows",
-        {
-          "y": [
-            285.46875,
-            287.46875
-          ]
-        }
-      ],
-      [
-        "#gname",
-        {
-          "y": [
-            894.46875,
-            896.46875
-          ]
-        }
-      ],
-      [
-        "#gcount",
-        {
-          "y": [
-            894.46875,
-            896.46875
-          ]
-        }
-      ],
-      [
-        "#ghead",
-        {
-          "y": [
-            894.46875,
-            896.46875
-          ]
-        }
-      ],
-      [
-        "#first",
-        {
-          "y": [
-            857.46875,
-            859.46875
-          ]
-        }
-      ],
-      [
-        "#back",
-        {
-          "y": [
-            857.46875,
-            859.46875
-          ]
-        }
-      ],
-      [
-        "#play",
-        {
-          "y": [
-            857.46875,
-            859.46875
-          ]
-        }
-      ],
-      [
-        "#fwd",
-        {
-          "y": [
-            857.46875,
-            859.46875
-          ]
-        }
-      ],
-      [
-        "#kpi",
-        {
-          "height": [
-            43.6875,
-            45.6875
-          ]
-        }
-      ]
-    ],
+    "shared_box_differences": [],
     "track_grid_gap": [
       6.0,
       6.0
@@ -376,11 +267,11 @@
     "width": 900,
     "view": "build",
     "reference": 362,
-    "dashboard": 240,
+    "dashboard": 238,
     "comparisons": {
       "equal": 15,
-      "geometry": 166,
-      "reference only": 177,
+      "geometry": 164,
+      "reference only": 179,
       "style": 4,
       "dashboard only": 55
     },
@@ -524,7 +415,7 @@
           ],
           "y": [
             538,
-            660
+            658
           ]
         }
       ]
@@ -550,12 +441,12 @@
             146.375
           ],
           "width": [
-            225.0625,
+            225.046875,
             340
           ],
           "y": [
             537,
-            659
+            657
           ]
         }
       ]
@@ -565,13 +456,13 @@
   {
     "width": 760,
     "view": "overview",
-    "reference": 274,
-    "dashboard": 215,
+    "reference": 277,
+    "dashboard": 224,
     "comparisons": {
-      "equal": 112,
-      "geometry": 68,
-      "reference only": 94,
-      "dashboard only": 35
+      "equal": 119,
+      "geometry": 72,
+      "reference only": 86,
+      "dashboard only": 33
     },
     "shared_box_count": 12,
     "shared_box_differences": [],
@@ -583,14 +474,14 @@
   {
     "width": 760,
     "view": "expanded",
-    "reference": 976,
-    "dashboard": 475,
+    "reference": 959,
+    "dashboard": 455,
     "comparisons": {
-      "equal": 89,
-      "geometry": 335,
+      "equal": 98,
+      "geometry": 310,
       "reference only": 548,
-      "style": 4,
-      "dashboard only": 47
+      "style": 3,
+      "dashboard only": 44
     },
     "shared_box_count": 12,
     "shared_box_differences": [],
@@ -603,11 +494,11 @@
     "width": 760,
     "view": "build",
     "reference": 362,
-    "dashboard": 240,
+    "dashboard": 238,
     "comparisons": {
-      "equal": 87,
-      "geometry": 94,
-      "reference only": 177,
+      "equal": 86,
+      "geometry": 93,
+      "reference only": 179,
       "style": 4,
       "dashboard only": 55
     },
@@ -668,7 +559,7 @@
             146.375
           ],
           "width": [
-            225.0625,
+            225.046875,
             340
           ],
           "y": [

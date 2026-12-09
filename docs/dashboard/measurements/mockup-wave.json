@@ -3,38 +3,118 @@
   "seed": 1,
   "slots": 20,
   "sse": {
-    "seconds": 60.51871941599529,
+    "seconds": 60.2174747310346,
     "bytes": {
       "snapshot": 44196,
-      "patch": 146433
+      "patch": 135440
     },
     "frames": {
       "snapshot": 1,
-      "patch": 62
+      "patch": 66
     },
-    "patch_bytes_per_minute": 145178,
-    "with_snapshot_B_per_min": 188995
+    "patch_bytes_per_minute": 134951,
+    "with_snapshot_B_per_min": 178987
+  },
+  "simultaneous_clients": {
+    "common_frames": 98,
+    "common_bytes": 414976,
+    "different_payloads": 0,
+    "windows": [
+      {
+        "seconds": 60,
+        "bytes": 326145,
+        "frames": 52,
+        "items": 265,
+        "transitions": 405,
+        "writer": 1,
+        "empty": 0,
+        "states": {
+          "enrolled": 346,
+          "processing": 39,
+          "built": 20
+        },
+        "payload_bytes_by_field": {
+          "attempts": 14146,
+          "declarations": 9722,
+          "discovery_ready": 4,
+          "items": 228567,
+          "packages": 173,
+          "pass": 22,
+          "platforms": 4741,
+          "release_sizes": 119,
+          "repo_sizes": 127,
+          "timeline_changes": 58218,
+          "timeline_order": 1534,
+          "timeline_releases": 1047,
+          "last_build_seconds": 638,
+          "publications": 10,
+          "timeline_publications": 972,
+          "timeline_writer_changes": 91,
+          "writer": 4
+        }
+      },
+      {
+        "seconds": 60,
+        "bytes": 87399,
+        "frames": 45,
+        "items": 59,
+        "transitions": 29,
+        "writer": 2,
+        "empty": 0,
+        "states": {
+          "processing": 4,
+          "built": 20,
+          "published": 1,
+          "enrolled": 4
+        },
+        "payload_bytes_by_field": {
+          "attempts": 8560,
+          "items": 60204,
+          "last_build_seconds": 780,
+          "pass": 34,
+          "timeline_changes": 4304,
+          "timeline_order": 143,
+          "last_publication": 24,
+          "publications": 20,
+          "rollback_points": 122,
+          "timeline_publications": 7549,
+          "timeline_writer_changes": 185,
+          "writer": 9
+        }
+      }
+    ]
+  },
+  "idle_minute": {
+    "seconds": 60,
+    "bytes": {
+      "snapshot": 15719,
+      "heartbeat": 28
+    },
+    "frames": {
+      "snapshot": 1,
+      "heartbeat": 2
+    }
   },
   "all": {
-    "bytes": 289426,
-    "local_https_ms": 62.18,
+    "bytes": 253065,
+    "local_https_ms": 57.49,
     "builds": 173,
     "releases": 6,
     "headers": {
-      "Server-Timing": "timeline;dur=8.122337"
+      "Server-Timing": "timeline;dur=6.638596"
     }
   },
   "chrome": {
     "1440": {
       "samples": 61,
-      "patches": 2,
+      "patches": 69,
       "heading_names": [
-        "All 173 builds published\n\u00b7 nothing to do",
+        "Wave running \u00b7 104 of 173 published\n\u00b7 24 builds wait on snodec-idp 2.1.0 (25 targets left)",
         "NEEDS ATTENTION",
         "WHAT HOLDS THE WAVE UP",
-        "Dependency graph\nevery dependency of the waiting builds is published",
+        "Dependency graph\nsnodec-idp 2.1.0 gates 24 waiting builds; per-target readiness on every dependency",
         "Details\nDispatch enabled",
-        "Runner lanes\n0/20 slots busy \u00b7 writer idle \u00b7 next 0"
+        "Runner lanes\n19/20 slots busy \u00b7 publishing \u21168 (16 builds) \u00b7 next 3"
       ],
       "max_heading_shift_px": [
         0,
@@ -50,14 +130,14 @@
     },
     "900": {
       "samples": 61,
-      "patches": 2,
+      "patches": 69,
       "heading_names": [
-        "All 173 builds published\n\u00b7 nothing to do",
+        "Wave running \u00b7 104 of 173 published\n\u00b7 24 builds wait on snodec-idp 2.1.0 (25 targets left)",
         "NEEDS ATTENTION",
         "WHAT HOLDS THE WAVE UP",
-        "Dependency graph\nevery dependency of the waiting builds is published",
+        "Dependency graph\nsnodec-idp 2.1.0 gates 24 waiting builds; per-target readiness on every dependency",
         "Details\nDispatch enabled",
-        "Runner lanes\n0/20 slots busy \u00b7 writer idle \u00b7 next 0"
+        "Runner lanes\n19/20 slots busy \u00b7 publishing \u21168 (16 builds) \u00b7 next 3"
       ],
       "max_heading_shift_px": [
         0.0,
@@ -73,14 +153,14 @@
     },
     "760": {
       "samples": 61,
-      "patches": 2,
+      "patches": 69,
       "heading_names": [
-        "All 173 builds published\n\u00b7 nothing to do",
+        "Wave running \u00b7 104 of 173 published\n\u00b7 24 builds wait on snodec-idp 2.1.0 (25 targets left)",
         "NEEDS ATTENTION",
         "WHAT HOLDS THE WAVE UP",
-        "Dependency graph\nevery dependency of the waiting builds is published",
+        "Dependency graph\nsnodec-idp 2.1.0 gates 24 waiting builds; per-target readiness on every dependency",
         "Details\nDispatch enabled",
-        "Runner lanes\n0/20 slots busy \u00b7 writer idle \u00b7 next 0"
+        "Runner lanes\n19/20 slots busy \u00b7 publishing \u21168 (16 builds) \u00b7 next 3"
       ],
       "max_heading_shift_px": [
         0.0,
