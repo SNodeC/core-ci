@@ -12,6 +12,7 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
 ROWS = {
     "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
     "releases": "Release", "passes": "Pass", "documents": "Document", "attempts": "Attempt",
+    "state_acknowledgements": "StateAcknowledgement",
     "writer_state_changes": "WriterStateChange", "prerequisite_selections": "Selection",
     "item_state_changes": "ItemStateChange", "availability_changes": "AvailabilityChange", "attempt_actions": "AttemptAction", "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
     "requests": "Request", "publications": "Publication", "rollback_points": "Point", "restores": "Restore",

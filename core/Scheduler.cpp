@@ -264,17 +264,17 @@ namespace coreci {
         bool later(const Version* a, const Version* b) {
             return a && (!b || *a > *b);
         }
-        Pick prerequisite(const Changes& s, const Node& n, const Text& package, Id cutoff, Bound& best) {
+        Pick prerequisite(const Changes& s, const Node& n, const Declaration::Requirement& requirement, Id cutoff, Bound& best) {
             Pick pick;
             Id revision{};
             const Version *published = nullptr, *pending = nullptr, *idle = nullptr;
             const Node* newest = nullptr;
             bool failed = false;
-            bool unregistered = false;
+            const Node* unregistered = nullptr;
             for (const auto* child : n.dependencies) {
                 const auto& c = s.item(*child);
                 const auto* v = &child->version;
-                if (c.eligible <= cutoff && child->package.name == package) {
+                if (c.eligible <= cutoff && child->package.name == requirement.package) {
                     if (!newest || child->version > newest->version) {
                         newest = child;
                     }
@@ -286,12 +286,13 @@ namespace coreci {
                     failed |= c.state == ItemState::Failed || c.disposition == Disposition::Blocked;
                     auto out = child->outputs.begin();
                     bool chosen = false;
+                    bool missingHook = n.openwrt && child->declaration.openwrt && child->declaration.openwrtRegister.empty();
                     while (c.reason != "cycle" && !chosen && out != child->outputs.end() &&
                            (later(v, published) || (*v == *published && out->first > revision))) {
                         const auto& output = *out->second;
                         if (bindable(s, output)) {
                             if (n.openwrt && !output.request->registered) {
-                                unregistered = true;
+                                missingHook = true;
                             } else {
                                 published = v;
                                 revision = out->first;
@@ -300,6 +301,9 @@ namespace coreci {
                             }
                         }
                         ++out;
+                    }
+                    if (missingHook && (!unregistered || child->version > unregistered->version)) {
+                        unregistered = child;
                     }
                 }
             }
@@ -313,6 +317,21 @@ namespace coreci {
                         : unregistered ? Cause::Unregistered
                                        : Cause::Range,
                         newest ? newest->item.id : 0};
+                if (pick.cause == Cause::Unregistered) {
+                    pick.blocker = unregistered->item.id;
+                } else if (!newest) {
+                    pick.cause = Cause::NoProducer;
+                    s.group<Release>(s.lookup<Package>(requirement.package), [&](const Release& release) {
+                        if (requirement.range.contains(*Version::parse(release.version))) {
+                            if (s.lookup<Item>({release.id, n.item.target_id})) {
+                                pick.cause = Cause::Range;
+                            } else if (pick.cause == Cause::NoProducer) {
+                                pick.cause = Cause::Missing;
+                            }
+                        }
+                    });
+                    pick.subject = requirement.package;
+                }
             }
             return pick;
         }
@@ -327,7 +346,7 @@ namespace coreci {
             if (pick.disposition == Disposition::Queued) {
                 for (const auto& dep : n.declaration.requirements) {
                     Bound best{};
-                    auto part = prerequisite(s, n, dep.package, cutoff, best);
+                    auto part = prerequisite(s, n, dep, cutoff, best);
                     auto& binding = s.selections[enrollment.id][dep.package];
                     binding = part.disposition == Disposition::Queued && best.output ? Pair{best.producer->item.id, best.output->id}
                                                                                      : Pair{part.blocker, 0};
@@ -344,7 +363,10 @@ namespace coreci {
                                 if (at == bound.end()) {
                                     bound.push_back(b);
                                 } else if (at->output != b.output) {
-                                    pick = {Disposition::Blocked, Cause::Conflict};
+                                    pick = {Disposition::Blocked,
+                                            Cause::Conflict,
+                                            0,
+                                            Json::array({std::min(at->output->id, b.output->id), std::max(at->output->id, b.output->id)})};
                                 }
                             };
                             for (auto b : best.output->request->bound) {
@@ -472,6 +494,9 @@ namespace coreci {
                     s.put(i);
                 }
             }
+            if (condition.disposition == Disposition::Blocked) {
+                s.subjects[prior.id] = condition.subject;
+            }
             s.wait(n, condition.cause == Cause::Waiting, condition.blocker);
         }
         Text operation(const Changes& s, const Text& prefix) {
@@ -503,6 +528,7 @@ namespace coreci {
             auto i = s.item(n);
             const auto pick = select(s, i, s.pass());
             if (pick.disposition != Disposition::Queued) {
+                s.subjects[i.id] = pick.subject;
                 s.wait(n, pick.cause == Cause::Waiting, pick.blocker);
                 i.disposition = pick.disposition;
                 i.reason = pick.reason();
@@ -559,7 +585,7 @@ namespace coreci {
         bool retryEligible(const Changes& s, const Node& n) {
             return n.retryConfigMatches && std::ranges::all_of(n.declaration.requirements, [&](const auto& dep) {
                        Bound best{};
-                       return prerequisite(s, n, dep.package, s.pass(), best).disposition == Disposition::Queued &&
+                       return prerequisite(s, n, dep, s.pass(), best).disposition == Disposition::Queued &&
                               std::ranges::find(n.current->bound, best) != n.current->bound.end();
                    });
         }
@@ -1052,9 +1078,6 @@ namespace coreci {
                 if (i.state == ItemState::Processing) {
                     detail["stage"] = a.claimed_at ? "build_running" : "queued_on_github";
                 }
-                if (i.state == ItemState::Failed) {
-                    detail["acknowledged"] = s.base.rows<AttemptAction>().contains({a.id, Action::Acknowledge});
-                }
                 if (full || i.state == ItemState::Failed || i.disposition == Disposition::Blocked) {
                     detail.update({{"request", a.document->operation},
                                    {"attempt", a.number},
@@ -1064,6 +1087,10 @@ namespace coreci {
             }
             detail["attention"] = false;
             if (failure(i)) {
+                if (!n->history.empty()) {
+                    detail["state_change"] = n->history.back()->id;
+                    detail["acknowledged"] = s.find<StateAcknowledgement>(n->history.back()->id) != nullptr;
+                }
                 s.base.versions(*n, [&](const Node& peer) {
                     const bool newer = peer.version > n->version;
                     if (newer && peer.everPublished) {
@@ -1078,7 +1105,7 @@ namespace coreci {
             if (owner) {
                 auto& actions = detail["actions"];
                 actions = detail.value("retryable", false) ? Json::array({"retry"}) : Json::array();
-                if (i.state == ItemState::Failed && i.attempt_id && detail.at("attention") == true) {
+                if (detail.contains("state_change") && detail.at("attention") == true) {
                     actions.push_back("acknowledge");
                 }
             }
@@ -1328,17 +1355,18 @@ namespace coreci {
             if (auto id = namedItem(s, str(body, "item"))) {
                 auto i = s.get<Item>(id);
                 const auto detail = itemView(s, s.base.byId.at(id));
-                const bool targeted = body.contains("request") || body.contains("attempt") || name == "acknowledge";
+                const bool targeted = body.contains("request") || body.contains("attempt");
                 const bool current = i.attempt_id && detail.contains("request") && detail.contains("attempt") &&
                                      detail.at("request") == body.value("request", Text{}) &&
                                      detail.at("attempt") == body.value("attempt", Id{});
-                if (targeted && !current) {
+                if (name == "retry" && targeted && !current) {
                     r = {409, "attempt is no longer current"};
                 } else if (name == "acknowledge") {
                     r = {409, "failure is no longer current"};
-                    if (i.state == ItemState::Failed && !detail.contains("superseded_by")) {
-                        if (!s.find<AttemptAction>({*i.attempt_id, Action::Acknowledge})) {
-                            s.put(AttemptAction{*i.attempt_id, Action::Acknowledge, std::time(nullptr), login});
+                    const Id record = body.value("state_change", Id{});
+                    if (record && detail.value("state_change", Id{}) == record && !detail.contains("superseded_by")) {
+                        if (!s.find<StateAcknowledgement>(record)) {
+                            s.put(StateAcknowledgement{record, std::time(nullptr), login});
                         }
                         r = {};
                     }
@@ -1358,8 +1386,14 @@ namespace coreci {
             result = {{"attempts", Json::array()}, {"entries", Json::array()}};
             const auto* node = state.byId.at(id);
             Changes current(state);
-            const auto actions = owner ? itemView(current, node).at("actions") : Json::array();
+            bool retryable = false;
             if (owner) {
+                const auto detail = itemView(current, node);
+                retryable = detail.value("retryable", false);
+                result["actions"] = detail.at("actions");
+                if (detail.contains("state_change")) {
+                    result["state_change"] = detail.at("state_change");
+                }
                 auto& dependencies = result["dependencies"] = Json::array();
                 for (const auto* dependency : node->dependencies) {
                     dependencies.push_back(key(current, dependency->item));
@@ -1398,7 +1432,7 @@ namespace coreci {
                                                   {"bindings", input.at("closure")}});
                     if (owner) {
                         auto& entry = result["attempts"].back();
-                        entry["actions"] = node->item.attempt_id == a.id ? actions : Json::array();
+                        entry["actions"] = retryable && node->item.attempt_id == a.id ? Json::array({"retry"}) : Json::array();
                         entry["timings"]["dispatched_at"] = a.dispatched_at;
                         entry["request"] = row.document->operation;
                         entry["identity"] = row.identity;
@@ -1487,23 +1521,20 @@ namespace coreci {
         if (!changes) {
             previous = Json::object();
             for (const auto& node : state.nodes) {
-                if (node->item.state == ItemState::Failed) {
+                if (failure(node->item)) {
                     candidates.insert(node->item.id);
                 }
             }
         } else {
-            for (auto id : changes->delta<Item>() | std::views::keys) {
-                candidates.insert(id);
+            for (auto record : changes->delta<StateAcknowledgement>() | std::views::keys) {
+                candidates.insert(state.get<ItemStateChange>(record).item_id);
             }
-            for (const auto& key : changes->delta<AttemptAction>() | std::views::keys) {
-                const auto* request = state.rows<Attempt>().at(key.first).document->request;
-                if (request) {
-                    candidates.insert(request->item_id);
-                }
+            for (const auto& edit : changes->delta<ItemStateChange>() | std::views::values) {
+                candidates.insert(edit.row->item_id);
             }
             for (auto id : changes->delta<Output>() | std::views::keys) {
                 state.versions(*state.rows<Output>().at(id).request->node, [&](const Node& peer) {
-                    if (peer.item.state == ItemState::Failed) {
+                    if (failure(peer.item)) {
                         candidates.insert(peer.item.id);
                     }
                     return true;
@@ -1513,7 +1544,7 @@ namespace coreci {
         for (Id id : candidates) {
             const Text key = std::to_string(id);
             const auto* node = state.byId.at(id);
-            const Json allowed = node->item.state == ItemState::Failed ? itemView(committed, node).at("actions") : Json::array();
+            const Json allowed = failure(node->item) ? itemView(committed, node).at("actions") : Json::array();
             if (previous.value(key, Json::array()) != allowed) {
                 delta[key] = allowed;
                 if (allowed.empty()) {

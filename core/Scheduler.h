@@ -28,7 +28,7 @@ namespace coreci {
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
     struct TimelineWindow {
-        std::set<Id> releases, items, attempts;
+        std::set<Id> releases, items, attempts, blockerHistory;
         Time first{}, last{}, writerSince = std::numeric_limits<Time>::max();
         bool all{};
     };

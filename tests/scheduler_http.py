@@ -703,7 +703,7 @@ def check_dashboard_guidance(build):
         assert rows['c/1.0.0/t1']['blocker'] == 'a/1.0.0/t1'
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
         assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
-        assert rows['e/1.0.0/t1']['actions'] == []
+        assert rows['e/1.0.0/t1']['actions'] == ['acknowledge']
 
 
 def check_titles(build, names, omitted):
@@ -971,7 +971,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "23"
+            assert sql("SELECT version FROM control").strip() == "24"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -979,7 +979,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=23") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=24") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -1005,14 +1005,16 @@ def check_rerun(build):
                 key = next(k for k,r in rendered(snap)["items"].items() if r["id"]==item)
                 allowed = snap["actions"][key]
                 assert allowed == ["retry","acknowledge"] and public["attention"]
-                assert json.load(fx.request(route))["attempts"][0]["actions"] == allowed
+                item_detail = json.load(fx.request(route))
+                assert item_detail["actions"] == allowed and item_detail["state_change"] == public["state_change"]
+                assert item_detail["attempts"][0]["actions"] == ["retry"]
                 detail = json.load(fx.request("/api/dashboard/repository/owner%2Fa"))
                 assert detail["items"][0]["actions"] == allowed
                 assert fx.post("/api/retry",dict(action,attempt=2))[0] == 409
-                assert fx.post("/api/acknowledge",dict(action,attempt=2))[0] == 409
-                assert fx.post("/api/acknowledge",action)[0] == 200
+                assert fx.post("/api/acknowledge",{"item":item,"state_change":public["state_change"]+1})[0] == 409
+                assert fx.post("/api/acknowledge",{"item":item,"state_change":public["state_change"]})[0] == 200
                 _, event, delta = stream.next()
-                assert event == "patch" and delta["actions"] == {key:["retry"]} and delta["rows"]["attempt_actions"][0][0][1]=="acknowledge"
+                assert event == "patch" and delta["actions"] == {key:["retry"]} and delta["rows"]["state_acknowledgements"][0][0]==[public["state_change"]]
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == ["retry"]
             finally:
                 stream.close()
@@ -1024,19 +1026,19 @@ def check_rerun(build):
                 failure = next(row for row in rendered(snapshot)["items"].values() if row["id"] == item)
                 assert failure["stage"] == "failed" and failure["acknowledged"] and not failure["attention"]
             history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
-            assert len(history["attempts"]) == 1 and history["attempts"][0]["acknowledged"]
+            assert len(history["attempts"]) == 1 and not history["attempts"][0]["acknowledged"]
             assert len(fx.dispatch_posts) == 1
-            assert sql("SELECT COUNT(*) FROM attempt_actions WHERE action='acknowledge' AND acted_at IS NOT NULL AND acted_by IS NOT NULL").strip() == "1"
+            assert sql("SELECT COUNT(*) FROM state_acknowledgements WHERE acknowledged_at IS NOT NULL AND acknowledged_by IS NOT NULL").strip() == "1"
             fx.process.terminate()
             fx.process.wait(timeout=10)
             sql("ALTER TABLE attempts ADD acknowledged BOOLEAN NOT NULL DEFAULT FALSE; UPDATE attempts SET acknowledged=TRUE; "
-                "DROP TABLE item_state_changes; DROP TABLE availability_changes; ALTER TABLE publication_items DROP result, DROP failure, DROP reason; DROP TABLE attempt_actions; ALTER TABLE releases DROP admitted_at, DROP admitted_by; "
+                "DROP TABLE state_acknowledgements; DROP TABLE item_state_changes; DROP TABLE availability_changes; ALTER TABLE publication_items DROP result, DROP failure, DROP reason; DROP TABLE attempt_actions; ALTER TABLE releases DROP admitted_at, DROP admitted_by; "
                 "ALTER TABLE items DROP enrolled_at; UPDATE control SET version=19")
             proxy.arm("UPDATE control SET version=20", "before")
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=23") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=24") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "

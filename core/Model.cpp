@@ -32,7 +32,8 @@ namespace coreci {
                                              "prerequisite failed",
                                              "dependency lacks openwrt_register",
                                              "range unsatisfiable or target missing",
-                                             "closure conflict"};
+                                             "closure conflict",
+                                             "no producer in range"};
         return text[static_cast<unsigned>(cause)];
     }
     Node::Node(const Item& i, const Package& p, const Version& v, const Declaration& decl)
@@ -360,12 +361,15 @@ namespace coreci {
         };
         recordWriter.template operator()<Publication>();
         recordWriter.template operator()<Restore>();
-        std::set<Id> touched;
+        std::map<Id, bool> touched;
         for (auto id : delta<Item>() | std::views::keys) {
-            touched.insert(id);
+            touched[id] = false;
+        }
+        for (auto id : subjects | std::views::keys) {
+            touched[id] = false;
         }
         for (auto id : waits | std::views::keys) {
-            touched.insert(id);
+            touched[id] = false;
         }
         for (const auto& [id, edit] : delta<Item>()) {
             if (edit.row && edit.row->state != ItemState::Enrolled && base.byId.contains(id)) {
@@ -387,15 +391,16 @@ namespace coreci {
                 const std::optional<Id> output = binding.second ? std::optional{binding.second} : std::nullopt;
                 if ((old == prior.end() && get<Item>(id).state == ItemState::Enrolled) ||
                     (old != prior.end() && (old->second->producer_id != producer || old->second->output_id != output))) {
+                    touched[id] = true;
                     put(Selection{next<Selection>(), id, package, producer, output, at});
                 }
             }
         }
-        for (auto id : touched) {
-            recordItemState(id, at);
+        for (const auto& [id, selectionChanged] : touched) {
+            recordItemState(id, at, selectionChanged);
         }
     }
-    void Changes::recordItemState(Id id, Time at) {
+    void Changes::recordItemState(Id id, Time at, bool selectionChanged) {
         const auto& item = get<Item>(id);
         auto node = base.byId.find(id);
         const Node* prior = node == base.byId.end() ? nullptr : node->second;
@@ -403,8 +408,13 @@ namespace coreci {
         const ItemStateChange* last = prior && !prior->history.empty() ? prior->history.back() : nullptr;
         const auto disposition = waiting ? "waiting" : label(item.disposition);
         const auto dependency = blocker ? std::optional{blocker} : std::nullopt;
-        if (!last || last->state != label(item.state) || last->disposition != disposition || last->reason != item.reason ||
-            last->attempt_id != item.attempt_id || last->blocker_id != dependency) {
+        const auto subject = subjects.contains(id)                 ? subjects.at(id)
+                             : last && last->reason == item.reason ? last->blocking_subject
+                                                                   : std::nullopt;
+        const bool revisionChanged = prior && prior->item.selected_revision != item.selected_revision;
+        if (!last || selectionChanged || revisionChanged || last->blocking_subject != subject || last->state != label(item.state) ||
+            last->disposition != disposition || last->reason != item.reason || last->attempt_id != item.attempt_id ||
+            last->blocker_id != dependency) {
             put(ItemStateChange{std::max(next<ItemStateChange>(), next<WriterStateChange>()),
                                 id,
                                 at,
@@ -412,7 +422,8 @@ namespace coreci {
                                 Text(disposition),
                                 item.reason,
                                 item.attempt_id,
-                                dependency});
+                                dependency,
+                                subject});
         }
     }
     bool State::writerOccupied(Id reservedRun) const {
@@ -546,6 +557,12 @@ namespace coreci {
                 } else {
                     if (v.low == v.index) {
                         const bool cycle = stack.back() != id || std::ranges::find(v.deps, id) != v.deps.end();
+                        auto start = std::find(stack.rbegin(), stack.rend(), id).base() - 1;
+                        std::vector<Id> members;
+                        if (cycle) {
+                            members.assign(start, stack.end());
+                            std::ranges::sort(members);
+                        }
                         Id member;
                         do {
                             member = stack.back();
@@ -553,6 +570,7 @@ namespace coreci {
                             visits.at(member).stacked = false;
                             const auto& item = get<Item>(member);
                             if (cycle || item.reason == "cycle") {
+                                subjects[member] = cycle ? std::optional<Json>(members) : std::nullopt;
                                 auto update = item;
                                 update.disposition = cycle ? Disposition::Blocked : Disposition::None;
                                 update.reason = cycle ? "cycle" : "";

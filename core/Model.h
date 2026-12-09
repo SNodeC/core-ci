@@ -79,6 +79,7 @@ namespace coreci {
                                  T<Member>,
                                  T<AvailabilityChange>,
                                  T<ItemStateChange>,
+                                 T<StateAcknowledgement>,
                                  T<WriterStateChange>,
                                  T<Selection>>;
     struct Declaration {
@@ -93,11 +94,26 @@ namespace coreci {
         bool deb{}, rpm{}, openwrt{};
         explicit Declaration(const std::optional<Json>& data);
     };
-    enum class Cause { None, Waiting, Missing, OutsideRange, NoDeb, NoRpm, NoIpk, NoApk, Failed, Unregistered, Range, Conflict };
+    enum class Cause {
+        None,
+        Waiting,
+        Missing,
+        OutsideRange,
+        NoDeb,
+        NoRpm,
+        NoIpk,
+        NoApk,
+        Failed,
+        Unregistered,
+        Range,
+        Conflict,
+        NoProducer
+    };
     struct Pick {
         Disposition disposition = Disposition::Queued;
         Cause cause{};
         Id blocker{};
+        std::optional<Json> subject{};
         std::string_view reason() const;
     };
     struct Node;
@@ -319,6 +335,7 @@ namespace coreci {
         std::map<Pair, bool> links;
         std::map<Id, std::map<Text, Pair>> selections;
         std::map<Id, std::pair<bool, Id>> waits;
+        std::map<Id, std::optional<Json>> subjects;
         bool recovered, graphChanged = false;
         template <class R>
         auto& delta() {
@@ -457,7 +474,7 @@ namespace coreci {
         void apply(State& state);
         void cycles();
         void graph();
-        void recordItemState(Id id, Time at);
+        void recordItemState(Id id, Time at, bool selectionChanged = false);
         void finish(Time at);
     };
 } // namespace coreci

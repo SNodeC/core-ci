@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 23, "fixture"});
+            initial.put(Control{controlName, 24, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -62,6 +62,7 @@ namespace {
         void verifyGraph() const {
             std::map<Id, std::vector<std::vector<Id>>> alternatives;
             std::set<Id> effective, active, expected, supported;
+            std::map<Id, Id> newestBindable;
             std::set<std::pair<Id, Id>> declaredEdges, forward, reverse;
             const auto present = [&](Id oid) {
                 return state.get<Output>(oid).effective == 1 && !state.rows<Mark>().contains(oid);
@@ -70,7 +71,12 @@ namespace {
                 if (present(output.id) && std::ranges::all_of((state.rows<Binding>() | std::views::values), [&](const Binding& binding) {
                         return binding.request_id != output.request_id || present(binding.output_id);
                     })) {
-                    effective.insert(state.get<Request>(output.request_id).item_id);
+                    const auto& request = state.get<Request>(output.request_id);
+                    effective.insert(request.item_id);
+                    auto& best = newestBindable[request.item_id];
+                    if (!best || request.revision > state.get<Request>(state.get<Output>(best).request_id).revision) {
+                        best = output.id;
+                    }
                 }
             }
             for (const auto& item : (state.rows<Item>() | std::views::values)) {
@@ -174,8 +180,39 @@ namespace {
                             return effective.contains(child);
                         });
                     })) {
-                    CHECK_EQ(item.disposition, Disposition::Queued);
-                    CHECK(state.paused() || std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved) == options.slots);
+                    std::map<Id, std::set<Id>> closure;
+                    const auto include = [&](Id output) {
+                        const auto& producer = state.get<Request>(state.get<Output>(output).request_id);
+                        const auto& release = state.get<Release>(state.get<Item>(producer.item_id).release_id);
+                        closure[release.package_id].insert(output);
+                    };
+                    for (const auto& choices : alternatives[id]) {
+                        const auto version = highest(choices, [&](Id child) {
+                            return effective.contains(child);
+                        });
+                        for (const Id child : choices) {
+                            if (effective.contains(child) && state.byId.at(child)->version == version) {
+                                const Id output = newestBindable.at(child);
+                                include(output);
+                                for (const auto& binding : state.rows<Binding>() | std::views::values) {
+                                    if (binding.request_id == state.get<Output>(output).request_id) {
+                                        include(binding.output_id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    const bool conflict = std::ranges::any_of(closure | std::views::values, [](const auto& ids) {
+                        return ids.size() > 1;
+                    });
+                    if (conflict) {
+                        CHECK_EQ(item.reason, "closure conflict");
+                        CHECK_EQ(item.disposition, Disposition::Blocked);
+                    } else {
+                        CHECK_EQ(item.disposition, Disposition::Queued);
+                        CHECK(state.paused() ||
+                              std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved) == options.slots);
+                    }
                 }
             }
         }
@@ -564,8 +601,8 @@ namespace {
         s.add("consumer", {"pkg"});
         s.load();
         const Text item = "pkg/1.0.0/native";
-        const auto acknowledge = [&](Id attempt) {
-            const Json body{{"item", item}, {"request", s.op(attempt).at("operation")}, {"attempt", s.owner(attempt).at("attempt")}};
+        const auto acknowledge = [&](const Text& build, Id state) {
+            const Json body{{"item", build}, {"state_change", state}};
             return s
                 .apply([&](Changes& tx) {
                     return s.scheduler.action(tx, "acknowledge", body, "owner");
@@ -577,12 +614,13 @@ namespace {
             s.report(attempt, {{"outcome", "failed"}, {"reason", "compile error"}});
             s.complete(attempt);
         };
-        CHECK_EQ(acknowledge(1), 409);
+        const Id stale = s.state.byId.at(1)->history.back()->id;
+        CHECK_EQ(acknowledge(item, stale), 409);
         failBuild(1);
         const auto dependent = repositoryPage(s.state, "example/consumer").at(0);
         CHECK_EQ(dependent.at("stage"), "blocked");
         CHECK_EQ(dependent.at("blocker"), item);
-        CHECK(dependent.at("actions").empty());
+        CHECK_EQ(dependent.at("actions"), Json::array({"acknowledge"}));
         CHECK_EQ(s.apply([&](Changes& tx) {
                       return s.scheduler.action(tx, "retry", {{"item", dependent.at("id")}}, "owner");
                   }).code,
@@ -591,15 +629,17 @@ namespace {
         CHECK(dependent.at("attention").get<bool>());
         CHECK(repositoryPage(s.state, "example/pkg").at(0).at("attention").get<bool>());
         const auto before = s.state.rows<Item>();
-        CHECK_EQ(acknowledge(1), 200);
-        CHECK_EQ(acknowledge(1), 200);
+        const Id record = repositoryPage(s.state, "example/pkg").at(0).at("state_change");
+        CHECK_EQ(acknowledge(item, record), 200);
+        CHECK_EQ(acknowledge(item, record), 200);
         CHECK_EQ(s.state.rows<Item>(), before);
-        const auto& acknowledgement = s.state.get<AttemptAction>({1, Action::Acknowledge});
-        CHECK(acknowledgement.acted_at.has_value());
-        CHECK_EQ(*acknowledgement.acted_by, "owner");
+        const auto& acknowledgement = s.state.get<StateAcknowledgement>(record);
+        CHECK(acknowledgement.acknowledged_at.has_value());
+        CHECK_EQ(*acknowledgement.acknowledged_by, "owner");
         CHECK(!repositoryPage(s.state, "example/pkg").at(0).at("attention").get<bool>());
         CHECK_EQ(repositoryPage(s.state, "example/consumer").at(0), dependent);
-        CHECK(itemHistory(s.state, item).at("attempts").at(0).value("acknowledged", false));
+        CHECK_EQ(acknowledge(dependent.at("id"), dependent.at("state_change")), 200);
+        CHECK(!repositoryPage(s.state, "example/consumer").at(0).at("attention").get<bool>());
         CHECK_EQ(s.apply([&](Changes& tx) {
                       return s.scheduler.action(tx, "retry", {{"item", item}}, "owner");
                   }).code,
@@ -609,14 +649,15 @@ namespace {
         CHECK_EQ(*retry.acted_by, "owner");
         s.turn();
         failBuild(2);
-        CHECK_EQ(acknowledge(1), 409);
+        CHECK(repositoryPage(s.state, "example/consumer").at(0).at("attention").get<bool>());
+        CHECK_EQ(acknowledge(item, record), 409);
         const auto history = itemHistory(s.state, item).at("attempts");
         CHECK_EQ(history.size(), 2U);
         CHECK_EQ(std::ranges::count_if(history,
                                        [](const Json& attempt) {
                                            return attempt.value("acknowledged", false);
                                        }),
-                 1);
+                 0);
     }
     void replacementPublication() {
         Scenario s(2, 0);
@@ -1253,6 +1294,78 @@ int main() {
     std::ranges::reverse(chain.state.nodes);
     chain.turn();
     CHECK_EQ(chain.waiting().size(), 3U);
+
+    Scenario conflict(3, 0);
+    conflict.add("common", {});
+    conflict.add("left", {"common"});
+    conflict.add("right", {"common"});
+    conflict.add("top", {"left", "right"});
+    conflict.declarations["example/left"]["depends_on"][0]["version"] = "==1.0.0";
+    conflict.declarations["example/right"]["depends_on"][0]["version"] = "==2.0.0";
+    conflict.load();
+    CHECK_EQ(conflict
+                 .apply([&](Changes& tx) {
+                     return conflict.scheduler.admit(tx, "example/common", "v2.0.0", std::string(40, 'b'));
+                 })
+                 .code,
+             200);
+    conflict.turn();
+    for (Id id = 1; id <= conflict.state.rows<Attempt>().size(); ++id) {
+        const auto& attempt = conflict.state.rows<Attempt>().at(id);
+        if (attempt.document->kind == Kind::Build) {
+            conflict.build(id);
+        } else {
+            conflict.publish(id);
+        }
+    }
+    const auto top = repositoryPage(conflict.state, "example/top").at(0);
+    CHECK_EQ(top.at("reason"), "closure conflict");
+    const auto subject = conflict.state.get<ItemStateChange>(top.at("state_change")).blocking_subject.value();
+    CHECK_EQ(subject.size(), 2U);
+    for (Id output : subject) {
+        CHECK_EQ(conflict.state.rows<Output>().at(output).request->node->package.name, "common");
+    }
+
+    Scenario registration(2, 0);
+    registration.target["family"] = "ipk";
+    registration.add("library", {});
+    registration.add("one", {"library"});
+    registration.add("two", {"library"});
+    for (auto& [repo, declaration] : registration.declarations.items()) {
+        declaration["build"]["openwrt"] = "ci/openwrt.sh";
+        if (repo != "example/library") {
+            declaration["build"]["openwrt_register"] = "ci/register.sh";
+        }
+    }
+    registration.load();
+    for (const auto& node : registration.state.nodes) {
+        if (node->package.name != "library") {
+            const auto& fact = *node->history.back();
+            CHECK_EQ(fact.reason, "dependency lacks openwrt_register");
+            CHECK_EQ(registration.state.byId.at(*fact.blocker_id)->package.name, "library");
+        }
+    }
+
+    Scenario component(2, 0);
+    component.add("a", {"b"});
+    component.add("b", {"c"});
+    component.add("c", {"d"});
+    component.add("d", {"a"});
+    component.add("leaf", {"a"});
+    component.load();
+    std::set<Json> representatives;
+    for (const auto& node : component.state.nodes) {
+        const auto& fact = *node->history.back();
+        if (node->package.name == "leaf") {
+            CHECK_EQ(fact.reason, "prerequisite failed");
+            CHECK_EQ(component.state.byId.at(*fact.blocker_id)->package.name, "a");
+        } else {
+            CHECK_EQ(fact.reason, "cycle");
+            CHECK_EQ(fact.blocking_subject.value().size(), 4U);
+            representatives.insert(fact.blocking_subject.value());
+        }
+    }
+    CHECK_EQ(representatives.size(), 1U);
 
     Scenario cycles(2, 0);
     cycles.add("consumer", {"left"});

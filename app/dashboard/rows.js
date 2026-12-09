@@ -38,7 +38,8 @@ class DashboardRows {
                 outputs:[],attempts:[],selections:[],changes:[]});
         }
         for (const c of t.item_state_changes.values()) {
-            builds.get(c.item_id).changes.push({...c,attempt:c.attempt_id,blocker:builds.get(c.blocker_id)?.id ?? null});
+            const members = c.reason==="cycle" ? c.blocking_subject?.map(id=>builds.get(id).id) : null;
+            builds.get(c.item_id).changes.push({...c,cycleMembers:members,acknowledgement:t.state_acknowledgements.get(c.id),attempt:c.attempt_id,blocker:builds.get(c.blocker_id)?.id ?? null});
         }
         for (const build of builds.values()) {
             build.changes.sort((a,b)=>a.id-b.id);
@@ -134,7 +135,7 @@ class DashboardRows {
             const a=attempts.get(b.attempt_id);
             b.stage=b.state==="processing" ? (a?.claimed_at ? "build_running" : "queued_on_github") : b.state;
             Object.assign(b,{attempt:a?.number,request:a?.request,blocker:b.changes.at(-1)?.blocker,
-                acknowledged:Boolean(a?.acknowledge),actions:model.actions[id] || []});
+                acknowledged:Boolean(b.changes.at(-1)?.acknowledgement),actions:model.actions[id] || []});
             const group=b.package+"/"+b.target;
             if (!families.has(group)) { families.set(group,[]); }
             families.get(group).push(b);

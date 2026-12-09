@@ -127,10 +127,25 @@ namespace coreci {
             for (const auto* change : n.history) {
                 first = std::min(first, change->at);
                 last = std::max(last, change->at);
+                const auto ack = state.rows<StateAcknowledgement>().find(change->id);
+                if (ack != state.rows<StateAcknowledgement>().end() && ack->second.acknowledged_at) {
+                    last = std::max(last, *ack->second.acknowledged_at);
+                }
             }
             for (auto child : children[n.item.id]) {
                 if (seen.insert(child).second) {
                     queue.push_back(state.byId.at(child));
+                }
+            }
+        }
+        std::vector<Id> inspect(seen.begin(), seen.end());
+        while (!inspect.empty() && !result.all) {
+            const auto* node = state.byId.at(inspect.back());
+            inspect.pop_back();
+            for (const auto* fact : node->history) {
+                if (fact->disposition == "blocked" && fact->blocker_id && !seen.contains(*fact->blocker_id) &&
+                    result.blockerHistory.insert(*fact->blocker_id).second) {
+                    inspect.push_back(*fact->blocker_id);
                 }
             }
         }

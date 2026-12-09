@@ -37,7 +37,10 @@ def committed(cli, keys, database="probe"):
     result = {table: {} for table in schema}
     statements = ['START TRANSACTION WITH CONSISTENT SNAPSHOT']
     for table, fields in schema.items():
-        pairs = ','.join(f"'{name}',`{name}`" for name in fields)
+        # Request the stored JSON text explicitly, including JSON string scalars.
+        expressions = {name: f"CAST(`{name}` AS CHAR)" if kind == "longtext" else f"`{name}`"
+                       for name, kind in fields.items()}
+        pairs = ','.join(f"'{name}',{expression}" for name, expression in expressions.items())
         statements.append(f"SELECT '{table}', JSON_OBJECT({pairs}) FROM `{table}`")
     for entry in sql(';'.join([*statements, 'COMMIT'])):
         table, data = entry.split('\t', 1)

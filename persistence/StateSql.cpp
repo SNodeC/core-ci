@@ -152,9 +152,15 @@ namespace coreci::persistence {
             describe<R>(result);
             for (const auto& [key, row] : rows) {
                 bool include = current;
-                if constexpr (std::is_same_v<R, ItemStateChange>) {
-                    include =
-                        scope.all || scope.items.contains(row.item_id) || (current && state.byId.at(row.item_id)->history.back() == &row);
+                if constexpr (std::is_same_v<R, ItemStateChange> || std::is_same_v<R, StateAcknowledgement>) {
+                    const ItemStateChange* change;
+                    if constexpr (std::is_same_v<R, ItemStateChange>) {
+                        change = &row;
+                    } else {
+                        change = &state.get<ItemStateChange>(row.state_change_id);
+                    }
+                    include = scope.all || scope.items.contains(change->item_id) || scope.blockerHistory.contains(change->item_id) ||
+                              (current && state.byId.at(change->item_id)->history.back() == change);
                 } else if constexpr (std::is_same_v<R, Selection>) {
                     include = scope.all || scope.items.contains(row.item_id) ||
                               (current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row);
