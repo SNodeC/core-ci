@@ -168,7 +168,7 @@ export async function checkTimeline(evaluate, waitFor) {
         }
     }
     await evaluate(cell("package") + ".focus()");
-    const summary = await evaluate(cell("package")+".title");
+    const summary = await evaluate('$("tip").innerText');
     for (const fact of ["#1", "failed", "retry", "operator", "#2", "Producer library/1/native"]) {
         assert(summary.includes(fact), fact);
     }

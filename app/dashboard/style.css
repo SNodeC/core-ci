@@ -152,6 +152,7 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 #operating a,.name a,.logo{color:inherit}
 #connection:empty,#connection[data-live]{display:none}
 #toast:not(:empty),#tip:not([hidden]){display:block}
+#tip>span{white-space:pre-line}#tip small{font:inherit;opacity:.7}
 #timeline-notice:empty{display:none}
 .clock{position:relative;cursor:text}
 .clock input{position:absolute;inset:0;opacity:0;width:100%;border:0;background:var(--bg);font:inherit}

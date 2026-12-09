@@ -105,7 +105,6 @@ const Timeline = (() => {
         graphNodes = [],
         graphEdges = [],
         laneLabels = [],
-        axisCursor,
         dirty = true,
         lastDraw = null;
     const windowed = () => scope === "overview" || scope.startsWith("repository/");
@@ -267,16 +266,14 @@ const Timeline = (() => {
     function drawGraph() {
         const host = $("gsvg"),
             w = host.clientWidth || 800;
-        const depth = new Map(groups.map((g) => [g.key, 0]));
+        const depth = new Map();
         // Collapse mutually dependent releases into the same column when no further node is ready.
-        const placed = new Set();
-        for (let d = 0; placed.size < groups.length; d++) {
-            let layer = groups.filter((g) => !placed.has(g.key) && edges.every((e) => e.to !== g.key || placed.has(e.from)));
+        for (let d = 0; depth.size < groups.length; d++) {
+            let layer = groups.filter((g) => !depth.has(g.key) && edges.every((e) => e.to !== g.key || depth.has(e.from)));
             if (!layer.length) {
-                layer = groups.filter((g) => !placed.has(g.key));
+                layer = groups.filter((g) => !depth.has(g.key));
             }
             for (const g of layer) {
-                placed.add(g.key);
                 depth.set(g.key, d);
             }
         }
@@ -376,15 +373,19 @@ const Timeline = (() => {
         }
         return lines.join("\n");
     }
-    function selectCell(b) {
-        selection = b.id;
-        const ids = new Set(producersAt(b, cursor).map((d) => d.producer));
-        for (const cell of matrixCells) {
-            cell.link.classList.toggle("selected", cell.b.id === b.id);
-            if (cell.b.id===b.id) { cell.link.title=cellDetail(b,cursor); }
-            cell.link.classList.toggle("producer", ids.has(cell.b.id));
+    function selectCell(cell,event) {
+        const {b,link}=cell, tip=$("tip");
+        selection=b.id;
+        const ids=new Set(producersAt(b,cursor).map(d=>d.producer));
+        for (const entry of matrixCells) {
+            entry.link.classList.toggle("selected",entry.b.id===b.id);
+            entry.link.classList.toggle("producer",ids.has(entry.b.id));
         }
-
+        if (event || (!tip.hidden && (link.matches(":hover") || link===document.activeElement))) {
+            const lines=cellDetail(b,cursor).split("\n");
+            tip.replaceChildren(element("b",lines.shift()),element("br"),element("span",lines.join("\n")),element("br"),element("small","click: build page"));
+            if (event) { showTip(link,event); }
+        }
     }
     let gridRows = [];
     function distribution(builds,states) {
@@ -395,7 +396,7 @@ const Timeline = (() => {
         }
         return counts;
     }
-    function breakdown(label,counts) {
+    function breakdown(label,counts,event) {
         const tip = $("tip"), total = Object.values(counts).reduce((a,b)=>a+b,0);
         const title=element("b",label.textContent.replace(/^[▾▸]/,"").trim()), values=element("div",undefined,"sumtip num");
         for (const state of [...pipeline,"Unsupported"].filter(s=>counts[s] || s==="Unsupported")) {
@@ -405,10 +406,13 @@ const Timeline = (() => {
             values.append(name,element("span",n,"r"),element("span",(total ? Math.round(100*n/total) : 0)+" %","r"));
         }
         tip.replaceChildren(title," · "+total+" builds",values);
-        tip.hidden = false;
-        const box = label.getBoundingClientRect();
-        tip.style.left = Math.min(box.left,innerWidth-tip.offsetWidth)+"px";
-        tip.style.top = Math.min(box.bottom,innerHeight-tip.offsetHeight)+"px";
+        showTip(label,event);
+    }
+    function showTip(label,event) {
+        const tip=$("tip"), box=label.getBoundingClientRect();
+        tip.hidden=false;
+        tip.style.left=Math.max(0,Math.min((event?.clientX || box.left)+14,innerWidth-350))+"px";
+        tip.style.top=Math.max(0,Math.min((event?.clientY || box.bottom)+14,innerHeight-tip.offsetHeight))+"px";
     }
     function drawMatrix(keepOrder) {
         matrixCells = [];
@@ -469,7 +473,7 @@ const Timeline = (() => {
             }
             const [name,count,data]=tr.cells;
             g.count=count.firstChild;
-            name.onmouseenter=name.querySelector("a").onfocus=()=>breakdown(name,g.counts || {});
+            name.onmouseenter=name.querySelector("a").onfocus=e=>breakdown(name,g.counts || {},e);
             name.onmouseleave=name.querySelector("a").onblur=()=>{ $("tip").hidden=true; };
             if (g.summary) {
                 const caret=name.firstChild;
@@ -485,8 +489,10 @@ const Timeline = (() => {
                 },(link,target)=>{
                     const b=builds.get(target);
                     if (b) {
-                        link.onmouseenter=link.onfocus=()=>selectCell(b);
-                        matrixCells.push({link,b});
+                        const cell={link,b};
+                        link.onmouseenter=link.onfocus=e=>selectCell(cell,e);
+                        link.onmouseleave=link.onblur=()=>{ $("tip").hidden=true; };
+                        matrixCells.push(cell);
                     } else { link.title="No item for this target"; }
                 });
             }
@@ -532,7 +538,6 @@ const Timeline = (() => {
                 attribute(rect,"x",x(p.dispatched_at));
                 attribute(rect,"width",Math.max(1,x(p.completed_at ?? asOf)-x(p.dispatched_at)));
             });
-        axisCursor = axis.lastChild;
     }
     function drawLanes() {
         const slots = Array.from({length:cap},()=>[]);
@@ -551,15 +556,14 @@ const Timeline = (() => {
         });
     }
     function paint() {
-        const t = Math.floor(cursor);
+        const axisCursor=$("tcur");
         if (axisCursor) {
             const x = (($("tsvg").viewBox.baseVal.width || 1) * percent(cursor)) / 100;
             attribute(axisCursor,"x1", x);
             attribute(axisCursor,"x2", x);
         }
-        if (lastDraw !== t || dirty) {
-            paintStates(t);
-        }
+        const t=Math.floor(cursor);
+        if (lastDraw!==t || dirty) { paintStates(t); }
     }
     function attemptActions(host,b,t) {
         const item = byId.get(b.id), shown = b.attempts.find(a=>a.id===factAt(b,t)?.attempt);
@@ -798,7 +802,6 @@ const Timeline = (() => {
         attribute($("play"),"aria-label",playing ? "Pause" : "Run");
         $("liveTag").hidden = !live;
         $("speed").hidden = live;
-        attribute($("liveTag"),"aria-pressed",String(live));
         const states = new Map(rows.map((b) => [b.id, stateAt(b, t)])),
             counts = new Map();
         for (const value of states.values()) {
@@ -825,7 +828,10 @@ const Timeline = (() => {
                 });
             }
         }
-        for (const {link,b} of matrixCells) {
+        let selected;
+        for (const cell of matrixCells) {
+            const {link,b}=cell;
+            if (b.id===selection) { selected=cell; }
             const state = states.get(b.id);
             if (link.dataset.state!==state) {
                 link.classList.remove("s"+stateNames.indexOf(link.dataset.state));
@@ -876,10 +882,7 @@ const Timeline = (() => {
             lane.children[2].firstChild.style.width=(job && expected>job.start ? Math.min(100,100*(t-job.start)/(expected-job.start)) : 0)+"%";
             writeText(lane.lastChild,job ? expected==null ? "—" : duration(Math.max(0,expected-t)) : "");
         }
-        const cell = matrixCells.find((c) => c.b.id === selection);
-        if (cell) {
-            selectCell(cell.b);
-        }
+        if (selected) { selectCell(selected); }
     }
     function structure(keepOrder=false) {
         groupRows();
@@ -979,11 +982,8 @@ const Timeline = (() => {
         const time=timeUnderPointer(axis,e);
         if (time>=right-.005*(right-left) && right>=upper) { modeLive(); } else { seek(time); }
     }
-    function point(host, e) {
-        const p = host.createSVGPoint();
-        p.x = e.clientX;
-        p.y = e.clientY;
-        return p.matrixTransform(host.getScreenCTM().inverse());
+    function point(host,e) {
+        return new DOMPoint(e.clientX,e.clientY).matrixTransform(host.getScreenCTM().inverse());
     }
     function bind() {
         mounted = true;
