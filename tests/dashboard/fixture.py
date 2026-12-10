@@ -297,8 +297,8 @@ class Fixture:
             path = self.work / name
             path.write_text(value)
             self.secret_files[name] = str(path)
+        self.clock_path = self.work / 'clock-offset' if virtual_clock else None
         if virtual_clock:
-            self.clock_path = self.work / 'clock-offset'
             self.clock_path.write_text('0')
             linked = subprocess.check_output(['ldd', self.build / executable], text=True)
             preload = [line.split()[2] for line in linked.splitlines() if 'libasan.so' in line and '=>' in line]
@@ -366,7 +366,12 @@ class Fixture:
         return identity
 
     def now(self):
-        return int(time.time()) + self.offset
+        setting = self.clock_path.read_text().split() if self.clock_path else ['0']
+        if setting[0] == 'freeze':
+            now = int(setting[1]) // 1_000_000_000
+        else:
+            now = int(time.time()) + int(setting[0])
+        return now
 
     def advance(self, seconds):
         self.offset += seconds

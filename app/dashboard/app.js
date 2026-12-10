@@ -406,4 +406,5 @@ $("restore").onclick = () => action("restore",{target:$("point").value});
 $("reconcile").onclick = () => action("reconcile",{});
 $("admit").onsubmit = event => { event.preventDefault(); action("admit-tag",{repo:splitRoute()[1],tag:new FormData(event.currentTarget).get("tag")}); };
 setInterval(tick,1000);
-connect();
+window.onpagehide = () => events?.close();
+window.onpageshow = connect;
