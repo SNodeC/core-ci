@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 24, "fixture"});
+            initial.put(Control{controlName, 25, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -1015,6 +1015,14 @@ namespace {
         CHECK_EQ(old.at(0).at("revision"), 1);
         CHECK_EQ(refreshed.at("closure").at(0).at("revision"), 2);
         CHECK_EQ(s.state.rows<Request>().size(), 4U);
+        const auto& repaired = s.state.get<Request>(s.state.get<Attempt>(7).document_id);
+        const auto& consumer = s.state.get<Request>(s.state.get<Attempt>(9).document_id);
+        CHECK(repaired.event_id.has_value());
+        const auto& event = s.state.get<WaveEvent>(repaired.event_id.value());
+        CHECK_EQ(event.publication_document_id.value(), s.state.get<Attempt>(6).document_id);
+        CHECK(!event.release_id && !consumer.event_id);
+        const auto& newSdk = *s.state.rows<Request>().at(repaired.document_id).output;
+        CHECK(s.state.get<Binding>({consumer.document_id, newSdk.id}).triggered_refresh);
         const auto& client = s.state.rows<Output>().at(2);
         CHECK_EQ(client.availability.size(), 3U);
         CHECK(client.availability[0]->available && !client.availability[1]->available && client.availability[2]->available);
@@ -1220,6 +1228,20 @@ namespace {
         CHECK(s.state.rows<Mark>().empty());
         CHECK_EQ(s.state.rows<Attempt>().size(), 12U);
     }
+    void changedTargetDuringBuild() {
+        Scenario s(1, 0);
+        s.add("pkg", {});
+        s.load();
+        const auto first = s.state.rows<Request>().begin()->second.event_id.value();
+        s.target["image"] = "fixture:new";
+        s.load();
+        s.build(1);
+        s.publish(2, "pkg", "artifact-expired");
+        const auto& next = s.state.rows<Request>().at(s.state.get<Attempt>(3).document_id);
+        CHECK_EQ(next.revision, 2U);
+        const auto& catalog = s.state.get<WaveEvent>(next.event_id.value());
+        CHECK(catalog.id != first && !catalog.release_id && !catalog.publication_document_id);
+    }
     void artifactFailures() {
         Scenario s(1, 0);
         s.add("pkg", {});
@@ -1418,5 +1440,6 @@ int main() {
     retirementAndPickInOnePass();
     retirementRetry();
     artifactFailures();
+    changedTargetDuringBuild();
     return checkResult();
 }

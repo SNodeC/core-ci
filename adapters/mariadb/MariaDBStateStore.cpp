@@ -75,7 +75,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',24)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',25)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -88,13 +88,14 @@ namespace coreci::mariadb {
                     } else if (present.size() + !present.contains(DispatchChange::table) + !present.contains(AttemptAction::table) +
                                        !present.contains(AvailabilityChange::table) + !present.contains(ItemStateChange::table) +
                                        !present.contains(WriterStateChange::table) + !present.contains(Selection::table) +
-                                       !present.contains(StateAcknowledgement::table) ==
+                                       !present.contains(StateAcknowledgement::table) + !present.contains(WaveEvent::table) ==
                                    expected.size() &&
                                std::ranges::all_of(expected, [this](const auto& table) {
                                    return table.name == DispatchChange::table || table.name == AttemptAction::table ||
                                           table.name == AvailabilityChange::table || table.name == ItemStateChange::table ||
                                           table.name == WriterStateChange::table || table.name == Selection::table ||
-                                          table.name == StateAcknowledgement::table || present.contains(table.name);
+                                          table.name == StateAcknowledgement::table || table.name == WaveEvent::table ||
+                                          present.contains(table.name);
                                })) {
                         client.query(
                             "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
@@ -177,7 +178,7 @@ namespace coreci::mariadb {
                         advance);
             });
         } else if (version == "21" && present.size() + !present.contains(WriterStateChange::table) + !present.contains(Selection::table) +
-                                              !present.contains(StateAcknowledgement::table) ==
+                                              !present.contains(StateAcknowledgement::table) + !present.contains(WaveEvent::table) ==
                                           persistence::tables().size()) {
             createSchema(schema.find("CREATE TABLE IF NOT EXISTS writer_state_changes"), [this, advance] {
                 execute("INSERT INTO writer_state_changes (id,document_id,at,state,reason) "
@@ -200,12 +201,27 @@ namespace coreci::mariadb {
                             advance);
                 });
             });
-        } else if (version == "24" && present.size() == persistence::tables().size()) {
+        } else if (version == "24" && present.size() + !present.contains(WaveEvent::table) == persistence::tables().size()) {
+            const auto start = schema.find("CREATE TABLE IF NOT EXISTS wave_events");
+            execute(Text(schema.substr(start, schema.find(';', start) - start)), [this, advance] {
+                execute(
+                    "ALTER TABLE items ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+                    [this, advance] {
+                        execute(
+                            "ALTER TABLE requests ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+                            [this, advance] {
+                                execute(
+                                    "ALTER TABLE frozen_bindings ADD COLUMN IF NOT EXISTS triggered_refresh BOOLEAN NOT NULL DEFAULT FALSE",
+                                    advance);
+                            });
+                    });
+            });
+        } else if (version == "25" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 24 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 25 scheduler control row"});
         }
     }
 

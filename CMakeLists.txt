@@ -184,6 +184,7 @@ if(CORECI_WITH_SNODEC)
         Http_Kill_Claimed
         Http_Pagination
         Http_Rerun
+        Http_WaveUpgrade
         Http_Report_Size
         Http_Apply_Recovery
         Http_Atomic_Publication

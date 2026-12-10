@@ -65,6 +65,7 @@ namespace coreci {
                                  T<Timing>,
                                  T<Artifact>,
                                  T<Seed>,
+                                 T<WaveEvent>,
                                  T<Item>,
                                  T<Request>,
                                  T<Publication>,

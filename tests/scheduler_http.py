@@ -953,6 +953,47 @@ def check_pagination(build):
             assert len(fx.dispatch_posts) == 1
 
 
+def check_wave_upgrade(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        def sql(query):
+            return subprocess.check_output([*cli, "probe", "-e", query], text=True).strip()
+
+        fx.sources["owner/a"]["targets"] = ["t1"]
+        fx.sources["owner/b"].update(targets=["t1"], depends_on=[])
+        fx.ready()
+        assert fx.webhook("owner/a") == 200
+        fx.dispatches.get(timeout=12)
+        assert fx.request("/").status == 200
+        assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+        assert fx.webhook("owner/b") == 200
+        assert eventually(lambda: sql("SELECT COUNT(*) FROM items") == "2")
+        epoch = sql("SELECT epoch FROM control")
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        # Recreate the preceding DDL, with one request taken and one item still awaiting take-on.
+        for table, field in (("requests","event_id"),("items","pending_event_id")):
+            key = sql("SELECT constraint_name FROM information_schema.key_column_usage "
+                      f"WHERE table_schema=DATABASE() AND table_name='{table}' AND column_name='{field}' "
+                      "AND referenced_table_name='wave_events'")
+            sql(f"ALTER TABLE {table} DROP FOREIGN KEY `{key}`, DROP COLUMN {field}")
+        sql("ALTER TABLE frozen_bindings DROP COLUMN triggered_refresh; DROP TABLE wave_events; UPDATE control SET version=24")
+        fx.restart()
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert sql("SELECT epoch FROM control WHERE version=25") == epoch
+        assert sql("SELECT event_id FROM requests") == "NULL"
+        assert sql("SELECT COUNT(*) FROM wave_events") == "0"
+        assert fx.request("/").status == 200
+        assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
+        fx.dispatches.get(timeout=12)
+        assert sql("SELECT event_id FROM requests ORDER BY document_id").splitlines() == ["NULL","NULL"]
+        assert fx.webhook("owner/b", "v2.0.0") == 200
+        assert eventually(lambda: sql("SELECT COUNT(*) FROM items i JOIN wave_events w ON w.id=i.pending_event_id "
+                                      "JOIN releases r ON r.id=w.release_id WHERE r.version='2.0.0'") == "1")
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert sql("SELECT COUNT(*) FROM items i JOIN wave_events w ON i.pending_event_id=w.id AND i.release_id=w.release_id") == "1"
+
+
 def check_rerun(build):
     with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
@@ -999,7 +1040,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "24"
+            assert sql("SELECT version FROM control").strip() == "25"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -1007,7 +1048,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=24") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=25") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -1066,7 +1107,7 @@ def check_rerun(build):
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=24") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=25") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "
@@ -1429,6 +1470,8 @@ if __name__ == "__main__":
         check_hard_restart(build, mode.removeprefix("Http_Kill_").lower())
     elif mode == "Http_Pagination":
         check_pagination(build)
+    elif mode == "Http_WaveUpgrade":
+        check_wave_upgrade(build)
     elif mode == "Http_Rerun":
         check_rerun(build)
     elif mode == "Http_Report_Size":
