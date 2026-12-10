@@ -161,6 +161,11 @@ states keep their space. A section grows only when configuration changes (a
 repository added, slots changed) and only up to its maximum height; live state never
 changes a size. Elements of stable height precede elements whose height changes,
 and counts use fixed-width columns.
+Owner amendment (10 December 2026, full lists): The release grid, Needs attention and
+What holds the wave up show all their rows when the page loads or is navigated to.
+After that, live updates may shrink these sections when rows leave, but never expand
+them: rows added beyond the current height scroll inside the section until the next
+load or navigation.
 Owner amendment (8 December 2026, page template): Every page uses one template whose
 positions answer the same question for the page's entity: (1) headline: entity,
 state and the actions on that entity; (2) measures: counts per state, on a build page
