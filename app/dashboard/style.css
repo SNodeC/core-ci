@@ -158,7 +158,7 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 [hidden]{display:none!important}
 #tl-counts,#operating,#wave-actions,#build-actions{display:contents}
 #operating a,.name a,.logo{color:inherit}
-#operating :empty,#connection:empty,#connection[data-live],#timeline-notice:empty{display:none}
+#operating :empty,#connection:empty,#timeline-notice:empty{display:none}
 #toast:not(:empty),#tip:not([hidden]){display:block}
 #tip>span{white-space:pre-line}#tip small{font:inherit;opacity:.7}
 .clock{position:relative;cursor:text}
