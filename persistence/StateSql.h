@@ -7,7 +7,7 @@ namespace coreci::persistence {
         void (*read)(State&, char**);
     };
     const std::vector<Table>& tables();
-    Json rowSnapshot(const State&, const TimelineWindow&, bool current);
+    Json rowSnapshot(const State&, const TimelineWindow&, bool current, const TimelineWindow* view = nullptr);
     Json rowChanges(const Changes&);
     std::vector<Text> statements(const Changes&);
 } // namespace coreci::persistence

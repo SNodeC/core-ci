@@ -1473,7 +1473,7 @@ const Timeline = (() => {
     async function openHistory(token, w) {
         $("timeline-window").hidden = !windowed();
 
-        if (!snapshot.older_history) {
+        if (!snapshot.older_history || (snapshot.covered_view && scope === snapshot.view_scope && w === snapshot.view_window)) {
             show(w);
         } else {
             await fetchHistory(token, w);

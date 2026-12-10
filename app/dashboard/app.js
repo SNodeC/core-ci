@@ -179,10 +179,15 @@ function setConnection(label, reason = "") {
     document.body.classList.toggle("stale",label === "Reconnecting…");
     status.title = reason || label;
 }
+function timelineScope() {
+    const [page, ...parts] = splitRoute();
+    const length = {repository:1, release:2, build:3, publication:0}[page];
+    return !page ? "overview" : length == null ? "" : [page, ...parts.slice(0, length)].join("/");
+}
 function connect() {
     setConnection(events ? "Reconnecting…" : "Connecting");
     events?.close();
-    events = new EventSource("/events?window="+encodeURIComponent(new URL(location.href).searchParams.get("window") || "active"));
+    events = new EventSource("/events?"+new URLSearchParams({window:new URL(location.href).searchParams.get("window") || "active",scope:timelineScope()}));
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
     events.onerror = () => setConnection("Reconnecting…");
@@ -319,8 +324,7 @@ function render(navigate=false) {
         $("dispatch-list").hidden = page!=="dispatch";
         writeText($("attention").firstElementChild,page==="build" ? "What is wrong" : "Needs attention");
         writeText($("relTitle"),page ? "Relations" : "What holds the wave up");
-        Timeline.open(!page ? "overview" : page==="publication" ? page : page==="repository" ? page+"/"+repo :
-            page==="release" ? page+"/"+release : page==="build" ? page+"/"+id : "");
+        Timeline.open(timelineScope());
     }
     try {
         if (page==="build" && repo) {

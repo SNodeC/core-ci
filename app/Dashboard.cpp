@@ -258,6 +258,7 @@ namespace coreci::app {
             } else {
                 auto stream = std::make_shared<Stream>();
                 stream->res = res;
+                stream->scope = req->query("scope");
                 stream->window = req->query("window");
                 if (!stream->window.empty() && stream->window != "active" && stream->window != "all") {
                     Time since{};
@@ -409,7 +410,17 @@ namespace coreci::app {
                 model["discovery_ready"] = discoveryReady;
                 model["actions"] = actions;
                 model["run"] = run;
-                model.update(persistence::rowSnapshot(*state, timelineWindow(*state, "overview", stream.window, now()), true));
+                const auto at = model["generated_at"].get<Time>();
+                const auto window = timelineWindow(*state, "overview", stream.window, at);
+                const bool windowed = stream.scope == "overview" || stream.scope.starts_with("repository/");
+                const Text choice = windowed ? stream.window : "all";
+                std::optional<TimelineWindow> view;
+                if (!stream.scope.empty() && stream.scope != "overview") {
+                    view = timelineWindow(*state, stream.scope, choice, at);
+                }
+                model["view_scope"] = stream.scope;
+                model["view_window"] = choice;
+                model.update(persistence::rowSnapshot(*state, window, true, view ? &*view : &window));
                 frame = "event: snapshot\ndata: " + model.dump() + "\nid: " + run + ":" + std::to_string(version) + "\n\n";
             } else {
                 for (auto index = history.size() - (version - stream.through); index < history.size(); ++index) {
