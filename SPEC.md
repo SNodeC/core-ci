@@ -235,6 +235,9 @@ triggering outputs. Waves may overlap; a build shared by several waves belongs t
 and counts once in combined totals. Requests recorded before this amendment have an
 unknown cause. The Timeline track opens on the current wave, or on the most recent
 wave when the runners are idle.
+Each starting event records its kind explicitly. A catalog or registration change
+records the catalog revision it was read from (the Packages commit) and which
+targets or repository registrations changed, so every wave names its exact cause.
 
 ---
 
