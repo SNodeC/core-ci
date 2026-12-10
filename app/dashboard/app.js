@@ -199,7 +199,19 @@ function connect(resume) {
         if (JSON.parse(event.data) === appliedToken()) { showAppliedStatus(); }
         else { connect(); }
     });
-    events.onerror = () => setConnection("Reconnecting…");
+    events.onerror = event => {
+        if (event.target.readyState === EventSource.CLOSED) {
+            setConnection("Disconnected · ");
+            const link=anchor("Reconnect",location.href);
+            link.onclick = event => {
+                if (location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    location.reload();
+                }
+            };
+            $("connection").append(link);
+        } else { setConnection("Reconnecting…"); }
+    };
 }
 function reserveHeight(body) {
     body.style.height = "";
