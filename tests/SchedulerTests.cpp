@@ -970,7 +970,7 @@ namespace {
         CHECK(retirements(Changes(state), now, planned, {}).empty());
         CHECK_EQ(retirements(Changes(state), now + 1, planned, {}), unused);
     }
-    void republication() {
+    void republication(const std::string& sdkFailure) {
         Scenario s(2, 0);
         s.apply([&](Changes& c) {
             c.put(Point{1, "pre-x", {}, std::string(40, 'f')});
@@ -1007,7 +1007,7 @@ namespace {
         for (const auto& item : plan.at("items")) {
             CHECK_EQ(item.at("prior_served").size(), 1U);
         }
-        s.publish(6, "sdk", "served-digest-changed");
+        s.publish(6, "sdk", sdkFailure);
         s.build(7);
         s.publish(8);
         const auto refreshed = s.claim(9);
@@ -1027,7 +1027,7 @@ namespace {
                 rejected += planItem.result == PublicationItemResult::Rejected;
                 CHECK(planItem.reason.has_value());
                 if (planItem.result == PublicationItemResult::Rejected) {
-                    CHECK_EQ(planItem.failure.value_or(""), "served-digest-changed");
+                    CHECK_EQ(planItem.failure.value_or(""), sdkFailure);
                 }
             }
         }
@@ -1410,7 +1410,8 @@ int main() {
     seededEnrollment();
     admissionCutoff();
     retirementClosure();
-    republication();
+    republication("served-digest-changed");
+    republication("artifact-expired");
     rollbackMembership();
     rotationReservation(false);
     rotationReservation(true);
