@@ -38,6 +38,7 @@ namespace coreci::app {
             std::chrono::steady_clock::time_point checked;
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
             bool snapshot = true;
+            bool confirmResume = false;
             Text window, scope;
             Id through{};
             bool open() const;

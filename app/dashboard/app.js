@@ -195,6 +195,10 @@ function connect(resume) {
     events = new EventSource("/events?"+query);
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
+    events.addEventListener("caught-up", event => {
+        if (JSON.parse(event.data) === appliedToken()) { showAppliedStatus(); }
+        else { connect(); }
+    });
     events.onerror = () => setConnection("Reconnecting…");
 }
 function reserveHeight(body) {
@@ -366,6 +370,9 @@ function projectRows() {
     const writer=pageHistory.publications.findLast(p=>!p.settled);
     publishing=new Map((writer?.plan || []).map(p=>[p.item,"№ "+writer.number]));
 }
+function showAppliedStatus() {
+    setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
+}
 function receive(event) {
     const initial=event.type==="snapshot", data=JSON.parse(event.data), first=!snapshot;
     if (!initial && (!snapshot || event.lastEventId!==snapshot.run+":"+data.version || data.version!==snapshot.version+1)) {
@@ -386,7 +393,7 @@ function receive(event) {
             Object.assign(snapshot,metadata);
             Object.assign(snapshot.actions,actions);
         }
-        setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
+        if (initial || !document.body.classList.contains("stale")) { showAppliedStatus(); }
         if (initial) {
             cancelAnimationFrame(renderFrame);
             renderFrame=0;

@@ -273,6 +273,7 @@ namespace coreci::app {
                 });
                 const auto& header = req->get("Last-Event-ID");
                 const auto& token = header.empty() ? req->query("resume") : header;
+                stream->confirmResume = !token.empty();
                 if (token.starts_with(run + ":")) {
                     const auto end = token.data() + token.size();
                     Id requested{};
@@ -396,7 +397,7 @@ namespace coreci::app {
             stream.close();
         } else if (stream.authorization != Auth::Accepted) {
             stream.snapshot = true;
-        } else if (const auto state = queue.state(); state && (stream.snapshot || stream.through != version)) {
+        } else if (const auto state = queue.state(); state && (stream.snapshot || stream.through != version || stream.confirmResume)) {
             const auto& opts = queue.scheduler().options();
             Text frame;
             if (stream.snapshot) {
@@ -427,6 +428,10 @@ namespace coreci::app {
                 for (auto index = history.size() - (version - stream.through); index < history.size(); ++index) {
                     frame += history[index];
                 }
+            }
+            if (stream.confirmResume) {
+                frame += "event: caught-up\ndata: " + Json(run + ":" + std::to_string(version)).dump() + "\n\n";
+                stream.confirmResume = false;
             }
             stream.res->sendFragment(frame);
             stream.through = version;
