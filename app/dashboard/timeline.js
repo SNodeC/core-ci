@@ -1096,9 +1096,8 @@ const Timeline = (() => {
         const size = Math.max(1, Math.min(b - a, Math.max(1, upper - lower)));
         left = Math.max(lower, Math.min(a, upper - size));
         right = left + size;
-        cursor = Math.max(left, Math.min(right, cursor));
         if (persist) {
-            save({ range: [Math.round(left), Math.round(right)].join(","), t: Math.floor(cursor) });
+            save({ range: [Math.round(left), Math.round(right)].join(",") });
         }
         drawTime();
         dirty = true;
@@ -1217,7 +1216,6 @@ const Timeline = (() => {
         $("zout").onclick = () => zoom(0.8);
         const navigate = (a,b) => {
             stop();
-            live=false;
             range(a,b);
         };
         const fitTrack = () => navigate(lower,upper);
@@ -1385,16 +1383,17 @@ const Timeline = (() => {
         }
         if (scope && recording) {
             const full = left <= lower && right >= upper;
-            const followFirstBuild = !rows.length && !parameter("t");
+            const atEnd = right >= upper;
             loadHistory(pageHistory);
             asOf = snapshot.generated_at;
             index();
-            live ||= followFirstBuild && active;
             if (live) {
                 const span = right - left;
                 cursor = upper;
-                right = Math.max(lower + 1, upper);
-                left = full ? lower : Math.max(lower, right - span);
+                if (atEnd) {
+                    right = Math.max(lower + 1, upper);
+                    left = full ? lower : Math.max(lower, right - span);
+                }
             }
             $("timeline-notice").textContent = rows.length ? "" : "No builds in this window.";
             cap = snapshot.capacity ?? cap;
@@ -1402,14 +1401,11 @@ const Timeline = (() => {
         }
     }
     function openingWave(waveRows) {
-        let latest, firstRunning = Infinity;
-        const include = (id,end,running)=>{
+        let latest = lower, firstRunning = Infinity;
+        const include = (id, running = false) => {
             const at = rowStore.tables.wave_events.get(id).at;
-            if (!latest || at>latest.at || (at===latest.at && id>latest.id)) {
-                latest = {id,at,end:at,running:false};
-            }
-            if (latest.id===id) { latest.end = Math.max(latest.end,end ?? at); }
-            if (running) { firstRunning = Math.min(firstRunning,at); }
+            latest = Math.max(latest, at);
+            if (running) { firstRunning = Math.min(firstRunning, at); }
         };
         const admitted = new Set(releases.map(r=>r.release_id));
         for (const r of releaseRows.values()) {
@@ -1417,38 +1413,29 @@ const Timeline = (() => {
         }
         for (const event of rowStore.tables.wave_events.values()) {
             if (scope==="overview" || admitted.has(event.release_id)) {
-                include(event.id,null,false);
+                include(event.id);
             }
         }
-        const writers = new Map();
-        // Include writer retries up to the first successful publication of this attempt.
-        for (const p of [...publications.values()].sort((a,b)=>a.number-b.number || b.attempt-a.attempt)) {
-            for (const entry of p.plan) {
-                const previous = writers.get(entry.attempt);
-                if (!previous || (previous.job.number!==p.number && previous.result!=="published")) {
-                    writers.set(entry.attempt,{job:p,result:entry.result});
-                }
-            }
-        }
+        const running = job => ["dispatched", "claimed"].includes(job.run_state);
+        const publishing = new Set([...publications.values()].filter(running).flatMap(p => p.plan.map(entry => entry.attempt)));
         for (const build of waveRows) {
-            if (build.pending_event_id) { include(build.pending_event_id,null,false); }
+            if (build.pending_event_id) { include(build.pending_event_id); }
             for (const attempt of build.attempts) {
-                const writer = writers.get(attempt.id)?.job;
-                const end = writer?.settled_at ?? writer?.completed_at ?? attempt.completed_at;
-                const running = [attempt,writer].some(job=>job && ["dispatched","claimed"].includes(job.run_state));
-                for (const id of attempt.waves) { include(id,end,running); }
+                for (const id of attempt.waves) { include(id, running(attempt) || publishing.has(attempt.id)); }
             }
         }
-        return Number.isFinite(firstRunning) ? {at:firstRunning,end:upper,running:true} : latest;
+        return Number.isFinite(firstRunning) ? firstRunning : latest;
     }
     function show(w) {
         loadHistory(pageHistory);
         cap=snapshot.capacity;
         asOf=snapshot.generated_at;
-        const wave = openingWave(index(true));
         const t = parameter("t"),
             view = parameter("range")?.split(",").map(Number),
             g = parameter("graph")?.split(",").map(Number);
+        const sharedCursor = t?.trim() ? Number(t) : NaN;
+        live = !Number.isFinite(sharedCursor);
+        left = openingWave(index(true));
         expanded.clear();
         for (const repo of (parameter("expanded") || "").split(",").filter(Boolean)) { expanded.add(repo); }
         if (!parameter("expanded") && (scope==="publication" || !windowed())) {
@@ -1459,25 +1446,18 @@ const Timeline = (() => {
         try { speed = sessionStorage.getItem("speed/"+scope) || speed; } catch { /* Session storage may be disabled. */ }
         $("speed").value = ["1","10","100","1000","10000"].includes(speed) ? speed : "1000";
         graph = g?.length === 3 && g.every(Number.isFinite) ? { k: g[0], x: g[1], y: g[2] } : { k: 1, x: 0, y: 0 };
-        live = t === "live" || (!t && (wave?.running ?? active));
         if (live) { upper = Math.max(upper,currentTime()); }
-        left = wave?.at ?? lower;
-        right = Math.max(left + 1, live ? upper : wave?.end ?? upper);
+        right = Math.max(left + 1, upper);
         if (view?.length === 2 && view.every(Number.isFinite) && view[0] < view[1]) {
             left = Math.max(lower, Math.min(upper, view[0]));
             right = Math.max(left + 1, Math.min(upper, view[1]));
         }
-        const sharedCursor = t==null ? NaN : Number(t);
         if (!view && Number.isFinite(sharedCursor) && (sharedCursor<left || sharedCursor>right)) {
             const span = right-left;
             left = Math.max(lower,Math.min(sharedCursor,upper-span));
             right = left+span;
         }
-        if (live && right < upper) {
-            left += upper - right;
-            right = upper;
-        }
-        cursor = live || t == null ? Math.min(right, upper) : Math.min(right, Math.max(left, Number(t) || lower));
+        cursor = live ? upper : Math.max(lower, Math.min(upper, sharedCursor));
         $("window-choice").value = ["all", "active"].includes(w) ? w : "since";
         $("since-time").hidden = $("window-choice").value !== "since";
         if (!$("since-time").hidden) {
@@ -1549,13 +1529,12 @@ const Timeline = (() => {
             const t = currentTime(),
                 dt = t - upper;
             if (dt > 0) {
-                const full = left <= lower && right >= upper;
+                if (right >= upper) {
+                    if (left > lower) { left += dt; }
+                    right = t;
+                }
                 asOf = t;
                 upper = t;
-                right = t;
-                if (!full) {
-                    left += dt;
-                }
                 cursor = t;
                 drawTime();
                 paint();

@@ -208,7 +208,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     const cause = "wave №1 · catalog or registration change · Packages "+"c".repeat(40)+" · target native, registered package";
     assert((await evaluate('document.querySelector(".build-record").textContent')).includes(cause));
     assert.equal(await waveRange(), await evaluate('fullClock(145)+" – "+fullClock(190)'));
-    assert(await evaluate('$("liveTag").hidden'));
+    assert(await evaluate('!$("liveTag").hidden'));
     await seek(100);
     const value = label => evaluate(`document.querySelector('.tm [data-key="${label}"] b').textContent`);
     assert.equal(await value("Queued"),"—");

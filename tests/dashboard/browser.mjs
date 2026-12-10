@@ -216,9 +216,11 @@ try {
     await route("#/");
     await waitFor('document.querySelector(".fold")');
     if (publicationId) {
+        await evaluate('$("select-all").click()');
+        assert(await evaluate('!$("liveTag").hidden && !$("ack-selected").disabled'));
+        assert(await evaluate('!$("attRows").querySelector("[data-key=retry]").disabled'));
         const failed = await evaluate('$("attention").querySelector("a").hash');
         await route(failed);
-        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         await waitFor('$("build-actions").querySelector("[data-key=acknowledge]")?.getAttribute("aria-disabled")==="false"');
         await evaluate('$("first").click()');
         const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
