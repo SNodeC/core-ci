@@ -34,7 +34,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 24, "fixture"});
+            initial.put(Control{controlName, 25, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -266,12 +266,12 @@ namespace {
         }
         void load() {
             CHECK_EQ(apply([&](Changes& tx) {
-                         return scheduler.declarations(tx, {{"native", target}}, declarations, tags);
+                         return scheduler.declarations(tx, {Text(40, 'a'), {{"native", target}}, declarations, tags});
                      }).code,
                      200);
             turn();
             Changes reload(state);
-            CHECK_EQ(scheduler.declarations(reload, {{"native", target}}, declarations, tags).code, 200);
+            CHECK_EQ(scheduler.declarations(reload, {Text(40, 'a'), {{"native", target}}, declarations, tags}).code, 200);
             CHECK(!reload.changed());
             CHECK(!reload.graphChanged);
         }
@@ -536,7 +536,7 @@ namespace {
         }
         s.declarations["example/aisuite"]["depends_on"][0]["version"] = ">=4,<5";
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.declarations(tx, {{target, s.target}}, s.declarations, Json::array());
+                      return s.scheduler.declarations(tx, {Text(40, 'a'), {{target, s.target}}, s.declarations, Json::array()});
                   }).code,
                  200);
         for (const Text version : {"4.2.0", "4.2.2", "4.2.1", "5.0.0"}) {
@@ -668,7 +668,7 @@ namespace {
         other["id"] = "other";
         const Json platforms{{"native", s.target}, {"other", other}};
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.declarations(tx, platforms, s.declarations, s.tags);
+                      return s.scheduler.declarations(tx, {Text(40, 'a'), platforms, s.declarations, s.tags});
                   }).code,
                  200);
         s.turn();
@@ -890,7 +890,7 @@ namespace {
         Scenario s(2, 0);
         s.add("pkg", {});
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.declarations(tx, {{"native", s.target}}, s.declarations, s.tags);
+                      return s.scheduler.declarations(tx, {Text(40, 'a'), {{"native", s.target}}, s.declarations, s.tags});
                   }).code,
                  200);
         CHECK_EQ(s.apply([&](Changes& tx) {
@@ -970,7 +970,7 @@ namespace {
         CHECK(retirements(Changes(state), now, planned, {}).empty());
         CHECK_EQ(retirements(Changes(state), now + 1, planned, {}), unused);
     }
-    void republication() {
+    void republication(const std::string& sdkFailure) {
         Scenario s(2, 0);
         s.apply([&](Changes& c) {
             c.put(Point{1, "pre-x", {}, std::string(40, 'f')});
@@ -1007,7 +1007,7 @@ namespace {
         for (const auto& item : plan.at("items")) {
             CHECK_EQ(item.at("prior_served").size(), 1U);
         }
-        s.publish(6, "sdk", "served-digest-changed");
+        s.publish(6, "sdk", sdkFailure);
         s.build(7);
         s.publish(8);
         const auto refreshed = s.claim(9);
@@ -1015,6 +1015,15 @@ namespace {
         CHECK_EQ(old.at(0).at("revision"), 1);
         CHECK_EQ(refreshed.at("closure").at(0).at("revision"), 2);
         CHECK_EQ(s.state.rows<Request>().size(), 4U);
+        const auto& repaired = s.state.get<Request>(s.state.get<Attempt>(7).document_id);
+        const auto& consumer = s.state.get<Request>(s.state.get<Attempt>(9).document_id);
+        CHECK(repaired.event_id.has_value());
+        const auto& event = s.state.get<WaveEvent>(repaired.event_id.value());
+        CHECK(event.kind == WaveKind::PublicationRepair);
+        CHECK_EQ(event.publication_document_id.value(), s.state.get<Attempt>(6).document_id);
+        CHECK(!event.release_id && !consumer.event_id);
+        const auto& newSdk = *s.state.rows<Request>().at(repaired.document_id).output;
+        CHECK(s.state.get<Binding>({consumer.document_id, newSdk.id}).triggered_refresh);
         const auto& client = s.state.rows<Output>().at(2);
         CHECK_EQ(client.availability.size(), 3U);
         CHECK(client.availability[0]->available && !client.availability[1]->available && client.availability[2]->available);
@@ -1027,7 +1036,7 @@ namespace {
                 rejected += planItem.result == PublicationItemResult::Rejected;
                 CHECK(planItem.reason.has_value());
                 if (planItem.result == PublicationItemResult::Rejected) {
-                    CHECK_EQ(planItem.failure.value_or(""), "served-digest-changed");
+                    CHECK_EQ(planItem.failure.value_or(""), sdkFailure);
                 }
             }
         }
@@ -1220,6 +1229,20 @@ namespace {
         CHECK(s.state.rows<Mark>().empty());
         CHECK_EQ(s.state.rows<Attempt>().size(), 12U);
     }
+    void changedTargetDuringBuild() {
+        Scenario s(1, 0);
+        s.add("pkg", {});
+        s.load();
+        const auto first = s.state.rows<Request>().begin()->second.event_id.value();
+        s.target["image"] = "fixture:new";
+        s.load();
+        s.build(1);
+        s.publish(2, "pkg", "artifact-expired");
+        const auto& next = s.state.rows<Request>().at(s.state.get<Attempt>(3).document_id);
+        CHECK_EQ(next.revision, 2U);
+        const auto& catalog = s.state.get<WaveEvent>(next.event_id.value());
+        CHECK(catalog.id != first && catalog.kind == WaveKind::CatalogOrRegistrationChange);
+    }
     void artifactFailures() {
         Scenario s(1, 0);
         s.add("pkg", {});
@@ -1410,12 +1433,14 @@ int main() {
     seededEnrollment();
     admissionCutoff();
     retirementClosure();
-    republication();
+    republication("served-digest-changed");
+    republication("artifact-expired");
     rollbackMembership();
     rotationReservation(false);
     rotationReservation(true);
     retirementAndPickInOnePass();
     retirementRetry();
     artifactFailures();
+    changedTargetDuringBuild();
     return checkResult();
 }

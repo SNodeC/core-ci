@@ -101,6 +101,40 @@ async function capture(page) {
     }
     await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
 }
+async function checkLocalTimes() {
+    await evaluate('$("back").click()');
+    const shared = await evaluate('location.href');
+    const instant = Number(new URL(shared).searchParams.get("t"));
+    assert(Number.isSafeInteger(instant) && instant > 0);
+    const samples = ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z", "2026-10-25T01:15:00Z", "2026-11-01T06:15:00Z"];
+    for (const [zone, localHours] of [
+        ["Europe/Vienna", ["13:00", "14:00", "02:15", "07:15"]],
+        ["America/New_York", ["07:00", "08:00", "21:15", "01:15"]]
+    ]) {
+        await command("Emulation.setTimezoneOverride", {timezoneId:zone});
+        await command("Page.navigate", {url:shared});
+        await waitFor('document.querySelector(".fold") && $("tl-time").value');
+        assert.equal(await evaluate('location.href'), shared);
+        const date = new Intl.DateTimeFormat("sv-SE", {timeZone:zone, dateStyle:"short", timeStyle:"medium", hourCycle:"h23"});
+        assert.equal(await evaluate('$("tl-time").value'), date.format(instant * 1000).replace(" ", "T").slice(0,instant%60 ? 19 : 16));
+        for (const [i, iso] of samples.entries()) {
+            const stamp = await evaluate("timeFact("+ Date.parse(iso)/1000 +").title");
+            assert.equal(stamp.slice(11,16), localHours[i], zone+" "+iso);
+            assert(stamp.endsWith(" ("+zone+")"));
+        }
+        const repeatedHour = Date.parse(samples[zone==="Europe/Vienna" ? 2 : 3])/1000;
+        const since = new URL(shared);
+        since.searchParams.set("window", repeatedHour);
+        await command("Page.navigate", {url:since.href});
+        await waitFor('typeof $==="function" && !$("since-time").hidden && $("since-time").value');
+        assert.equal(await evaluate('$("since-time").value'), date.format(repeatedHour*1000).replace(" ", "T").slice(0,16));
+        await evaluate('$("since-time").dispatchEvent(new Event("change"))');
+        assert.equal(await evaluate('new URL(location.href).searchParams.get("window")'), String(repeatedHour));
+    }
+    await command("Page.navigate", {url:shared});
+    await waitFor('document.querySelector(".fold") && $("tl-time").value');
+    await evaluate('$("speed").value="live";$("speed").dispatchEvent(new Event("change"))');
+}
 try {
     const {targetId} = await command("Target.createTarget",{url:"about:blank"});
     ({sessionId} = await command("Target.attachToTarget",{targetId,flatten:true}));
@@ -108,16 +142,17 @@ try {
     await mkdir(screenshots,{recursive:true});
     await command("Page.navigate",{url:origin+"/"});
     await waitFor('typeof $==="function" && document.querySelector(".fold")');
+    await checkLocalTimes();
     await evaluate("window.initialStream=events");
     assert.deepEqual(await evaluate('Array.from($("tl-counts").children,b=>b.dataset.key).filter(s=>s!=="unavailable")'),
         ["Published","To publish","Building","Queued","Waiting","Blocked","Failed","Unsupported"]);
     assert.equal(await evaluate('document.querySelector(".dot.d7").textContent'),"–");
-    const midnight=await evaluate('86400*Math.floor(currentTime()/86400)');
-    assert.deepEqual(await evaluate('['+[midnight-1,midnight].map(t=>"timeFact("+t+")").join(",")+']'),
-        [midnight-1,midnight].map((t,i)=>{
-            const iso=new Date(t*1000).toISOString();
-            return {text:(i ? "" : iso.slice(0,10)+" ")+iso.slice(11,16)+" UTC",title:iso.slice(0,19).replace("T"," ")+" UTC"};
-        }));
+    const midnight=await evaluate('new Date(currentTime()*1000).setHours(0,0,0,0)/1000');
+    const beforeMidnight=await evaluate('timeFact('+String(midnight-1)+')');
+    const afterMidnight=await evaluate('timeFact('+String(midnight)+')');
+    assert.match(beforeMidnight.text,/^\d{4}-\d{2}-\d{2} 23:59 .+/);
+    assert.match(afterMidnight.text,/^00:00 .+/);
+    assert.match(afterMidnight.title,/^\d{4}-\d{2}-\d{2} 00:00:00 .+/);
     assert(await evaluate('(async()=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family==="Geist" && f.status==="loaded");})()',true));
     await evaluate('$("window-choice").value="since";$("since-time").value="2099-01-01T00:00:00";$("window-choice").dispatchEvent(new Event("change"))');
     await waitFor('$("timeline-notice").textContent==="No builds in this window." && !$("tl-matrix").tBodies[0].rows.length');

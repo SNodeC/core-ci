@@ -679,7 +679,8 @@ def check_dashboard_guidance(build):
         assert all(not job or job['item'] != first['id'] for job in snapshot(fx)['slots'])
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={'github_slots': '3', 'batch-delay': '0'}) as fx:
-        setup(fx, {'a': [], 'b': [], 'c': ['a'], 'd': [], 'e': ['d']})
+        fx.sources['owner/f'] = dict(fx.sources['owner/d'], package='f')
+        setup(fx, {'a': [], 'b': [], 'c': ['a'], 'd': [], 'e': ['d'], 'f': []})
         for name in ['a', 'b', 'c']:
             assert fx.webhook('owner/' + name) == 200
         pending = [fx.dispatches.get(timeout=12) for _ in range(2)]
@@ -704,6 +705,33 @@ def check_dashboard_guidance(build):
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
         assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
         assert rows['e/1.0.0/t1']['actions'] == ['acknowledge']
+        group = [rows[name+'/1.0.0/t1'] for name in ('d', 'e')]
+        live = {item['id']:item for item in fx.status()['items']}
+        selected = [{'item':item['id'], 'state_change':live[item['id']]['state_change']} for item in group]
+        assert fx.webhook('owner/f') == 200
+        run, dispatch = fx.dispatches.get(timeout=12)
+        assert fx.plan(dispatch)['package'] == 'f'
+        owner = claim(fx, run, dispatch)
+        assert fx.callback(dispatch, 'report', **owner, status='finished', outcome='failed', reason='compile failed').status == 200
+        failed = eventually(lambda: next((i for i in fx.status()['items'] if i['package'] == 'f' and i.get('state_change')), None))
+        stale = {'item': failed['id'], 'state_change': failed['state_change']}
+        assert fx.post('/api/retry', {'item': failed['id'], 'attempt': failed['attempt'], 'request': failed['request']})[0] == 200
+        stream = Stream(fx)
+        try:
+            stream.next()
+            status, result = fx.post('/api/acknowledge', {'items': [stale, *selected]})
+            assert status == 200 and result['acknowledged'] == 2 and result['skipped'] == [stale], result
+            assert result['message'] == '2 acknowledged, 1 skipped (state changed)'
+            expected = {pair['state_change'] for pair in selected}
+            while True:
+                _, event, delta = stream.next()
+                records = delta.get('rows', {}).get('state_acknowledgements', [])
+                if records:
+                    assert event == 'patch' and {key[0] for key, fields in records} == expected
+                    assert len({fields['acknowledged_at'] for key, fields in records}) == 1
+                    break
+        finally:
+            stream.close()
 
 
 def check_titles(build, names, omitted):
@@ -925,6 +953,100 @@ def check_pagination(build):
             assert len(fx.dispatch_posts) == 1
 
 
+def check_catalog_waves(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        def sql(query):
+            return subprocess.check_output([*cli, "probe", "-e", query], text=True).splitlines()
+
+        def reconcile(revision):
+            fx.revisions["Fixture/Registry"] = (revision, "e" * 40)
+            assert fx.post("/api/reconcile", {})[0] == 200
+            (row,) = sql("SELECT id,kind FROM wave_events WHERE catalog_commit='" + revision + "'")
+            event, kind = row.split("\t")
+            assert kind == "catalog or registration change"
+            return event
+
+        def subjects(event):
+            targets = sql("SELECT t.name FROM wave_event_targets w JOIN targets t ON t.id=w.target_id WHERE w.event_id=" + event)
+            repos = sql("SELECT r.name,w.registered FROM wave_event_registrations w JOIN repositories r ON r.id=w.repository_id "
+                        "WHERE w.event_id=" + event)
+            return targets, repos
+
+        fx.registry["repositories"] = ["owner/a"]
+        extra = fx.catalog["targets"].pop()
+        fx.ready()
+        assert fx.request("/").status == 200 and fx.webhook("owner/a") == 200
+        run, request = fx.dispatches.get(timeout=12)
+        finish_build(fx, run, request)
+        run, publication = fx.dispatches.get(timeout=12)
+        assert fx.callback(publication, "report", **publication_fields(fx, publication, run)).status == 200
+        fx.catalog["targets"].append(extra)
+        target_event = reconcile("c" * 40)
+        assert subjects(target_event) == (["t2"], [])
+        fx.dispatches.get(timeout=12)
+        fx.registry["repositories"].clear()
+        removed = reconcile("d" * 40)
+        assert subjects(removed) == ([], ["owner/a\t0"])
+        fx.registry["repositories"].append("owner/a")
+        registered = reconcile("f" * 40)
+        assert subjects(registered) == ([], ["owner/a\t1"])
+        fx.dispatches.get(timeout=12)
+        assert sql("SELECT t.name,q.revision,q.event_id FROM requests q JOIN items i ON i.id=q.item_id "
+                   "JOIN targets t ON t.id=i.target_id JOIN wave_events w ON w.id=q.event_id "
+                   "WHERE w.kind='catalog or registration change' ORDER BY q.document_id") == [
+                       f"t2\t1\t{target_event}", f"t1\t2\t{registered}"]
+        stream = Stream(fx)
+        try:
+            builds = rendered(stream.next()[2])["items"].values()
+            labels = {a["cause"] for b in builds for a in b["attempts"]}
+            for event, revision, subject in ((target_event, "c", "target t2"), (registered, "f", "registered owner/a")):
+                assert f"wave №{event} · catalog or registration change · Packages {revision * 40} · {subject}" in labels
+        finally:
+            stream.close()
+
+
+def check_wave_upgrade(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        def sql(query):
+            return subprocess.check_output([*cli, "probe", "-e", query], text=True).strip()
+
+        fx.sources["owner/a"]["targets"] = ["t1"]
+        fx.sources["owner/b"].update(targets=["t1"], depends_on=[])
+        fx.ready()
+        assert fx.webhook("owner/a") == 200
+        fx.dispatches.get(timeout=12)
+        assert fx.request("/").status == 200
+        assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+        assert fx.webhook("owner/b") == 200
+        assert eventually(lambda: sql("SELECT COUNT(*) FROM items") == "2")
+        epoch = sql("SELECT epoch FROM control")
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        # Recreate the preceding DDL, with one request taken and one item still awaiting take-on.
+        for table, field in (("requests","event_id"),("items","pending_event_id")):
+            key = sql("SELECT constraint_name FROM information_schema.key_column_usage "
+                      f"WHERE table_schema=DATABASE() AND table_name='{table}' AND column_name='{field}' "
+                      "AND referenced_table_name='wave_events'")
+            sql(f"ALTER TABLE {table} DROP FOREIGN KEY `{key}`, DROP COLUMN {field}")
+        sql("ALTER TABLE frozen_bindings DROP COLUMN triggered_refresh; DROP TABLE wave_event_targets,wave_event_registrations; "
+            "DROP TABLE wave_events; UPDATE control SET version=24")
+        fx.restart()
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert sql("SELECT epoch FROM control WHERE version=25") == epoch
+        assert sql("SELECT event_id FROM requests") == "NULL"
+        assert sql("SELECT COUNT(*) FROM wave_events") == "0"
+        assert fx.request("/").status == 200
+        assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
+        fx.dispatches.get(timeout=12)
+        assert sql("SELECT event_id FROM requests ORDER BY document_id").splitlines() == ["NULL","NULL"]
+        assert fx.webhook("owner/b", "v2.0.0") == 200
+        assert eventually(lambda: sql("SELECT COUNT(*) FROM items i JOIN wave_events w ON w.id=i.pending_event_id "
+                                      "JOIN releases r ON r.id=w.release_id WHERE r.version='2.0.0'") == "1")
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert sql("SELECT COUNT(*) FROM items i JOIN wave_events w ON i.pending_event_id=w.id AND i.release_id=w.release_id") == "1"
+
+
 def check_rerun(build):
     with database() as (proxy, cli, environment, _), patch.dict(os.environ, environment):
         with fixture(build, small=True) as fx:
@@ -971,7 +1093,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "24"
+            assert sql("SELECT version FROM control").strip() == "25"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -979,7 +1101,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=24") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=25") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -1038,7 +1160,7 @@ def check_rerun(build):
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=24") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=25") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "
@@ -1401,6 +1523,10 @@ if __name__ == "__main__":
         check_hard_restart(build, mode.removeprefix("Http_Kill_").lower())
     elif mode == "Http_Pagination":
         check_pagination(build)
+    elif mode == "Http_CatalogWaves":
+        check_catalog_waves(build)
+    elif mode == "Http_WaveUpgrade":
+        check_wave_upgrade(build)
     elif mode == "Http_Rerun":
         check_rerun(build)
     elif mode == "Http_Report_Size":

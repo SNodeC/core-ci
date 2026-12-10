@@ -10,9 +10,15 @@ const stages = {
 };
 
 const sortName = new Intl.Collator(undefined, {numeric:true});
-const utcDate = t => new Date(t*1000).toISOString().slice(0,19);
-const fullClock = t => utcDate(t).replace("T"," ")+" UTC";
-const clock = t => utcDate(t).slice(Math.floor(t/86400)===Math.floor(currentTime()/86400) ? 11 : 0,16).replace("T"," ")+" UTC";
+const localTimestamp = new Intl.DateTimeFormat("sv-SE", {dateStyle:"short", timeStyle:"long", hourCycle:"h23"});
+const browserZone = localTimestamp.resolvedOptions().timeZone;
+const localStamp = t => localTimestamp.format(t * 1000);
+const fullClock = t => localStamp(t)+" ("+browserZone+")";
+const localDate = t => localStamp(t).slice(0, 19).replace(" ", "T");
+const clock = t => {
+    const stamp = localStamp(t), today = localDate(currentTime()).slice(0, 10);
+    return stamp.slice(stamp.startsWith(today) ? 11 : 0, 16) + stamp.slice(19);
+};
 const timeFact = t => ({text:clock(t),title:fullClock(t)});
 const repositoryName = repo => repo.split("/").at(-1);
 let snapshot, events, receivedAt, rowStore, pageHistory, byId, renderFrame;
@@ -209,7 +215,7 @@ function buildView(parent,item,revision) {
     const latest=entries.find(e=>e.revision===selected), output=item.outputs.find(e=>e.revision===selected);
     writeText($("dsum"),"revision "+selected+" · "+(latest ? "attempt "+latest.number+" · "+latest.bound.length+" frozen inputs" : "no attempt"));
     const frozen = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
-        ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
+        ["Cause",latest?.cause ?? "—"],["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
     for (const state of item.changes.filter(c=>c.acknowledgement)) {
         const ack = state.acknowledgement;
         frozen.push(["Acknowledged state №"+state.id,(ack.acknowledged_at==null ? "unavailable" : fullClock(ack.acknowledged_at))+
@@ -242,7 +248,8 @@ function buildView(parent,item,revision) {
     });
     const inputs=entries.flatMap(e=>e.bound.map(binding=>{
         const id=binding.producer;
-        return linkFact(id+" · revision "+binding.revision+" (attempt "+e.number+")",buildURL(id)+"/"+binding.revision);
+        const trigger=binding.triggered ? " · triggered refresh" : "";
+        return linkFact(id+" · revision "+binding.revision+" (attempt "+e.number+")"+trigger,buildURL(id)+"/"+binding.revision);
     }));
     const host=section(parent,"frozen-inputs","Frozen inputs");
     syncRows(host,inputs.length ? inputs : [null],(f,i)=>f?.text || i,createTag("div"),(node,f)=>{
@@ -253,6 +260,7 @@ function buildView(parent,item,revision) {
 }
 $("dd").ontoggle = ()=>{
     const body = $("dbody");
+    if ($("dd").open && !splitRoute()[0]) { Timeline.refresh(); }
     if ($("dd").open && body.childElementCount && !body.style.height) { reserveHeight(body); }
 };
 function publication(parent) {

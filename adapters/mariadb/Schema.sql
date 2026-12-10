@@ -83,6 +83,25 @@ CREATE TABLE IF NOT EXISTS revision_seeds (
     PRIMARY KEY (package,version,target)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS wave_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, at BIGINT NOT NULL,
+    kind ENUM('admission','catalog or registration change','publication repair') NOT NULL,
+    catalog_commit CHAR(40), release_id BIGINT UNSIGNED REFERENCES releases(id),
+    publication_document_id BIGINT UNSIGNED REFERENCES documents(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS wave_event_targets (
+    event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id),
+    target_id BIGINT UNSIGNED NOT NULL REFERENCES targets(id),
+    PRIMARY KEY (event_id,target_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS wave_event_registrations (
+    event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id),
+    repository_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
+    registered BOOLEAN NOT NULL, PRIMARY KEY (event_id,repository_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS items (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     release_id BIGINT UNSIGNED NOT NULL REFERENCES releases(id),
@@ -96,6 +115,7 @@ CREATE TABLE IF NOT EXISTS items (
     identity CHAR(64),
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id),
     enrolled_at BIGINT,
+    pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id),
     UNIQUE (release_id,target_id), INDEX (state,eligible)
 ) ENGINE=InnoDB;
 
@@ -105,6 +125,7 @@ CREATE TABLE IF NOT EXISTS requests (
     revision BIGINT UNSIGNED NOT NULL,
     identity CHAR(64) NOT NULL,
     path_prefix VARCHAR(512) NOT NULL, family VARCHAR(20) NOT NULL, registered BOOLEAN NOT NULL,
+    event_id BIGINT UNSIGNED REFERENCES wave_events(id),
     UNIQUE (item_id,revision)
 ) ENGINE=InnoDB;
 
@@ -148,6 +169,7 @@ CREATE TABLE IF NOT EXISTS frozen_bindings (
     request_id BIGINT UNSIGNED NOT NULL REFERENCES requests(document_id),
     output_id BIGINT UNSIGNED NOT NULL REFERENCES outputs(id),
     position INT UNSIGNED NOT NULL, UNIQUE (request_id,position),
+    triggered_refresh BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (request_id,output_id)
 ) ENGINE=InnoDB;
 

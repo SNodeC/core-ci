@@ -74,7 +74,14 @@ namespace coreci {
         bool taken(const Item& i) {
             return i.disposition == Disposition::Queued || i.state == ItemState::Processing || i.state == ItemState::Built;
         }
-        void enroll(Changes& s, Id rid, const Declaration& decl) {
+        Id recordEvent(Changes& s, WaveEvent& event) {
+            if (!event.id) {
+                event.id = s.next<WaveEvent>();
+                s.put(event);
+            }
+            return event.id;
+        }
+        void enroll(Changes& s, Id rid, const Declaration& decl, const WaveEvent& event) {
             for (const auto& name : decl.targets) {
                 const auto target = s.lookup<Target>(name);
                 if (target && !s.lookup<Item>({rid, target})) {
@@ -85,7 +92,8 @@ namespace coreci {
                               .target_id = target,
                               .eligible = s.pass() + 1,
                               .next_revision = seed ? seed->next_revision : 1,
-                              .enrolled_at = std::time(nullptr)};
+                              .enrolled_at = event.at,
+                              .pending_event_id = event.id};
                     s.put(item);
                     if (seed) {
                         s.erase<Seed>(key);
@@ -120,19 +128,22 @@ namespace coreci {
             auto prior = s.lookup<Release>({pkg, Version::parse(version)});
             if (!prior) {
                 auto rid = s.next<Release>();
-                s.put(Release{rid, pkg, version, commit, data, std::time(nullptr), source});
-                enroll(s, rid, s.declaration(rid));
+                WaveEvent admission{.at = std::time(nullptr), .kind = WaveKind::Admission, .release_id = rid};
+                s.put(Release{rid, pkg, version, commit, data, admission.at, source});
+                recordEvent(s, admission);
+                enroll(s, rid, s.declaration(rid), admission);
             } else if (s.get<Release>(prior).source_commit != commit) {
                 r = {409, "retag conflict"};
             }
         }
         return r;
     }
-    Result Scheduler::declarations(
-        Changes& s, const Json& catalog, const Json& decls, const Json& releases, const AdmissionSources& sources) const {
+    Result Scheduler::declarations(Changes& s, const LoadedDeclarations& loaded, const AdmissionSources& sources) const {
         Result result;
-        std::set<Id> targets;
-        for (const auto& [name, env] : catalog.items()) {
+        WaveEvent catalogChange{
+            .at = std::time(nullptr), .kind = WaveKind::CatalogOrRegistrationChange, .catalog_commit = loaded.catalogCommit};
+        const auto& targets = s.delta<WaveTarget>();
+        for (const auto& [name, env] : loaded.catalog.items()) {
             auto id = s.lookup<Target>(name);
             const auto* prior = id ? &s.get<Target>(id) : nullptr;
             if (!prior || !prior->environment || *prior->environment != env) {
@@ -140,35 +151,35 @@ namespace coreci {
                     id = s.next<Target>();
                 }
                 if (!prior || !prior->environment || buildEnvironment(*prior->environment) != buildEnvironment(env)) {
-                    targets.insert(id);
+                    s.put(WaveTarget{recordEvent(s, catalogChange), id});
                 }
                 s.put(Target{id, name, std::optional{env}});
             }
         }
         for (const auto& [name, id] : std::get<Unique<Target>>(s.base.catalog)) {
-            if (!catalog.contains(name) && s.get<Target>(id).environment) {
+            if (!loaded.catalog.contains(name) && s.get<Target>(id).environment) {
                 auto target = s.get<Target>(id);
                 target.environment.reset();
                 s.put(target);
-                targets.insert(id);
+                s.put(WaveTarget{recordEvent(s, catalogChange), id});
             }
         }
         for (const auto& [name, id] : std::get<Unique<Repository>>(s.base.catalog)) {
-            if (!decls.contains(name) && s.get<Repository>(id).declaration) {
+            if (!loaded.declarations.contains(name) && s.get<Repository>(id).declaration) {
                 auto repo = s.get<Repository>(id);
                 repo.declaration.reset();
                 s.put(repo);
-                s.registrationChanges.insert(id);
+                s.put(WaveRegistration{recordEvent(s, catalogChange), id, false});
             }
         }
-        for (const auto& [name, data] : decls.items()) {
+        for (const auto& [name, data] : loaded.declarations.items()) {
             auto id = s.lookup<Repository>(name);
             if (!id || !s.get<Repository>(id).declaration || s.get<Repository>(id).ci_tree != str(data, "tree")) {
                 if (!id) {
                     id = s.next<Repository>();
                 }
-                if (auto* prior = s.find<Repository>(id); prior && !prior->declaration) {
-                    s.registrationChanges.insert(id);
+                if (auto* prior = s.find<Repository>(id); !prior || !prior->declaration) {
+                    s.put(WaveRegistration{recordEvent(s, catalogChange), id, true});
                 }
                 s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}});
             }
@@ -182,11 +193,11 @@ namespace coreci {
             const auto highest = s.highestRelease(pkg);
             if (!targets.empty()) {
                 s.group<Release>(pkg, [&](const Release& release) {
-                    enroll(s, release.id, s.declaration(release.id));
+                    enroll(s, release.id, s.declaration(release.id), catalogChange);
                 });
             }
             std::vector<const Json*> tags;
-            for (const auto& tag : releases) {
+            for (const auto& tag : loaded.releases) {
                 if (tag.at("repo") == name && stableTag(str(tag, "tag"))) {
                     tags.push_back(&tag);
                 }
@@ -206,7 +217,7 @@ namespace coreci {
                 }
             }
         }
-        if (!targets.empty() || !s.registrationChanges.empty()) {
+        if (!targets.empty() || !s.delta<WaveRegistration>().empty()) {
             auto resetNodes = [&](const auto& ids, const auto& rows) {
                 for (auto id : ids) {
                     if (auto row = rows.find(id); row != rows.end()) {
@@ -214,14 +225,24 @@ namespace coreci {
                             auto item = s.item(*node);
                             if (!taken(item)) {
                                 reset(item, s.pass() + 1);
-                                s.put(item);
+                                item.pending_event_id = catalogChange.id;
+                            } else if (node->current && targets.contains({catalogChange.id, item.target_id})) {
+                                // A taken build keeps its inputs. A later retry may need the changed environment.
+                                const auto* pending = item.pending_event_id ? s.find<WaveEvent>(*item.pending_event_id) : nullptr;
+                                if (!pending || pending->kind == WaveKind::CatalogOrRegistrationChange) {
+                                    const auto& env = s.get<Target>(item.target_id).environment;
+                                    const auto frozen = Json::parse(node->current->document->body).at("target");
+                                    item.pending_event_id =
+                                        env && buildEnvironment(*env) == frozen ? std::nullopt : std::optional{catalogChange.id};
+                                }
                             }
+                            s.put(item);
                         }
                     }
                 }
             };
-            resetNodes(targets, s.base.rows<Target>());
-            resetNodes(s.registrationChanges, s.base.rows<Repository>());
+            resetNodes(targets | std::views::keys | std::views::values, s.base.rows<Target>());
+            resetNodes(s.delta<WaveRegistration>() | std::views::keys | std::views::values, s.base.rows<Repository>());
             s.graphChanged = true;
         }
         return result;
@@ -541,11 +562,17 @@ namespace coreci {
                     doc = makeDocument(s, Kind::Build, "b", inputs);
                     i.selected_revision = i.next_revision++;
                     i.identity = identity;
-                    s.put(Request{doc, i.id, i.selected_revision, identity, space(inputs), str(env, "family"), n.openwrt});
+                    s.put(Request{
+                        doc, i.id, i.selected_revision, identity, space(inputs), str(env, "family"), n.openwrt, i.pending_event_id});
                     for (std::uint32_t pos = 0; pos < s.base.plan.bound.size(); ++pos) {
-                        s.put(Binding{doc, s.base.plan.bound[pos].output->id, pos});
+                        const auto bound = s.base.plan.bound[pos];
+                        const bool changed = !i.pending_event_id && n.current &&
+                                             std::ranges::find(n.dependencies, bound.producer) != n.dependencies.end() &&
+                                             std::ranges::find(n.current->bound, bound) == n.current->bound.end();
+                        s.put(Binding{doc, bound.output->id, pos, changed});
                     }
                 }
+                i.pending_event_id.reset();
                 s.recordItemState(i.id, now);
                 i.state = ItemState::Processing;
                 i.disposition = Disposition::None;
@@ -929,6 +956,7 @@ namespace coreci {
             const auto& doc = s.base.rows<Document>().at(attempt.document_id);
             const auto& frozen = *doc.publication;
             const auto pid = frozen.id;
+            WaveEvent repair{.at = now, .kind = WaveKind::PublicationRepair, .publication_document_id = doc.id};
             require(report.publication == doc.operation && report.items.size() == frozen.plan.size() &&
                         std::ranges::equal(frozen.retirements,
                                            report.retired,
@@ -953,6 +981,7 @@ namespace coreci {
                 if (published) {
                     publishOutput(s, *a, row, now, pid);
                     i.state = ItemState::Published;
+                    i.pending_event_id.reset();
                     i.reason = row.outcome;
                 } else {
                     const auto& failure = row.failure;
@@ -962,6 +991,9 @@ namespace coreci {
                         s.put(a);
                     } else if (failure == "artifact-expired" || failure == "served-digest-changed") {
                         require(failure != "served-digest-changed" || req.output, "unexpected served digest failure");
+                        if (req.output) {
+                            i.pending_event_id = recordEvent(s, repair);
+                        }
                         i.state = ItemState::Enrolled;
                         i.disposition = Disposition::Queued;
                     } else {
@@ -1351,7 +1383,42 @@ namespace coreci {
                 s.put(pub);
                 r = {};
             }
-        } else if ((name == "retry" || name == "acknowledge") && !login.empty() && body.contains("item")) {
+        } else if (name == "acknowledge" && !login.empty()) {
+            const bool bulk = body.contains("items");
+            const auto pairs = bulk ? body.at("items") : Json::array({body});
+            const bool valid = pairs.is_array() && std::ranges::all_of(pairs, [](const Json& pair) {
+                                   return pair.is_object() && pair.contains("item") && pair.at("item").is_string() &&
+                                          pair.contains("state_change") &&
+                                          (pair.at("state_change").is_number_unsigned() ||
+                                           (pair.at("state_change").is_number_integer() && pair.at("state_change") > 0));
+                               });
+            if (valid) {
+                Json skipped = Json::array();
+                const auto at = std::time(nullptr);
+                for (const auto& pair : pairs) {
+                    const Id record = pair.at("state_change");
+                    const auto id = namedItem(s, str(pair, "item"));
+                    const Json detail = id ? itemView(s, s.base.byId.at(id)) : Json::object();
+                    if (record && detail.value("state_change", Id{}) == record && !detail.contains("superseded_by")) {
+                        if (!s.find<StateAcknowledgement>(record)) {
+                            s.put(StateAcknowledgement{record, at, login});
+                        }
+                    } else {
+                        skipped.push_back(pair);
+                    }
+                }
+                r = {};
+                if (bulk) {
+                    const auto count = pairs.size() - skipped.size();
+                    r.text = std::to_string(count) + " acknowledged, " + std::to_string(skipped.size()) + " skipped (state changed)";
+                    r.details = {{"acknowledged", count}, {"skipped", std::move(skipped)}};
+                } else if (!skipped.empty()) {
+                    r = {409, "failure is no longer current"};
+                }
+            } else {
+                r = {bulk ? 400 : 409, bulk ? "invalid state selection" : "failure is no longer current"};
+            }
+        } else if (name == "retry" && !login.empty() && body.contains("item")) {
             if (auto id = namedItem(s, str(body, "item"))) {
                 auto i = s.get<Item>(id);
                 const auto detail = itemView(s, s.base.byId.at(id));
@@ -1359,17 +1426,8 @@ namespace coreci {
                 const bool current = i.attempt_id && detail.contains("request") && detail.contains("attempt") &&
                                      detail.at("request") == body.value("request", Text{}) &&
                                      detail.at("attempt") == body.value("attempt", Id{});
-                if (name == "retry" && targeted && !current) {
+                if (targeted && !current) {
                     r = {409, "attempt is no longer current"};
-                } else if (name == "acknowledge") {
-                    r = {409, "failure is no longer current"};
-                    const Id record = body.value("state_change", Id{});
-                    if (record && detail.value("state_change", Id{}) == record && !detail.contains("superseded_by")) {
-                        if (!s.find<StateAcknowledgement>(record)) {
-                            s.put(StateAcknowledgement{record, std::time(nullptr), login});
-                        }
-                        r = {};
-                    }
                 } else if (detail.value("retryable", false)) {
                     s.put(AttemptAction{*i.attempt_id, Action::Retry, std::time(nullptr), login});
                     reset(i, s.pass() + 1);

@@ -49,6 +49,7 @@ namespace coreci {
         }
         Changes facts(state);
         const bool windowed = scope == "overview" || scope == "publication" || scope.starts_with("repository/");
+        result.windowedTrack = scope == "overview" || scope.starts_with("repository/");
         auto& releases = result.releases;
         auto& seen = result.items;
         std::deque<const Node*> queue;

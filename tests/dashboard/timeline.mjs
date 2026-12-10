@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Feed a short committed history to the dashboard so that every event has a distinct second.
-export async function checkTimeline(evaluate, waitFor, setWidth) {
+export async function loadTimelineFixture(evaluate) {
     const setup = () => {
         events.close();
         const keys = rowStore.keys, rows = {};
@@ -9,7 +9,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         for (const [id, name] of [[1,"library"],[2,"package"]]) {
             insert("repositories",id,{name});
             insert("packages",id,{name,repository_id:id});
-            insert("releases",id,{version:"1",package_id:id,admitted_at:100,admitted_by:"operator"});
+            insert("releases",id,{version:"1",package_id:id,admitted_at:99,admitted_by:"operator"});
         }
         for (const [id,name] of [[1,"native"],[2,"secondary"]]) {
             insert("targets",id,{name,environment:{distribution:name,distribution_label:"Linux",arch:"amd64"}});
@@ -35,8 +35,13 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         }
         for (const [id,item_id,revision] of [[1,1,1],[2,2,1],[4,3,1],[5,3,2]]) {
             insert("documents",id,{kind:"build",operation:"build-"+id});
-            insert("requests",id,{item_id,revision,identity:"build-"+id});
+            insert("requests",id,{item_id,revision,identity:"build-"+id,event_id:id===2 ? 1 : null});
         }
+        insert("wave_events",1,{at:145,kind:"catalog or registration change",catalog_commit:"c".repeat(40)});
+        insert("wave_event_targets",[1,1],{});
+        insert("wave_event_registrations",[1,2],{registered:true});
+        insert("wave_events",2,{at:146,kind:"catalog or registration change",catalog_commit:"d".repeat(40)});
+        insert("wave_event_registrations",[2,1],{registered:false});
         insert("documents",9,{kind:"publish",operation:"publication-1"});
         insert("publications",1,{document_id:9,status:"published",settled_at:116});
         for (const [id,document_id,number,dispatched_at,claimed_at,completed_at,outcome] of [
@@ -82,6 +87,9 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         return Timeline.open("release/library/1");
     };
     await evaluate("(" + setup.toString() + ")()", true);
+}
+export async function checkTimeline(evaluate, waitFor, setWidth) {
+    await loadTimelineFixture(evaluate);
     const cell = (packageName) => "document.querySelector('.tl-cell[href*=\"/" + packageName + "/\"]')";
     const state = (name) => evaluate(cell(name) + '.getAttribute("aria-label").split(" · ").at(-1)');
     const click = (id) => evaluate("document.getElementById(" + JSON.stringify(id) + ").click()");
@@ -89,9 +97,25 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         evaluate(
             '(()=>{const e=$("tl-time"),d=new Date(' +
                 t +
-                '*1000);e.value=d.toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
+                '*1000);e.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
         );
+    const waveRange = () => evaluate(`(()=>{
+        const axis=$("tsvg");
+        axis.dispatchEvent(new PointerEvent("pointermove",{clientX:axis.getBoundingClientRect().left}));
+        return axis.parentElement.title.split(" · ")[0];
+    })()`);
+    assert((await waveRange()).startsWith(await evaluate('fullClock(145)+" – "')));
+    assert(await evaluate('!$("liveTag").hidden'));
+    await evaluate('window.history.replaceState(null,"","?window=1000"+location.hash);Timeline.open("repository/library")',true);
+    assert.equal(await evaluate('document.querySelectorAll(".tl-cell").length'),0);
+    assert((await waveRange()).startsWith(await evaluate('fullClock(145)+" – "')));
+    await evaluate('window.history.replaceState(null,"",location.pathname+location.hash);Timeline.open("release/library/1")',true);
     await click("first");
+    const unknownCounts = await evaluate('[...$("gbody").rows].map(row=>row.cells[1].textContent.trim())');
+    assert(unknownCounts.length > 0);
+    assert(unknownCounts.every(count=>count==="2 unknown"), JSON.stringify(unknownCounts));
+    assert.match(await evaluate('$("hlRest").textContent'),/4 unknown/);
+    await click("fwd");
     assert.equal(await evaluate('document.querySelector(' + JSON.stringify('.tl-cell[href="#/build/library/1/secondary"]') + ').dataset.state'),"unavailable");
     assert.match(await evaluate('$("hlRest").textContent'),/1 unknown/);
     assert.equal(await state("library"), "Queued");
@@ -122,7 +146,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         await seek(t);
         assert.equal(await state("package"), status);
         if (t===160) {
-            assert.deepEqual(await evaluate('Array.from($("attention").querySelectorAll("button"),b=>[b.getAttribute("aria-disabled"),b.title])'),
+            assert.deepEqual(await evaluate('Array.from($("attRows").querySelectorAll("button"),b=>[b.getAttribute("aria-disabled"),b.title])'),
                 [["true","acts on the current attempt — return to Live"],["true","acts on the current state — return to Live"]]);
         }
     }
@@ -149,7 +173,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert.match(await evaluate('$("tl-matrix").innerText'), /1 versions?/);
     await click("zin");
     await evaluate(
-        '(()=>{const el=$("tsvg"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,deltaY:-150,cancelable:true}));})()',
+        '(()=>{const el=$("tsvg"),r=el.getBoundingClientRect();el.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+10,ctrlKey:true,deltaY:-150,cancelable:true}));})()',
     );
     const view = await evaluate(
         '({query:location.search,graph:$("gview").getAttribute("transform"),time:$("tl-time").value,fold:document.querySelector(".fold").getAttribute("aria-expanded")})',
@@ -179,18 +203,23 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     await evaluate('$("speed").value="10000";$("play").click()');
     await waitFor('!$("liveTag").hidden');
     assert.equal(await evaluate('$("play").getAttribute("aria-label")'),"Run");
-    await evaluate('location.hash="#/build/package/1/native"');
+    await evaluate('window.history.replaceState(null,"",location.pathname+location.hash);location.hash="#/build/package/1/native"');
     await waitFor('$("hlText").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    const cause = "wave №1 · catalog or registration change · Packages "+"c".repeat(40)+" · target native, registered package";
+    assert((await evaluate('document.querySelector(".build-record").textContent')).includes(cause));
+    assert.equal(await waveRange(), await evaluate('fullClock(145)+" – "+fullClock(190)'));
+    assert(await evaluate('$("liveTag").hidden'));
     await seek(100);
     const value = label => evaluate(`document.querySelector('.tm [data-key="${label}"] b').textContent`);
     assert.equal(await value("Queued"),"—");
     await seek(150);
-    assert.match(await value("Queued"),/\d{2}:\d{2} UTC$/);
+    assert.match(await value("Queued"),/\d{2}:\d{2} \S+$/);
     for (const label of ["Claimed","Finished","Published"]) { assert.equal(await value(label),"—"); }
     await evaluate('location.hash="#/build/library/1/secondary"');
     await waitFor('$("hlText").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
     await seek(100);
     assert.equal(await value("Queued"),"unavailable");
+    assert.match(await evaluate('document.querySelector(".build-record").textContent'),/unknown cause/);
 
     await evaluate('location.hash="#/build/library/1/native"');
     await waitFor('$("hlText").textContent==="library 1 · native" && $("tl-counts").children.length===7');
@@ -223,7 +252,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
             } else { assert.deepEqual(geometry,baseline,`${width} px at ${second}`); }
         }
         for (const label of ["Admitted","Queued","Dispatched","Claimed","Finished","Published"]) {
-            assert.match(await value(label),/\d{2}:\d{2} UTC$/);
+            assert.match(await value(label),/\d{2}:\d{2} \S+$/);
         }
         console.log(`Build lifetime at ${width} px: timing grid ${baseline.height} px, reserve ${baseline.reserve} px, shift 0 px`);
     }
@@ -242,10 +271,17 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         }
         insert("state_acknowledgements",115,{acknowledged_at:195,acknowledged_by:"operator"});
         insert("item_state_changes",125,{item_id:15,at:200,state:"enrolled",disposition:"blocked",reason:"no producer in range",blocking_subject:"new-package"});
-        receive(new MessageEvent("patch",{lastEventId:"fixture:3",data:JSON.stringify({version:3,generated_at:201,rows})}));
+        receive(new MessageEvent("patch",{lastEventId:"fixture:3",data:JSON.stringify({version:3,generated_at:201,actions:Object.fromEntries([11,12,13,14,15,16,17].map(id=>[id,["acknowledge"]])),rows})}));
         location.hash="#/";
     })()`);
     await waitFor('$("gcount").textContent==="Published" && $("tl-matrix").textContent.includes("leaf")');
+    const removal = "Packages "+"d".repeat(40)+" · unregistered library";
+    await evaluate('$("dd").open=true');
+    await waitFor('document.querySelector(".wave-history")!==null');
+    await seek(145);
+    assert(!(await evaluate('document.querySelector(".wave-history").textContent')).includes(removal));
+    await seek(146);
+    assert((await evaluate('document.querySelector(".wave-history tbody tr:last-child").textContent')).includes(removal));
     await seek(192);
     const groups = await evaluate(`Array.from($("attention").lastChild.children,r=>[r.dataset.key,r.textContent])`);
     assert.deepEqual(groups.filter(([key])=>key.startsWith("group/")).map(([key])=>key).sort(),
@@ -257,4 +293,47 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert(!await evaluate('$("attention").textContent.includes("leaf/1/native")'));
     await seek(200);
     assert(await evaluate('$("attention").textContent.includes("leaf/1/native") && $("attention").textContent.includes("no producer in range · new-package")'));
+    assert(await evaluate('$("ack-selected").disabled && [...$("attRows").querySelectorAll("input")].every(box=>box.disabled)'));
+    await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
+    const selectionChecks = await evaluate(`(async()=>{
+        const list=$("attRows"), boxes=()=>[...list.querySelectorAll('input[data-key="item"]:not(:disabled)')];
+        const positions=()=>[...document.querySelectorAll('h1,h2,#zoom-bar,#gridbox')].map(e=>e.getBoundingClientRect().top);
+        const initial=positions(), group=list.querySelector('input[aria-label^="Select group cycle"]');
+        group.click();
+        const groupCount=$("ack-selected").textContent;
+        const chosen=[];
+        window.fetch=(url,options)=>{
+            chosen.push(JSON.parse(options.body));
+            return Promise.resolve(Response.json({message:"4 acknowledged, 0 skipped (state changed)"}));
+        };
+        $("ack-selected").click();
+        await Promise.resolve();
+        const items=boxes(), start=items[1], end=items.at(-1);
+        start.closest(".brow").dispatchEvent(new MouseEvent("click",{bubbles:true}));
+        end.closest(".brow").dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}));
+        const range=boxes().map(b=>b.checked);
+        end.closest(".brow").dispatchEvent(new MouseEvent("click",{bubbles:true,metaKey:true}));
+        const toggled=!end.checked;
+        list.focus();
+        list.dispatchEvent(new KeyboardEvent("keydown",{key:"a",ctrlKey:true,bubbles:true}));
+        const all=boxes().every(b=>b.checked);
+        receive(new MessageEvent("patch",{lastEventId:"fixture:4",data:JSON.stringify({version:4,generated_at:202,rows:{
+            item_state_changes:[[[126],{item_id:15,at:202,state:"enrolled",disposition:"blocked",reason:"target missing"}]],
+            state_acknowledgements:[[[116],{acknowledged_at:202,acknowledged_by:"operator"}]]
+        },actions:{16:[]}})}));
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const afterPatch=$("ack-selected").textContent;
+        $("ack-selected").click();
+        list.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+        return {groupCount,chosen,range,toggled,all,afterPatch,none:$("ack-selected").disabled,
+            shift:Math.max(...positions().map((n,i)=>Math.abs(n-initial[i]))),focus:document.activeElement===list};
+    })()`,true);
+    assert.equal(selectionChecks.groupCount,"Acknowledge selected (4)");
+    assert.deepEqual(selectionChecks.chosen[0].items.map(pair=>pair.state_change),[111,112,113,114]);
+    assert.deepEqual(selectionChecks.range,[false,true,true,true,true,true,true]);
+    assert(selectionChecks.toggled && selectionChecks.all && selectionChecks.none && selectionChecks.focus);
+    assert.equal(selectionChecks.afterPatch,"Acknowledge selected (6)");
+    assert.equal(selectionChecks.chosen[1].items.find(pair=>pair.item==="leaf/1/native").state_change,125);
+    assert.equal(selectionChecks.shift,0);
+
 }

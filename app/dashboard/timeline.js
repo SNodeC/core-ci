@@ -15,7 +15,13 @@ const Timeline = (() => {
     const terminal = new Set(["published", "failed", "blocked", "unsupported", "publication failed"]);
     const cmp = (a, b) => sortName.compare(a, b);
 
-    const seconds = value => Date.parse(value+"Z") / 1000;
+    function seconds(value, reference) {
+        const wall = Date.parse(value + "Z") / 1000;
+        const candidate = wall + new Date(reference * 1000).getTimezoneOffset() * 60;
+        const matches = t => Number.isFinite(t) && localDate(t) === new Date(wall * 1000).toISOString().slice(0,19);
+        const local = Number.isFinite(wall) && matches(candidate) ? candidate : Date.parse(value) / 1000;
+        return Number.isFinite(wall) && matches(local) ? local : NaN;
+    }
     const when = (at, t=Infinity, missing="unavailable",format=clock) => at == null ? missing : at > t ? "—" : format(at);
     const mapRows = (rows) => new Map(rows.map((row) => [row.id, row]));
     const parameter = (name) => new URL(location.href).searchParams.get(name);
@@ -89,7 +95,7 @@ const Timeline = (() => {
         edges = [],
         asOf = 0,
         cap = 0;
-    let lower = 0,
+    let stateStart, lower = 0,
         upper = 0,
         left = 0,
         right = 1,
@@ -113,6 +119,7 @@ const Timeline = (() => {
         releases.forEach(r=>add(r.admitted_at));
         for (const b of rows) {
             add(b.enrolled_at);
+            add(rowStore.tables.wave_events.get(b.pending_event_id)?.at);
             for (const c of b.selections) { add(c.bound_at); }
             for (const c of b.changes) {
                 add(c.at);
@@ -120,6 +127,7 @@ const Timeline = (() => {
             }
             for (const a of b.attempts) {
                 [a.dispatched_at,a.claimed_at,a.completed_at,a.retry?.acted_at,a.acknowledge?.acted_at].forEach(add);
+                for (const id of a.waves) { add(rowStore.tables.wave_events.get(id).at); }
             }
             for (const o of b.outputs) {
                 add(o.published_at);
@@ -142,14 +150,39 @@ const Timeline = (() => {
                 add(change.at);
             }
         }
-        steps = [...all].sort((a, b) => a - b);
+        steps = [...all].sort((a,b)=>a-b);
         lower = steps[0] ?? asOf;
-        upper = Math.max(lower, steps.at(-1) ?? asOf, active ? asOf : lower);
+        upper = Math.max(lower,steps.at(-1) ?? asOf,active || live ? asOf : lower);
+        const extend = at => {
+            if (Number.isFinite(at)) {
+                lower = Math.min(lower,at);
+                upper = Math.max(upper,at);
+            }
+        };
+        stateStart = Infinity;
+        for (const build of buildRows.values()) {
+            stateStart = Math.min(stateStart, build.changes[0]?.at ?? Infinity);
+            if (windowed() && !scopeIds.has(build.id)) {
+                extend(build.enrolled_at);
+                for (const attempt of build.attempts) {
+                    extend(attempt.dispatched_at);
+                    extend(attempt.completed_at);
+                }
+                for (const change of build.changes) { extend(change.at); }
+                for (const output of build.outputs) { extend(output.published_at); }
+            }
+        }
+        if (windowed()) {
+            for (const release of releaseRows.values()) { extend(release.admitted_at); }
+            for (const event of rowStore.tables.wave_events.values()) { extend(event.at); }
+            for (const job of other.values()) { extend(job.start); extend(job.end); }
+            for (const job of publications.values()) { extend(job.dispatched_at); extend(job.completed_at); }
+        }
     }
     let active = false;
     let scopeIds = new Set(),
         scopeParents = new Map();
-    function index() {
+    function index(opening=false) {
         outputs = new Map();
         const children = new Map(),
             latest = new Map(),
@@ -193,12 +226,14 @@ const Timeline = (() => {
         const roots = [...buildRows.values()]
             .filter((b) => rootReleases.has(b.release) || scope === "build/" + b.id)
             .map((b) => b.id);
-        scopeIds = new Set(roots);
-        for (const id of scopeIds) {
-            for (const child of children.get(id) || []) {
-                scopeIds.add(child);
+        const downstream = roots=>{
+            const ids = new Set(roots);
+            for (const id of ids) {
+                for (const child of children.get(id) || []) { ids.add(child); }
             }
-        }
+            return ids;
+        };
+        scopeIds = downstream(roots);
 
         rows = [...scopeIds].map((id) => buildRows.get(id)).filter(Boolean);
         active = rows.some((b) => !terminal.has(b.state));
@@ -221,6 +256,14 @@ const Timeline = (() => {
         }
         bars = [...occupied.values()];
         bars.sort((a, b) => a.start - b.start || a.id - b.id);
+        let waveRows = rows;
+        if (opening && scope==="overview") {
+            waveRows = buildRows.values();
+        } else if (opening && scope.startsWith("repository/") && windowValue!=="all") {
+            const own = [...buildRows.values()].filter(b=>scope==="repository/"+b.repo);
+            waveRows = [...downstream(own.map(b=>b.id))].map(id=>buildRows.get(id));
+        }
+        return waveRows;
     }
     function groupRows() {
         const by=new Map(), links=new Map(), groupOf=new Map();
@@ -546,9 +589,23 @@ const Timeline = (() => {
         }
         path += " H" + w + " V34 Z";
         attribute(axis,"viewBox", "0 0 " + w + " 34");
+        const duration = Math.max(1, upper-lower);
+        $("zoom-thumb").style.left = 100*(left-lower)/duration+"%";
+        $("zoom-thumb").style.width = Math.min(100,100*(right-left)/duration)+"%";
         if (!axis.firstChild) {
             axis.append(svg("path",{fill:"var(--build)","fill-opacity":.25}),svg("g"),
-                svg("line",{id:"tcur",y1:0,y2:34,stroke:"var(--ink)","stroke-width":2}));
+                svg("g",{id:"history-start"}),svg("line",{id:"tcur",y1:0,y2:34,stroke:"var(--ink)","stroke-width":2}));
+            $("history-start").append(svg("line",{y1:0,y2:34,stroke:"var(--mute)","stroke-dasharray":"2 2"}),
+                svg("text",{y:12,"font-size":10,fill:"var(--mute)"},"Build-state history starts here"),
+                svg("title",{},"Build-state history starts here"));
+        }
+        const marker=$("history-start");
+        marker.style.display=stateStart>=left && stateStart<=right ? "" : "none";
+        if (!marker.style.display) {
+            const nearEnd=x(stateStart)>w/2;
+            attribute(marker,"transform","translate("+Math.min(w-1,Math.max(1,x(stateStart)))+",0)");
+            attribute(marker.children[1],"text-anchor",nearEnd ? "end" : "start");
+            attribute(marker.children[1],"x",nearEnd ? -4 : 4);
         }
         attribute(axis.firstChild,"d",path);
         syncRows(axis.children[1],[...publications.values()].filter(p=>x(p.completed_at ?? asOf)>x(p.dispatched_at)),
@@ -625,7 +682,92 @@ const Timeline = (() => {
             }
             if (!failed || item!==root) { groups.get(label).push({key:item.id,item,child:true}); }
         }
+        for (const members of groups.values()) {
+            members[0].members=members.flatMap(entry=>entry.item ? [entry.item] : []);
+        }
         return [...groups.values()].flat();
+    }
+    const pageSelections = new Map();
+    function attentionList(entries,t,page,states) {
+        const route = location.hash.split("?")[0], list = $("attRows");
+        if (!pageSelections.has(route)) { pageSelections.set(route,{pairs:new Map(),anchor:null}); }
+        const selection = pageSelections.get(route), pairs = selection.pairs;
+        const eligible = new Map();
+        const revision = page==="build" && Number(splitRoute()[4]);
+        for (const {item} of entries) {
+            if (item && byId.get(item.id)?.actions.includes("acknowledge") && (!revision || item.revision===revision)) {
+                eligible.set(item.id,item.changes.at(-1)?.id);
+            }
+        }
+        if (live) {
+            for (const id of pairs.keys()) { if (!eligible.has(id)) { pairs.delete(id); } }
+            if (!eligible.has(selection.anchor)) { selection.anchor=null; }
+        }
+        function choose(ids,toggle,extend) {
+            if (live && ids.length) {
+                let targets=ids;
+                if (extend && selection.anchor) {
+                    const order=[...eligible.keys()], a=order.indexOf(selection.anchor), b=order.indexOf(ids.at(-1));
+                    targets=order.slice(Math.min(a,b),Math.max(a,b)+1);
+                }
+                const remove=toggle && targets.every(id=>pairs.has(id));
+                if (!toggle) { pairs.clear(); }
+                for (const id of targets) {
+                    if (remove) { pairs.delete(id); }
+                    else if (!pairs.has(id)) { pairs.set(id,eligible.get(id)); }
+                }
+                if (!extend) { selection.anchor=ids[0]; }
+                refreshChecks();
+            }
+        }
+        function refreshChecks() {
+            for (const box of list.querySelectorAll("input")) {
+                const selected=box.items.filter(id=>pairs.has(id)).length;
+                box.checked=selected>0 && selected===box.items.length;
+                box.indeterminate=selected>0 && !box.checked;
+                box.disabled=!live || !box.items.length;
+                if (box.dataset.key==="item") { attribute(box.closest(".brow"),"aria-selected",box.checked); }
+            }
+            writeText($("ack-selected"),"Acknowledge selected ("+pairs.size+")");
+            $("ack-selected").disabled=$("select-none").disabled=!live || !pairs.size;
+            $("select-all").disabled=!live || !eligible.size;
+        }
+        $("select-all").onclick=()=>choose([...eligible.keys()],false,false);
+        $("select-none").onclick=()=>{ pairs.clear(); selection.anchor=null; refreshChecks(); };
+        $("ack-selected").onclick=()=>{
+            if (live && pairs.size) {
+                action("acknowledge",{items:[...pairs].map(([item,state_change])=>({item,state_change}))});
+            }
+        };
+        list.onkeydown=e=>{
+            if (live && (e.key==="Escape" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="a"))) {
+                e.preventDefault();
+                $(e.key==="Escape" ? "select-none" : "select-all").click();
+            }
+        };
+        syncRows(list,entries,e=>e.key,()=>container("div",element("span",undefined,"checks"),element("span",undefined,"what"),element("span")),(row,e)=>{
+            const b=e.item, group=e.members, ids=b ? [b.id] : (group || []).map(item=>item.id);
+            row.className=b || group ? "brow fail" : "empty";
+            const label=e.root ? buildFact(e.root.id,e.root.id+(acknowledged(factAt(e.root,t),t) ? " · acknowledged" : "")) : e.label;
+            fields(row.children[1],b ? [buildFact(b.id,(e.child ? "↳ " : "")+b.id),factAt(b,t).reason || states.get(b.id)] : [label]);
+            const checks=[];
+            if (group) { checks.push(["group",group.map(item=>item.id)]); }
+            if (b) { checks.push(["item",[b.id]]); }
+            syncRows(row.firstChild,checks,check=>check[0],()=>element("input"),(box,[kind,items])=>{
+                box.type="checkbox";
+                box.items=items.filter(id=>eligible.has(id));
+                attribute(box,"aria-label","Select "+(kind==="group" ? "group " : "")+(b?.id ?? e.label));
+                box.onclick=event=>choose(box.items,!event.shiftKey,event.shiftKey);
+            });
+            row.onclick=event=>{
+                if (!event.target.closest("a,button,input")) {
+                    choose(ids.filter(id=>eligible.has(id)),event.ctrlKey || event.metaKey,event.shiftKey);
+                    list.focus({preventScroll:true});
+                }
+            };
+            if (!page && b) { attemptActions(row.lastChild,b,t); }
+        });
+        refreshChecks();
     }
     function blockers(t,entity) {
         const held = new Map();
@@ -675,9 +817,11 @@ const Timeline = (() => {
         const dispatchSince=dispatch?.changed_at ? " since "+clock(dispatch.changed_at)+" by "+(dispatch.changed_by ?? "unavailable") : "";
         const paused = dispatch?.paused ? "Dispatch paused"+(dispatchSince || " since unavailable by "+(dispatch.changed_by ?? "unavailable")) : "";
         const dispatchLabel = paused || "Dispatch enabled";
-        let title = page ? key : "Wave running", rest = published+" of "+supported+" published";
+        const allUnknown = unknown>0 && unknown===rows.length;
+        let title = page ? key : "Wave running", rest = allUnknown ? "" : published+" of "+supported+" published";
         if (!page) {
-            if (failures.length) { title=failures.length+(failures.length===1 ? " build failed and needs attention" : " builds failed and need attention"); }
+            if (allUnknown) { title="Build state unknown"; }
+            else if (failures.length) { title=failures.length+(failures.length===1 ? " build failed and needs attention" : " builds failed and need attention"); }
             else if (paused) { title=paused; }
             else if (supported===published) { title="All "+supported+" builds published"; rest="nothing to do"; }
             if (held.length) {
@@ -698,6 +842,11 @@ const Timeline = (() => {
             $("dispatch-measure").title=$("dsum").title=when(dispatch?.changed_at,t,"unavailable",fullClock);
             record(section($("dbody"),"dispatch-state"),[["Dispatch",{...linkFact($("dsum").textContent+" · history",url("dispatch")),title:$("dsum").title}],
                 ["Daemon",{text:"core-ci "+snapshot.daemon_version+" · online since "+clock(snapshot.daemon_started_at),title:fullClock(snapshot.daemon_started_at)}],["Slots",cap]]);
+            if ($("dd").open) {
+                const waves = [...pageHistory.waveEvents.values()].filter(event=>event.at<=t);
+                table(section($("dbody"),"wave-history","Waves"),["Started","Cause"],waves,event=>event.id,event=>[
+                    timeFact(event.at),event.label]);
+            }
         } else if (release) {
             const n = held[0]?.[1].length || 0;
             rest+=" · holds up "+n+" builds";
@@ -758,7 +907,7 @@ const Timeline = (() => {
         if (unknown) {
             const first = rows.filter(b=>!factAt(b,t)).map(b=>b.changes[0]?.at).filter(Number.isFinite);
             restTime=first.length ? Math.min(...first) : null;
-            rest+=" · "+unknown+" unknown (no history before "+when(restTime)+")";
+            rest+=(rest ? " · " : "")+unknown+" unknown (no history before "+when(restTime)+")";
         }
         writeText($("hlText"),title);
         $("hl").className = "hl "+(failures.length ? "act" : (build ? states.get(build.id)==="Published" : supported===published) ? "ok" : "run");
@@ -768,13 +917,7 @@ const Timeline = (() => {
         if (page!=="publication") {
             const entries = attentionGroups(page==="build" ? issues.filter(b=>b===build) : issues,t);
             if (!entries.length) { entries.push({key:"empty",label:page==="build" ? "No failure." : "Nothing needs attention."}); }
-            syncRows($("attention").lastChild,entries,e=>e.key,()=>container("div",element("span",undefined,"what"),element("span"),element("span")),(row,e)=>{
-                const b = e.item, fact = b && factAt(b,t);
-                row.className = b ? "brow fail" : "empty";
-                const label = e.root ? buildFact(e.root.id,e.root.id+(acknowledged(factAt(e.root,t),t) ? " · acknowledged" : "")) : e.label;
-                fields(row.firstChild,b ? [buildFact(b.id,(e.child ? "↳ " : "")+b.id),fact.reason || states.get(b.id)] : [label]);
-                if (!page && b) { attemptActions(row.lastChild,b,t); }
-            });
+            attentionList(entries,t,page,states);
             let relations = [];
             if (!page) {
                 relations = held.map(([id,waiting])=>{
@@ -831,7 +974,7 @@ const Timeline = (() => {
                         writeText(node.lastChild,r.count || "");
                     } else { writeText(node,page ? "None recorded." : "Nothing waits on a dependency."); }
                 });
-            writeText($("gsum"),held.length ? held[0][0].replace("/"," ")+" gates "+held[0][1].length+" waiting builds; per-target readiness on every dependency" : "every dependency of the waiting builds is published");
+            writeText($("gsum"),allUnknown ? unknown+" unknown" : held.length ? held[0][0].replace("/"," ")+" gates "+held[0][1].length+" waiting builds; per-target readiness on every dependency" : "every dependency of the waiting builds is published");
         }
         return plan;
     }
@@ -839,7 +982,7 @@ const Timeline = (() => {
         dirty = false;
         lastDraw = t;
         if (document.activeElement !== $("tl-time")) {
-            $("tl-time").value = utcDate(t);
+            $("tl-time").value = localDate(t);
         }
         $("clock").title=fullClock(t);
         writeText($("clock").firstChild,clock(t)+(live ? " · live" : ""));
@@ -859,7 +1002,9 @@ const Timeline = (() => {
             g.counts = dist;
             const accepted=g.builds.filter(b=>acknowledged(factAt(b,t),t)).length;
             const chain=scope.startsWith("build/");
-            syncRows(g.count,[[chain ? states.get(g.builds[0]?.id) : (dist.Published || 0)+"/"+(g.builds.length-(dist.Unsupported || 0)),""],
+            const progress = dist.unavailable===g.builds.length ? dist.unavailable+" unknown" :
+                chain ? states.get(g.builds[0]?.id) : (dist.Published || 0)+"/"+(g.builds.length-(dist.Unsupported || 0));
+            syncRows(g.count,[[progress,""],
                 ...(!chain && dist.Failed ? [["✕"+dist.Failed,"flag"]] : []),...(!chain && dist.Blocked ? [["⊘"+dist.Blocked,"flag"]] : []),
                 ...(accepted ? [["✓"+accepted,"flag"]] : [])],
                 position,createTag("span"),(node,[value,cls])=>{ writeText(node,value); node.className=cls; });
@@ -870,7 +1015,7 @@ const Timeline = (() => {
                 syncRows(g.bar,pipeline.filter(s=>s!=="Unsupported" && dist[s]),identity,createTag("i"),(seg,state)=>{
                     attribute(seg,"data-state",state);
                     seg.style.flexGrow=dist[state];
-                    seg.style.backgroundColor = ["Waiting","Blocked","unavailable"].includes(state) ? "" : colors[state];
+                    seg.style.backgroundColor = ["Waiting","Blocked"].includes(state) ? "" : colors[state];
                     seg.classList.toggle("faded",Boolean(filter && filter!==state));
                 });
             }
@@ -915,7 +1060,7 @@ const Timeline = (() => {
                     }
                 }
             }
-            writeText(label,edge.pkg+" "+k+"/"+n);
+            writeText(label,edge.pkg+" "+(t<stateStart ? edge.pairs.size+" unknown" : k+"/"+n));
             attribute(line,"class", "edge gate " + (n && n === k ? "open" : k ? "part" : "closed"));
         }
         for (const lane of $("lanes").children) {
@@ -1007,7 +1152,7 @@ const Timeline = (() => {
         live = true;
         const width = right - left;
         asOf = currentTime();
-        upper = active ? Math.max(upper, asOf) : upper;
+        upper = Math.max(upper, asOf);
         cursor = upper;
         range(upper - width, upper, false);
         save({ t: "live", range: [Math.floor(left), Math.ceil(right)].join(",") });
@@ -1035,6 +1180,8 @@ const Timeline = (() => {
     }
     function bind() {
         mounted = true;
+        attribute($("tl-time"),"aria-label","Cursor time ("+browserZone+")");
+        attribute($("since-time"),"aria-label","Since ("+browserZone+")");
         const graphEl = $("gsvg"),
             axis = $("tsvg");
         $("liveTag").onclick = modeLive;
@@ -1046,12 +1193,11 @@ const Timeline = (() => {
             }
         };
         $("dg").ontoggle = ()=>{ if (recording && $("dg").open) { structure(); } };
-        $("first").onclick = () => seek(left);
         $("back").onclick = () => step(-1);
         $("fwd").onclick = () => step(1);
         $("play").onclick = play;
         $("tl-time").onchange = () => {
-            const t = seconds($("tl-time").value);
+            const t = seconds($("tl-time").value, cursor);
             if (Number.isFinite(t)) {
                 if (t < left || t > right) {
                     range(t - (right - left) / 2, t + (right - left) / 2);
@@ -1070,38 +1216,69 @@ const Timeline = (() => {
         $("zfit").onclick = graphEl.ondblclick = fit;
         $("zin").onclick = () => zoom(1.25);
         $("zout").onclick = () => zoom(0.8);
-        axis.ondblclick = ()=>{
+        const navigate = (a,b) => {
             stop();
             live=false;
-            range(lower,upper);
+            range(a,b);
         };
+        const fitTrack = () => navigate(lower,upper);
+        const zoomTrack = (factor,focus) => navigate(focus-(focus-left)/factor, focus+(right-focus)/factor);
+        const startHistory = () => {
+            navigate(lower,lower+right-left);
+            seek(lower);
+        };
+        $("first").onclick = startHistory;
+        axis.ondblclick = fitTrack;
         graphEl.addEventListener("wheel",e=>{
             e.preventDefault();
             const p=point(graphEl,e);
             zoomGraph(Math.exp(-e.deltaY*.0015),p.x,p.y);
         },{passive:false});
         axis.addEventListener("wheel",e=>{
-            e.preventDefault();
-            stop();
-            live=false;
-            const width=right-left;
-            if (e.shiftKey) {
-                const dt=(e.deltaY || e.deltaX)*width/axis.clientWidth;
-                range(left+dt,right+dt);
-            } else {
-                const focus=timeUnderPointer(axis,e);
-                const factor=Math.exp(Math.max(-1,Math.min(1,-e.deltaY*.002)));
-                range(focus-(focus-left)/factor,focus+(right-focus)/factor);
+            const zooming=e.ctrlKey || e.metaKey;
+            if (zooming || e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)) {
+                e.preventDefault();
+                const units=e.deltaMode===1 ? 16 : e.deltaMode===2 ? axis.clientWidth : 1;
+                if (zooming) {
+                    zoomTrack(Math.exp(Math.max(-1,Math.min(1,-e.deltaY*units*.002))),timeUnderPointer(axis,e));
+                } else {
+                    const delta=(e.deltaX || e.deltaY)*units*(right-left)/axis.clientWidth;
+                    navigate(left+delta,right+delta);
+                }
             }
         },{passive:false});
-        axis.onpointerdown=e=>{
-            axis.setPointerCapture(e.pointerId);
-            scrub(axis,e);
-        };
-        axis.onpointermove=e=>{
-            axis.parentElement.title=fullClock(left)+" – "+fullClock(right)+" · "+fullClock(timeUnderPointer(axis,e));
-            if (axis.hasPointerCapture(e.pointerId)) { scrub(axis,e); }
-        };
+        let gesture;
+        const bar=$("zoom-bar");
+        for (const host of [axis,bar]) {
+            host.onpointerdown=e=>{
+                if (e.button===0 && (host===axis || $("zoom-thumb").contains(e.target))) {
+                    host.setPointerCapture(e.pointerId);
+                    gesture={x:e.clientX,y:e.clientY,left,right,drag:false,edge:e.target.dataset.edge,scrub:e.target.id==="tcur"};
+                }
+            };
+            host.onpointermove=e=>{
+                if (host===axis) {
+                    axis.parentElement.title=fullClock(left)+" – "+fullClock(right)+" · "+fullClock(timeUnderPointer(axis,e));
+                }
+                if (gesture && host.hasPointerCapture(e.pointerId)) {
+                    const dx=e.clientX-gesture.x;
+                    gesture.drag ||= Math.hypot(dx,e.clientY-gesture.y)>=4;
+                    if (gesture.scrub) { scrub(axis,e); }
+                    else if (gesture.drag) {
+                        const span=host===bar ? upper-lower : gesture.left-gesture.right;
+                        const delta=dx*span/host.clientWidth;
+                        if (gesture.edge==="start") { navigate(Math.max(lower,Math.min(gesture.right-1,gesture.left+delta)),gesture.right); }
+                        else if (gesture.edge==="end") { navigate(gesture.left,Math.min(upper,Math.max(gesture.left+1,gesture.right+delta))); }
+                        else { navigate(gesture.left+delta,gesture.right+delta); }
+                    }
+                }
+            };
+            host.onpointerup=e=>{
+                if (gesture && host===axis && !gesture.drag) { scrub(axis,e); }
+                gesture=null;
+            };
+            host.onlostpointercapture=host.onpointercancel=()=>{ gesture=null; };
+        }
         let origin;
         graphEl.onpointerdown=e=>{
             origin={x:e.clientX,y:e.clientY,g:{...graph}};
@@ -1134,10 +1311,13 @@ const Timeline = (() => {
             const choice = $("window-choice").value;
             $("since-time").hidden = choice !== "since";
             if (choice === "since" && !$("since-time").value) {
-                $("since-time").value = utcDate(asOf - 7 * 86400);
+                $("since-time").value = localDate(asOf - 7 * 86400);
             }
-            save({ window: choice === "since" ? seconds($("since-time").value) : choice, range: null, t: null });
-            open(scope);
+            const since = seconds($("since-time").value, Number(windowValue));
+            if (choice !== "since" || Number.isFinite(since)) {
+                save({ window: choice === "since" ? since : choice, range: null, t: null });
+                open(scope);
+            }
         };
         $("window-choice").onchange = $("since-time").onchange = windowChanged;
         window.addEventListener("keydown", (e) => {
@@ -1150,15 +1330,20 @@ const Timeline = (() => {
                 !e.ctrlKey &&
                 !e.metaKey
             ) {
+                const keyZoom = factor => {
+                    if ($("dg").matches(":hover, :focus-within")) { zoom(factor); }
+                    else { zoomTrack(factor,cursor); }
+                };
                 const keys = {
                     ArrowLeft: () => step(-1),
                     ArrowRight: () => step(1),
                     " ": play,
-                    Home: () => seek(left),
+                    Home: startHistory,
+                    Z: () => { if (e.shiftKey) { fitTrack(); } },
                     End: modeLive,
-                    "+": () => zoom(1.25),
-                    "=": () => zoom(1.25),
-                    "-": () => zoom(0.8),
+                    "+": () => keyZoom(1.25),
+                    "=": () => keyZoom(1.25),
+                    "-": () => keyZoom(0.8),
                     0: fit,
                 };
                 if (keys[e.key]) {
@@ -1217,11 +1402,51 @@ const Timeline = (() => {
             structure(true);
         }
     }
+    function openingWave(waveRows) {
+        let latest, firstRunning = Infinity;
+        const include = (id,end,running)=>{
+            const at = rowStore.tables.wave_events.get(id).at;
+            if (!latest || at>latest.at || (at===latest.at && id>latest.id)) {
+                latest = {id,at,end:at,running:false};
+            }
+            if (latest.id===id) { latest.end = Math.max(latest.end,end ?? at); }
+            if (running) { firstRunning = Math.min(firstRunning,at); }
+        };
+        const admitted = new Set(releases.map(r=>r.release_id));
+        for (const r of releaseRows.values()) {
+            if (scope==="repository/"+r.repository) { admitted.add(r.release_id); }
+        }
+        for (const event of rowStore.tables.wave_events.values()) {
+            if (scope==="overview" || admitted.has(event.release_id)) {
+                include(event.id,null,false);
+            }
+        }
+        const writers = new Map();
+        // Include writer retries up to the first successful publication of this attempt.
+        for (const p of [...publications.values()].sort((a,b)=>a.number-b.number || b.attempt-a.attempt)) {
+            for (const entry of p.plan) {
+                const previous = writers.get(entry.attempt);
+                if (!previous || (previous.job.number!==p.number && previous.result!=="published")) {
+                    writers.set(entry.attempt,{job:p,result:entry.result});
+                }
+            }
+        }
+        for (const build of waveRows) {
+            if (build.pending_event_id) { include(build.pending_event_id,null,false); }
+            for (const attempt of build.attempts) {
+                const writer = writers.get(attempt.id)?.job;
+                const end = writer?.settled_at ?? writer?.completed_at ?? attempt.completed_at;
+                const running = [attempt,writer].some(job=>job && ["dispatched","claimed"].includes(job.run_state));
+                for (const id of attempt.waves) { include(id,end,running); }
+            }
+        }
+        return Number.isFinite(firstRunning) ? {at:firstRunning,end:upper,running:true} : latest;
+    }
     function show(w) {
         loadHistory(pageHistory);
         cap=snapshot.capacity;
         asOf=snapshot.generated_at;
-        index();
+        const wave = openingWave(index(true));
         const t = parameter("t"),
             view = parameter("range")?.split(",").map(Number),
             g = parameter("graph")?.split(",").map(Number);
@@ -1235,12 +1460,19 @@ const Timeline = (() => {
         try { speed = sessionStorage.getItem("speed/"+scope) || speed; } catch { /* Session storage may be disabled. */ }
         $("speed").value = ["1","10","100","1000","10000"].includes(speed) ? speed : "1000";
         graph = g?.length === 3 && g.every(Number.isFinite) ? { k: g[0], x: g[1], y: g[2] } : { k: 1, x: 0, y: 0 };
-        live = t === "live" || (!t && active);
-        left = lower;
-        right = Math.max(lower + 1, upper);
+        live = t === "live" || (!t && (wave?.running ?? active));
+        if (live) { upper = Math.max(upper,currentTime()); }
+        left = wave?.at ?? lower;
+        right = Math.max(left + 1, live ? upper : wave?.end ?? upper);
         if (view?.length === 2 && view.every(Number.isFinite) && view[0] < view[1]) {
             left = Math.max(lower, Math.min(upper, view[0]));
-            right = Math.max(left + 1, Math.min(right, view[1]));
+            right = Math.max(left + 1, Math.min(upper, view[1]));
+        }
+        const sharedCursor = t==null ? NaN : Number(t);
+        if (!view && Number.isFinite(sharedCursor) && (sharedCursor<left || sharedCursor>right)) {
+            const span = right-left;
+            left = Math.max(lower,Math.min(sharedCursor,upper-span));
+            right = left+span;
         }
         if (live && right < upper) {
             left += upper - right;
@@ -1250,7 +1482,7 @@ const Timeline = (() => {
         $("window-choice").value = ["all", "active"].includes(w) ? w : "since";
         $("since-time").hidden = $("window-choice").value !== "since";
         if (!$("since-time").hidden) {
-            $("since-time").value = utcDate(Number(w));
+            $("since-time").value = localDate(Number(w));
         }
 
         $("timeline-notice").textContent = rows.length ? "" : "No builds in this window.";
@@ -1303,6 +1535,7 @@ const Timeline = (() => {
             recording = false;
             pendingHistory=null;
             selection = null;
+            for (const id of ["ack-selected","select-all","select-none"]) { $(id).disabled=true; }
             const host = $("timeline");
             host.hidden = !scope;
             if (!scope) {
@@ -1314,7 +1547,7 @@ const Timeline = (() => {
         }
     }
     function tick() {
-        if (recording && live && active && rows.length) {
+        if (recording && live && (rows.length || bars.length)) {
             const t = currentTime(),
                 dt = t - upper;
             if (dt > 0) {

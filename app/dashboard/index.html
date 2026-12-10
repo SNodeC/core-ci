@@ -24,7 +24,7 @@
 </section>
 
 <div class="wrap">
-  <section class="box" id="attention" aria-label="Needs attention"><h2>Needs attention</h2><div class="rows2" id="attRows"></div></section>
+  <section class="box" id="attention" aria-label="Needs attention"><h2>Needs attention</h2><div class="selection-tools"><button id="select-all">Select all</button><button id="select-none">None</button><button id="ack-selected">Acknowledge selected (0)</button></div><div class="rows2" id="attRows" tabindex="0" aria-label="Build selection"></div></section>
   <section class="box" id="relations" aria-label="Relations"><h2 id="relTitle">What holds the wave up</h2><div class="rows3" id="relRows"></div>
     <details id="dg" class="inner"><summary><span class="t">Dependency graph</span><span class="s" id="gsum"></span></summary>
       <div id="graph"><div class="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit">Fit</button></div><svg id="gsvg"></svg></div>
@@ -40,12 +40,13 @@
       <button id="fwd" title="Next event (→)"><svg viewBox="0 0 16 16"><path d="M4 2v12l9-6z"/></svg></button>
       <span class="mode"><span id="liveTag" class="ctlbox on" title="Showing the live state">Live</span><select id="speed" class="ctlbox" aria-label="Playback speed" title="Playback speed relative to real time; drag to the end of the timeline or press End to return to live"><option value="live">Live</option><option value="1">×1</option><option value="10">×10</option><option value="100">×100</option><option value="1000">×1000</option><option value="10000">×10000</option></select></span>
     </div>
-    <div class="track" id="track"><svg preserveAspectRatio="none" id="tsvg" aria-label="Slot use over time; drag to move the cursor"></svg></div>
-    <span class="clock num" id="clock" title="Edit cursor time (UTC)"><span></span><input aria-label="Cursor time (UTC)" type="datetime-local" step="1" id="tl-time"></span>
+    <div id="track"><div class="track"><svg preserveAspectRatio="none" id="tsvg" aria-label="Slot use over time; drag to pan, drag the cursor to scrub"></svg></div>
+      <div id="zoom-bar" aria-label="Timeline visible range"><div id="zoom-thumb"><span data-edge="start" title="Zoom start"></span><span data-edge="end" title="Zoom end"></span></div></div></div>
+    <span class="clock num" id="clock" title="Edit cursor time (local time)"><span></span><input aria-label="Cursor time (local time)" type="datetime-local" step="1" id="tl-time"></span>
   </div>
 
   <div class="gridbox" id="gridbox">
-    <table class="grid" id="tl-matrix"><colgroup><col style="width:168px"><col style="width:96px"><col style="width:660px"></colgroup><thead><tr><th class="name" id="gname"><span id="scope-label">Repository · release</span><span id="timeline-window"><select id="window-choice" aria-label="Window"><option value="active">Active and last 7 days</option><option value="all">All</option><option value="since">Since …</option></select><input id="since-time" type="datetime-local" step="1" aria-label="Since (UTC)" hidden></span></th><th id="gcount">Published</th><th id="ghead"></th></tr></thead><tbody id="gbody"></tbody></table>
+    <table class="grid" id="tl-matrix"><colgroup><col style="width:168px"><col style="width:96px"><col style="width:660px"></colgroup><thead><tr><th class="name" id="gname"><span id="scope-label">Repository · release</span><span id="timeline-window"><select id="window-choice" aria-label="Window"><option value="active">Active and last 7 days</option><option value="all">All</option><option value="since">Since …</option></select><input id="since-time" type="datetime-local" step="1" aria-label="Since (local time)" hidden></span></th><th id="gcount">Published</th><th id="ghead"></th></tr></thead><tbody id="gbody"></tbody></table>
   </div>
 
   </section>

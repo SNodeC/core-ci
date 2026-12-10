@@ -65,6 +65,9 @@ namespace coreci {
                                  T<Timing>,
                                  T<Artifact>,
                                  T<Seed>,
+                                 T<WaveEvent>,
+                                 T<WaveTarget>,
+                                 T<WaveRegistration>,
                                  T<Item>,
                                  T<Request>,
                                  T<Publication>,
@@ -326,7 +329,6 @@ namespace coreci {
         const State& base;
         Relations<Edits> edits;
         Catalog catalog;
-        std::set<Id> registrationChanges;
         std::map<Id, Declaration> declarations;
         const Declaration& declaration(Id id) const {
             auto staged = declarations.find(id);

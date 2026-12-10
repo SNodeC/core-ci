@@ -18,6 +18,7 @@ namespace coreci {
         std::string text;
         Time deadline = std::numeric_limits<Time>::max();
         std::vector<Id> fencedRuns{};
+        Json details{};
     };
     std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);
@@ -30,7 +31,7 @@ namespace coreci {
     struct TimelineWindow {
         std::set<Id> releases, items, attempts, blockerHistory;
         Time first{}, last{}, writerSince = std::numeric_limits<Time>::max();
-        bool all{};
+        bool all{}, windowedTrack{};
     };
     TimelineWindow timelineWindow(const State&, const Text& scope, const Text& window, Time now);
     constexpr Time retentionWindow = 7 * 86400;
@@ -61,6 +62,10 @@ namespace coreci {
         std::vector<RetiredOutput> retired;
         explicit Report(const Json& wire);
     };
+    struct LoadedDeclarations {
+        Text catalogCommit;
+        Json catalog = Json::object(), declarations = Json::object(), releases = Json::array();
+    };
     struct AdmissionSources {
         Text scan = "reconcile";
         std::map<std::pair<Text, Text>, Text> tags;
@@ -71,8 +76,7 @@ namespace coreci {
         const Options& options() const;
         Result
         admit(Changes&, const std::string& repo, const std::string& tag, const std::string& commit, const Text& source = "reconcile") const;
-        Result declarations(
-            Changes&, const Json& catalog, const Json& declarations, const Json& releases, const AdmissionSources& sources = {}) const;
+        Result declarations(Changes&, const LoadedDeclarations& loaded, const AdmissionSources& sources = {}) const;
         Result action(Changes&, const std::string& action, const Json& body, const Text& login = {}) const;
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;

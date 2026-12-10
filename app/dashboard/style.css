@@ -48,6 +48,12 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 /* attention + bottlenecks: fixed three-row reserve */
 .box{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
 .box h2{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin:0;padding:8px 12px 4px}
+.selection-tools{display:flex;align-items:center;gap:6px;height:30px;padding:0 12px}
+.selection-tools button{font:inherit;font-variant-numeric:tabular-nums}
+#attRows .brow{grid-template-columns:38px minmax(0,1fr) auto}
+#attRows .checks{display:flex;align-items:center;gap:2px}
+#attRows input{margin:0;width:16px;height:16px}
+#attRows [aria-selected=true]{background:var(--panel)}
 .rows3{height:84px;overflow:auto;scrollbar-gutter:stable;padding:0 12px 6px}
 .brow{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:12px;align-items:center;height:26px;border-top:1px solid var(--rule)}
 .brow:first-child{border-top:0}
@@ -67,6 +73,10 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .ctl .ctlbox.on{border-color:var(--build);color:var(--build);font-weight:600;justify-content:center}
 .ctl .mode{display:inline-flex}.ctl [hidden]{display:none}
 .track{position:relative;height:34px;cursor:ew-resize;touch-action:none;border-radius:5px;background:var(--panel);overflow:hidden}
+#zoom-bar{position:relative;height:12px;margin-top:2px;background:var(--panel);border-radius:4px;touch-action:none}
+#zoom-thumb{position:absolute;height:100%;display:flex;justify-content:space-between;border:1px solid var(--wait);background:var(--rule);border-radius:4px;cursor:grab}
+#zoom-thumb span{width:7px;max-width:45%;background:var(--wait);border-radius:3px;cursor:ew-resize}
+#tcur{cursor:ew-resize}
 .track svg{position:absolute;inset:0;width:100%;height:100%}
 .clock{font-size:14px;font-weight:600;min-width:13ch;text-align:right}
 .ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;margin:0 0 10px;padding-left:calc(var(--ctlw,0px))}

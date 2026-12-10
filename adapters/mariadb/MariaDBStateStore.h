@@ -21,7 +21,8 @@ namespace coreci::mariadb {
 
     private:
         void execute(const std::string& sql, std::function<void()> done);
-        void createSchema(std::size_t index, std::function<void()> done);
+        bool hasTables(unsigned version) const;
+        void createSchema(std::size_t index, std::function<void()> done, std::size_t limit = std::string_view::npos);
         void lockWriter(std::function<void()> done);
         void load(std::function<void(std::shared_ptr<State>)> done);
         void migrate(const Text& version, std::function<void(std::shared_ptr<State>)> done);

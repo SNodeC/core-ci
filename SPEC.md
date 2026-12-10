@@ -210,6 +210,34 @@ wrong and keep their state and count, marked as acknowledged. Existing attempt
 acknowledgements remain recorded and visible in history; an upgrade turns an
 acknowledgement of an item's current failed attempt into an acknowledgement of its
 current state record with the same time and operator.
+Owner amendment (10 December 2026, local time and Timeline track): The dashboard
+shows every time in the browser's local time zone and names that zone; the time control
+and its inputs use it too. MariaDB, the stream, the REST endpoints and shared URLs keep
+UTC epoch seconds. The Timeline track spans from the start of the recorded history to
+the end of the shown history and stretches and shrinks with a scroll-zoom bar: dragging
+its thumb scrolls, dragging its ends zooms. The plain vertical wheel scrolls the page;
+horizontal swipes and Shift+wheel scroll the track; pinch and Ctrl or Cmd+wheel zoom
+around the pointer; click-drag pans; a click sets the cursor; double-click or Shift+Z
+fits the whole history; End returns to Live. The track marks where recorded build-state
+history starts; before it, counts read unknown and never count as failed or waiting.
+Owner amendment (10 December 2026, acknowledging several builds): What is wrong
+supports selecting items like a file browser: a checkbox per item and per root group,
+click to select one, Ctrl or Cmd+click to toggle, Shift+click for a range, select all and
+none. Acknowledge selected acknowledges each selected item's current state record in one
+commit; an item whose state changed meanwhile is skipped and reported. Live updates keep
+the selection; items that leave the list leave the selection.
+Owner amendment (10 December 2026, waves): Take-on records each request's cause:
+the event that started it (a release admission, a catalog or target change, or a
+publication that rejected a served artifact or found an ever-published artifact
+expired, forcing a new revision), or a refresh, for which frozen_bindings marks the bound outputs whose new binding triggered
+it. A wave is one starting event plus every request caused by it transitively through
+triggering outputs. Waves may overlap; a build shared by several waves belongs to each
+and counts once in combined totals. Requests recorded before this amendment have an
+unknown cause. The Timeline track opens on the current wave, or on the most recent
+wave when the runners are idle.
+Each starting event records its kind explicitly. A catalog or registration change
+records the catalog revision it was read from (the Packages commit) and which
+targets or repository registrations changed, so every wave names its exact cause.
 
 ---
 
@@ -745,10 +773,12 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 8,930
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 9,337
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
-grouping and the logo; any further growth needs a new owner decision). The index audit is recorded in PR #105.
+grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,
+bulk acknowledgement, waves and catalog provenance; any further growth needs a new
+owner decision). The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

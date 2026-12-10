@@ -12,7 +12,8 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
 ROWS = {
     "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
     "releases": "Release", "passes": "Pass", "documents": "Document", "attempts": "Attempt",
-    "state_acknowledgements": "StateAcknowledgement",
+    "state_acknowledgements": "StateAcknowledgement", "wave_events": "WaveEvent",
+    "wave_event_targets": "WaveTarget", "wave_event_registrations": "WaveRegistration",
     "writer_state_changes": "WriterStateChange", "prerequisite_selections": "Selection",
     "item_state_changes": "ItemStateChange", "availability_changes": "AvailabilityChange", "attempt_actions": "AttemptAction", "attempt_timings": "Timing", "artifact_splits": "Artifact", "revision_seeds": "Seed", "items": "Item",
     "requests": "Request", "publications": "Publication", "rollback_points": "Point", "restores": "Restore",
@@ -57,6 +58,8 @@ def generate(sql):
                     primary.append(field)
                 if kind.startswith("ENUM"):
                     cpp = ROWS[name] + "Status" if field == "status" else ENUMS[field]
+                    if name == "wave_events" and field == "kind":
+                        cpp = "WaveKind"
                     labels = re.findall(r"'([^']*)'", kind)
                     result += [f"enum class {cpp} {{ {', '.join(x.title().replace(' ', '') or 'None' for x in labels)} }};",
                                f"template<> struct Labels<{cpp}> {{ static constexpr std::string_view values[] = "
