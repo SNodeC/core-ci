@@ -271,7 +271,8 @@ namespace coreci::app {
                 req->getAttribute<UserContext>([&](const auto& user) {
                     stream->user = user;
                 });
-                const auto token = req->get("Last-Event-ID");
+                const auto& header = req->get("Last-Event-ID");
+                const auto& token = header.empty() ? req->query("resume") : header;
                 if (token.starts_with(run + ":")) {
                     const auto end = token.data() + token.size();
                     Id requested{};

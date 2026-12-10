@@ -184,10 +184,15 @@ function timelineScope() {
     const length = {repository:1, release:2, build:3, publication:0}[page];
     return !page ? "overview" : length == null ? "" : [page, ...parts.slice(0, length)].join("/");
 }
-function connect() {
+function appliedToken() {
+    return snapshot && snapshot.run+":"+snapshot.version;
+}
+function connect(resume) {
     setConnection(events ? "Reconnecting…" : "Connecting");
     events?.close();
-    events = new EventSource("/events?"+new URLSearchParams({window:new URL(location.href).searchParams.get("window") || "active",scope:timelineScope()}));
+    const query=new URLSearchParams({window:new URL(location.href).searchParams.get("window") || "active",scope:timelineScope()});
+    if (resume) { query.set("resume",resume); }
+    events = new EventSource("/events?"+query);
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
     events.onerror = () => setConnection("Reconnecting…");
@@ -417,4 +422,4 @@ $("reconcile").onclick = () => action("reconcile",{});
 $("admit").onsubmit = event => { event.preventDefault(); action("admit-tag",{repo:splitRoute()[1],tag:new FormData(event.currentTarget).get("tag")}); };
 setInterval(tick,1000);
 window.onpagehide = () => events?.close();
-window.onpageshow = connect;
+window.onpageshow = event => connect(event.persisted && appliedToken());
