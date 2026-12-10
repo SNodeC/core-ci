@@ -619,7 +619,8 @@ def check_dashboard_guidance(build):
         assert fx.webhook('owner/a') == 200
         run, dispatch = fx.dispatches.get(timeout=12)
         owner = claim(fx, run, dispatch)
-        fx.advance(130)
+        previous_duration = 60  # A successful run, within the fixture's 120-second execution deadline.
+        fx.advance(previous_duration)
         report = fx.callback(dispatch, 'report', **owner, status='finished', outcome='built', artifact_id=11,
                              artifact_digest='a' * 64, inventory=native_inventory(fx, dispatch))
         assert report.status == 200, (report.status, report.read())
@@ -631,6 +632,7 @@ def check_dashboard_guidance(build):
         publisher, publication = fx.dispatches.get(timeout=12)
         assert fx.callback(publication, 'report', **publication_fields(fx, publication, publisher)).status == 200
         assert eventually(lambda: not fx.status()['slots'] and item_state(fx, dispatch) == 'published')
+        assert run not in fx.cancellations
         last = snapshot(fx)['last_publication']
         assert last['id'] == 1 and ' · publication 1 · ' in publication['title'] and last['at'] > 0
         assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
@@ -662,7 +664,7 @@ def check_dashboard_guidance(build):
         queued = sorted((i for i in model['items'].values() if i['stage'] == 'queued'), key=lambda i: (i['release_id'],i['item_id']))
         assert [i['id'] for i in queued] == ['a/1.2.0/t1', 'a/1.3.0/t1']
         pending = next((first for first in model['slots'] if first and first['item'] == 'a/1.1.0/t1'))
-        assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= 130
+        assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= previous_duration
         owner = claim(fx, run, dispatch)
         fx.advance(37)
         assert fx.post('/api/reconcile', {})[0] == 200
@@ -741,7 +743,7 @@ def check_dashboard_guidance(build):
 
 def check_titles(build, names, omitted):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
-            fixture(build, small=True, virtual_clock=True, coreci_options={"github_slots": "10", "batch-delay": "40"}) as fx:
+            fixture(build, small=True, coreci_options={"github_slots": "10", "batch-delay": "0"}) as fx:
         fx.catalog["distribution_labels"] = {"test": "Test Linux"}
         fx.registry["repositories"] = ["owner/"+name for name in names]
         for name in names:
@@ -749,22 +751,22 @@ def check_titles(build, names, omitted):
             fx.sources[repo] = dict(fx.sources["owner/a"], package=name, depends_on=[],targets=["t1","t2"] if name=="beta" else ["t1"])
             fx.tags[repo] = {"v1.0.0": "a"*40}
         fx.ready()
-        completed = []
-        for _ in range(len(names)+1):
-            run, request = fx.dispatches.get(timeout=12)
+        builds = [fx.dispatches.get(timeout=12) for _ in range(len(names) + 1)]
+        assert fx.request("/").status == 200
+        # The title describes one publication containing all these builds.
+        assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+        for run, request in builds:
             wire = fx.plan(request)
             name = wire["repository"].split("/")[1]
             assert request["title"] == f"Build package · {name} 1.0.0 · Test Linux stable · test · attempt 1"
             finish_build(fx,run,request)
-            completed.append(request)
-        assert eventually(lambda: all(item_state(fx,r)=="built" for r in completed))
-        assert fx.request("/").status == 200
-        fx.advance(45)
-        assert fx.post("/api/reconcile",{})[0] == 200
+        assert all(item_state(fx, request) == "built" for _, request in builds)
+        assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
         _, publication = fx.dispatches.get(timeout=12)
         plan = fx.plan(publication)["items"]
-        items = [(row["repository"], row["item"]) for row in plan]
-        assert {repo for repo, _ in items} == set(fx.registry["repositories"]) and len(items) == len(names)+1, items
+        items = [(row["repository"], row["target"]["id"]) for row in plan]
+        expected = [(repo, target) for repo in fx.registry["repositories"] for target in fx.sources[repo]["targets"]]
+        assert sorted(items) == sorted(expected), [(row["item"], item) for row, item in zip(plan, items, strict=True)]
         title = publication["title"]
         assert title.startswith("Publish packages · publication 1 · ") and title.endswith(" · attempt 1")
         shown = [name for name in names if name+" 1.0.0" in title]
