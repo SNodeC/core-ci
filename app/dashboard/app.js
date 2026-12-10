@@ -175,8 +175,7 @@ function operations(delta) {
 function setConnection(label, reason = "") {
     const status = $("connection");
     if (status.textContent !== label) { status.textContent = label; }
-    status.toggleAttribute("data-live",label==="Live");
-    document.body.classList.toggle("stale",label === "Reconnecting…");
+    status.dataset.state = label;
     status.title = reason || label;
 }
 function timelineScope() {
@@ -201,7 +200,7 @@ function connect(resume) {
     });
     events.onerror = event => {
         if (event.target.readyState === EventSource.CLOSED) {
-            setConnection("Disconnected · ");
+            setConnection("Disconnected");
             const link=anchor("Reconnect",location.href);
             link.onclick = event => {
                 if (location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
@@ -209,7 +208,7 @@ function connect(resume) {
                     location.reload();
                 }
             };
-            $("connection").append(link);
+            $("connection").append(" · ",link);
         } else { setConnection("Reconnecting…"); }
     };
 }
@@ -405,7 +404,7 @@ function receive(event) {
             Object.assign(snapshot,metadata);
             Object.assign(snapshot.actions,actions);
         }
-        if (initial || !document.body.classList.contains("stale")) { showAppliedStatus(); }
+        if (initial || $("connection").dataset.state !== "Reconnecting…") { showAppliedStatus(); }
         if (initial) {
             cancelAnimationFrame(renderFrame);
             renderFrame=0;
