@@ -877,26 +877,31 @@ def check_dispatch(build, failure):
             assert fx.plan_bytes(original) == original_bytes
 
 
-def check_claimed_cancellation(build):
+def check_claimed_cancellation(build, observe_first):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
-        with fixture(build, small=True, coreci_options={"execution-deadline": "4"}) as fx:
+        with fixture(build, small=True, virtual_clock=True) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
-            fx.hold_cancellation = True
+            fx.hold_cancellation = not observe_first
             fx.ready()
             assert fx.webhook("owner/a") == 200
             run, values = fx.dispatches.get(timeout=10)
             facts = dict(attempt=1, run_id=run, run_attempt=1)
             assert fx.callback(values, "claim", **facts).status == 200
             fx.runs[run]["status"] = "in_progress"
+            fx.advance(121)  # Cross the fixture's 120-second execution deadline.
             assert eventually(lambda: run in fx.cancellations)
-            assert fx.callback(values, "report", **facts, status="finished", outcome="failed", reason="cancelled").status == 200
+            if observe_first:
+                assert eventually(lambda: item_state(fx, values) == "failed")
+            response = fx.callback(values, "report", **facts, status="finished", outcome="failed", reason="cancelled")
+            received = (response.status, response.read())
+            assert received == ((409, b"late final report") if observe_first else (200, b"")), received
             assert item_state(fx, values) == "failed"
             assert fx.status()["reservations"]["running"] == 0
             fx.runs[run].update(status="completed", conclusion="cancelled")
             assert eventually(lambda: item_state(fx, values) == "failed")
             before = fx.status()
             item = before["items"][0]
-            assert item["reason"] == "cancelled"
+            assert item["reason"] == ("run ended without final report" if observe_first else "cancelled")
             assert before["reservations"]["running"] == 0
             fx.runs[run].update(status="in_progress", conclusion=None, run_attempt=2)
             assert fx.callback(values, "claim", **dict(facts, run_attempt=2)).status == 409
@@ -1533,7 +1538,8 @@ if __name__ == "__main__":
     elif mode in failures:
         check_dispatch(build, failures[mode])
     elif mode == "Http_Claimed_Cancel":
-        check_claimed_cancellation(build)
+        for observe_first in (False, True):
+            check_claimed_cancellation(build, observe_first)
     elif mode.startswith("Http_Kill_"):
         check_hard_restart(build, mode.removeprefix("Http_Kill_").lower())
     elif mode == "Http_Pagination":
