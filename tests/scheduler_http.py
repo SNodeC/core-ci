@@ -760,7 +760,14 @@ def check_titles(build, names, omitted):
             name = wire["repository"].split("/")[1]
             assert request["title"] == f"Build package · {name} 1.0.0 · Test Linux stable · test · attempt 1"
             finish_build(fx,run,request)
-        assert all(item_state(fx, request) == "built" for _, request in builds)
+        requests = {request["request_id"] for _, request in builds}
+
+        def eligible_batch():
+            status = fx.status()
+            return requests == {item["request"] for item in status["items"]
+                                if item["state"] == "built" and item["eligible"] <= status["pass"]}
+
+        assert eventually(eligible_batch)
         assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
         _, publication = fx.dispatches.get(timeout=12)
         plan = fx.plan(publication)["items"]
