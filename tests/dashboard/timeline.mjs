@@ -295,10 +295,16 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert(await evaluate('$("attention").textContent.includes("leaf/1/native") && $("attention").textContent.includes("no producer in range · new-package")'));
     assert(await evaluate('$("ack-selected").disabled && [...$("attRows").querySelectorAll("input")].every(box=>box.disabled)'));
     await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
+    await evaluate('location.hash="#/dispatch"');
+    await waitFor('$("timeline").hidden');
+    await evaluate('location.hash="#/"');
+    await waitFor('!$("liveTag").hidden && $("attRows").querySelector("input[data-key=group]")');
     const selectionChecks = await evaluate(`(async()=>{
         const list=$("attRows"), boxes=()=>[...list.querySelectorAll('input[data-key="item"]:not(:disabled)')];
         const positions=()=>[...document.querySelectorAll('h1,h2,#zoom-bar,#gridbox')].map(e=>e.getBoundingClientRect().top);
-        const initial=positions(), group=list.querySelector('input[aria-label^="Select group cycle"]');
+        const initial=positions(), fullListHeight=list.clientHeight;
+        const allVisible=list.clientHeight===list.scrollHeight && list.children.length>2;
+        const group=list.querySelector('input[aria-label^="Select group cycle"]');
         group.click();
         const groupCount=$("ack-selected").textContent;
         const chosen=[];
@@ -317,16 +323,22 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         list.focus();
         list.dispatchEvent(new KeyboardEvent("keydown",{key:"a",ctrlKey:true,bubbles:true}));
         const all=boxes().every(b=>b.checked);
+        const selectionShift=Math.max(...positions().map((n,i)=>Math.abs(n-initial[i])));
         receive(new MessageEvent("patch",{lastEventId:"fixture:4",data:JSON.stringify({version:4,generated_at:202,rows:{
             item_state_changes:[[[126],{item_id:15,at:202,state:"enrolled",disposition:"blocked",reason:"target missing"}]],
             state_acknowledgements:[[[116],{acknowledged_at:202,acknowledged_by:"operator"}]]
         },actions:{16:[]}})}));
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-        const afterPatch=$("ack-selected").textContent;
+        const afterPatch=$("ack-selected").textContent, afterRemoval=list.clientHeight;
         $("ack-selected").click();
         list.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
-        return {groupCount,chosen,range,toggled,all,afterPatch,none:$("ack-selected").disabled,
-            shift:Math.max(...positions().map((n,i)=>Math.abs(n-initial[i]))),focus:document.activeElement===list};
+        receive(new MessageEvent("patch",{lastEventId:"fixture:5",data:JSON.stringify({version:5,generated_at:203,rows:{
+            item_state_changes:[[[127],{item_id:16,at:203,state:"enrolled",disposition:"blocked",reason:"target missing"}]]
+        },actions:{16:["acknowledge"]}})}));
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return {groupCount,chosen,range,toggled,all,afterPatch,none:$("ack-selected").disabled,allVisible,
+            shrank:afterRemoval<fullListHeight,scrolls:list.clientHeight===afterRemoval && list.scrollHeight>afterRemoval,
+            selectionShift,focus:document.activeElement===list};
     })()`,true);
     assert.equal(selectionChecks.groupCount,"Acknowledge selected (4)");
     assert.deepEqual(selectionChecks.chosen[0].items.map(pair=>pair.state_change),[111,112,113,114]);
@@ -334,6 +346,8 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert(selectionChecks.toggled && selectionChecks.all && selectionChecks.none && selectionChecks.focus);
     assert.equal(selectionChecks.afterPatch,"Acknowledge selected (6)");
     assert.equal(selectionChecks.chosen[1].items.find(pair=>pair.item==="leaf/1/native").state_change,125);
-    assert.equal(selectionChecks.shift,0);
+    assert.equal(selectionChecks.selectionShift,0);
+    assert(selectionChecks.allVisible && selectionChecks.shrank && selectionChecks.scrolls,
+        "An attention list must open in full, shrink after removal and scroll on growth");
 
 }

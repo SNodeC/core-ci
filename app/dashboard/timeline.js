@@ -395,7 +395,6 @@ const Timeline = (() => {
         else { expanded.add(repo); }
         save({ expanded: [...expanded].join(",") || "none" });
         structure();
-        reserveHeight($("tl-matrix").parentElement);
     }
     function cellDetail(b, t) {
         const r = releaseRows.get(b.release), change = factAt(b,t);
@@ -558,7 +557,7 @@ const Timeline = (() => {
                 });
             }
             gridRows.push(g);
-        },keepOrder);
+        },keepOrder,$("gridbox"));
     }
     const percent = (t) => (100 * (t - left)) / Math.max(1, right - left);
     function drawTime() {
@@ -766,7 +765,7 @@ const Timeline = (() => {
                 }
             };
             if (!page && b) { attemptActions(row.lastChild,b,t); }
-        });
+        },false,list);
         refreshChecks();
     }
     function blockers(t,entity) {
@@ -973,7 +972,7 @@ const Timeline = (() => {
                             });
                         writeText(node.lastChild,r.count || "");
                     } else { writeText(node,page ? "None recorded." : "Nothing waits on a dependency."); }
-                });
+                },false,$("relRows"));
             writeText($("gsum"),allUnknown ? unknown+" unknown" : held.length ? held[0][0].replace("/"," ")+" gates "+held[0][1].length+" waiting builds; per-target readiness on every dependency" : "every dependency of the waiting builds is published");
         }
         return plan;
@@ -1489,8 +1488,7 @@ const Timeline = (() => {
 
         recording = true;
         structure();
-        const matrix = $("tl-matrix").parentElement;
-        if (!matrix.style.height) { [matrix,$("kpi")].forEach(reserveHeight); }
+        reserveHeight($("kpi"));
     }
     async function fetchHistory(token, w) {
         $("timeline-window").hidden = !windowed();
@@ -1526,12 +1524,12 @@ const Timeline = (() => {
             bind();
         }
         const w = next === "overview" || next.startsWith("repository/") ? parameter("window") || "active" : "all";
+        for (const list of document.querySelectorAll(".full-list")) { list.style.maxHeight = ""; }
         if (next !== scope || w !== windowValue) {
             const token = ++serial;
             stop();
             scope = next;
             windowValue = w;
-            $("tl-matrix").parentElement.style.height = "";
             recording = false;
             pendingHistory=null;
             selection = null;

@@ -50,8 +50,11 @@ function button(text, fn, cls) {
     return el;
 }
 // A row belongs to its fact for as long as that fact is present, including across patches.
-function syncRows(parent, entries, keyOf, create, update, keepOrder=false) {
+function syncRows(parent, entries, keyOf, create, update, keepOrder=false, viewport=null) {
     const existing = new Map(Array.from(parent.children, child => [child.dataset.key,child]));
+    if (viewport?.style.maxHeight && existing.size !== entries.length) {
+        viewport.style.maxHeight = viewport.offsetHeight + "px";
+    }
     let next = parent.firstElementChild;
     for (const [index,entry] of entries.entries()) {
         const key = String(keyOf(entry,index)), child = existing.get(key) || create(entry);
@@ -66,6 +69,9 @@ function syncRows(parent, entries, keyOf, create, update, keepOrder=false) {
         next = child.nextElementSibling;
     }
     for (const child of existing.values()) { child.remove(); }
+    if (viewport && !viewport.style.maxHeight && viewport.offsetHeight) {
+        viewport.style.maxHeight = viewport.offsetHeight + "px";
+    }
 }
 function writeText(node, value) {
     const text = String(value ?? "—");
