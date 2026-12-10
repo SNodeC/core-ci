@@ -190,10 +190,11 @@ def check_sse_revocation(fx, _):
     streams = [Stream(fx)]
     try:
         assert streams[0].next()[1] == "snapshot"
-        fx.advance(99)
-        assert eventually(lambda: fx.status() and fx.renewals, seconds=4)
-        fx.advance(25)
-        assert fx.status()["discovery_ready"] and not streams[0].closed.wait(.1)
+        for renewal in range(1, 4):
+            fx.advance(99 if renewal == 1 else 74)
+            assert eventually(lambda: fx.status() and len(fx.renewals) == renewal, seconds=4)
+            fx.advance(25)  # Cross the preceding deadline on the same connection.
+            assert fx.status()["discovery_ready"] and not streams[0].closed.wait(.1)
         token = max(fx.tokens, key=lambda token: fx.tokens[token]["exp"])
         streams.append(Stream(fx, {"Authorization": f"Bearer {token}"}))
         assert streams[1].next()[1] == "snapshot"
