@@ -215,7 +215,7 @@ function buildView(parent,item,revision) {
     const latest=entries.find(e=>e.revision===selected), output=item.outputs.find(e=>e.revision===selected);
     writeText($("dsum"),"revision "+selected+" · "+(latest ? "attempt "+latest.number+" · "+latest.bound.length+" frozen inputs" : "no attempt"));
     const frozen = [["Target",item.target],["Request",latest?.request ?? (historical ? null : item.request)],["Revision",selected],
-        ["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
+        ["Cause",latest?.cause ?? "—"],["Identity",latest?.identity ?? output?.identity ?? (historical ? null : item.identity)]];
     for (const state of item.changes.filter(c=>c.acknowledgement)) {
         const ack = state.acknowledgement;
         frozen.push(["Acknowledged state №"+state.id,(ack.acknowledged_at==null ? "unavailable" : fullClock(ack.acknowledged_at))+
@@ -248,7 +248,8 @@ function buildView(parent,item,revision) {
     });
     const inputs=entries.flatMap(e=>e.bound.map(binding=>{
         const id=binding.producer;
-        return linkFact(id+" · revision "+binding.revision+" (attempt "+e.number+")",buildURL(id)+"/"+binding.revision);
+        const trigger=binding.triggered ? " · triggered refresh" : "";
+        return linkFact(id+" · revision "+binding.revision+" (attempt "+e.number+")"+trigger,buildURL(id)+"/"+binding.revision);
     }));
     const host=section(parent,"frozen-inputs","Frozen inputs");
     syncRows(host,inputs.length ? inputs : [null],(f,i)=>f?.text || i,createTag("div"),(node,f)=>{

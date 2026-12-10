@@ -26,7 +26,7 @@ class DashboardRows {
         const releases = new Map(), builds = new Map(), attempts = new Map(), outputs = new Map();
         for (const r of t.releases.values()) {
             const pkg = t.packages.get(r.package_id);
-            releases.set(r.id,{...r,id:pkg.name+"/"+r.version,repository:t.repositories.get(pkg.repository_id).name,
+            releases.set(r.id,{...r,release_id:r.id,id:pkg.name+"/"+r.version,repository:t.repositories.get(pkg.repository_id).name,
                 commit:r.source_commit});
         }
         for (const i of t.items.values()) {
@@ -76,9 +76,33 @@ class DashboardRows {
                 parents.get(consumer).add(producer);
             }
             if (!bindings.has(b.request_id)) { bindings.set(b.request_id,[]); }
-            bindings.get(b.request_id).push({producer:builds.get(producer).id,output:b.output_id,revision:outputs.get(b.output_id).revision,direct});
+            bindings.get(b.request_id).push({triggered:b.triggered_refresh,producer:builds.get(producer).id,output:b.output_id,revision:outputs.get(b.output_id).revision,direct});
         }
         const publicationByDoc = new Map([...t.publications.values()].map(p=>[p.document_id,p]));
+        const causes = new Map();
+        for (const request of [...t.requests.values()].sort((a,b)=>a.document_id-b.document_id)) {
+            const waves = new Set();
+            const triggers = (bindings.get(request.document_id) || []).filter(b=>b.triggered);
+            if (request.event_id!=null) {
+                waves.add(request.event_id);
+            }
+            let unknown = !waves.size && !triggers.length;
+            for (const binding of triggers) {
+                const producer = t.outputs.get(binding.output).request_id;
+                unknown ||= causes.get(producer).unknown;
+                for (const id of causes.get(producer).waves) { waves.add(id); }
+            }
+            const names = [...waves].map(id=>{
+                const event = t.wave_events.get(id);
+                const label = event.release_id ? "admission of "+releases.get(event.release_id).id :
+                    event.publication_document_id ? "publication repair №"+publicationByDoc.get(event.publication_document_id).id : "catalog or target change";
+                return "wave №"+id+" · "+label;
+            });
+            if (unknown && triggers.length) { names.push("unknown originating wave"); }
+            const origin = (waves.size>1 ? "shared by " : "")+names.join(", ");
+            const cause = triggers.length ? "refresh · "+origin : origin || "unknown cause";
+            causes.set(request.document_id,{waves,cause,unknown});
+        }
         const restoreByDoc = new Map([...t.restores.values()].map(r=>[r.document_id,r]));
         const publications = [], other = [], plans = new Map();
         for (const a of t.attempts.values()) {
@@ -88,7 +112,7 @@ class DashboardRows {
             const request = t.requests.get(a.document_id), pub = publicationByDoc.get(a.document_id);
             if (request) {
                 const release = releases.get(t.items.get(request.item_id).release_id);
-                Object.assign(attempt,{revision:request.revision,request:t.documents.get(a.document_id).operation,
+                Object.assign(attempt,causes.get(request.document_id),{revision:request.revision,request:t.documents.get(a.document_id).operation,
                     identity:request.identity,commit:release.commit,ci_commit:release.declaration?.ci_commit});
                 attempt.bound=bindings.get(a.document_id) || [];
                 builds.get(request.item_id).attempts.push(attempt);

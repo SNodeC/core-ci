@@ -35,8 +35,9 @@ export async function loadTimelineFixture(evaluate) {
         }
         for (const [id,item_id,revision] of [[1,1,1],[2,2,1],[4,3,1],[5,3,2]]) {
             insert("documents",id,{kind:"build",operation:"build-"+id});
-            insert("requests",id,{item_id,revision,identity:"build-"+id});
+            insert("requests",id,{item_id,revision,identity:"build-"+id,event_id:id===2 ? 1 : null});
         }
+        insert("wave_events",1,{at:145,release_id:null,publication_document_id:null});
         insert("documents",9,{kind:"publish",operation:"publication-1"});
         insert("publications",1,{document_id:9,status:"published",settled_at:116});
         for (const [id,document_id,number,dispatched_at,claimed_at,completed_at,outcome] of [
@@ -94,6 +95,17 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
                 t +
                 '*1000);e.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);e.dispatchEvent(new Event("change"));})()',
         );
+    const waveRange = () => evaluate(`(()=>{
+        const axis=$("tsvg");
+        axis.dispatchEvent(new PointerEvent("pointermove",{clientX:axis.getBoundingClientRect().left}));
+        return axis.parentElement.title.split(" · ")[0];
+    })()`);
+    assert((await waveRange()).startsWith(await evaluate('fullClock(145)+" – "')));
+    assert(await evaluate('!$("liveTag").hidden'));
+    await evaluate('window.history.replaceState(null,"","?window=1000"+location.hash);Timeline.open("repository/library")',true);
+    assert.equal(await evaluate('document.querySelectorAll(".tl-cell").length'),0);
+    assert((await waveRange()).startsWith(await evaluate('fullClock(145)+" – "')));
+    await evaluate('window.history.replaceState(null,"",location.pathname+location.hash);Timeline.open("release/library/1")',true);
     await click("first");
     const unknownCounts = await evaluate('[...$("gbody").rows].map(row=>row.cells[1].textContent.trim())');
     assert(unknownCounts.length > 0);
@@ -187,8 +199,10 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     await evaluate('$("speed").value="10000";$("play").click()');
     await waitFor('!$("liveTag").hidden');
     assert.equal(await evaluate('$("play").getAttribute("aria-label")'),"Run");
-    await evaluate('location.hash="#/build/package/1/native"');
+    await evaluate('window.history.replaceState(null,"",location.pathname+location.hash);location.hash="#/build/package/1/native"');
     await waitFor('$("hlText").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    assert.equal(await waveRange(), await evaluate('fullClock(145)+" – "+fullClock(190)'));
+    assert(await evaluate('$("liveTag").hidden'));
     await seek(100);
     const value = label => evaluate(`document.querySelector('.tm [data-key="${label}"] b').textContent`);
     assert.equal(await value("Queued"),"—");
@@ -199,6 +213,7 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     await waitFor('$("hlText").textContent==="library 1 · secondary" && $("tl-counts").querySelector("span[data-key=Queued]")');
     await seek(100);
     assert.equal(await value("Queued"),"unavailable");
+    assert.match(await evaluate('document.querySelector(".build-record").textContent'),/unknown cause/);
 
     await evaluate('location.hash="#/build/library/1/native"');
     await waitFor('$("hlText").textContent==="library 1 · native" && $("tl-counts").children.length===7');

@@ -95,7 +95,7 @@ const Timeline = (() => {
         edges = [],
         asOf = 0,
         cap = 0;
-    let stateStart, windowStart, windowEnd, lower = 0,
+    let stateStart, lower = 0,
         upper = 0,
         left = 0,
         right = 1,
@@ -119,6 +119,7 @@ const Timeline = (() => {
         releases.forEach(r=>add(r.admitted_at));
         for (const b of rows) {
             add(b.enrolled_at);
+            add(rowStore.tables.wave_events.get(b.pending_event_id)?.at);
             for (const c of b.selections) { add(c.bound_at); }
             for (const c of b.changes) {
                 add(c.at);
@@ -126,6 +127,7 @@ const Timeline = (() => {
             }
             for (const a of b.attempts) {
                 [a.dispatched_at,a.claimed_at,a.completed_at,a.retry?.acted_at,a.acknowledge?.acted_at].forEach(add);
+                for (const id of a.waves) { add(rowStore.tables.wave_events.get(id).at); }
             }
             for (const o of b.outputs) {
                 add(o.published_at);
@@ -149,8 +151,8 @@ const Timeline = (() => {
             }
         }
         steps = [...all].sort((a,b)=>a-b);
-        lower = windowStart = steps[0] ?? asOf;
-        upper = windowEnd = Math.max(lower,steps.at(-1) ?? asOf,active || live ? asOf : lower);
+        lower = steps[0] ?? asOf;
+        upper = Math.max(lower,steps.at(-1) ?? asOf,active || live ? asOf : lower);
         const extend = at => {
             if (Number.isFinite(at)) {
                 lower = Math.min(lower,at);
@@ -172,16 +174,15 @@ const Timeline = (() => {
         }
         if (windowed()) {
             for (const release of releaseRows.values()) { extend(release.admitted_at); }
+            for (const event of rowStore.tables.wave_events.values()) { extend(event.at); }
             for (const job of other.values()) { extend(job.start); extend(job.end); }
             for (const job of publications.values()) { extend(job.dispatched_at); extend(job.completed_at); }
-            windowStart = Math.max(lower,Math.min(upper-1,since));
-            windowEnd = upper;
         }
     }
     let active = false;
     let scopeIds = new Set(),
         scopeParents = new Map();
-    function index() {
+    function index(opening=false) {
         outputs = new Map();
         const children = new Map(),
             latest = new Map(),
@@ -225,12 +226,14 @@ const Timeline = (() => {
         const roots = [...buildRows.values()]
             .filter((b) => rootReleases.has(b.release) || scope === "build/" + b.id)
             .map((b) => b.id);
-        scopeIds = new Set(roots);
-        for (const id of scopeIds) {
-            for (const child of children.get(id) || []) {
-                scopeIds.add(child);
+        const downstream = roots=>{
+            const ids = new Set(roots);
+            for (const id of ids) {
+                for (const child of children.get(id) || []) { ids.add(child); }
             }
-        }
+            return ids;
+        };
+        scopeIds = downstream(roots);
 
         rows = [...scopeIds].map((id) => buildRows.get(id)).filter(Boolean);
         active = rows.some((b) => !terminal.has(b.state));
@@ -253,6 +256,14 @@ const Timeline = (() => {
         }
         bars = [...occupied.values()];
         bars.sort((a, b) => a.start - b.start || a.id - b.id);
+        let waveRows = rows;
+        if (opening && scope==="overview") {
+            waveRows = buildRows.values();
+        } else if (opening && scope.startsWith("repository/") && windowValue!=="all") {
+            const own = [...buildRows.values()].filter(b=>scope==="repository/"+b.repo);
+            waveRows = [...downstream(own.map(b=>b.id))].map(id=>buildRows.get(id));
+        }
+        return waveRows;
     }
     function groupRows() {
         const by=new Map(), links=new Map(), groupOf=new Map();
@@ -1386,11 +1397,51 @@ const Timeline = (() => {
             structure(true);
         }
     }
+    function openingWave(waveRows) {
+        let latest, firstRunning = Infinity;
+        const include = (id,end,running)=>{
+            const at = rowStore.tables.wave_events.get(id).at;
+            if (!latest || at>latest.at || (at===latest.at && id>latest.id)) {
+                latest = {id,at,end:at,running:false};
+            }
+            if (latest.id===id) { latest.end = Math.max(latest.end,end ?? at); }
+            if (running) { firstRunning = Math.min(firstRunning,at); }
+        };
+        const admitted = new Set(releases.map(r=>r.release_id));
+        for (const r of releaseRows.values()) {
+            if (scope==="repository/"+r.repository) { admitted.add(r.release_id); }
+        }
+        for (const event of rowStore.tables.wave_events.values()) {
+            if (scope==="overview" || admitted.has(event.release_id)) {
+                include(event.id,null,false);
+            }
+        }
+        const writers = new Map();
+        // Include writer retries up to the first successful publication of this attempt.
+        for (const p of [...publications.values()].sort((a,b)=>a.number-b.number || b.attempt-a.attempt)) {
+            for (const entry of p.plan) {
+                const previous = writers.get(entry.attempt);
+                if (!previous || (previous.job.number!==p.number && previous.result!=="published")) {
+                    writers.set(entry.attempt,{job:p,result:entry.result});
+                }
+            }
+        }
+        for (const build of waveRows) {
+            if (build.pending_event_id) { include(build.pending_event_id,null,false); }
+            for (const attempt of build.attempts) {
+                const writer = writers.get(attempt.id)?.job;
+                const end = writer?.settled_at ?? writer?.completed_at ?? attempt.completed_at;
+                const running = [attempt,writer].some(job=>job && ["dispatched","claimed"].includes(job.run_state));
+                for (const id of attempt.waves) { include(id,end,running); }
+            }
+        }
+        return Number.isFinite(firstRunning) ? {at:firstRunning,end:upper,running:true} : latest;
+    }
     function show(w) {
         loadHistory(pageHistory);
         cap=snapshot.capacity;
         asOf=snapshot.generated_at;
-        index();
+        const wave = openingWave(index(true));
         const t = parameter("t"),
             view = parameter("range")?.split(",").map(Number),
             g = parameter("graph")?.split(",").map(Number);
@@ -1404,13 +1455,19 @@ const Timeline = (() => {
         try { speed = sessionStorage.getItem("speed/"+scope) || speed; } catch { /* Session storage may be disabled. */ }
         $("speed").value = ["1","10","100","1000","10000"].includes(speed) ? speed : "1000";
         graph = g?.length === 3 && g.every(Number.isFinite) ? { k: g[0], x: g[1], y: g[2] } : { k: 1, x: 0, y: 0 };
-        live = t === "live" || (!t && active);
+        live = t === "live" || (!t && (wave?.running ?? active));
         if (live) { upper = Math.max(upper,currentTime()); }
-        left = windowStart;
-        right = Math.max(left + 1, live ? upper : windowEnd);
+        left = wave?.at ?? lower;
+        right = Math.max(left + 1, live ? upper : wave?.end ?? upper);
         if (view?.length === 2 && view.every(Number.isFinite) && view[0] < view[1]) {
             left = Math.max(lower, Math.min(upper, view[0]));
             right = Math.max(left + 1, Math.min(upper, view[1]));
+        }
+        const sharedCursor = t==null ? NaN : Number(t);
+        if (!view && Number.isFinite(sharedCursor) && (sharedCursor<left || sharedCursor>right)) {
+            const span = right-left;
+            left = Math.max(lower,Math.min(sharedCursor,upper-span));
+            right = left+span;
         }
         if (live && right < upper) {
             left += upper - right;
@@ -1485,7 +1542,7 @@ const Timeline = (() => {
         }
     }
     function tick() {
-        if (recording && live && rows.length) {
+        if (recording && live && (rows.length || bars.length)) {
             const t = currentTime(),
                 dt = t - upper;
             if (dt > 0) {
