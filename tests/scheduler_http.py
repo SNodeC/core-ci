@@ -619,8 +619,11 @@ def check_dashboard_guidance(build):
         assert fx.webhook('owner/a') == 200
         run, dispatch = fx.dispatches.get(timeout=12)
         owner = claim(fx, run, dispatch)
-        fx.advance(130)
-        assert fx.callback(dispatch, 'report', **owner, status='finished', outcome='built', artifact_id=11, artifact_digest='a' * 64, inventory=native_inventory(fx, dispatch)).status == 200
+        previous_duration = 60  # A successful run, within the fixture's 120-second execution deadline.
+        fx.advance(previous_duration)
+        report = fx.callback(dispatch, 'report', **owner, status='finished', outcome='built', artifact_id=11,
+                             artifact_digest='a' * 64, inventory=native_inventory(fx, dispatch))
+        assert report.status == 200, (report.status, report.read())
         settled_run = f'/repos/Fixture/Workflows/actions/runs/{run}/attempts/1'
         observations = fx.api_requests.count(settled_run)
         assert item_state(fx, dispatch) == 'built'
@@ -629,6 +632,7 @@ def check_dashboard_guidance(build):
         publisher, publication = fx.dispatches.get(timeout=12)
         assert fx.callback(publication, 'report', **publication_fields(fx, publication, publisher)).status == 200
         assert eventually(lambda: not fx.status()['slots'] and item_state(fx, dispatch) == 'published')
+        assert run not in fx.cancellations
         last = snapshot(fx)['last_publication']
         assert last['id'] == 1 and ' · publication 1 · ' in publication['title'] and last['at'] > 0
         assert fx.post('/api/dispatch-paused', {'paused': True})[0] == 200
@@ -660,7 +664,7 @@ def check_dashboard_guidance(build):
         queued = sorted((i for i in model['items'].values() if i['stage'] == 'queued'), key=lambda i: (i['release_id'],i['item_id']))
         assert [i['id'] for i in queued] == ['a/1.2.0/t1', 'a/1.3.0/t1']
         pending = next((first for first in model['slots'] if first and first['item'] == 'a/1.1.0/t1'))
-        assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= 130
+        assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= previous_duration
         owner = claim(fx, run, dispatch)
         fx.advance(37)
         assert fx.post('/api/reconcile', {})[0] == 200
@@ -739,7 +743,7 @@ def check_dashboard_guidance(build):
 
 def check_titles(build, names, omitted):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
-            fixture(build, small=True, virtual_clock=True, coreci_options={"github_slots": "10", "batch-delay": "40"}) as fx:
+            fixture(build, small=True, coreci_options={"github_slots": "10", "batch-delay": "0"}) as fx:
         fx.catalog["distribution_labels"] = {"test": "Test Linux"}
         fx.registry["repositories"] = ["owner/"+name for name in names]
         for name in names:
@@ -747,21 +751,29 @@ def check_titles(build, names, omitted):
             fx.sources[repo] = dict(fx.sources["owner/a"], package=name, depends_on=[],targets=["t1","t2"] if name=="beta" else ["t1"])
             fx.tags[repo] = {"v1.0.0": "a"*40}
         fx.ready()
-        completed = []
-        for _ in range(len(names)+1):
-            run, request = fx.dispatches.get(timeout=12)
+        builds = [fx.dispatches.get(timeout=12) for _ in range(len(names) + 1)]
+        assert fx.request("/").status == 200
+        # The title describes one publication containing all these builds.
+        assert fx.post("/api/dispatch-paused", {"paused": True})[0] == 200
+        for run, request in builds:
             wire = fx.plan(request)
             name = wire["repository"].split("/")[1]
             assert request["title"] == f"Build package · {name} 1.0.0 · Test Linux stable · test · attempt 1"
             finish_build(fx,run,request)
-            completed.append(request)
-        assert eventually(lambda: all(item_state(fx,r)=="built" for r in completed))
-        assert fx.request("/").status == 200
-        fx.advance(45)
-        assert fx.post("/api/reconcile",{})[0] == 200
+        requests = {request["request_id"] for _, request in builds}
+
+        def eligible_batch():
+            status = fx.status()
+            return requests == {item["request"] for item in status["items"]
+                                if item["state"] == "built" and item["eligible"] <= status["pass"]}
+
+        assert eventually(eligible_batch)
+        assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
         _, publication = fx.dispatches.get(timeout=12)
         plan = fx.plan(publication)["items"]
-        assert {row["repository"] for row in plan} == set(fx.registry["repositories"]) and len(plan) == len(names)+1
+        items = [(row["repository"], row["target"]["id"]) for row in plan]
+        expected = [(repo, target) for repo in fx.registry["repositories"] for target in fx.sources[repo]["targets"]]
+        assert sorted(items) == sorted(expected), [(row["item"], item) for row, item in zip(plan, items, strict=True)]
         title = publication["title"]
         assert title.startswith("Publish packages · publication 1 · ") and title.endswith(" · attempt 1")
         shown = [name for name in names if name+" 1.0.0" in title]
@@ -865,26 +877,31 @@ def check_dispatch(build, failure):
             assert fx.plan_bytes(original) == original_bytes
 
 
-def check_claimed_cancellation(build):
+def check_claimed_cancellation(build, observe_first):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment):
-        with fixture(build, small=True, coreci_options={"execution-deadline": "4"}) as fx:
+        with fixture(build, small=True, virtual_clock=True) as fx:
             fx.sources["owner/a"]["targets"] = ["t1"]
-            fx.hold_cancellation = True
+            fx.hold_cancellation = not observe_first
             fx.ready()
             assert fx.webhook("owner/a") == 200
             run, values = fx.dispatches.get(timeout=10)
             facts = dict(attempt=1, run_id=run, run_attempt=1)
             assert fx.callback(values, "claim", **facts).status == 200
             fx.runs[run]["status"] = "in_progress"
+            fx.advance(121)  # Cross the fixture's 120-second execution deadline.
             assert eventually(lambda: run in fx.cancellations)
-            assert fx.callback(values, "report", **facts, status="finished", outcome="failed", reason="cancelled").status == 200
+            if observe_first:
+                assert eventually(lambda: item_state(fx, values) == "failed")
+            response = fx.callback(values, "report", **facts, status="finished", outcome="failed", reason="cancelled")
+            received = (response.status, response.read())
+            assert received == ((409, b"late final report") if observe_first else (200, b"")), received
             assert item_state(fx, values) == "failed"
             assert fx.status()["reservations"]["running"] == 0
             fx.runs[run].update(status="completed", conclusion="cancelled")
             assert eventually(lambda: item_state(fx, values) == "failed")
             before = fx.status()
             item = before["items"][0]
-            assert item["reason"] == "cancelled"
+            assert item["reason"] == ("run ended without final report" if observe_first else "cancelled")
             assert before["reservations"]["running"] == 0
             fx.runs[run].update(status="in_progress", conclusion=None, run_attempt=2)
             assert fx.callback(values, "claim", **dict(facts, run_attempt=2)).status == 409
@@ -1521,7 +1538,8 @@ if __name__ == "__main__":
     elif mode in failures:
         check_dispatch(build, failures[mode])
     elif mode == "Http_Claimed_Cancel":
-        check_claimed_cancellation(build)
+        for observe_first in (False, True):
+            check_claimed_cancellation(build, observe_first)
     elif mode.startswith("Http_Kill_"):
         check_hard_restart(build, mode.removeprefix("Http_Kill_").lower())
     elif mode == "Http_Pagination":
