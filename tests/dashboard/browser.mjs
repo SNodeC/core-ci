@@ -101,6 +101,17 @@ async function capture(page) {
     }
     await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
 }
+async function checkStreamNavigation() {
+    const {entries, currentIndex} = await command("Page.getNavigationHistory");
+    await evaluate(`window.addEventListener("pagehide", () => {
+        sessionStorage.setItem("stream-closed-on-leave", String(events.readyState === EventSource.CLOSED));
+    }, {once:true})`);
+    await command("Page.navigate", {url:"about:blank"});
+    await waitFor('location.href==="about:blank"');
+    await command("Page.navigateToHistoryEntry", {entryId:entries[currentIndex].id});
+    await waitFor('document.querySelector(".fold") && events.readyState===EventSource.OPEN');
+    assert.equal(await evaluate('sessionStorage.getItem("stream-closed-on-leave")'), "true");
+}
 async function checkLocalTimes() {
     await evaluate('$("back").click()');
     const shared = await evaluate('location.href');
@@ -142,6 +153,7 @@ try {
     await mkdir(screenshots,{recursive:true});
     await command("Page.navigate",{url:origin+"/"});
     await waitFor('typeof $==="function" && document.querySelector(".fold")');
+    await checkStreamNavigation();
     await checkLocalTimes();
     await evaluate("window.initialStream=events");
     assert.deepEqual(await evaluate('Array.from($("tl-counts").children,b=>b.dataset.key).filter(s=>s!=="unavailable")'),

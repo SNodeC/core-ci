@@ -109,10 +109,12 @@ def check_sse_unchanged_run(fx, cli):
     fx.runs[run].update(status="in_progress")
     path = f"/repos/Fixture/Workflows/actions/runs/{run}/attempts/1"
     with sse_clock(fx) as (freeze, wall):
-        freeze()
+        wall += 3_000_000_000  # Issue and verify the first token away from the host clock.
+        freeze(wall)
         stream = Stream(fx)
         try:
             assert stream.next()[1] == "snapshot"
+            assert next(iter(fx.tokens.values()))["nbf"] == wall // 1_000_000_000
             for second in (2, 4):
                 before = fx.api_requests.count(path)
                 freeze(wall + second * 1_000_000_000)
