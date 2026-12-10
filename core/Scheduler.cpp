@@ -81,7 +81,7 @@ namespace coreci {
             }
             return event.id;
         }
-        void enroll(Changes& s, Id rid, const Declaration& decl, WaveEvent& event) {
+        void enroll(Changes& s, Id rid, const Declaration& decl, const WaveEvent& event) {
             for (const auto& name : decl.targets) {
                 const auto target = s.lookup<Target>(name);
                 if (target && !s.lookup<Item>({rid, target})) {
@@ -93,7 +93,7 @@ namespace coreci {
                               .eligible = s.pass() + 1,
                               .next_revision = seed ? seed->next_revision : 1,
                               .enrolled_at = event.at,
-                              .pending_event_id = recordEvent(s, event)};
+                              .pending_event_id = event.id};
                     s.put(item);
                     if (seed) {
                         s.erase<Seed>(key);
@@ -128,7 +128,7 @@ namespace coreci {
             auto prior = s.lookup<Release>({pkg, Version::parse(version)});
             if (!prior) {
                 auto rid = s.next<Release>();
-                WaveEvent admission{.at = std::time(nullptr), .release_id = rid};
+                WaveEvent admission{.at = std::time(nullptr), .kind = WaveKind::Admission, .release_id = rid};
                 s.put(Release{rid, pkg, version, commit, data, admission.at, source});
                 recordEvent(s, admission);
                 enroll(s, rid, s.declaration(rid), admission);
@@ -138,12 +138,12 @@ namespace coreci {
         }
         return r;
     }
-    Result Scheduler::declarations(
-        Changes& s, const Json& catalog, const Json& decls, const Json& releases, const AdmissionSources& sources) const {
+    Result Scheduler::declarations(Changes& s, const LoadedDeclarations& loaded, const AdmissionSources& sources) const {
         Result result;
-        WaveEvent catalogChange{.at = std::time(nullptr)};
-        std::set<Id> targets;
-        for (const auto& [name, env] : catalog.items()) {
+        WaveEvent catalogChange{
+            .at = std::time(nullptr), .kind = WaveKind::CatalogOrRegistrationChange, .catalog_commit = loaded.catalogCommit};
+        const auto& targets = s.delta<WaveTarget>();
+        for (const auto& [name, env] : loaded.catalog.items()) {
             auto id = s.lookup<Target>(name);
             const auto* prior = id ? &s.get<Target>(id) : nullptr;
             if (!prior || !prior->environment || *prior->environment != env) {
@@ -151,35 +151,35 @@ namespace coreci {
                     id = s.next<Target>();
                 }
                 if (!prior || !prior->environment || buildEnvironment(*prior->environment) != buildEnvironment(env)) {
-                    targets.insert(id);
+                    s.put(WaveTarget{recordEvent(s, catalogChange), id});
                 }
                 s.put(Target{id, name, std::optional{env}});
             }
         }
         for (const auto& [name, id] : std::get<Unique<Target>>(s.base.catalog)) {
-            if (!catalog.contains(name) && s.get<Target>(id).environment) {
+            if (!loaded.catalog.contains(name) && s.get<Target>(id).environment) {
                 auto target = s.get<Target>(id);
                 target.environment.reset();
                 s.put(target);
-                targets.insert(id);
+                s.put(WaveTarget{recordEvent(s, catalogChange), id});
             }
         }
         for (const auto& [name, id] : std::get<Unique<Repository>>(s.base.catalog)) {
-            if (!decls.contains(name) && s.get<Repository>(id).declaration) {
+            if (!loaded.declarations.contains(name) && s.get<Repository>(id).declaration) {
                 auto repo = s.get<Repository>(id);
                 repo.declaration.reset();
                 s.put(repo);
-                s.registrationChanges.insert(id);
+                s.put(WaveRegistration{recordEvent(s, catalogChange), id, false});
             }
         }
-        for (const auto& [name, data] : decls.items()) {
+        for (const auto& [name, data] : loaded.declarations.items()) {
             auto id = s.lookup<Repository>(name);
             if (!id || !s.get<Repository>(id).declaration || s.get<Repository>(id).ci_tree != str(data, "tree")) {
                 if (!id) {
                     id = s.next<Repository>();
                 }
-                if (auto* prior = s.find<Repository>(id); prior && !prior->declaration) {
-                    s.registrationChanges.insert(id);
+                if (auto* prior = s.find<Repository>(id); !prior || !prior->declaration) {
+                    s.put(WaveRegistration{recordEvent(s, catalogChange), id, true});
                 }
                 s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}});
             }
@@ -197,7 +197,7 @@ namespace coreci {
                 });
             }
             std::vector<const Json*> tags;
-            for (const auto& tag : releases) {
+            for (const auto& tag : loaded.releases) {
                 if (tag.at("repo") == name && stableTag(str(tag, "tag"))) {
                     tags.push_back(&tag);
                 }
@@ -217,7 +217,7 @@ namespace coreci {
                 }
             }
         }
-        if (!targets.empty() || !s.registrationChanges.empty()) {
+        if (!targets.empty() || !s.delta<WaveRegistration>().empty()) {
             auto resetNodes = [&](const auto& ids, const auto& rows) {
                 for (auto id : ids) {
                     if (auto row = rows.find(id); row != rows.end()) {
@@ -225,16 +225,15 @@ namespace coreci {
                             auto item = s.item(*node);
                             if (!taken(item)) {
                                 reset(item, s.pass() + 1);
-                                item.pending_event_id = recordEvent(s, catalogChange);
-                            } else if (node->current && targets.contains(item.target_id)) {
+                                item.pending_event_id = catalogChange.id;
+                            } else if (node->current && targets.contains({catalogChange.id, item.target_id})) {
                                 // A taken build keeps its inputs. A later retry may need the changed environment.
                                 const auto* pending = item.pending_event_id ? s.find<WaveEvent>(*item.pending_event_id) : nullptr;
-                                if (!pending || (!pending->release_id && !pending->publication_document_id)) {
+                                if (!pending || pending->kind == WaveKind::CatalogOrRegistrationChange) {
                                     const auto& env = s.get<Target>(item.target_id).environment;
                                     const auto frozen = Json::parse(node->current->document->body).at("target");
-                                    item.pending_event_id = env && buildEnvironment(*env) == frozen
-                                                                ? std::nullopt
-                                                                : std::optional{recordEvent(s, catalogChange)};
+                                    item.pending_event_id =
+                                        env && buildEnvironment(*env) == frozen ? std::nullopt : std::optional{catalogChange.id};
                                 }
                             }
                             s.put(item);
@@ -242,8 +241,8 @@ namespace coreci {
                     }
                 }
             };
-            resetNodes(targets, s.base.rows<Target>());
-            resetNodes(s.registrationChanges, s.base.rows<Repository>());
+            resetNodes(targets | std::views::keys | std::views::values, s.base.rows<Target>());
+            resetNodes(s.delta<WaveRegistration>() | std::views::keys | std::views::values, s.base.rows<Repository>());
             s.graphChanged = true;
         }
         return result;
@@ -957,7 +956,7 @@ namespace coreci {
             const auto& doc = s.base.rows<Document>().at(attempt.document_id);
             const auto& frozen = *doc.publication;
             const auto pid = frozen.id;
-            WaveEvent repair{.at = now, .publication_document_id = doc.id};
+            WaveEvent repair{.at = now, .kind = WaveKind::PublicationRepair, .publication_document_id = doc.id};
             require(report.publication == doc.operation && report.items.size() == frozen.plan.size() &&
                         std::ranges::equal(frozen.retirements,
                                            report.retired,

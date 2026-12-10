@@ -52,16 +52,39 @@ namespace coreci::mariadb {
             },
             unavailable);
     }
-    void MariaDBStateStore::createSchema(std::size_t index, std::function<void()> done) {
+    void MariaDBStateStore::createSchema(std::size_t index, std::function<void()> done, std::size_t limit) {
         // Each statement in the embedded schema ends with a semicolon.
         const auto end = schema.find(';', index);
-        if (end == std::string_view::npos) {
+        if (end >= limit) {
             done();
         } else {
-            execute(std::string(schema.substr(index, end - index)), [this, end, done] {
-                createSchema(end + 1, done);
+            execute(std::string(schema.substr(index, end - index)), [this, end, done, limit] {
+                createSchema(end + 1, done, limit);
             });
         }
+    }
+    bool MariaDBStateStore::hasTables(unsigned version) const {
+        static const std::map<Text, unsigned> introduced{{DispatchChange::table, 19},
+                                                         {AttemptAction::table, 20},
+                                                         {AvailabilityChange::table, 20},
+                                                         {ItemStateChange::table, 21},
+                                                         {WriterStateChange::table, 22},
+                                                         {Selection::table, 23},
+                                                         {StateAcknowledgement::table, 24},
+                                                         {WaveEvent::table, 25},
+                                                         {WaveTarget::table, 25},
+                                                         {WaveRegistration::table, 25}};
+        std::size_t known = 0;
+        bool valid = true;
+        for (const auto& table : persistence::tables()) {
+            if (present.contains(table.name)) {
+                ++known;
+            } else {
+                const auto since = introduced.find(table.name);
+                valid &= since != introduced.end() && since->second > version;
+            }
+        }
+        return valid && known == present.size();
     }
     void MariaDBStateStore::load(std::function<void(std::shared_ptr<State>)> done) {
         present.clear();
@@ -71,7 +94,6 @@ namespace coreci::mariadb {
                 if (row) {
                     present.emplace(row[0]);
                 } else {
-                    const auto& expected = persistence::tables();
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
@@ -85,18 +107,7 @@ namespace coreci::mariadb {
                                 initialize();
                             }
                         });
-                    } else if (present.size() + !present.contains(DispatchChange::table) + !present.contains(AttemptAction::table) +
-                                       !present.contains(AvailabilityChange::table) + !present.contains(ItemStateChange::table) +
-                                       !present.contains(WriterStateChange::table) + !present.contains(Selection::table) +
-                                       !present.contains(StateAcknowledgement::table) + !present.contains(WaveEvent::table) ==
-                                   expected.size() &&
-                               std::ranges::all_of(expected, [this](const auto& table) {
-                                   return table.name == DispatchChange::table || table.name == AttemptAction::table ||
-                                          table.name == AvailabilityChange::table || table.name == ItemStateChange::table ||
-                                          table.name == WriterStateChange::table || table.name == Selection::table ||
-                                          table.name == StateAcknowledgement::table || table.name == WaveEvent::table ||
-                                          present.contains(table.name);
-                               })) {
+                    } else if (hasTables(18)) {
                         client.query(
                             "SELECT version FROM control WHERE name='scheduler' AND epoch<>'' AND (SELECT COUNT(*) FROM control)=1",
                             [this, done, version = Text{}](const MYSQL_ROW record) mutable {
@@ -177,9 +188,7 @@ namespace coreci::mariadb {
                         "WHERE NOT EXISTS (SELECT 1 FROM item_state_changes WHERE item_id=items.id)",
                         advance);
             });
-        } else if (version == "21" && present.size() + !present.contains(WriterStateChange::table) + !present.contains(Selection::table) +
-                                              !present.contains(StateAcknowledgement::table) + !present.contains(WaveEvent::table) ==
-                                          persistence::tables().size()) {
+        } else if (version == "21" && hasTables(21)) {
             createSchema(schema.find("CREATE TABLE IF NOT EXISTS writer_state_changes"), [this, advance] {
                 execute("INSERT INTO writer_state_changes (id,document_id,at,state,reason) "
                         "SELECT (SELECT COALESCE(MAX(id),0) FROM item_state_changes) + ROW_NUMBER() OVER (ORDER BY document_id),"
@@ -201,21 +210,22 @@ namespace coreci::mariadb {
                             advance);
                 });
             });
-        } else if (version == "24" && present.size() + !present.contains(WaveEvent::table) == persistence::tables().size()) {
+        } else if (version == "24" && hasTables(24)) {
             const auto start = schema.find("CREATE TABLE IF NOT EXISTS wave_events");
-            execute(Text(schema.substr(start, schema.find(';', start) - start)), [this, advance] {
-                execute(
-                    "ALTER TABLE items ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
-                    [this, advance] {
-                        execute(
-                            "ALTER TABLE requests ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+            createSchema(
+                start,
+                [this, advance] {
+                    execute("ALTER TABLE items ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
                             [this, advance] {
-                                execute(
-                                    "ALTER TABLE frozen_bindings ADD COLUMN IF NOT EXISTS triggered_refresh BOOLEAN NOT NULL DEFAULT FALSE",
-                                    advance);
+                                execute("ALTER TABLE requests ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+                                        [this, advance] {
+                                            execute("ALTER TABLE frozen_bindings ADD COLUMN IF NOT EXISTS triggered_refresh BOOLEAN NOT "
+                                                    "NULL DEFAULT FALSE",
+                                                    advance);
+                                        });
                             });
-                    });
-            });
+                },
+                schema.find("CREATE TABLE IF NOT EXISTS items", start));
         } else if (version == "25" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {

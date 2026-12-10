@@ -266,12 +266,12 @@ namespace {
         }
         void load() {
             CHECK_EQ(apply([&](Changes& tx) {
-                         return scheduler.declarations(tx, {{"native", target}}, declarations, tags);
+                         return scheduler.declarations(tx, {Text(40, 'a'), {{"native", target}}, declarations, tags});
                      }).code,
                      200);
             turn();
             Changes reload(state);
-            CHECK_EQ(scheduler.declarations(reload, {{"native", target}}, declarations, tags).code, 200);
+            CHECK_EQ(scheduler.declarations(reload, {Text(40, 'a'), {{"native", target}}, declarations, tags}).code, 200);
             CHECK(!reload.changed());
             CHECK(!reload.graphChanged);
         }
@@ -536,7 +536,7 @@ namespace {
         }
         s.declarations["example/aisuite"]["depends_on"][0]["version"] = ">=4,<5";
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.declarations(tx, {{target, s.target}}, s.declarations, Json::array());
+                      return s.scheduler.declarations(tx, {Text(40, 'a'), {{target, s.target}}, s.declarations, Json::array()});
                   }).code,
                  200);
         for (const Text version : {"4.2.0", "4.2.2", "4.2.1", "5.0.0"}) {
@@ -668,7 +668,7 @@ namespace {
         other["id"] = "other";
         const Json platforms{{"native", s.target}, {"other", other}};
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.declarations(tx, platforms, s.declarations, s.tags);
+                      return s.scheduler.declarations(tx, {Text(40, 'a'), platforms, s.declarations, s.tags});
                   }).code,
                  200);
         s.turn();
@@ -890,7 +890,7 @@ namespace {
         Scenario s(2, 0);
         s.add("pkg", {});
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.declarations(tx, {{"native", s.target}}, s.declarations, s.tags);
+                      return s.scheduler.declarations(tx, {Text(40, 'a'), {{"native", s.target}}, s.declarations, s.tags});
                   }).code,
                  200);
         CHECK_EQ(s.apply([&](Changes& tx) {
@@ -1019,6 +1019,7 @@ namespace {
         const auto& consumer = s.state.get<Request>(s.state.get<Attempt>(9).document_id);
         CHECK(repaired.event_id.has_value());
         const auto& event = s.state.get<WaveEvent>(repaired.event_id.value());
+        CHECK(event.kind == WaveKind::PublicationRepair);
         CHECK_EQ(event.publication_document_id.value(), s.state.get<Attempt>(6).document_id);
         CHECK(!event.release_id && !consumer.event_id);
         const auto& newSdk = *s.state.rows<Request>().at(repaired.document_id).output;
@@ -1240,7 +1241,7 @@ namespace {
         const auto& next = s.state.rows<Request>().at(s.state.get<Attempt>(3).document_id);
         CHECK_EQ(next.revision, 2U);
         const auto& catalog = s.state.get<WaveEvent>(next.event_id.value());
-        CHECK(catalog.id != first && !catalog.release_id && !catalog.publication_document_id);
+        CHECK(catalog.id != first && catalog.kind == WaveKind::CatalogOrRegistrationChange);
     }
     void artifactFailures() {
         Scenario s(1, 0);

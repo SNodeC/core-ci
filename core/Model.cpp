@@ -450,7 +450,7 @@ namespace coreci {
                 }
             }
         };
-        configureNodes(registrationChanges, state.rows<Repository>());
+        configureNodes(delta<WaveRegistration>() | std::views::keys | std::views::values, state.rows<Repository>());
         configureNodes(delta<Target>() | std::views::keys, state.rows<Target>());
         for (const auto& [id, edit] : delta<Item>()) {
             state.checkRetry(*state.byId.at(id));

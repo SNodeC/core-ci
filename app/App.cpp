@@ -544,12 +544,11 @@ namespace coreci::app {
                                 std::cerr << problem->reason << '\n';
                                 finishLoad(false, problem->reason);
                             } else {
-                                auto loaded = std::get<gh::LoadedDeclarations>(std::move(result));
+                                auto loaded = std::get<LoadedDeclarations>(std::move(result));
                                 discovered = loaded.releases;
                                 queue->enqueue(
                                     [this, loaded = std::move(loaded), sources = std::move(sources)](auto& state) {
-                                        return queue->scheduler().declarations(
-                                            state, loaded.catalog, loaded.declarations, loaded.releases, sources);
+                                        return queue->scheduler().declarations(state, loaded, sources);
                                     },
                                     [this](const auto& outcome) {
                                         finishLoad(outcome.code == 200, outcome.text);

@@ -37,7 +37,9 @@ export async function loadTimelineFixture(evaluate) {
             insert("documents",id,{kind:"build",operation:"build-"+id});
             insert("requests",id,{item_id,revision,identity:"build-"+id,event_id:id===2 ? 1 : null});
         }
-        insert("wave_events",1,{at:145,release_id:null,publication_document_id:null});
+        insert("wave_events",1,{at:145,kind:"catalog or registration change",catalog_commit:"c".repeat(40)});
+        insert("wave_event_targets",[1,1],{});
+        insert("wave_event_registrations",[1,2],{registered:true});
         insert("documents",9,{kind:"publish",operation:"publication-1"});
         insert("publications",1,{document_id:9,status:"published",settled_at:116});
         for (const [id,document_id,number,dispatched_at,claimed_at,completed_at,outcome] of [
@@ -201,6 +203,8 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
     assert.equal(await evaluate('$("play").getAttribute("aria-label")'),"Run");
     await evaluate('window.history.replaceState(null,"",location.pathname+location.hash);location.hash="#/build/package/1/native"');
     await waitFor('$("hlText").textContent==="package 1 · native" && $("tl-counts").querySelector("span[data-key=Queued]")');
+    const cause = "wave №1 · catalog or registration change · Packages "+"c".repeat(40)+" · target native, registered package";
+    assert((await evaluate('document.querySelector(".build-record").textContent')).includes(cause));
     assert.equal(await waveRange(), await evaluate('fullClock(145)+" – "+fullClock(190)'));
     assert(await evaluate('$("liveTag").hidden'));
     await seek(100);

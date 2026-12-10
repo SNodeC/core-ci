@@ -85,8 +85,21 @@ CREATE TABLE IF NOT EXISTS revision_seeds (
 
 CREATE TABLE IF NOT EXISTS wave_events (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, at BIGINT NOT NULL,
-    release_id BIGINT UNSIGNED REFERENCES releases(id),
+    kind ENUM('admission','catalog or registration change','publication repair') NOT NULL,
+    catalog_commit CHAR(40), release_id BIGINT UNSIGNED REFERENCES releases(id),
     publication_document_id BIGINT UNSIGNED REFERENCES documents(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS wave_event_targets (
+    event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id),
+    target_id BIGINT UNSIGNED NOT NULL REFERENCES targets(id),
+    PRIMARY KEY (event_id,target_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS wave_event_registrations (
+    event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id),
+    repository_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
+    registered BOOLEAN NOT NULL, PRIMARY KEY (event_id,repository_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS items (

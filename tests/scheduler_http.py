@@ -953,6 +953,58 @@ def check_pagination(build):
             assert len(fx.dispatch_posts) == 1
 
 
+def check_catalog_waves(build):
+    with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        def sql(query):
+            return subprocess.check_output([*cli, "probe", "-e", query], text=True).splitlines()
+
+        def reconcile(revision):
+            fx.revisions["Fixture/Registry"] = (revision, "e" * 40)
+            assert fx.post("/api/reconcile", {})[0] == 200
+            (row,) = sql("SELECT id,kind FROM wave_events WHERE catalog_commit='" + revision + "'")
+            event, kind = row.split("\t")
+            assert kind == "catalog or registration change"
+            return event
+
+        def subjects(event):
+            targets = sql("SELECT t.name FROM wave_event_targets w JOIN targets t ON t.id=w.target_id WHERE w.event_id=" + event)
+            repos = sql("SELECT r.name,w.registered FROM wave_event_registrations w JOIN repositories r ON r.id=w.repository_id "
+                        "WHERE w.event_id=" + event)
+            return targets, repos
+
+        fx.registry["repositories"] = ["owner/a"]
+        extra = fx.catalog["targets"].pop()
+        fx.ready()
+        assert fx.request("/").status == 200 and fx.webhook("owner/a") == 200
+        run, request = fx.dispatches.get(timeout=12)
+        finish_build(fx, run, request)
+        run, publication = fx.dispatches.get(timeout=12)
+        assert fx.callback(publication, "report", **publication_fields(fx, publication, run)).status == 200
+        fx.catalog["targets"].append(extra)
+        target_event = reconcile("c" * 40)
+        assert subjects(target_event) == (["t2"], [])
+        fx.dispatches.get(timeout=12)
+        fx.registry["repositories"].clear()
+        removed = reconcile("d" * 40)
+        assert subjects(removed) == ([], ["owner/a\t0"])
+        fx.registry["repositories"].append("owner/a")
+        registered = reconcile("f" * 40)
+        assert subjects(registered) == ([], ["owner/a\t1"])
+        fx.dispatches.get(timeout=12)
+        assert sql("SELECT t.name,q.revision,q.event_id FROM requests q JOIN items i ON i.id=q.item_id "
+                   "JOIN targets t ON t.id=i.target_id JOIN wave_events w ON w.id=q.event_id "
+                   "WHERE w.kind='catalog or registration change' ORDER BY q.document_id") == [
+                       f"t2\t1\t{target_event}", f"t1\t2\t{registered}"]
+        stream = Stream(fx)
+        try:
+            builds = rendered(stream.next()[2])["items"].values()
+            labels = {a["cause"] for b in builds for a in b["attempts"]}
+            for event, revision, subject in ((target_event, "c", "target t2"), (registered, "f", "registered owner/a")):
+                assert f"wave №{event} · catalog or registration change · Packages {revision * 40} · {subject}" in labels
+        finally:
+            stream.close()
+
+
 def check_wave_upgrade(build):
     with database() as (_, cli, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
         def sql(query):
@@ -976,7 +1028,8 @@ def check_wave_upgrade(build):
                       f"WHERE table_schema=DATABASE() AND table_name='{table}' AND column_name='{field}' "
                       "AND referenced_table_name='wave_events'")
             sql(f"ALTER TABLE {table} DROP FOREIGN KEY `{key}`, DROP COLUMN {field}")
-        sql("ALTER TABLE frozen_bindings DROP COLUMN triggered_refresh; DROP TABLE wave_events; UPDATE control SET version=24")
+        sql("ALTER TABLE frozen_bindings DROP COLUMN triggered_refresh; DROP TABLE wave_event_targets,wave_event_registrations; "
+            "DROP TABLE wave_events; UPDATE control SET version=24")
         fx.restart()
         assert eventually(lambda: fx.status()["discovery_ready"])
         assert sql("SELECT epoch FROM control WHERE version=25") == epoch
@@ -1470,6 +1523,8 @@ if __name__ == "__main__":
         check_hard_restart(build, mode.removeprefix("Http_Kill_").lower())
     elif mode == "Http_Pagination":
         check_pagination(build)
+    elif mode == "Http_CatalogWaves":
+        check_catalog_waves(build)
     elif mode == "Http_WaveUpgrade":
         check_wave_upgrade(build)
     elif mode == "Http_Rerun":

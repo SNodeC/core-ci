@@ -136,6 +136,7 @@ namespace coreci::github {
             void start() {
                 const auto self = shared_from_this();
                 repo(file.owner + "/" + file.repo, [self](const Text& name, const Text&, const Text& sha) {
+                    self->loaded.catalogCommit = sha;
                     const auto prefix = "/repos/" + name + "/contents/";
                     self->get(prefix + self->file.path + "?ref=" + sha, true, [self, prefix, sha](const Json& registry, const Text&) {
                         require(registry.at("schema") == 1 && registry.at("repositories").is_array(), "invalid registry");

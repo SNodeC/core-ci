@@ -79,6 +79,24 @@ class DashboardRows {
             bindings.get(b.request_id).push({triggered:b.triggered_refresh,producer:builds.get(producer).id,output:b.output_id,revision:outputs.get(b.output_id).revision,direct});
         }
         const publicationByDoc = new Map([...t.publications.values()].map(p=>[p.document_id,p]));
+        const targets = Map.groupBy(t.wave_event_targets.values(), row=>row.event_id);
+        const registrations = Map.groupBy(t.wave_event_registrations.values(), row=>row.event_id);
+        const waveLabels = new Map();
+        for (const event of t.wave_events.values()) {
+            let label = event.kind;
+            if (event.kind==="admission") {
+                label += " of "+releases.get(event.release_id).id;
+            } else if (event.kind==="publication repair") {
+                label += " №"+publicationByDoc.get(event.publication_document_id).id;
+            } else {
+                const subjects = (targets.get(event.id) || []).map(row=>"target "+t.targets.get(row.target_id).name);
+                for (const row of registrations.get(event.id) || []) {
+                    subjects.push((row.registered ? "registered " : "unregistered ")+t.repositories.get(row.repository_id).name);
+                }
+                label += " · Packages "+event.catalog_commit+" · "+subjects.join(", ");
+            }
+            waveLabels.set(event.id,"wave №"+event.id+" · "+label);
+        }
         const causes = new Map();
         for (const request of [...t.requests.values()].sort((a,b)=>a.document_id-b.document_id)) {
             const waves = new Set();
@@ -92,12 +110,7 @@ class DashboardRows {
                 unknown ||= causes.get(producer).unknown;
                 for (const id of causes.get(producer).waves) { waves.add(id); }
             }
-            const names = [...waves].map(id=>{
-                const event = t.wave_events.get(id);
-                const label = event.release_id ? "admission of "+releases.get(event.release_id).id :
-                    event.publication_document_id ? "publication repair №"+publicationByDoc.get(event.publication_document_id).id : "catalog or target change";
-                return "wave №"+id+" · "+label;
-            });
+            const names = [...waves].map(id=>waveLabels.get(id));
             if (unknown && triggers.length) { names.push("unknown originating wave"); }
             const origin = (waves.size>1 ? "shared by " : "")+names.join(", ");
             const cause = triggers.length ? "refresh · "+origin : origin || "unknown cause";
