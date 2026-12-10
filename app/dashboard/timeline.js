@@ -842,6 +842,11 @@ const Timeline = (() => {
             $("dispatch-measure").title=$("dsum").title=when(dispatch?.changed_at,t,"unavailable",fullClock);
             record(section($("dbody"),"dispatch-state"),[["Dispatch",{...linkFact($("dsum").textContent+" · history",url("dispatch")),title:$("dsum").title}],
                 ["Daemon",{text:"core-ci "+snapshot.daemon_version+" · online since "+clock(snapshot.daemon_started_at),title:fullClock(snapshot.daemon_started_at)}],["Slots",cap]]);
+            if ($("dd").open) {
+                const waves = [...pageHistory.waveEvents.values()].filter(event=>event.at<=t);
+                table(section($("dbody"),"wave-history","Waves"),["Started","Cause"],waves,event=>event.id,event=>[
+                    timeFact(event.at),event.label]);
+            }
         } else if (release) {
             const n = held[0]?.[1].length || 0;
             rest+=" · holds up "+n+" builds";

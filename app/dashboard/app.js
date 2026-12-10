@@ -260,6 +260,7 @@ function buildView(parent,item,revision) {
 }
 $("dd").ontoggle = ()=>{
     const body = $("dbody");
+    if ($("dd").open && !splitRoute()[0]) { Timeline.refresh(); }
     if ($("dd").open && body.childElementCount && !body.style.height) { reserveHeight(body); }
 };
 function publication(parent) {

@@ -81,7 +81,7 @@ class DashboardRows {
         const publicationByDoc = new Map([...t.publications.values()].map(p=>[p.document_id,p]));
         const targets = Map.groupBy(t.wave_event_targets.values(), row=>row.event_id);
         const registrations = Map.groupBy(t.wave_event_registrations.values(), row=>row.event_id);
-        const waveLabels = new Map();
+        const waveEvents = new Map();
         for (const event of t.wave_events.values()) {
             let label = event.kind;
             if (event.kind==="admission") {
@@ -95,7 +95,7 @@ class DashboardRows {
                 }
                 label += " · Packages "+event.catalog_commit+" · "+subjects.join(", ");
             }
-            waveLabels.set(event.id,"wave №"+event.id+" · "+label);
+            waveEvents.set(event.id,{id:event.id,at:event.at,label:"wave №"+event.id+" · "+label});
         }
         const causes = new Map();
         for (const request of [...t.requests.values()].sort((a,b)=>a.document_id-b.document_id)) {
@@ -110,7 +110,7 @@ class DashboardRows {
                 unknown ||= causes.get(producer).unknown;
                 for (const id of causes.get(producer).waves) { waves.add(id); }
             }
-            const names = [...waves].map(id=>waveLabels.get(id));
+            const names = [...waves].map(id=>waveEvents.get(id).label);
             if (unknown && triggers.length) { names.push("unknown originating wave"); }
             const origin = (waves.size>1 ? "shared by " : "")+names.join(", ");
             const cause = triggers.length ? "refresh · "+origin : origin || "unknown cause";
@@ -207,6 +207,6 @@ class DashboardRows {
                     previous_seconds:b && model.last_build_seconds[b.package+"/"+b.target],stage:a.claimed_at ? "running" : "queued_on_github"});
             }
         }
-        return {builds:[...builds.values()],releases:[...releases.values()],links,publications,other,writer_changes};
+        return {builds:[...builds.values()],releases:[...releases.values()],links,publications,other,writer_changes,waveEvents};
     }
 }

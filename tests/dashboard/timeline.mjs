@@ -40,6 +40,8 @@ export async function loadTimelineFixture(evaluate) {
         insert("wave_events",1,{at:145,kind:"catalog or registration change",catalog_commit:"c".repeat(40)});
         insert("wave_event_targets",[1,1],{});
         insert("wave_event_registrations",[1,2],{registered:true});
+        insert("wave_events",2,{at:146,kind:"catalog or registration change",catalog_commit:"d".repeat(40)});
+        insert("wave_event_registrations",[2,1],{registered:false});
         insert("documents",9,{kind:"publish",operation:"publication-1"});
         insert("publications",1,{document_id:9,status:"published",settled_at:116});
         for (const [id,document_id,number,dispatched_at,claimed_at,completed_at,outcome] of [
@@ -273,6 +275,13 @@ export async function checkTimeline(evaluate, waitFor, setWidth) {
         location.hash="#/";
     })()`);
     await waitFor('$("gcount").textContent==="Published" && $("tl-matrix").textContent.includes("leaf")');
+    const removal = "Packages "+"d".repeat(40)+" · unregistered library";
+    await evaluate('$("dd").open=true');
+    await waitFor('document.querySelector(".wave-history")!==null');
+    await seek(145);
+    assert(!(await evaluate('document.querySelector(".wave-history").textContent')).includes(removal));
+    await seek(146);
+    assert((await evaluate('document.querySelector(".wave-history tbody tr:last-child").textContent')).includes(removal));
     await seek(192);
     const groups = await evaluate(`Array.from($("attention").lastChild.children,r=>[r.dataset.key,r.textContent])`);
     assert.deepEqual(groups.filter(([key])=>key.startsWith("group/")).map(([key])=>key).sort(),
