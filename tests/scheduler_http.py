@@ -620,7 +620,9 @@ def check_dashboard_guidance(build):
         run, dispatch = fx.dispatches.get(timeout=12)
         owner = claim(fx, run, dispatch)
         fx.advance(130)
-        assert fx.callback(dispatch, 'report', **owner, status='finished', outcome='built', artifact_id=11, artifact_digest='a' * 64, inventory=native_inventory(fx, dispatch)).status == 200
+        report = fx.callback(dispatch, 'report', **owner, status='finished', outcome='built', artifact_id=11,
+                             artifact_digest='a' * 64, inventory=native_inventory(fx, dispatch))
+        assert report.status == 200, (report.status, report.read())
         settled_run = f'/repos/Fixture/Workflows/actions/runs/{run}/attempts/1'
         observations = fx.api_requests.count(settled_run)
         assert item_state(fx, dispatch) == 'built'
@@ -761,7 +763,8 @@ def check_titles(build, names, omitted):
         assert fx.post("/api/reconcile",{})[0] == 200
         _, publication = fx.dispatches.get(timeout=12)
         plan = fx.plan(publication)["items"]
-        assert {row["repository"] for row in plan} == set(fx.registry["repositories"]) and len(plan) == len(names)+1
+        items = [(row["repository"], row["item"]) for row in plan]
+        assert {repo for repo, _ in items} == set(fx.registry["repositories"]) and len(items) == len(names)+1, items
         title = publication["title"]
         assert title.startswith("Publish packages · publication 1 · ") and title.endswith(" · attempt 1")
         shown = [name for name in names if name+" 1.0.0" in title]
