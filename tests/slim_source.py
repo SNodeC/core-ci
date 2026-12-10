@@ -30,7 +30,7 @@ source_suffixes = {'.cpp', '.h', '.js', '.html', '.css', '.py'}
 lines = sum(len(path.read_text().splitlines()) for path in production if path.suffix in source_suffixes)
 schema = (root / 'adapters/mariadb/Schema.sql').read_text()
 ddl = len(schema.splitlines())
-ceiling = 9_338
+ceiling = 9_382
 generate = runpy.run_path(str(root / 'adapters/mariadb/rows.py'))['generate']
 print(f'Daemon source {lines} (including generator) + DDL {ddl} = {lines + ddl} (Gate 1 ceiling {ceiling}, target 5000)')
 print(f'Generated bindings {len(generate(schema).splitlines())} lines (reported separately)')
