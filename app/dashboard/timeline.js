@@ -1470,9 +1470,16 @@ const Timeline = (() => {
         structure();
         reserveHeight($("kpi"));
     }
-    async function fetchHistory(token, w) {
+    async function openHistory(token, w) {
         $("timeline-window").hidden = !windowed();
 
+        if (!snapshot.older_history) {
+            show(w);
+        } else {
+            await fetchHistory(token, w);
+        }
+    }
+    async function fetchHistory(token, w) {
         $("timeline-notice").textContent = "Loading Timeline…";
         try {
             const response = await fetch(
@@ -1520,7 +1527,7 @@ const Timeline = (() => {
                 $("tl-matrix").tBodies[0].replaceChildren();
                 $("gsvg").replaceChildren();
             } else {
-                await fetchHistory(token, w);
+                await openHistory(token, w);
             }
         }
     }
@@ -1541,5 +1548,5 @@ const Timeline = (() => {
             }
         }
     }
-    return { open, merge, tick, reload() { if (scope) { recording=false; pendingHistory=null; fetchHistory(++serial,windowValue); } }, refresh() { if (recording) { dirty=true; paint(); } } };
+    return { open, merge, tick, reload() { if (scope) { recording=false; pendingHistory=null; openHistory(++serial,windowValue); } }, refresh() { if (recording) { dirty=true; paint(); } } };
 })();

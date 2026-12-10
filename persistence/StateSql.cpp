@@ -187,6 +187,8 @@ namespace coreci::persistence {
                 }
                 if (include) {
                     result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});
+                } else if (current) {
+                    result["older_history"] = true;
                 }
             }
         }
