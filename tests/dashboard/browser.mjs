@@ -216,9 +216,11 @@ try {
     await route("#/");
     await waitFor('document.querySelector(".fold")');
     if (publicationId) {
+        await evaluate('$("select-all").click()');
+        assert(await evaluate('!$("liveTag").hidden && !$("ack-selected").disabled'));
+        assert(await evaluate('!$("attRows").querySelector("[data-key=retry]").disabled'));
         const failed = await evaluate('$("attention").querySelector("a").hash');
         await route(failed);
-        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
         await waitFor('$("build-actions").querySelector("[data-key=acknowledge]")?.getAttribute("aria-disabled")==="false"');
         await evaluate('$("first").click()');
         const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
@@ -235,7 +237,7 @@ try {
     assert.equal(await evaluate('$("speed").value'),"10");
     await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:snapshot.run+":"+(snapshot.version+2),data:"{}"}))');
     await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');
-    await waitFor('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length===historyBeforeReconnect+1');
+    assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length'),await evaluate("historyBeforeReconnect"));
     assert.equal(await evaluate('$("speed").value'),"10");
     await checkTimeline(evaluate,waitFor,setWidth);
     console.log("Verified page template, recorded history, filters, attempt actions, navigation and playback at 1440 and 760.");

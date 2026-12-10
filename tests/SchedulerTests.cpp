@@ -511,6 +511,18 @@ namespace {
         const auto oldRoot = timelineWindow(s.state, "build/producer/1.0.0/native", "all", s.now);
         CHECK(oldRoot.items.contains(second.at("item_id").get<Id>()));
         const auto snapshot = persistence::rowSnapshot(s.state, oldRoot, false);
+        const auto full = timelineWindow(s.state, "overview", "all", s.now);
+        for (const auto& window : {oldRoot, TimelineWindow{}, full}) {
+            const auto initial = persistence::rowSnapshot(s.state, window, true, &oldRoot);
+            bool covered = true;
+            for (const auto& [table, records] : snapshot.at("rows").items()) {
+                const auto received = initial.at("rows").value(table, Json::array());
+                for (const auto& record : records) {
+                    covered &= std::ranges::find(received, record) != received.end();
+                }
+            }
+            CHECK_EQ(initial.at("covered_view"), covered);
+        }
         std::vector<Text> producers;
         for (const auto& entry : snapshot.at("rows").at("prerequisite_selections")) {
             const auto& row = entry.at(1);

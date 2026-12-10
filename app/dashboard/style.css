@@ -27,7 +27,9 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .acts button,.ctl button,.mini-btn{height:26px;padding:0 9px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px}
 .acts button:hover,.ctl button:hover{border-color:var(--mute)}
 .live{display:flex;align-items:center;gap:6px;color:var(--mute)}
-.live i{width:8px;height:8px;border-radius:50%;background:var(--done)}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--mute)}
+.live:has([data-state="Live"]) i{background:var(--done)}
+.live:has([data-state="Disconnected"],[data-state="Error"]) i{background:var(--fail)}
 /* headline */
 .head{padding-top:18px;padding-bottom:12px}
 .hl{font-size:clamp(18px,2.2vw,26px);line-height:1.25;height:1.3em;font-weight:600;letter-spacing:-.01em;margin:0;display:flex;gap:10px;align-items:baseline;white-space:nowrap;overflow:hidden}
@@ -45,7 +47,7 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .kpi .k{display:flex;align-items:center;gap:6px}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
 .d0{border:2px solid var(--wait)}.d1{background:var(--queue)}.d2{background:var(--build)}.d3{background:var(--pub)}.d4{background:var(--done)}.d5{background:var(--fail)}.d6{border:2px solid var(--fail)}
-/* attention + bottlenecks: fixed three-row reserve */
+/* attention and bottlenecks */
 .box{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
 .box h2{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;margin:0;padding:8px 12px 4px}
 .selection-tools{display:flex;align-items:center;gap:6px;height:30px;padding:0 12px}
@@ -54,7 +56,8 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 #attRows .checks{display:flex;align-items:center;gap:2px}
 #attRows input{margin:0;width:16px;height:16px}
 #attRows [aria-selected=true]{background:var(--panel)}
-.rows3{height:84px;overflow:auto;scrollbar-gutter:stable;padding:0 12px 6px}
+.full-list{overflow:auto;scrollbar-gutter:stable}
+#attRows,#relRows{padding:0 12px 6px}
 .brow{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:12px;align-items:center;height:26px;border-top:1px solid var(--rule)}
 .brow:first-child{border-top:0}
 .brow .what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -81,7 +84,7 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .clock{font-size:14px;font-weight:600;min-width:13ch;text-align:right}
 .ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;margin:0 0 10px;padding-left:calc(var(--ctlw,0px))}
 /* grid */
-.gridbox{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px;overflow:auto}
+.gridbox{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
 table{border-collapse:separate;border-spacing:0;font-size:13px}
 table.grid{table-layout:fixed;width:924px}
 th,td{padding:0 10px 0 0;height:24px;text-align:left;font-weight:400;white-space:nowrap}
@@ -90,7 +93,6 @@ tbody td{border-bottom:1px solid var(--rule)}
 td.name,th.name{position:sticky;left:0;background:var(--bg);padding-left:12px;width:168px;min-width:168px;max-width:168px;overflow:hidden;text-overflow:ellipsis}
 td.prog{width:96px;min-width:96px;max-width:96px}
 .flag{color:var(--fail);margin-left:5px;font-size:12px}
-td.prog .pp{display:grid;grid-template-columns:80px auto;gap:8px;align-items:center}
 tr.rel td.name{padding-left:30px;color:var(--mute)}
 tr.rel td.name b{color:var(--ink);font-weight:500}
 tr.repo td.name b{font-weight:600}
@@ -104,11 +106,7 @@ tr.hot td{background:light-dark(#eef5fd,#14212f)}
 .c.none{border:0;background:none}
 .pipe{display:flex;height:14px;width:638px;border-radius:3px;overflow:hidden;background:var(--rule);gap:1px}
 .pipe i{display:block;height:100%}
-.pipe-l{display:grid;grid-template-columns:5ch repeat(4,6ch);gap:4px;color:var(--mute);font-size:12px;margin-left:10px}
 .sumtip{display:grid;grid-template-columns:auto auto auto;gap:1px 10px;margin-top:4px}.sumtip i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}.sumtip .r{text-align:right}
-.pipe-l i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:0}
-.pipe-l .z{opacity:.35}
-.pipe-l b{color:var(--ink);font-weight:600}
 .c.lit{outline:2px solid var(--ink);outline-offset:1px}
 /* details panels */
 details{border:1px solid var(--rule);border-radius:8px;margin-bottom:10px}
@@ -144,7 +142,6 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 .hrow .acts{display:flex;gap:4px;flex:none}
 .hrow .acts button{height:28px;padding:0 10px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px}
 .hrow .acts button[disabled]{opacity:.35;cursor:default}
-.rows2{height:58px;overflow:auto;scrollbar-gutter:stable;padding:0 12px 6px}
 .kpi .k[data-filter]{cursor:pointer;border-bottom:2px solid transparent}.kpi .k.on{border-bottom-color:var(--ink);color:var(--ink)}
 .c.dim{opacity:.15}
 .crumb{color:var(--mute);translate:0 .5px}.crumb a{color:inherit}.crumb a:hover{color:var(--ink)}.crumb b{color:var(--ink);font-weight:500}
@@ -161,7 +158,7 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 [hidden]{display:none!important}
 #tl-counts,#operating,#wave-actions,#build-actions{display:contents}
 #operating a,.name a,.logo{color:inherit}
-#operating :empty,#connection:empty,#connection[data-live],#timeline-notice:empty{display:none}
+#operating :empty,#connection:empty,#timeline-notice:empty{display:none}
 #toast:not(:empty),#tip:not([hidden]){display:block}
 #tip>span{white-space:pre-line}#tip small{font:inherit;opacity:.7}
 .clock{position:relative;cursor:text}
@@ -170,7 +167,6 @@ svg text{font:11px Geist,system-ui,sans-serif;fill:var(--mute)}
 #gname select,#gname input{max-width:100%;font:inherit;color:inherit;background:var(--bg);border:0}
 #gname:has(input:not([hidden])) select{width:24px}
 #gname input{width:126px}
-.gridbox{max-height:316px;scrollbar-gutter:stable}
 .gridbox .caret{background:none;border:0;padding:0;text-align:left}
 .grid a.c{display:block;color:inherit;line-height:14px;text-align:center}
 .crumb > * + *::before{content:" › ";color:var(--mute)}

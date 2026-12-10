@@ -92,6 +92,7 @@ def compare(fx, cli, freeze, wall):
             assert second.next()[2] == resumed.next()[2] == patch
             apply(rows, keys, patch.get("rows", {}))
             current = patch["version"]
+        assert resumed.next()[1:] == ("caught-up", f'{snap["run"]}:{current}')
         expected = committed(cli, keys)
         assert connect().next()[2]["version"] == current, "database comparison crossed a commit"
         for name, entries in expected.items():
@@ -122,6 +123,7 @@ def resume_limits(fx, freeze, wall):
         expired = connect(token)
         assert expired.next()[1] == "snapshot"
         old = expired.ids.get(timeout=5)
+        assert expired.next()[1:] == ("caught-up", old)
         for i in (32, 63):
             freeze(wall + i * 1_000_000_000)
             expired.comments.get(timeout=5)

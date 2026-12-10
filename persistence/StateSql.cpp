@@ -148,45 +148,55 @@ namespace coreci::persistence {
             return current;
         }
         template <class R>
-        void snapshot(Json& result, const Rows<R>& rows, const State& state, const TimelineWindow& scope, bool current) {
+        bool includes(const Key<R>& key, const Stored<R>& row, const State& state, const TimelineWindow& scope, bool current) {
+            bool include = current;
+            if constexpr (std::is_same_v<R, ItemStateChange> || std::is_same_v<R, StateAcknowledgement>) {
+                const ItemStateChange* change;
+                if constexpr (std::is_same_v<R, ItemStateChange>) {
+                    change = &row;
+                } else {
+                    change = &state.get<ItemStateChange>(row.state_change_id);
+                }
+                include = scope.all || scope.items.contains(change->item_id) || scope.blockerHistory.contains(change->item_id) ||
+                          (current && state.byId.at(change->item_id)->history.back() == change) ||
+                          (std::is_same_v<R, ItemStateChange> && key == state.rows<R>().begin()->first);
+            } else if constexpr (std::is_same_v<R, Selection>) {
+                include = scope.all || scope.items.contains(row.item_id) ||
+                          (current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row);
+            } else if constexpr (std::is_same_v<R, AvailabilityChange>) {
+                const auto& output = state.rows<Output>().at(row.output_id);
+                include = scope.all || scope.items.contains(output.request->item_id) || (current && output.availability.back() == &row);
+            } else if constexpr (std::is_same_v<R, Pass>) {
+                include =
+                    scope.all || (scope.first <= row.opened_at && row.opened_at <= scope.last) || (current && row.id == state.pass());
+            } else if constexpr (std::is_same_v<R, WriterStateChange>) {
+                include = row.at >= scope.writerSince || (scope.first <= row.at && row.at <= scope.last);
+            } else if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
+                                 std::is_same_v<R, AttemptAction>) {
+                const Stored<Attempt>& attempt = [&]() -> const Stored<Attempt>& {
+                    if constexpr (std::is_same_v<R, Attempt>) {
+                        return row;
+                    } else {
+                        return state.rows<Attempt>().at(row.attempt_id);
+                    }
+                }();
+                include = scope.all || scope.attempts.contains(attempt.id) || (current && currentAttempt(state, attempt)) ||
+                          (std::is_same_v<R, Attempt> && !current && scope.windowedTrack);
+            }
+            return include;
+        }
+        template <class R>
+        void snapshot(Json& result, const Rows<R>& rows, const State& state, const TimelineWindow& scope, bool current,
+                      const TimelineWindow* view) {
             describe<R>(result);
             for (const auto& [key, row] : rows) {
-                bool include = current;
-                if constexpr (std::is_same_v<R, ItemStateChange> || std::is_same_v<R, StateAcknowledgement>) {
-                    const ItemStateChange* change;
-                    if constexpr (std::is_same_v<R, ItemStateChange>) {
-                        change = &row;
-                    } else {
-                        change = &state.get<ItemStateChange>(row.state_change_id);
-                    }
-                    include = scope.all || scope.items.contains(change->item_id) || scope.blockerHistory.contains(change->item_id) ||
-                              (current && state.byId.at(change->item_id)->history.back() == change) ||
-                              (std::is_same_v<R, ItemStateChange> && !current && key == rows.begin()->first);
-                } else if constexpr (std::is_same_v<R, Selection>) {
-                    include = scope.all || scope.items.contains(row.item_id) ||
-                              (current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row);
-                } else if constexpr (std::is_same_v<R, AvailabilityChange>) {
-                    const auto& output = state.rows<Output>().at(row.output_id);
-                    include = scope.all || scope.items.contains(output.request->item_id) || (current && output.availability.back() == &row);
-                } else if constexpr (std::is_same_v<R, Pass>) {
-                    include =
-                        scope.all || (scope.first <= row.opened_at && row.opened_at <= scope.last) || (current && row.id == state.pass());
-                } else if constexpr (std::is_same_v<R, WriterStateChange>) {
-                    include = row.at >= scope.writerSince || (scope.first <= row.at && row.at <= scope.last);
-                } else if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
-                                     std::is_same_v<R, AttemptAction>) {
-                    const Stored<Attempt>& attempt = [&]() -> const Stored<Attempt>& {
-                        if constexpr (std::is_same_v<R, Attempt>) {
-                            return row;
-                        } else {
-                            return state.rows<Attempt>().at(row.attempt_id);
-                        }
-                    }();
-                    include = scope.all || scope.attempts.contains(attempt.id) || (current && currentAttempt(state, attempt)) ||
-                              (std::is_same_v<R, Attempt> && !current && scope.windowedTrack);
-                }
-                if (include) {
+                if (includes<R>(key, row, state, scope, current)) {
                     result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});
+                } else if (current) {
+                    result["older_history"] = true;
+                    if (view && includes<R>(key, row, state, *view, false)) {
+                        result["covered_view"] = false;
+                    }
                 }
             }
         }
@@ -226,11 +236,14 @@ namespace coreci::persistence {
             Relations<Rows>{});
         return schema;
     }
-    Json rowSnapshot(const State& state, const TimelineWindow& scope, bool current) {
+    Json rowSnapshot(const State& state, const TimelineWindow& scope, bool current, const TimelineWindow* view) {
         Json result{{"rows", Json::object()}};
+        if (view) {
+            result["covered_view"] = true;
+        }
         std::apply(
             [&](const auto&... rows) {
-                (snapshot(result, rows, state, scope, current), ...);
+                (snapshot(result, rows, state, scope, current, view), ...);
             },
             state.tables);
         describe<Edge>(result);

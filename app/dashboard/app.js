@@ -50,8 +50,11 @@ function button(text, fn, cls) {
     return el;
 }
 // A row belongs to its fact for as long as that fact is present, including across patches.
-function syncRows(parent, entries, keyOf, create, update, keepOrder=false) {
+function syncRows(parent, entries, keyOf, create, update, keepOrder=false, viewport=null) {
     const existing = new Map(Array.from(parent.children, child => [child.dataset.key,child]));
+    if (viewport?.style.maxHeight && existing.size !== entries.length) {
+        viewport.style.maxHeight = viewport.offsetHeight + "px";
+    }
     let next = parent.firstElementChild;
     for (const [index,entry] of entries.entries()) {
         const key = String(keyOf(entry,index)), child = existing.get(key) || create(entry);
@@ -66,6 +69,9 @@ function syncRows(parent, entries, keyOf, create, update, keepOrder=false) {
         next = child.nextElementSibling;
     }
     for (const child of existing.values()) { child.remove(); }
+    if (viewport && !viewport.style.maxHeight && viewport.offsetHeight) {
+        viewport.style.maxHeight = viewport.offsetHeight + "px";
+    }
 }
 function writeText(node, value) {
     const text = String(value ?? "—");
@@ -169,17 +175,42 @@ function operations(delta) {
 function setConnection(label, reason = "") {
     const status = $("connection");
     if (status.textContent !== label) { status.textContent = label; }
-    status.toggleAttribute("data-live",label==="Live");
-    document.body.classList.toggle("stale",label === "Reconnecting…");
+    status.dataset.state = label;
     status.title = reason || label;
 }
-function connect() {
+function timelineScope() {
+    const [page, ...parts] = splitRoute();
+    const length = {repository:1, release:2, build:3, publication:0}[page];
+    return !page ? "overview" : length == null ? "" : [page, ...parts.slice(0, length)].join("/");
+}
+function appliedToken() {
+    return snapshot && snapshot.run+":"+snapshot.version;
+}
+function connect(resume) {
     setConnection(events ? "Reconnecting…" : "Connecting");
     events?.close();
-    events = new EventSource("/events?window="+encodeURIComponent(new URL(location.href).searchParams.get("window") || "active"));
+    const query=new URLSearchParams({window:new URL(location.href).searchParams.get("window") || "active",scope:timelineScope()});
+    if (resume) { query.set("resume",resume); }
+    events = new EventSource("/events?"+query);
     events.addEventListener("snapshot",receive);
     events.addEventListener("patch",receive);
-    events.onerror = () => setConnection("Reconnecting…");
+    events.addEventListener("caught-up", event => {
+        if (JSON.parse(event.data) === appliedToken()) { showAppliedStatus(); }
+        else { connect(); }
+    });
+    events.onerror = event => {
+        if (event.target.readyState === EventSource.CLOSED) {
+            setConnection("Disconnected");
+            const link=anchor("Reconnect",location.href);
+            link.onclick = event => {
+                if (location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    location.reload();
+                }
+            };
+            $("connection").append(" · ",link);
+        } else { setConnection("Reconnecting…"); }
+    };
 }
 function reserveHeight(body) {
     body.style.height = "";
@@ -313,8 +344,7 @@ function render(navigate=false) {
         $("dispatch-list").hidden = page!=="dispatch";
         writeText($("attention").firstElementChild,page==="build" ? "What is wrong" : "Needs attention");
         writeText($("relTitle"),page ? "Relations" : "What holds the wave up");
-        Timeline.open(!page ? "overview" : page==="publication" ? page : page==="repository" ? page+"/"+repo :
-            page==="release" ? page+"/"+release : page==="build" ? page+"/"+id : "");
+        Timeline.open(timelineScope());
     }
     try {
         if (page==="build" && repo) {
@@ -351,6 +381,9 @@ function projectRows() {
     const writer=pageHistory.publications.findLast(p=>!p.settled);
     publishing=new Map((writer?.plan || []).map(p=>[p.item,"№ "+writer.number]));
 }
+function showAppliedStatus() {
+    setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
+}
 function receive(event) {
     const initial=event.type==="snapshot", data=JSON.parse(event.data), first=!snapshot;
     if (!initial && (!snapshot || event.lastEventId!==snapshot.run+":"+data.version || data.version!==snapshot.version+1)) {
@@ -371,7 +404,7 @@ function receive(event) {
             Object.assign(snapshot,metadata);
             Object.assign(snapshot.actions,actions);
         }
-        setConnection(snapshot.load_error ? "Error" : snapshot.discovery_ready ? "Live" : "Recovering",snapshot.load_error);
+        if (initial || $("connection").dataset.state !== "Reconnecting…") { showAppliedStatus(); }
         if (initial) {
             cancelAnimationFrame(renderFrame);
             renderFrame=0;
@@ -407,4 +440,4 @@ $("reconcile").onclick = () => action("reconcile",{});
 $("admit").onsubmit = event => { event.preventDefault(); action("admit-tag",{repo:splitRoute()[1],tag:new FormData(event.currentTarget).get("tag")}); };
 setInterval(tick,1000);
 window.onpagehide = () => events?.close();
-window.onpageshow = connect;
+window.onpageshow = event => connect(event.persisted && appliedToken());
