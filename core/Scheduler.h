@@ -28,12 +28,27 @@ namespace coreci {
     Json ownerActions(const State&, const Changes* changes, Json& previous);
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
-    struct TimelineWindow {
-        std::set<Id> releases, items, attempts, blockerHistory;
-        Time first{}, last{}, writerSince = std::numeric_limits<Time>::max();
-        bool all{}, windowedTrack{};
+    struct Wave {
+        std::set<Id> attempts, items;
+        bool running{};
+        Time last{};
     };
-    TimelineWindow timelineWindow(const State&, const Text& scope, const Text& window, Time now);
+    struct Waves {
+        explicit Waves(const State&);
+        std::map<Id, Wave> events;
+        std::map<Id, std::set<Id>> attempts, passes;
+        std::map<Id, std::vector<Id>> parents;
+        std::map<Id, unsigned> tries;
+        const State& state;
+        Json publicationCause(Id actor, Id build) const;
+        Json outputCause(Id output) const;
+        std::vector<Id> predecessors(const Json&) const;
+        std::set<Id> cause(const Json&) const;
+        std::set<Id> cause(const std::optional<Json>& fact) const {
+            return cause(fact.value_or(Json()));
+        }
+        Json directory(const State&) const;
+    };
     constexpr Time retentionWindow = 7 * 86400;
     using Plan = std::vector<const Stored<Attempt>*>;
     using Retirements = std::vector<const Stored<Output>*>;

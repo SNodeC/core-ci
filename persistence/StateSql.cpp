@@ -137,66 +137,274 @@ namespace coreci::persistence {
                 }
             });
         }
-        bool currentAttempt(const State& state, const Stored<Attempt>& a) {
-            const auto* request = a.document->request;
-            bool current = !a.settled || (request && request->node->item.attempt_id == a.id);
-            current |= request && request->output && request->output->artifact_attempt_id == a.id;
-            if (!current && request && a.settled && a.outcome == Outcome::Built && a.completed_at) {
-                const auto last = state.lastBuildDuration.find({request->node->package.id, request->node->item.target_id});
-                current = last != state.lastBuildDuration.end() && last->second.first == a.completed_at;
-            }
-            return current;
-        }
-        template <class R>
-        bool includes(const Key<R>& key, const Stored<R>& row, const State& state, const TimelineWindow& scope, bool current) {
-            bool include = current;
-            if constexpr (std::is_same_v<R, ItemStateChange> || std::is_same_v<R, StateAcknowledgement>) {
-                const ItemStateChange* change;
-                if constexpr (std::is_same_v<R, ItemStateChange>) {
-                    change = &row;
-                } else {
-                    change = &state.get<ItemStateChange>(row.state_change_id);
-                }
-                include = scope.all || scope.items.contains(change->item_id) || scope.blockerHistory.contains(change->item_id) ||
-                          (current && state.byId.at(change->item_id)->history.back() == change) ||
-                          (std::is_same_v<R, ItemStateChange> && key == state.rows<R>().begin()->first);
-            } else if constexpr (std::is_same_v<R, Selection>) {
-                include = scope.all || scope.items.contains(row.item_id) ||
-                          (current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row);
-            } else if constexpr (std::is_same_v<R, AvailabilityChange>) {
-                const auto& output = state.rows<Output>().at(row.output_id);
-                include = scope.all || scope.items.contains(output.request->item_id) || (current && output.availability.back() == &row);
-            } else if constexpr (std::is_same_v<R, Pass>) {
-                include =
-                    scope.all || (scope.first <= row.opened_at && row.opened_at <= scope.last) || (current && row.id == state.pass());
-            } else if constexpr (std::is_same_v<R, WriterStateChange>) {
-                include = row.at >= scope.writerSince || (scope.first <= row.at && row.at <= scope.last);
-            } else if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
-                                 std::is_same_v<R, AttemptAction>) {
-                const Stored<Attempt>& attempt = [&]() -> const Stored<Attempt>& {
-                    if constexpr (std::is_same_v<R, Attempt>) {
-                        return row;
-                    } else {
-                        return state.rows<Attempt>().at(row.attempt_id);
+        struct Projection {
+            const State& state;
+            const Waves& waves;
+            Id wave{}, attempt{}, publication{}, item{};
+            std::set<Id> currentAttempts, documents, requests, points;
+            std::map<Id, Id> writerHeads;
+            Projection(const State& state, const Waves& waves, Id wave, Id attempt = 0, Id publication = 0, Id item = 0)
+                : state(state)
+                , waves(waves)
+                , wave(wave)
+                , attempt(attempt)
+                , publication(publication)
+                , item(item) {
+                for (const auto& node : state.nodes) {
+                    if (node->item.attempt_id) {
+                        currentAttempts.insert(*node->item.attempt_id);
                     }
-                }();
-                include = scope.all || scope.attempts.contains(attempt.id) || (current && currentAttempt(state, attempt)) ||
-                          (std::is_same_v<R, Attempt> && !current && scope.windowedTrack);
+                }
+                currentAttempts.insert(state.open.begin(), state.open.end());
+                if (state.lastWriter) {
+                    currentAttempts.insert(state.lastWriter->id);
+                    documents.insert(state.lastWriter->document_id);
+                }
+                for (const auto& [id, p] : state.rows<Publication>()) {
+                    if (p.status == PublicationStatus::Active || p.status == PublicationStatus::Retry ||
+                        p.status == PublicationStatus::Failed) {
+                        documents.insert(p.document_id);
+                    }
+                }
+                for (const auto& [id, row] : state.rows<WriterStateChange>()) {
+                    writerHeads[row.document_id] = id;
+                }
+                for (Id doc : documents) {
+                    if (const auto* publication = state.rows<Document>().at(doc).publication) {
+                        for (const auto* a : publication->plan) {
+                            currentAttempts.insert(a->id);
+                        }
+                    }
+                }
+                for (Id id : currentAttempts) {
+                    requests.insert(state.get<Attempt>(id).document_id);
+                }
+                for (const auto& [id, output] : state.rows<Output>()) {
+                    requests.insert(output.request_id);
+                }
+                requests.insert(documents.begin(), documents.end());
+                for (const auto* point : state.retained) {
+                    points.insert(point->id);
+                }
             }
-            return include;
-        }
+            bool selected(const std::set<Id>& roots) const {
+                bool result = !attempt && !publication && !item && (wave ? roots.contains(wave) : std::ranges::any_of(roots, [&](Id id) {
+                    return waves.events.at(id).running;
+                }));
+                return result;
+            }
+            std::set<Id> writerRoots(Id doc, bool first) const {
+                const auto& attempts = state.rows<Document>().at(doc).attempts;
+                std::set<Id> result;
+                if (!attempts.empty()) {
+                    result = waves.attempts.at((first ? attempts.front() : attempts.back())->id);
+                }
+                return result;
+            }
+            bool publicationDocument(Id doc) const {
+                const auto& d = state.rows<Document>().at(doc);
+                bool result = publication && ((d.publication && d.publication->id == publication) ||
+                                              (d.restore && state.get<Point>(d.restore->point_id).publication_id == publication));
+                return result;
+            }
+            template <class R>
+            bool includes(const Key<R>& key, const Stored<R>& row) const {
+                bool current = !wave && !attempt && !publication && !item;
+                bool include = false;
+                std::set<Id> roots;
+                if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
+                              std::is_same_v<R, AttemptAction>) {
+                    const Id aid = [&] {
+                        Id result{};
+                        if constexpr (std::is_same_v<R, Attempt>) {
+                            result = row.id;
+                        } else {
+                            result = row.attempt_id;
+                        }
+                        return result;
+                    }();
+                    const auto& a = state.rows<Attempt>().at(aid);
+                    roots = waves.attempts.at(aid);
+                    include = (current && currentAttempts.contains(aid) && !std::is_same_v<R, Artifact>) ||
+                              (aid == attempt || (item && a.document->request && a.document->request->item_id == item)) ||
+                              publicationDocument(a.document_id);
+                    if constexpr (std::is_same_v<R, AttemptAction>) {
+                        roots.clear();
+                        if (row.action == Action::Retry) {
+                            for (const auto& [id, event] : state.rows<WaveEvent>()) {
+                                if (event.repeated_attempt_id == aid) {
+                                    roots.insert(id);
+                                }
+                            }
+                        } else {
+                            include |= current;
+                        }
+                    }
+                } else if constexpr (std::is_same_v<R, Document> || std::is_same_v<R, Request> || std::is_same_v<R, Binding>) {
+                    const Id doc = [&] {
+                        Id result{};
+                        if constexpr (std::is_same_v<R, Document>) {
+                            result = row.id;
+                        } else if constexpr (std::is_same_v<R, Request>) {
+                            result = row.document_id;
+                        } else {
+                            result = row.request_id;
+                        }
+                        return result;
+                    }();
+                    roots = writerRoots(doc, true);
+                    include =
+                        current && (std::is_same_v<R, Binding> ? std::ranges::any_of(currentAttempts,
+                                                                                     [&](Id id) {
+                                                                                         return state.get<Attempt>(id).document_id == doc;
+                                                                                     })
+                                                               : requests.contains(doc));
+                    include |= attempt && state.get<Attempt>(attempt).document_id == doc;
+                    include |= item && state.rows<Document>().at(doc).request && state.rows<Document>().at(doc).request->item_id == item;
+                    include |= publicationDocument(doc);
+                } else if constexpr (std::is_same_v<R, ItemStateChange> || std::is_same_v<R, Selection>) {
+                    roots = waves.cause(row.cause);
+                    if constexpr (std::is_same_v<R, ItemStateChange>) {
+                        if (!row.cause && row.attempt_id) {
+                            roots = waves.attempts.at(*row.attempt_id);
+                        }
+                        include = current && state.byId.at(row.item_id)->history.back() == &row;
+                    } else {
+                        include = current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row;
+                    }
+                    include |= item && item == row.item_id && roots.empty();
+                    include |= attempt && state.rows<Attempt>().at(attempt).document->request &&
+                               state.rows<Attempt>().at(attempt).document->request->item_id == row.item_id && roots.empty();
+                } else if constexpr (std::is_same_v<R, Inventory> || std::is_same_v<R, Output> || std::is_same_v<R, AvailabilityChange>) {
+                    const Id output = [&] {
+                        Id result{};
+                        if constexpr (std::is_same_v<R, Output>) {
+                            result = row.id;
+                        } else {
+                            result = row.output_id;
+                        }
+                        return result;
+                    }();
+                    const auto& out = state.rows<Output>().at(output);
+                    roots = waves.cause(waves.outputCause(output));
+                    if constexpr (std::is_same_v<R, Output>) {
+                        include = current;
+                    }
+                    if constexpr (std::is_same_v<R, AvailabilityChange>) {
+                        if (row.attempt_id) {
+                            roots = waves.cause(row.available ? waves.publicationCause(*row.attempt_id, out.artifact_attempt_id)
+                                                              : state.get<Attempt>(*row.attempt_id).cause.value_or(Json()));
+                        }
+                        include = current && out.availability.back() == &row;
+                    }
+                    include |= (attempt && out.artifact_attempt_id == attempt) || (item && out.request->item_id == item);
+                } else if constexpr (std::is_same_v<R, WaveEvent> || std::is_same_v<R, WaveTarget> || std::is_same_v<R, WaveRegistration>) {
+                    roots.insert([&] {
+                        Id result{};
+                        if constexpr (std::is_same_v<R, WaveEvent>) {
+                            result = row.id;
+                        } else {
+                            result = row.event_id;
+                        }
+                        return result;
+                    }());
+                } else if constexpr (std::is_same_v<R, Publication> || std::is_same_v<R, PlanItem> || std::is_same_v<R, Retirement> ||
+                                     std::is_same_v<R, Point> || std::is_same_v<R, Member>) {
+                    const Id pid = [&] {
+                        Id result{};
+                        if constexpr (std::is_same_v<R, Publication>) {
+                            result = row.id;
+                        } else if constexpr (std::is_same_v<R, Point>) {
+                            result = row.publication_id.value_or(0);
+                        } else if constexpr (std::is_same_v<R, Member>) {
+                            result = state.get<Point>(row.point_id).publication_id.value_or(0);
+                        } else {
+                            result = row.publication_id;
+                        }
+                        return result;
+                    }();
+                    if (pid) {
+                        const auto& pub = state.get<Publication>(pid);
+                        roots = writerRoots(pub.document_id,
+                                            std::is_same_v<R, Publication> || std::is_same_v<R, PlanItem> || std::is_same_v<R, Retirement>);
+                        if (pub.status == PublicationStatus::Published) {
+                            const auto final = writerRoots(pub.document_id, false);
+                            roots.insert(final.begin(), final.end());
+                        }
+                    }
+                    if constexpr (std::is_same_v<R, Point>) {
+                        include = current && points.contains(row.id);
+                    } else if constexpr (std::is_same_v<R, Member>) {
+                        include = current && points.contains(row.point_id);
+                    } else {
+                        include = current && documents.contains(state.get<Publication>(pid).document_id);
+                    }
+                    include |= publication && publication == pid;
+                } else if constexpr (std::is_same_v<R, WriterStateChange>) {
+                    roots = waves.cause(row.cause);
+                    const auto& doc = state.rows<Document>().at(row.document_id);
+                    include = current && documents.contains(row.document_id) && writerHeads.at(row.document_id) == key;
+                    include |= publicationDocument(row.document_id);
+                    include |= attempt && state.get<Attempt>(attempt).document_id == doc.id && roots.empty();
+                } else if constexpr (std::is_same_v<R, StateAcknowledgement>) {
+                    include = current;
+                } else if constexpr (std::is_same_v<R, Pass>) {
+                    roots = waves.cause(row.cause);
+                    if (const auto found = waves.passes.find(row.id); found != waves.passes.end()) {
+                        roots.insert(found->second.begin(), found->second.end());
+                    }
+                    include = (current && row.id == state.pass()) || ((attempt || item) && roots.empty());
+                } else if constexpr (std::is_same_v<R, DispatchChange>) {
+                    include = current && row.id == state.rows<DispatchChange>().rbegin()->first;
+                } else if constexpr (std::is_same_v<R, Restore>) {
+                    include = current && (row.status == RestoreStatus::Waiting || row.status == RestoreStatus::Active);
+                    roots = writerRoots(row.document_id, false);
+                    include |= publication && state.get<Point>(row.point_id).publication_id == publication;
+                } else {
+                    include = current;
+                }
+                return include || selected(roots);
+            }
+        };
         template <class R>
-        void snapshot(Json& result, const Rows<R>& rows, const State& state, const TimelineWindow& scope, bool current,
-                      const TimelineWindow* view) {
+        void snapshot(Json& result, const Rows<R>& rows, const Projection& projection) {
             describe<R>(result);
             for (const auto& [key, row] : rows) {
-                if (includes<R>(key, row, state, scope, current)) {
-                    result["rows"][R::table].push_back({primaryKey(key), columns<R>(row, UINT64_MAX)});
-                } else if (current) {
-                    result["older_history"] = true;
-                    if (view && includes<R>(key, row, state, *view, false)) {
-                        result["covered_view"] = false;
+                if (projection.includes<R>(key, row)) {
+                    auto fields = columns<R>(row, UINT64_MAX);
+                    if (projection.wave) {
+                        if constexpr (std::is_same_v<R, Publication> || std::is_same_v<R, PlanItem>) {
+                            const Id pid = [&] {
+                                Id result{};
+                                if constexpr (std::is_same_v<R, Publication>) {
+                                    result = row.id;
+                                } else {
+                                    result = row.publication_id;
+                                }
+                                return result;
+                            }();
+                            const auto& pub = projection.state.get<Publication>(pid);
+                            const bool final = pub.status == PublicationStatus::Published &&
+                                               projection.writerRoots(pub.document_id, false).contains(projection.wave);
+                            if constexpr (std::is_same_v<R, Publication>) {
+                                fields.erase("pending_event_id");
+                                if (!final) {
+                                    for (const auto* name : {"status", "reason", "settled_at", "resulting_commit"}) {
+                                        fields.erase(name);
+                                    }
+                                }
+                            } else if (!final) {
+                                for (const auto* name : {"result", "reason", "failure"}) {
+                                    fields.erase(name);
+                                }
+                            }
+                        }
+                        if constexpr (std::is_same_v<R, Output>) {
+                            fields.erase("effective");
+                            fields.erase("published_at");
+                        }
                     }
+                    result["rows"][R::table].push_back({primaryKey(key), std::move(fields)});
                 }
             }
         }
@@ -236,25 +444,49 @@ namespace coreci::persistence {
             Relations<Rows>{});
         return schema;
     }
-    Json rowSnapshot(const State& state, const TimelineWindow& scope, bool current, const TimelineWindow* view) {
-        Json result{{"rows", Json::object()}};
-        if (view) {
-            result["covered_view"] = true;
-        }
-        std::apply(
-            [&](const auto&... rows) {
-                (snapshot(result, rows, state, scope, current, view), ...);
-            },
-            state.tables);
-        describe<Edge>(result);
-        if (current) {
-            for (const auto& consumer : state.nodes) {
-                for (const auto* producer : consumer->dependencies) {
-                    result["rows"][Edge::table].push_back({primaryKey(Pair{consumer->item.id, producer->item.id}), Json::object()});
+    namespace {
+        Json rows(const State& state, const Waves& waves, Id wave, Id attempt = 0, Id publication = 0, Id item = 0) {
+            Json result{{"rows", Json::object()}};
+            const Projection projection(state, waves, wave, attempt, publication, item);
+            std::apply(
+                [&](const auto&... tables) {
+                    (snapshot(result, tables, projection), ...);
+                },
+                state.tables);
+            describe<Edge>(result);
+            if (!wave && !attempt && !publication && !item) {
+                for (const auto& consumer : state.nodes) {
+                    for (const auto* producer : consumer->dependencies) {
+                        result["rows"][Edge::table].push_back({primaryKey(Pair{consumer->item.id, producer->item.id}), Json::object()});
+                    }
                 }
+                result.update(waves.directory(state));
             }
+            return result;
+        }
+    } // namespace
+    Json rowSnapshot(const State& state, const Waves& waves, Id wave) {
+        return rows(state, waves, wave);
+    }
+    Json tryRows(const State& state, Id attempt) {
+        const Waves waves(state);
+        return rows(state, waves, 0, attempt);
+    }
+    Json dispatchRows(const State& state) {
+        Json result{{"rows", Json::object()}};
+        describe<DispatchChange>(result);
+        for (const auto& [id, row] : state.rows<DispatchChange>()) {
+            result["rows"][DispatchChange::table].push_back({primaryKey(id), columns(row, UINT64_MAX)});
         }
         return result;
+    }
+    Json buildRows(const State& state, Id item) {
+        const Waves waves(state);
+        return rows(state, waves, 0, 0, 0, item);
+    }
+    Json publicationRows(const State& state, Id publication) {
+        const Waves waves(state);
+        return rows(state, waves, 0, 0, publication);
     }
     Json rowChanges(const Changes& changes) {
         Json tables = Json::object();

@@ -26,10 +26,11 @@ namespace coreci::app {
             }
             return hex(bytes, sizeof(bytes));
         }
-        void result(const Dashboard::Res& res, int status, const std::string& message, Json data = {}) {
+        void result(const Req& req, const Dashboard::Res& res, int status, const std::string& message, Json data = {}) {
             data["message"] = message;
             data["error"] = status >= 400;
-            res->status(status).set("Cache-Control", "no-store").json(data);
+            res->status(status).set("Cache-Control", "no-store");
+            json(req, res, data);
         }
 
         int openAsset(const std::string& directory, const std::string& name, struct stat& file) {
@@ -119,6 +120,48 @@ namespace coreci::app {
             auto rows = persistence::rowChanges(*changes);
             if (!rows.empty()) {
                 patch["rows"] = std::move(rows);
+                auto directory = Waves(*state).directory(*state);
+                for (const auto& [id, wave] : directory.at("waves").items()) {
+                    if (!waveDirectory.contains(id) || waveDirectory.at(id) != wave) {
+                        patch["waves"][id] = wave;
+                    }
+                }
+                waveDirectory = directory.at("waves");
+                std::set<Id> inserted;
+                for (const auto& [id, edit] : changes->delta<Attempt>()) {
+                    if (edit.row && (edit.columns & 1)) {
+                        inserted.insert(id);
+                    }
+                }
+                for (const auto& attempt : directory.at("tries")) {
+                    if (inserted.contains(attempt.at("id").get<Id>())) {
+                        patch["tries"].push_back(attempt);
+                    }
+                }
+                if (!changes->delta<Point>().empty()) {
+                    patch["retained_points"] = directory.at("retained_points");
+                }
+                for (const auto& [id, edit] : changes->delta<Output>()) {
+                    if (edit.row && (edit.columns & 1)) {
+                        patch["output_waves"][std::to_string(id)] = directory.at("output_waves").at(std::to_string(id));
+                    }
+                }
+                for (const auto& [id, edit] : changes->delta<Publication>()) {
+                    if (edit.row && (edit.columns & 1)) {
+                        patch["publication_ids"].push_back(id);
+                    }
+                }
+            }
+            for (const auto& [id, edit] : changes->delta<Attempt>()) {
+                const auto& a = state->rows<Attempt>().at(id);
+                if (a.document->request && a.settled && a.outcome == Outcome::Built && a.claimed_at && a.completed_at) {
+                    const auto* node = a.document->request->node;
+                    const auto found = state->lastBuildDuration.find({node->package.id, node->item.target_id});
+                    if (found != state->lastBuildDuration.end()) {
+                        patch["last_build_seconds"][node->package.name + "/" + state->get<Target>(node->item.target_id).name] =
+                            found->second.second;
+                    }
+                }
             }
             if (readinessChanged) {
                 patch["discovery_ready"] = ready;
@@ -127,6 +170,7 @@ namespace coreci::app {
                 publish(std::move(patch));
             }
         } else {
+            waveDirectory = Waves(*state).directory(*state).at("waves");
             // A reload can follow an uncertain database commit.
             ++version;
             history.clear();
@@ -178,7 +222,7 @@ namespace coreci::app {
             const bool bearer = header.starts_with("Bearer ");
             const auto token = bearer ? header.substr(7) : req->cookie(client->cookieName());
             if (!bearer && !client->cookieRequestAllowed(req->method, req->get("Origin"))) {
-                res->status(403).send("Untrusted request origin");
+                answer(req, res, 403, "Untrusted request origin");
             } else {
                 client->authenticate(token, bearer, [this, req, res, next, token, bearer](Auth status, const auto& claims) {
                     if (status == Auth::Accepted && claims.expiresAt > WallClock::now()) {
@@ -187,19 +231,20 @@ namespace coreci::app {
                                 {claims.email, claims.username, claims.subject, token, claims.expiresAt, bearer});
                             next();
                         } else {
-                            res->status(403).send("Forbidden");
+                            answer(req, res, 403, "Forbidden");
                         }
                     } else if (status == Auth::Unavailable) {
-                        res->status(503).send("Authentication unavailable");
+                        answer(req, res, 503, "Authentication unavailable");
                     } else if (!req->get("Authorization").empty() || (req->method != "GET" && req->method != "HEAD")) {
-                        res->set("Set-Cookie", client->cookie(client->cookieName(), "", 0)).status(401).send("Unauthorized");
+                        res->set("Set-Cookie", client->cookie(client->cookieName(), "", 0));
+                        answer(req, res, 401, "Unauthorized");
                     } else {
                         try {
                             const auto login = client->begin(req->originalUrl);
                             res->set("Set-Cookie", client->cookie("oauth_" + login.state, login.state, 600));
                             res->cookie(client->cookieName(), "", {{"Path", "/"}, {"Max-Age", "0"}}).redirect(login.authorizeUrl);
                         } catch (const std::exception&) {
-                            res->status(503).send("Authentication unavailable");
+                            answer(req, res, 503, "Authentication unavailable");
                         }
                     }
                 });
@@ -225,49 +270,80 @@ namespace coreci::app {
             if (const auto state = queue.state()) {
                 const auto name = github::decodePath(req->param("name")).value_or("");
                 const auto resource = req->param("resource");
-                if (resource == "timeline") {
-                    try {
-                        const auto started = std::chrono::steady_clock::now();
-                        auto scope = timelineWindow(*state, name, req->query("window"), now());
-                        auto history = persistence::rowSnapshot(*state, scope, false);
-                        history["run"] = run;
-                        history["version"] = version;
-                        const auto body = history.dump();
-                        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - started;
-                        res->set("Cache-Control", "no-store")
-                            .set("Content-Type", "application/json")
-                            .set("Server-Timing", "timeline;dur=" + std::to_string(elapsed.count()))
-                            .send(body);
-                    } catch (const std::invalid_argument& error) {
-                        answer(res, 400, error.what());
-                    }
-                } else {
-                    const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
-                                        : resource == "items"    ? itemHistory(*state, name, true)
-                                                                 : Json();
-                    res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store").json(detail);
-                }
+                const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
+                                    : resource == "items"    ? itemHistory(*state, name, true)
+                                                             : Json();
+                res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store");
+                json(req, res, detail);
             } else {
-                answer(res, 503, "unavailable");
+                answer(req, res, 503, "unavailable");
             }
         });
+        router.get("/api/dispatch-changes", auth, [this](const Req& req, const Res& res) {
+            if (const auto state = queue.state()) {
+                res->set("Cache-Control", "no-store");
+                json(req, res, persistence::dispatchRows(*state));
+            } else {
+                answer(req, res, 503, "unavailable");
+            }
+        });
+        router.all("/api/dispatch-changes", auth, method);
+        for (const Text entity : {"waves", "tries", "builds", "publications"}) {
+            router.get("/api/" + entity + "/:id", auth, [this, entity](const Req& req, const Res& res) {
+                Id id{};
+                const auto value = req->param("id");
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), id);
+                const auto state = queue.state();
+                if (!state) {
+                    answer(req, res, 503, "unavailable");
+                } else if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !id) {
+                    answer(req, res, 400, "invalid identity");
+                } else {
+                    const Waves waves(*state);
+                    Json rows;
+                    if (entity == "waves" && waves.events.contains(id)) {
+                        if (waves.events.at(id).running) {
+                            res->status(409);
+                            rows = {{"message", "Wave is still running"}};
+                        } else {
+                            rows = persistence::rowSnapshot(*state, waves, id);
+                        }
+                    } else if (entity == "tries" && state->rows<Attempt>().contains(id)) {
+                        rows = persistence::tryRows(*state, id);
+                    } else if (entity == "builds" && state->rows<Item>().contains(id)) {
+                        rows = persistence::buildRows(*state, id);
+                    } else if (entity == "publications" && state->rows<Publication>().contains(id)) {
+                        rows = persistence::publicationRows(*state, id);
+                    }
+                    HttpEncoding encoding(req, res);
+                    res->set("Content-Type", "application/json").set("Cache-Control", "no-store");
+                    if (rows.is_null()) {
+                        res->status(404);
+                        rows = {{"message", "Identity not found"}};
+                    }
+                    const auto body = rows.dump();
+                    const bool immutable = entity == "waves" && rows.contains("rows");
+                    const auto tag = "\"" + sha256(body + encoding.encoding) + "\"";
+                    if (immutable) {
+                        res->set("ETag", tag).set("Cache-Control", "private, max-age=31536000, immutable");
+                    }
+                    if (immutable && req->get("If-None-Match") == tag) {
+                        res->status(304).end();
+                    } else {
+                        res->send(encoding.encode(body, true));
+                    }
+                }
+            });
+            router.all("/api/" + entity + "/:id", auth, method);
+        }
         router.get("/events", auth, [this](const Req& req, const Res& res) {
             removeClosedStreams();
             if (streams.size() >= 64) {
-                res->status(503).send("Too many streams");
+                answer(req, res, 503, "Too many streams");
             } else {
                 auto stream = std::make_shared<Stream>();
                 stream->res = res;
-                stream->scope = req->query("scope");
-                stream->window = req->query("window");
-                if (!stream->window.empty() && stream->window != "active" && stream->window != "all") {
-                    Time since{};
-                    const auto end = stream->window.data() + stream->window.size();
-                    const auto parsed = std::from_chars(stream->window.data(), end, since);
-                    if (parsed.ec != std::errc{} || parsed.ptr != end) {
-                        stream->window = "active";
-                    }
-                }
+                stream->encoding = std::make_unique<HttpEncoding>(req, res);
                 req->getAttribute<UserContext>([&](const auto& user) {
                     stream->user = user;
                 });
@@ -303,16 +379,16 @@ namespace coreci::app {
         router.post("/api/:operation", auth, [this](const auto& req, const Res& res) {
             const auto operation = req->param("operation");
             if (!contentType(req, "application/json")) {
-                result(res, 400, "invalid content type");
+                result(req, res, 400, "invalid content type");
             } else if (operation == "reconcile") {
-                reload([res](bool loaded) {
-                    result(res, loaded ? 200 : 503, loaded ? "Reconciled" : "Reconciliation failed");
+                reload([req, res](bool loaded) {
+                    result(req, res, loaded ? 200 : 503, loaded ? "Reconciled" : "Reconciliation failed");
                 });
             } else {
                 try {
                     const auto body = Json::parse(std::string(req->body.begin(), req->body.end()));
-                    auto reply = [res](const auto& value) {
-                        result(res, value.code, value.text, value.details);
+                    auto reply = [req, res](const auto& value) {
+                        result(req, res, value.code, value.text, value.details);
                     };
                     req->template getAttribute<UserContext>([&](const auto& user) {
                         if (operation == "admit-tag") {
@@ -322,14 +398,16 @@ namespace coreci::app {
                                 [this,
                                  operation,
                                  body,
-                                 login = operation == "retry" || operation == "acknowledge" ? user.subject : user.login](auto& state) {
+                                 login = operation == "retry" || operation == "rebuild" || operation == "acknowledge"
+                                             ? user.subject
+                                             : user.login](auto& state) {
                                     return queue.scheduler().action(state, operation, body, login);
                                 },
                                 std::move(reply));
                         }
                     });
                 } catch (const std::exception&) {
-                    result(res, 400, "invalid dashboard request");
+                    result(req, res, 400, "invalid dashboard request");
                 }
             }
         });
@@ -341,9 +419,13 @@ namespace coreci::app {
     bool Dashboard::Stream::open() const {
         return res && res->isConnected();
     }
+    void Dashboard::Stream::send(const Text& frame) {
+        res->sendFragment(encoding->encode(frame));
+    }
     void Dashboard::Stream::close() {
         expiry.cancel();
         if (res) {
+            res->sendFragment(encoding->encode("", true));
             std::exchange(res, {})->end();
         }
     }
@@ -360,7 +442,7 @@ namespace coreci::app {
     void Dashboard::keepAlive() {
         removeClosedStreams();
         for (const auto& stream : streams) {
-            stream->res->sendFragment(": keep-alive\n\n");
+            stream->send(": keep-alive\n\n");
         }
     }
     void Dashboard::revalidate() {
@@ -409,31 +491,33 @@ namespace coreci::app {
                            {"version", version},
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
+                model["last_build_seconds"] = Json::object();
+                for (const auto& [key, duration] : state->lastBuildDuration) {
+                    model["last_build_seconds"][state->get<Package>(key.first).name + "/" + state->get<Target>(key.second).name] =
+                        duration.second;
+                }
                 model["discovery_ready"] = discoveryReady;
                 model["actions"] = actions;
                 model["run"] = run;
-                const auto at = model["generated_at"].get<Time>();
-                const auto window = timelineWindow(*state, "overview", stream.window, at);
-                const bool windowed = stream.scope == "overview" || stream.scope.starts_with("repository/");
-                const Text choice = windowed ? stream.window : "all";
-                std::optional<TimelineWindow> view;
-                if (!stream.scope.empty() && stream.scope != "overview") {
-                    view = timelineWindow(*state, stream.scope, choice, at);
-                }
-                model["view_scope"] = stream.scope;
-                model["view_window"] = choice;
-                model.update(persistence::rowSnapshot(*state, window, true, view ? &*view : &window));
+                const Waves waves(*state);
+                model.update(persistence::rowSnapshot(*state, waves));
                 frame = "event: snapshot\ndata: " + model.dump() + "\nid: " + run + ":" + std::to_string(version) + "\n\n";
             } else {
                 for (auto index = history.size() - (version - stream.through); index < history.size(); ++index) {
-                    frame += history[index];
+                    stream.send(history[index]);
                 }
             }
             if (stream.confirmResume) {
-                frame += "event: caught-up\ndata: " + Json(run + ":" + std::to_string(version)).dump() + "\n\n";
+                if (!frame.empty()) {
+                    stream.send(frame);
+                    frame.clear();
+                }
+                frame = "event: caught-up\ndata: " + Json(run + ":" + std::to_string(version)).dump() + "\n\n";
                 stream.confirmResume = false;
             }
-            stream.res->sendFragment(frame);
+            if (!frame.empty()) {
+                stream.send(frame);
+            }
             stream.through = version;
             stream.snapshot = false;
         }

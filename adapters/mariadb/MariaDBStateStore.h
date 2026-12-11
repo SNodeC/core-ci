@@ -26,6 +26,7 @@ namespace coreci::mariadb {
         void lockWriter(std::function<void()> done);
         void load(std::function<void(std::shared_ptr<State>)> done);
         void migrate(const Text& version, std::function<void(std::shared_ptr<State>)> done);
+        void upgradeWaves(std::size_t step, std::function<void()> done);
         void read(std::shared_ptr<State> state, std::size_t index, std::function<void(std::shared_ptr<State>)> done);
         std::set<std::string> present;
         const bool initiallyPaused;

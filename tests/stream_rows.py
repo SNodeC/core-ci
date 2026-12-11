@@ -95,6 +95,16 @@ def compare(fx, cli, freeze, wall):
         assert resumed.next()[1:] == ("caught-up", f'{snap["run"]}:{current}')
         expected = committed(cli, keys)
         assert connect().next()[2]["version"] == current, "database comparison crossed a commit"
+        # Snapshot intentionally omits settled history: reach it through the immutable identities.
+        for id, wave in cutoff["waves"].items():
+            if not wave["running"]:
+                piece = json.load(fx.request('/api/waves/' + id))
+                for name, records in piece['rows'].items():
+                    for parts, columns in records:
+                        key = tuple(parts)
+                        target = rows[name].setdefault(key, dict(zip(keys[name], parts, strict=True)))
+                        for column, value in columns.items():
+                            target.setdefault(column, value)
         for name, entries in expected.items():
             assert entries == rows[name], name
         print(f"Version {current}, {len(expected)} tables, {sum(map(len, expected.values()))} matching rows")

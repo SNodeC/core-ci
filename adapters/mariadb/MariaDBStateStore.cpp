@@ -97,7 +97,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',25)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',26)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -227,11 +227,83 @@ namespace coreci::mariadb {
                 },
                 schema.find("CREATE TABLE IF NOT EXISTS items", start));
         } else if (version == "25" && present.size() == persistence::tables().size()) {
+            upgradeWaves(0, advance);
+        } else if (version == "26" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 25 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 26 scheduler control row"});
+        }
+    }
+
+    void MariaDBStateStore::upgradeWaves(std::size_t step, std::function<void()> done) {
+        static const std::vector<Text> statements{
+            "ALTER TABLE wave_events MODIFY at BIGINT, MODIFY kind ENUM('admission','catalog or registration change','publication "
+            "repair','retry') NOT NULL, "
+            "ADD COLUMN IF NOT EXISTS started_by VARCHAR(255), ADD COLUMN IF NOT EXISTS repeated_attempt_id BIGINT UNSIGNED UNIQUE",
+            "ALTER TABLE attempts ADD COLUMN IF NOT EXISTS cause JSON, ADD COLUMN IF NOT EXISTS final_pass BIGINT UNSIGNED",
+            "ALTER TABLE items ADD COLUMN IF NOT EXISTS refresh_cause JSON",
+            "ALTER TABLE passes ADD COLUMN IF NOT EXISTS cause JSON",
+            "ALTER TABLE publications ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+            "ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS cause JSON",
+            "ALTER TABLE prerequisite_selections ADD COLUMN IF NOT EXISTS cause JSON",
+            "ALTER TABLE writer_state_changes ADD COLUMN IF NOT EXISTS cause JSON",
+            "ALTER TABLE availability_changes ADD COLUMN IF NOT EXISTS attempt_id BIGINT UNSIGNED REFERENCES attempts(id)",
+            "IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='requests' AND "
+            "column_name='event_id') THEN "
+            "UPDATE attempts a JOIN requests r ON r.document_id=a.document_id SET a.cause=JSON_OBJECT('event',r.event_id) WHERE a.number=1 "
+            "AND r.event_id IS NOT NULL AND a.cause IS "
+            "NULL; END IF",
+            "IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='frozen_bindings' AND "
+            "column_name='triggered_refresh') THEN "
+            "UPDATE attempts a SET cause=(SELECT JSON_OBJECT('outputs',JSON_ARRAYAGG(b.output_id ORDER BY b.position)) FROM "
+            "frozen_bindings b "
+            "WHERE b.request_id=a.document_id AND b.triggered_refresh) WHERE a.number=1 AND a.cause IS NULL AND EXISTS (SELECT 1 FROM "
+            "frozen_bindings b WHERE b.request_id=a.document_id AND b.triggered_refresh); END IF",
+            "INSERT INTO wave_events (at,kind,started_by,repeated_attempt_id) SELECT a.acted_at,'retry',a.acted_by,a.attempt_id FROM "
+            "attempt_actions a "
+            "WHERE a.action='retry' AND NOT EXISTS(SELECT 1 FROM wave_events e WHERE e.repeated_attempt_id=a.attempt_id) ORDER BY "
+            "a.acted_at,a.attempt_id",
+            "UPDATE attempts a JOIN attempts p ON p.document_id=a.document_id AND p.number+1=a.number JOIN wave_events e ON "
+            "e.repeated_attempt_id=p.id "
+            "SET a.cause=JSON_OBJECT('event',e.id) WHERE e.kind='retry' AND a.cause IS NULL",
+            "UPDATE items i JOIN wave_events e ON e.repeated_attempt_id=i.attempt_id SET i.pending_event_id=e.id WHERE i.state='enrolled' "
+            "AND NOT EXISTS(SELECT 1 FROM attempts a JOIN attempts p ON p.id=e.repeated_attempt_id WHERE a.document_id=p.document_id AND "
+            "a.number=p.number+1)",
+            "UPDATE publications p JOIN attempts a ON a.document_id=p.document_id JOIN wave_events e ON e.repeated_attempt_id=a.id "
+            "SET p.pending_event_id=e.id WHERE p.status='retry' AND a.number=(SELECT MAX(n.number) FROM attempts n WHERE "
+            "n.document_id=p.document_id)",
+            "ALTER TABLE requests DROP COLUMN IF EXISTS event_id",
+            "ALTER TABLE frozen_bindings DROP COLUMN IF EXISTS triggered_refresh"};
+        if (step == statements.size() - 2) {
+            client.query(
+                "SELECT constraint_name FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "
+                "AND table_name='requests' AND column_name='event_id' AND referenced_table_name='wave_events'",
+                [this, step, done, key = Text{}](const MYSQL_ROW row) mutable {
+                    if (row) {
+                        key = row[0];
+                    } else {
+                        Text ddl = statements[step];
+                        if (!key.empty()) {
+                            Text quoted;
+                            for (char c : key) {
+                                quoted += c == '`' ? "``" : Text(1, c);
+                            }
+                            ddl = "ALTER TABLE requests DROP FOREIGN KEY `" + quoted + "`, DROP COLUMN event_id";
+                        }
+                        execute(ddl, [this, step, done] {
+                            upgradeWaves(step + 1, done);
+                        });
+                    }
+                },
+                unavailable);
+        } else if (step < statements.size()) {
+            execute(statements[step], [this, step, done] {
+                upgradeWaves(step + 1, done);
+            });
+        } else {
+            done();
         }
     }
 

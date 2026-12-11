@@ -60,14 +60,14 @@ namespace coreci {
                                  T<Release>,
                                  T<Pass>,
                                  T<Document>,
+                                 T<WaveEvent>,
+                                 T<WaveTarget>,
+                                 T<WaveRegistration>,
                                  T<Attempt>,
                                  T<AttemptAction>,
                                  T<Timing>,
                                  T<Artifact>,
                                  T<Seed>,
-                                 T<WaveEvent>,
-                                 T<WaveTarget>,
-                                 T<WaveRegistration>,
                                  T<Item>,
                                  T<Request>,
                                  T<Publication>,
@@ -339,6 +339,8 @@ namespace coreci {
         std::map<Id, std::pair<bool, Id>> waits;
         std::map<Id, std::optional<Json>> subjects;
         bool recovered, graphChanged = false;
+        Json actor;
+        Json cause(Id item) const;
         template <class R>
         auto& delta() {
             return std::get<Edits<R>>(edits);
@@ -379,6 +381,11 @@ namespace coreci {
             }
             if constexpr (std::is_same_v<R, Attempt>) {
                 const auto* previous = find<R>(key);
+                const auto& doc = get<Document>(value.document_id);
+                if (value.settled && (!previous || !previous->settled) &&
+                    (doc.kind == Kind::Build || value.outcome == Outcome::Published)) {
+                    value.final_pass = pass() + 1;
+                }
                 const bool occupied = previous && reserved(*previous);
                 if (occupied != reserved(value)) {
                     account(value, get<Document>(value.document_id).kind, !occupied);

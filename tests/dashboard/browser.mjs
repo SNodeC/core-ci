@@ -1,248 +1,257 @@
-import {checkTimeline} from "./timeline.mjs";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
-import {once} from "node:events";
-import {mkdir, writeFile} from "node:fs/promises";
+import {gzipSync} from "node:zlib";
+import {createHmac} from "node:crypto";
+import {request} from "node:https";
+import {mkdir,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
-const [origin, profile, screenshots, id, publicationId, publicationRun] = process.argv.slice(2);
-const chrome = spawn(process.env.CHROME_BIN || "google-chrome", [
-    "--headless", "--no-first-run", "--disable-background-networking", "--ignore-certificate-errors",
-    "--remote-debugging-pipe", "--window-size=1440,1080", "--user-data-dir=" + profile
-], {stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"]});
-
-const pending = new Map();
-let number = 0, buffered = "", sessionId;
-chrome.stdio[4].setEncoding("utf8").on("data", chunk => {
-    const records = (buffered + chunk).split("\0");
-    buffered = records.pop();
-    for (const record of records) {
-        const {id, result, error} = JSON.parse(record);
-        if (pending.has(id)) {
-            const {resolve, reject} = pending.get(id);
-            pending.delete(id);
-            if (error) {
-                reject(new Error(error.message));
-            } else {
-                resolve(result);
+const [origin,profile,screenshots,buildId,publicationId,waveId,certificateKey,mode]=process.argv.slice(2);
+assert.equal(new URL(origin).hostname,"localhost");
+const chrome=spawn(process.env.CHROME_BIN || "google-chrome",[
+    "--headless","--no-first-run","--disable-background-networking","--ignore-certificate-errors-spki-list="+certificateKey,
+    "--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows",
+    "--remote-debugging-pipe","--user-data-dir="+profile
+],{stdio:["ignore","ignore","ignore","pipe","pipe"]});
+let number=0,buffered="";
+const pending=new Map(),tabs=new Map(),report={navigation:[],cache:[],layout:[],errors:[]};
+chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
+    const messages=(buffered+chunk).split("\0"); buffered=messages.pop();
+    for (const text of messages) {
+        const message=JSON.parse(text);
+        if (pending.has(message.id)) {
+            const {resolve,reject}=pending.get(message.id); pending.delete(message.id);
+            if (message.error) { reject(new Error(message.error.message)); } else { resolve(message.result); }
+        } else {
+            const tab=tabs.get(message.sessionId), p=message.params;
+            if (tab && message.method==="Network.requestWillBeSent") { tab.requests.set(p.requestId,{url:p.request.url,bytes:0,decodedBytes:0}); }
+            if (tab && message.method==="Network.responseReceived") {
+                Object.assign(tab.requests.get(p.requestId) || {},{cached:p.response.fromDiskCache || p.response.fromPrefetchCache,headers:p.response.headers,encoding:p.response.headers["Content-Encoding"] || p.response.headers["content-encoding"]});
             }
+            if (tab && message.method==="Network.requestServedFromCache") { const r=tab.requests.get(p.requestId); if (r) { r.cached=true; } }
+            if (tab && message.method==="Network.loadingFinished") { const r=tab.requests.get(p.requestId); if (r) { r.bytes=p.encodedDataLength; } }
+            if (tab && message.method==="Network.dataReceived") { const r=tab.requests.get(p.requestId); if (r) { r.decodedBytes+=p.dataLength; if (r.url.endsWith("/events")) { r.bytes+=p.encodedDataLength; } } }
+            if (tab && message.method==="Network.eventSourceMessageReceived" && p.eventName==="snapshot") { tab.snapshotBytes=Buffer.byteLength(p.data); tab.snapshotJSON=p.data; }
+            if (message.method==="Runtime.exceptionThrown") { report.errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); }
         }
     }
 });
-
-function command(method, params = {}) {
-    const id = ++number;
-    return new Promise((resolve, reject) => {
-        pending.set(id, {resolve, reject});
-        chrome.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + "\0");
+function command(method,params={},sessionId) {
+    const id=++number;
+    return new Promise((resolve,reject)=>{
+        pending.set(id,{resolve,reject}); chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+"\0");
     });
 }
-
-async function evaluate(expression, awaitPromise = false) {
-    const {result, exceptionDetails} = await command("Runtime.evaluate", {expression, returnByValue: true, awaitPromise});
-    assert(!exceptionDetails, exceptionDetails?.exception?.description);
+async function evaluate(tab,expression,awaitPromise=false) {
+    const {result,exceptionDetails}=await command("Runtime.evaluate",{expression,returnByValue:true,awaitPromise},tab.sid);
+    assert(!exceptionDetails,exceptionDetails?.exception?.description);
     return result.value;
 }
-
-async function waitFor(expression) {
-    const until = Date.now() + 12000;
-    let matched = false;
-    while (!matched && Date.now() < until) {
-        matched = await evaluate(expression);
-        if (!matched) {
-            await delay(100);
-        }
-    }
-    if (!matched) {
-        assert.fail(expression + "\n" + await evaluate("document.querySelector('main')?.innerText.slice(0,1600)"));
-    }
+async function waitFor(tab,expression) {
+    const end=Date.now()+15000;
+    let matched=false;
+    while (!matched && Date.now()<end) { matched=await evaluate(tab,expression); if (!matched) { await delay(50); } }
+    assert(matched,expression+"\n"+await evaluate(tab,"document.querySelector('main')?.innerText.slice(0,2000)"));
 }
-
-async function shot(name) {
-    const {cssContentSize: {width, height}} = await command("Page.getLayoutMetrics");
-    const {data} = await command("Page.captureScreenshot", {
-        format: "png", captureBeyondViewport: true, clip: {x: 0, y: 0, width, height, scale: 1}
+async function open(hash,width,isolated=false) {
+    const browserContextId=isolated ? (await command("Target.createBrowserContext")).browserContextId : undefined;
+    const {targetId}=await command("Target.createTarget",{url:"about:blank",browserContextId});
+    const {sessionId:sid}=await command("Target.attachToTarget",{targetId,flatten:true});
+    const tab={sid,targetId,width,requests:new Map()}; tabs.set(sid,tab);
+    for (const method of ["Page.enable","Runtime.enable","Network.enable"]) { await command(method,{},sid); }
+    await command("Emulation.setDeviceMetricsOverride",{width,height:700,deviceScaleFactor:1,mobile:false},sid);
+    await command("Emulation.setFocusEmulationEnabled",{enabled:true},sid);
+    await command("Page.navigate",{url:origin+"/"+hash},sid);
+    await waitFor(tab,'typeof snapshot!=="undefined" && snapshot?.discovery_ready && !loading && document.querySelector("#history a")');
+    await evaluate(tab,"document.fonts.ready",true);
+    return tab;
+}
+async function route(tab,hash) {
+    await evaluate(tab,`location.hash=${JSON.stringify(hash)}`);
+    await waitFor(tab,`location.hash===${JSON.stringify(hash)} && !loading`);
+    await delay(60);
+}
+async function click(tab,selector) {
+    const point=await evaluate(tab,`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"}); const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    await command("Input.dispatchMouseEvent",{type:"mouseMoved",...point},tab.sid);
+    await command("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...point},tab.sid);
+    await command("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...point},tab.sid);
+}
+async function callback(tab,attempt,route,extra={}) {
+    const values={attempt:attempt.number,run_id:attempt.run_id,run_attempt:1,...extra};
+    const raw=new URLSearchParams(values).toString(), stamp=String(await evaluate(tab,'currentTime()'));
+    const signature=createHmac("sha256","fixture-callback").update(stamp+"."+raw).digest("hex");
+    const endpoint=new URL(`/api/v1/requests/${encodeURIComponent(attempt.request)}/${route}`,origin);
+    const value=await new Promise((resolve,reject)=>{
+        const req=request(endpoint,{method:"POST",rejectUnauthorized:false,headers:{"Content-Type":"application/x-www-form-urlencoded","Content-Length":Buffer.byteLength(raw),"X-CoreCI-Timestamp":stamp,"X-CoreCI-Signature-256":"sha256="+signature}},res=>{
+            let body=""; res.setEncoding("utf8").on("data",part=>{body+=part;}).on("end",()=>resolve({status:res.statusCode,body}));
+        });
+        req.on("error",reject); req.end(raw);
     });
-    await writeFile(join(screenshots, name + ".png"), Buffer.from(data, "base64"));
+    assert.equal(value.status,200,value.body);
 }
-
-async function route(hash) {
-    await evaluate(`location.hash=${JSON.stringify(hash)}`);
-    await waitFor(`location.hash===${JSON.stringify(hash)} && $("timeline-notice").textContent!== "Loading Timeline…"`);
+async function operate(tab,name,body) {
+    const value=await evaluate(tab,`fetch('/api/'+${JSON.stringify(name)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(body)})}).then(async r=>({status:r.status,body:await r.text()}))`,true);
+    assert.equal(value.status,200,value.body);
 }
-const setWidth = width => command("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
-async function capture(page) {
-    for (const width of [1440,900,760]) {
-        await setWidth(width);
-        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
-        assert(await evaluate('document.querySelector("main").scrollWidth<=document.querySelector("main").clientWidth'),page+" exceeds "+width);
-        if (page==="build" || page==="overview") {
-            const grid = await evaluate(`(()=>{
-                const table=$("tl-matrix"), cell=table.querySelector(".tl-cell"), row=cell.closest("tr");
-                const x=Array.from(row.querySelector(".cells").children,e=>e.getBoundingClientRect().x);
-                return {width:cell.offsetWidth,height:cell.offsetHeight,radius:getComputedStyle(cell).borderRadius,
-                    pitch:x.slice(1).map((value,i)=>value-x[i]),grid:table.offsetWidth,
-                    mode:[$("liveTag").offsetWidth,$("liveTag").offsetHeight]};
-            })()`);
-            assert.deepEqual([grid.width,grid.height,grid.radius],[14,14,"3px"]);
-            assert(grid.pitch.every(p=>p===16));
-            assert.equal(await evaluate('$("gridbox").getBoundingClientRect().top-$("track").getBoundingClientRect().bottom'),6);
-            assert.equal(await evaluate('$("window-choice").closest("th").id'),"gname");
-            assert.equal(grid.grid,924);
-            await evaluate('$("back").click()');
-            assert.deepEqual(await evaluate('[$("speed").offsetWidth,$("speed").offsetHeight]'),grid.mode);
-            await evaluate('$("speed").value="live";$("speed").dispatchEvent(new Event("change"))');
-        }
-        await shot(page+"-live-"+width);
-        await evaluate('$("back").click()');
-        assert(await evaluate('!$("speed").hidden'));
-        await shot(page+"-history-"+width);
+async function trackCheck(tab) {
+    await route(tab,'#/wave/'+waveId);
+    const range=()=>evaluate(tab,'new URL(location.href).searchParams.get("range")?.split(",").map(Number)');
+    const point=await evaluate(tab,'(()=>{const e=$("tsvg");e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return {x:r.x+r.width*.5,y:r.y+r.height*.5};})()');
+    await command('Input.dispatchMouseEvent',{type:'mouseMoved',...point},tab.sid);
+    const wheel=async(modifiers,dx,dy)=>{
+        const actual=await evaluate(tab,'(()=>{const e=$("tsvg");e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return {x:r.x+r.width*.5,y:r.y+r.height*.5};})()');
+        await command('Input.dispatchMouseEvent',{type:'mouseMoved',...actual},tab.sid);
+        await command('Input.dispatchMouseEvent',{type:'mouseWheel',...actual,deltaX:dx,deltaY:dy,modifiers},tab.sid); await delay(120);
+    };
+    await wheel(0,0,70);
+    assert.equal(await range(),undefined,'plain wheel changed playback range');
+    await click(tab,'#first');
+    assert(await evaluate(tab,'Timeline.playback() && $("hlRest").textContent.startsWith("Playback · ")'));
+    assert(await evaluate(tab,'[...document.querySelectorAll("#acts button")].every(b=>b.disabled && b.title.toLowerCase().includes("playback"))'));
+    await evaluate(tab,'document.activeElement.blur()');
+    const key=async(key,code,modifiers=0)=>{
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key,windowsVirtualKeyCode:code,modifiers},tab.sid);
+        await command('Input.dispatchKeyEvent',{type:'keyUp',key,windowsVirtualKeyCode:code,modifiers},tab.sid);
+    };
+    await key('Z',90,8); const full=await range();
+    for (const modifier of [2,4]) {
+        await wheel(modifier,0,-300); const zoom=await range();
+        assert(zoom[1]-zoom[0]<full[1]-full[0]);
+        await key('Z',90,8); assert.deepEqual(await range(),full);
     }
-    await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
-}
-async function checkStreamNavigation() {
-    const {entries, currentIndex} = await command("Page.getNavigationHistory");
-    await evaluate(`window.addEventListener("pagehide", () => {
-        sessionStorage.setItem("stream-closed-on-leave", String(events.readyState === EventSource.CLOSED));
-    }, {once:true})`);
-    await command("Page.navigate", {url:"about:blank"});
-    await waitFor('location.href==="about:blank"');
-    await command("Page.navigateToHistoryEntry", {entryId:entries[currentIndex].id});
-    await waitFor('document.querySelector(".fold") && events.readyState===EventSource.OPEN');
-    assert.equal(await evaluate('sessionStorage.getItem("stream-closed-on-leave")'), "true");
-}
-async function checkLocalTimes() {
-    await evaluate('$("back").click()');
-    const shared = await evaluate('location.href');
-    const instant = Number(new URL(shared).searchParams.get("t"));
-    assert(Number.isSafeInteger(instant) && instant > 0);
-    const samples = ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z", "2026-10-25T01:15:00Z", "2026-11-01T06:15:00Z"];
-    for (const [zone, localHours] of [
-        ["Europe/Vienna", ["13:00", "14:00", "02:15", "07:15"]],
-        ["America/New_York", ["07:00", "08:00", "21:15", "01:15"]]
-    ]) {
-        await command("Emulation.setTimezoneOverride", {timezoneId:zone});
-        await command("Page.navigate", {url:shared});
-        await waitFor('document.querySelector(".fold") && $("tl-time").value');
-        assert.equal(await evaluate('location.href'), shared);
-        const date = new Intl.DateTimeFormat("sv-SE", {timeZone:zone, dateStyle:"short", timeStyle:"medium", hourCycle:"h23"});
-        assert.equal(await evaluate('$("tl-time").value'), date.format(instant * 1000).replace(" ", "T").slice(0,instant%60 ? 19 : 16));
-        for (const [i, iso] of samples.entries()) {
-            const stamp = await evaluate("timeFact("+ Date.parse(iso)/1000 +").title");
-            assert.equal(stamp.slice(11,16), localHours[i], zone+" "+iso);
-            assert(stamp.endsWith(" ("+zone+")"));
-        }
-        const repeatedHour = Date.parse(samples[zone==="Europe/Vienna" ? 2 : 3])/1000;
-        const since = new URL(shared);
-        since.searchParams.set("window", repeatedHour);
-        await command("Page.navigate", {url:since.href});
-        await waitFor('typeof $==="function" && !$("since-time").hidden && $("since-time").value');
-        assert.equal(await evaluate('$("since-time").value'), date.format(repeatedHour*1000).replace(" ", "T").slice(0,16));
-        await evaluate('$("since-time").dispatchEvent(new Event("change"))');
-        assert.equal(await evaluate('new URL(location.href).searchParams.get("window")'), String(repeatedHour));
+    await wheel(2,0,-450); const zoom=await range();
+    await wheel(8,0,200); const pan=await range();
+    assert(Math.abs((pan[1]-pan[0])-(zoom[1]-zoom[0]))<=1); assert.notEqual(pan[0],zoom[0]);
+    for (const [selector,fraction,dx] of [['#tsvg',.35,-100],['#zoom-thumb',.5,-90],['[data-edge="start"]',.5,120],['[data-edge="end"]',.5,-120]]) {
+        const at=await evaluate(tab,`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width*${fraction},y:r.y+r.height/2};})()`);
+        const before=await range();
+        await command('Input.dispatchMouseEvent',{type:'mouseMoved',...at},tab.sid);
+        await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...at},tab.sid);
+        await command('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:at.x+dx,y:at.y},tab.sid);
+        await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:at.x+dx,y:at.y},tab.sid);
+        assert.notDeepEqual(await range(),before,selector+' did not change range');
     }
-    await command("Page.navigate", {url:shared});
-    await waitFor('document.querySelector(".fold") && $("tl-time").value');
-    await evaluate('$("speed").value="live";$("speed").dispatchEvent(new Event("change"))');
+    await key('Z',90,8);
+    const center=await evaluate(tab,'(()=>{const e=$("tsvg");e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return {x:r.x+r.width*.5,y:r.y+r.height*.5};})()');
+    await command('Input.synthesizePinchGesture',{...center,scaleFactor:1.75,gestureSourceType:'mouse'},tab.sid); await delay(150);
+    const pinched=await range(); assert(pinched[1]-pinched[0]<full[1]-full[0]);
+    await wheel(0,200,0); assert.notDeepEqual(await range(),pinched);
+    await command('Input.dispatchMouseEvent',{type:'mouseMoved',...center},tab.sid);
+    await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...center},tab.sid);
+    await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...center},tab.sid);
+    assert(await evaluate(tab,'Timeline.playback() && $("tl-time").value===localDate(Timeline.time())'));
+    await key('+',187); const closer=await range(); await key('-',189); const farther=await range();
+    assert(farther[1]-farther[0]>closer[1]-closer[0]);
+    await key('Home',36); await key('ArrowRight',39);
+    assert(await evaluate(tab,'Timeline.playback()'));
+    await click(tab,'#play'); await delay(150); await click(tab,'#play');
+    assert.deepEqual(await evaluate(tab,'[...$("speed").options].map(o=>o.value)'),['live','1','10','100','1000','10000']);
+    await evaluate(tab,'document.activeElement.blur()'); await key('End',35);
+    assert(await evaluate(tab,'!Timeline.playback()'));
+    report.playback='Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds';
 }
+const [pkg,version,target]=buildId.split("/");
+let repository;
+let routes;
+const makeRoutes=()=>[['overview','#/'],['repository','#/repository/'+encodeURIComponent(repository)],['release','#/release/'+pkg+'/'+version],['build','#/build/'+buildId],['wave','#/wave/'+waveId],['publication','#/publication/'+publicationId]];
 try {
-    const {targetId} = await command("Target.createTarget",{url:"about:blank"});
-    ({sessionId} = await command("Target.attachToTarget",{targetId,flatten:true}));
-    await command("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
     await mkdir(screenshots,{recursive:true});
-    await command("Page.navigate",{url:origin+"/"});
-    await waitFor('typeof $==="function" && document.querySelector(".fold")');
-    await checkStreamNavigation();
-    await checkLocalTimes();
-    await evaluate("window.initialStream=events");
-    assert.deepEqual(await evaluate('Array.from($("tl-counts").children,b=>b.dataset.key).filter(s=>s!=="unavailable")'),
-        ["Published","To publish","Building","Queued","Waiting","Blocked","Failed","Unsupported"]);
-    assert.equal(await evaluate('document.querySelector(".dot.d7").textContent'),"–");
-    const midnight=await evaluate('new Date(currentTime()*1000).setHours(0,0,0,0)/1000');
-    const beforeMidnight=await evaluate('timeFact('+String(midnight-1)+')');
-    const afterMidnight=await evaluate('timeFact('+String(midnight)+')');
-    assert.match(beforeMidnight.text,/^\d{4}-\d{2}-\d{2} 23:59 .+/);
-    assert.match(afterMidnight.text,/^00:00 .+/);
-    assert.match(afterMidnight.title,/^\d{4}-\d{2}-\d{2} 00:00:00 .+/);
-    assert(await evaluate('(async()=>{await document.fonts.ready;return [...document.fonts].some(f=>f.family==="Geist" && f.status==="loaded");})()',true));
-    await evaluate('$("window-choice").value="since";$("since-time").value="2099-01-01T00:00:00";$("window-choice").dispatchEvent(new Event("change"))');
-    await waitFor('$("timeline-notice").textContent==="No builds in this window." && !$("tl-matrix").tBodies[0].rows.length');
-    await evaluate('$("window-choice").value="all";$("window-choice").dispatchEvent(new Event("change"))');
-    await waitFor('document.querySelector(".fold")');
-    await evaluate('document.querySelectorAll(".fold").forEach(b=>b.click())');
-    const repoLink = 'td.name a[href^="#/repository/"]', releaseLink = 'td.name a[href^="#/release/"]';
-    const [repo,release] = await evaluate(`[document.querySelector('${repoLink}').hash,document.querySelector('${releaseLink}').hash]`);
-    const supported = await evaluate('document.querySelectorAll(".tl-cell:not([data-state=Unsupported])").length');
-    assert(supported>0);
-    const unsupported = await evaluate('document.querySelectorAll(".tl-cell[data-state=Unsupported]").length');
-    if (publicationId) { assert(unsupported>0); }
-    const progress = await evaluate('[...document.querySelectorAll("tr:has(.pipe)")].map(r=>Number(r.cells[1].querySelector(".num").firstChild.textContent.split("/")[1])).reduce((a,b)=>a+b,0)');
-    assert.equal(progress,supported);
-    await evaluate('document.querySelector("#tl-counts [data-key=Unsupported]").click()');
-    assert(await evaluate('document.querySelectorAll(".tl-cell.dim").length')===supported);
-    await evaluate('document.querySelector("#tl-counts [data-key=Unsupported]").click()');
-    await evaluate(`document.querySelector('${repoLink}').focus()`);
-    assert.match(await evaluate('$("tip").innerText'),/Unsupported/);
-    await evaluate('document.activeElement.blur()');
-    await capture("overview");
-    await route(repo);
-    await waitFor('!$("admit").hidden && $("dbody").textContent.includes("Pinned declaration")');
-    assert(await evaluate('$("dl").hidden'));
-    await capture("repository");
-    await route(release);
-    await waitFor('document.querySelector(".release-record") && document.querySelector(".tl-cell")');
-    await capture("release");
-    await route("#/build/"+id);
-    await waitFor('document.querySelector(".attempts table") && !$("build-actions").hidden');
-    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".attempts th"),th=>th.textContent)'),
-        ["#","Dispatched","Claimed","Finished","Outcome","GitHub run"]);
-    assert(await evaluate('$("dg").hidden && $("dd").open && $("tl-counts").innerText.includes("Dispatched")'));
-    const detailReads = await evaluate(`(async()=>{
-        performance.clearResourceTimings();
-        await render();
-        return performance.getEntriesByType("resource").filter(r=>new URL(r.name).pathname.startsWith("/api/dashboard/items/")).length;
-    })()`,true);
-    assert.equal(detailReads,0,"repainting the selected build fetched its details");
-    await capture("build");
-    await route("#/publication");
-    await waitFor('document.querySelector(".publication-record") && !$("restore-actions").hidden');
-    if (publicationId) {
-        assert(await evaluate(`Boolean(document.querySelector('a[href$="/runs/${publicationRun}"]')) && document.querySelectorAll(".tl-cell.in-plan").length>0`));
+    const controller=await open('#/',1440);
+    repository=await evaluate(controller,`pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)})?.repo`);
+    routes=makeRoutes();
+    const baseline=[...controller.requests.values()].filter(r=>r.url.endsWith('/events'));
+    report.firstLoad={rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,compressedSnapshotBytes:baseline.reduce((n,r)=>n+r.bytes,0),encoding:baseline[0]?.encoding};
+    report.firstLoad.allResources={decodedBodyBytes:[...controller.requests.values()].reduce((n,r)=>n+r.decodedBytes,0),transferredBytes:[...controller.requests.values()].reduce((n,r)=>n+r.bytes,0)};
+    assert.equal(report.firstLoad.encoding,'gzip');
+    for (const [page,hash] of routes) {
+        const before=controller.requests.size;
+        await route(controller,hash);
+        const data=[...controller.requests.values()].slice(before).filter(r=>new URL(r.url).pathname.startsWith('/api/'));
+        report.navigation.push({page,requests:data.length,transferredBytes:data.reduce((n,r)=>n+r.bytes,0)});
+        if (page!=='wave') { assert.equal(data.length,0,page+' fetched data during current navigation'); }
+        assert.equal(await evaluate(controller,'$("timeline").hidden'),page!=='wave');
+        assert.equal(await evaluate(controller,'document.querySelectorAll("#relRows .matrix").length'),0);
     }
-    await capture("publication");
-    await route("#/dispatch");
-    assert(await evaluate('$("timeline").hidden && !$("dispatch-list").hidden'));
-    await route("#/");
-    await waitFor('document.querySelector(".fold")');
-    if (publicationId) {
-        await evaluate('$("select-all").click()');
-        assert(await evaluate('!$("liveTag").hidden && !$("ack-selected").disabled'));
-        assert(await evaluate('!$("attRows").querySelector("[data-key=retry]").disabled'));
-        const failed = await evaluate('$("attention").querySelector("a").hash');
-        await route(failed);
-        await waitFor('$("build-actions").querySelector("[data-key=acknowledge]")?.getAttribute("aria-disabled")==="false"');
-        await evaluate('$("first").click()');
-        const disabled = 'document.querySelector("#build-actions [data-key=acknowledge]")';
-        assert.equal(await evaluate(disabled+'.getAttribute("aria-disabled")'),"true");
-        assert.equal(await evaluate(disabled+'.title'),"acts on the current state — return to Live");
-        await evaluate('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
-        await waitFor(disabled+'.getAttribute("aria-disabled")==="false" && !$("liveTag").hidden');
-        await evaluate(disabled+'.click()');
-        await waitFor('$("dbody").textContent.includes("Acknowledged") && '+disabled+'.getAttribute("aria-disabled")==="true"');
-        await route("#/");
-        await waitFor('$("attention").textContent.includes("Nothing needs attention")');
+    if (mode!=="measure") { await trackCheck(controller); }
+    const cached=await open('#/wave/'+waveId,1440);
+    await delay(100);
+    const waveRequests=[...cached.requests.values()].filter(r=>r.url.endsWith('/api/waves/'+waveId));
+    assert(waveRequests.length && waveRequests.every(r=>r.cached && r.bytes===0),JSON.stringify(waveRequests));
+    report.cache=waveRequests;
+    await command('Target.closeTarget',{targetId:cached.targetId}); tabs.delete(cached.sid);
+    if (mode==="measure") {
+        const before=controller.requests.size;
+        await command('Page.reload',{},controller.sid); await delay(120);
+        await waitFor(controller,'typeof rowStore!=="undefined" && rowStore?.keys && !loading');
+        const requests=[...controller.requests.values()].slice(before).filter(r=>r.url.endsWith('/events'));
+        report.reload={rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,transferredBytes:requests.reduce((n,r)=>n+r.bytes,0)};
+        await writeFile(join(screenshots,'browser-measurements.json'),JSON.stringify(report,null,2)+'\n');
+    } else {
+    await route(controller,'#/repository/owner%2Fa');
+    await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+    await route(controller,'#/'); await click(controller,'.repository-summary button');
+    assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>=2'));
+    assert.equal(await evaluate(controller,'document.querySelectorAll("#content .cell").length'),0);
+    assert((await evaluate(controller,'document.querySelector(".version-summary .pipeline").title')).includes('39 unsupported'));
+    await click(controller,'.repository-summary a'); await waitFor(controller,'route.page==="repository" && !loading');
+    await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+    for (const width of [390,768,1440]) {
+        for (const [page,hash] of routes) {
+            const tab=await open(hash,width,true); tab.page=page;
+            await evaluate(tab,'$("dd").open=true');
+            if (page==='overview') { await waitFor(tab,'modeHistoryLoaded'); }
+            assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth'),page+' overflows '+width);
+            assert(await evaluate(tab,'[...document.querySelectorAll(".box,#content,#attRows,#relRows,#history,#dbody,.versions,.cause-tree")].every(e=>getComputedStyle(e).maxHeight==="none" && !["auto","scroll"].includes(getComputedStyle(e).overflowY))'));
+            assert(await evaluate(tab,'[...document.querySelectorAll("button:disabled,input:disabled")].every(e=>e.title.length>0)'));
+            await command('Emulation.setDeviceMetricsOverride',{width,height:400,deviceScaleFactor:1,mobile:false},tab.sid);
+            await evaluate(tab,'window.__anchor=document.querySelector("#history a"); __anchor.scrollIntoView({block:"center"}); __anchor.focus();');
+            const point=await evaluate(tab,'(()=>{const r=__anchor.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,top:r.top};})()');
+            await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y},tab.sid);
+            tab.anchor=point; tab.maxShift=0; tab.samples=0; tab.focusKept=true; tab.pointerKept=true;
+        }
     }
-    await evaluate('$("back").click();$("speed").value="10";$("speed").dispatchEvent(new Event("change"));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));$("back").click()');
-    assert.equal(await evaluate('$("speed").value'),"10");
-    await evaluate('window.historyBeforeReconnect=performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length;events.dispatchEvent(new MessageEvent("patch",{lastEventId:snapshot.run+":"+(snapshot.version+2),data:"{}"}))');
-    await waitFor('events!==initialStream && $("connection").textContent==="Live" && !$("timeline-notice").textContent');
-    assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.includes("/timeline/")).length'),await evaluate("historyBeforeReconnect"));
-    assert.equal(await evaluate('$("speed").value'),"10");
-    await checkTimeline(evaluate,waitFor,setWidth);
-    console.log("Verified page template, recorded history, filters, attempt actions, navigation and playback at 1440 and 760.");
+    // Real GitHubSim reports and authenticated owner actions make the sections grow and shrink.
+    const end=Date.now()+60000;
+    let cycle=0;
+    while (Date.now()<end) {
+        const state=await evaluate(controller,`(()=>{const b=pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)}); return {stage:b.stage,ack:b.acknowledged,change:b.changes.at(-1)?.id,current:b.current};})()`);
+        if (state.stage==='published') { await operate(controller,'rebuild',{item:buildId}); }
+        else if (['build_running','queued_on_github'].includes(state.stage) && state.current?.run_id) {
+            console.log('SIM_RUN_STARTED '+state.current.run_id);
+            await callback(controller,state.current,'claim');
+            await callback(controller,state.current,'report',{status:'finished',outcome:'failed',reason:('Compiler failure for the live layout check.\n').repeat(1+cycle%5)}); console.log('SIM_RUN_COMPLETED '+state.current.run_id); cycle++;
+        } else if (state.stage==='failed' && !state.ack) { await operate(controller,'acknowledge',{item:buildId,state_change:state.change}); }
+        else if (state.stage==='failed' && state.ack) { await operate(controller,'retry',{item:buildId}); }
+        await delay(700);
+        for (const tab of tabs.values()) {
+            if (tab.anchor) {
+                const value=await evaluate(tab,`({top:__anchor.getBoundingClientRect().top,focus:document.activeElement===__anchor,pointer:__anchor.contains(document.elementFromPoint(${tab.anchor.x},${tab.anchor.y}))})`);
+                if (!tab.firstShift && value.top!==tab.anchor.top) { tab.firstShift={...value,expectedTop:tab.anchor.top}; }
+                tab.maxShift=Math.max(tab.maxShift,Math.abs(value.top-tab.anchor.top)); tab.focusKept&&=value.focus; tab.pointerKept&&=value.pointer; tab.samples++;
+            }
+        }
+    }
+    for (const tab of tabs.values()) {
+        if (tab.anchor) {
+            if (tab.page==='publication') { assert((await evaluate(tab,'$("kpi").textContent')).includes('1 published build')); }
+            report.layout.push({page:tab.page,width:tab.width,maxShift:tab.maxShift,firstShift:tab.firstShift,samples:tab.samples,focusKept:tab.focusKept,pointerKept:tab.pointerKept});
+            await command('Emulation.setDeviceMetricsOverride',{width:tab.width,height:1000,deviceScaleFactor:1,mobile:false},tab.sid);
+            await delay(60);
+            const {cssContentSize:{width,height}}=await command('Page.getLayoutMetrics',{},tab.sid);
+            const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
+            await writeFile(join(screenshots,`${tab.page}-${tab.width}.png`),Buffer.from(data,'base64'));
+        }
+    }
+    report.cycles=cycle;
+    await writeFile(join(screenshots,'browser-measurements.json'),JSON.stringify(report,null,2)+'\n');
+    assert(cycle>=3,'live scenario did not exercise enough changes');
+    assert(report.layout.every(r=>r.maxShift===0 && r.focusKept && r.pointerKept),JSON.stringify(report.layout));
+    assert.deepEqual(report.errors,[]);
+    console.log(JSON.stringify({pages:6,widths:[390,768,1440],liveSeconds:60,cycles:cycle,maxShift:Math.max(...report.layout.map(r=>r.maxShift)),cacheBytes:report.cache.reduce((n,r)=>n+r.bytes,0)}));
+    }
 } finally {
-    const exited = once(chrome,"exit");
+    await command('Browser.close').catch(()=>{});
     chrome.kill();
-    await exited;
 }

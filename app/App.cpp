@@ -350,7 +350,8 @@ namespace coreci::app {
                             [this](const Result& pass) {
                                 passPending = false;
                                 for (Id run : pass.fencedRuns) {
-                                    cancelRun(run, [](int, const auto&, const auto&) {});
+                                    cancelRun(run, [](int, const auto&, const auto&) {
+                                    });
                                 }
                                 wake(pass.deadline);
                             });
@@ -454,21 +455,19 @@ namespace coreci::app {
                             }
                             if (reserved(record) && record.cancel_requested && !record.cancel_sent && !busy.contains(key)) {
                                 busy.insert(key);
-                                cancelRun(
-                                    *record.run_id,
-                                    [this, key](int status, const auto&, const auto&) {
-                                        busy.erase(key);
-                                        if (status == 202 || status == 409) {
-                                            queue->enqueue([key](auto& state) {
-                                                auto a = state.template get<Attempt>(key);
-                                                if (reserved(a)) {
-                                                    a.cancel_sent = true;
-                                                    state.put(a);
-                                                }
-                                                return Result{};
-                                            });
-                                        }
-                                    });
+                                cancelRun(*record.run_id, [this, key](int status, const auto&, const auto&) {
+                                    busy.erase(key);
+                                    if (status == 202 || status == 409) {
+                                        queue->enqueue([key](auto& state) {
+                                            auto a = state.template get<Attempt>(key);
+                                            if (reserved(a)) {
+                                                a.cancel_sent = true;
+                                                state.put(a);
+                                            }
+                                            return Result{};
+                                        });
+                                    }
+                                });
                             }
                         }
                     });
@@ -497,7 +496,7 @@ namespace coreci::app {
                                          req->path.starts_with("/api/v1/restores/")) &&
                                         std::ranges::count(req->path, '/') == 5;
                     if (req->path != "/api/v1/github/webhook" && req->body.size() > (report ? 1024U : 64U) * 1024U) {
-                        answer(res, 413, "body too large");
+                        answer(req, res, 413, "body too large");
                     } else {
                         next();
                     }
@@ -508,8 +507,8 @@ namespace coreci::app {
                     reload(std::move(done));
                 }));
                 dashboard->routes(server);
-                server.use([](const Req&, const Res& res) {
-                    answer(res, 404, "not found");
+                server.use([](const Req& req, const Res& res) {
+                    answer(req, res, 404, "not found");
                 });
             }
             void finishLoad(bool success, const std::string& reason) {
