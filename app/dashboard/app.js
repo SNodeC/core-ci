@@ -166,9 +166,11 @@ async function navigate(reset=true) {
             const build=pageHistory.builds.find(b=>b.id===route.parts.slice(0,3).join("/"));
             const number=route.parts[3]==="try" ? Number(route.parts[4]) : build?.tries.at(-1)?.number;
             const meta=build?.tries.find(t=>t.number===number);
-            if (meta && !rowStore.tables.attempts.has(meta.id)) {
-                await Promise.all(meta.waves.map(id=>snapshot.waves[String(id)]?.running ? Promise.resolve() : loadPiece(id)));
-                if (!rowStore.tables.attempts.has(meta.id)) { await loadTry(meta.id); }
+            if (meta && meta.id!==build.current?.id) {
+                await Promise.all(meta.waves.filter(id=>!snapshot.waves[String(id)]?.running).map(loadPiece));
+                const origin=snapshot.tries.find(t=>t.document_id===meta.document_id);
+                await Promise.all((origin?.waves || []).filter(id=>!snapshot.waves[String(id)]?.running).map(loadPiece));
+                if (!origin?.waves.length || !rowStore.tables.attempts.has(meta.id)) { await loadTry(meta.id); }
             }
         } else if (route.page==="publication") {
             const id=Number(route.parts[0]);
@@ -202,28 +204,37 @@ function actions(parent,entries) {
 }
 function buildActions(build,meta) {
     const current=build.tries.at(-1)?.id===meta?.id, paused=Timeline.playback();
+    const unavailable=build.stage==="published" ? "Build is already published" : !build.current ? "No try has been recorded" :
+        build.current.outcome==="built" ? "This try built successfully · "+(build.reason || stateName(build.stage)) :
+        ["processing","build_running","queued_on_github"].includes(build.stage) ? "The current try is unfinished" :
+        build.reason || stateName(build.stage);
     const retryReason=paused ? "Playback cursor is not at the present" : !current ? "A newer try is current" :
-        !build.actions.includes("retry") ? (build.stage==="published" ? "Build is already published" : "Current state is not retryable") : "";
+        !build.actions.includes("retry") ? unavailable : "";
     const ack=build.changes.at(-1)?.acknowledgement;
     const ackReason=paused ? "Playback cursor is not at the present" : !current ? "A newer try is current" : ack ?
         "Acknowledged "+timeText(ack.acknowledged_at)+" by "+(ack.acknowledged_by ?? missing) :
-        !build.actions.includes("acknowledge") ? "No unacknowledged failure" : "";
+        !build.actions.includes("acknowledge") ? build.superseded_by ? "Superseded by "+build.superseded_by : "No unacknowledged failure" : "";
     return [{key:"retry",text:"Retry",reason:retryReason,run:()=>action("retry",{item:build.id,request:build.current?.request,attempt:build.current?.number})},
         {key:"rebuild",text:"Rebuild",reason:paused ? "Playback cursor is not at the present" : !current ? "A newer try is current" :
             !build.actions.includes("rebuild") ? build.stage==="published" ? "Target is not currently supported" : "Only a published build can be rebuilt" : "",
             run:()=>action("rebuild",{item:build.id,request:build.current?.request,attempt:build.current?.number})},
         {key:"acknowledge",text:"Acknowledge",reason:ackReason,run:()=>action("acknowledge",{item:build.id,state_change:build.changes.at(-1)?.id})}];
 }
-function stateAt(attempt,time) {
+function stateAt(attempt,time,scoped) {
     let state="Not started";
     if (attempt && attempt.dispatched_at<=time) {
         state=attempt.completed_at!=null && attempt.completed_at<=time ? stateName(attempt.outcome || (attempt.run_state==="superseded" ? "Superseded" : "failed")) :
             attempt.claimed_at!=null && attempt.claimed_at<=time ? attempt.kind==="publish" ? "Publishing" : attempt.kind==="restore" ? "Restoring" : "Building" : "Waiting for a GitHub runner";
     }
     if (state==="To publish" && attempt) {
-        const outputs=[...rowStore.tables.outputs.values()].filter(o=>o.artifact_attempt_id===attempt.id);
-        const changes=[...rowStore.tables.availability_changes.values()].filter(c=>outputs.some(o=>o.id===c.output_id) && c.at<=time).sort((a,b)=>a.id-b.id);
-        if (changes.at(-1)?.available) { state="Published"; }
+        if (scoped) {
+            const last=scoped.filter(c=>c.attempt_id===attempt.id && c.at<=time && ["built","published","failed"].includes(c.state)).at(-1);
+            if (last) { state=stateName(last.disposition || last.state); }
+        } else {
+            const outputs=[...rowStore.tables.outputs.values()].filter(o=>o.artifact_attempt_id===attempt.id);
+            const changes=[...rowStore.tables.availability_changes.values()].filter(c=>outputs.some(o=>o.id===c.output_id) && c.at<=time).sort((a,b)=>a.id-b.id);
+            if (changes.at(-1)?.available) { state="Published"; }
+        }
     }
     return state;
 }
@@ -309,6 +320,7 @@ function tries(parent,build) {
 }
 function waveTree(parent,wave) {
     const time=Timeline.time(), members=(snapshot.tries || []).filter(t=>t.waves.includes(wave.id));
+    const states=wave.state_changes.map(id=>rowStore.tables.item_state_changes.get(id)).filter(Boolean);
     const ids=new Set(members.map(t=>t.id)), children=new Map();
     for (const meta of members) {
         const parents=meta.parents.filter(id=>ids.has(id));
@@ -325,7 +337,7 @@ function waveTree(parent,wave) {
             const pub=!b && pageHistory.publications.find(p=>p.document_id===a?.document_id);
             const identity=b?.id || (pub ? "Publication №"+pub.id : a?.request || missing);
             fields(node.firstChild,[{text:identity,href:b ? buildURL(b.id,meta.number) : pub ? url("publication",pub.id) : null},
-                " · Try "+meta.number+" · "+stateAt(a,time),b ? " · subwave" : " · writer"]);
+                " · Try "+meta.number+" · "+stateAt(a,time,states),b ? " · subwave" : " · writer"]);
             const primary=meta.parents.find(id=>ids.has(id)) || 0;
             if (parent===primary) { draw(node.lastChild,meta.id); }
             else { node.lastChild.replaceChildren(); node.firstChild.append(element("span"," · shared try")); }
@@ -473,9 +485,11 @@ function render() {
                 own=own.map(b=>{
                     const a=b.attempts.filter(a=>wave.attempts.includes(a.id) && a.dispatched_at<=Timeline.time()).at(-1);
                     const changes=b.changes.filter(c=>wave.state_changes.includes(c.id) && c.at<=Timeline.time()).map(c=>({...c,acknowledgement:(!Timeline.playback() || c.acknowledgement?.acknowledged_at<=Timeline.time()) ? c.acknowledgement : null}));
-                    const phase=stateAt(a,Timeline.time()), last=changes.at(-1);
-                    const stage=a ? ({Published:"published",Building:"build_running",Failed:"failed","To publish":"built","Waiting for a GitHub runner":"queued_on_github"})[phase] || "enrolled" : last?.disposition || last?.state || "unknown";
-                    return {...b,stage,changes,displayTry:b.tries.find(t=>t.id===a?.id),attention:["failed","blocked","publication failed"].includes(stage) && !last?.acknowledgement};
+                    const phase=stateAt(a,Timeline.time(),changes), last=changes.at(-1);
+                    const attemptStage=a ? ({Published:"published",Building:"build_running",Failed:"failed","To publish":"built","Publication failed":"publication failed","Waiting for a GitHub runner":"queued_on_github"})[phase] || "unknown" : "unknown";
+                    const stage=last && last.state!=="processing" ? last.disposition || last.state : attemptStage;
+                    return {...b,stage,changes,reason:last?.reason || "",blocker:pageHistory.builds.find(p=>p.item_id===last?.blocker_id)?.id,
+                        displayTry:b.tries.find(t=>t.id===a?.id),attention:["failed","blocked","publication failed"].includes(stage) && !last?.acknowledgement};
                 });
             }
             const relevantWaves=pageHistory.waves.filter(w=>!page || (page==="wave" ? w.id===wave?.id : page==="repository" ?

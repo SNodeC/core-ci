@@ -186,6 +186,11 @@ try {
         assert.equal(await evaluate(controller,'$("timeline").hidden'),page!=='wave');
         assert.equal(await evaluate(controller,'document.querySelectorAll("#relRows .matrix").length'),0);
     }
+    if (mode!=="measure") {
+        await route(controller,'#/build/'+buildId+'/try/4');
+        assert.equal(await evaluate(controller,'document.querySelectorAll(".frozen-inputs a").length'),4,'historical retry lost frozen inputs from its originating piece');
+        report.historicalRetry={try:4,frozenInputs:4};
+    }
     if (mode!=="measure") { await trackCheck(controller); }
     const cached=await open('#/wave/'+waveId,1440);
     await delay(100);

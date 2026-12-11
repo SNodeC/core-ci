@@ -225,6 +225,8 @@ namespace coreci {
             result["tries"].push_back({{"id", id},
                                        {"item_id", a.document->request ? Json(a.document->request->item_id) : Json(nullptr)},
                                        {"number", number},
+                                       {"document_id", a.document_id},
+                                       {"kind", label(a.document->kind)},
                                        {"waves", attempts.at(id)},
                                        {"event_id", a.cause && a.cause->contains("event") ? a.cause->at("event") : Json(nullptr)},
                                        {"parents", found == parents.end() ? std::vector<Id>{} : found->second}});

@@ -69,9 +69,17 @@ def check(build, screenshots):
         assert fx.webhook('owner/a', 'v2.0.0') == 200
         drain(10)
         wave = sql("SELECT id FROM wave_events WHERE release_id=(SELECT r.id FROM releases r JOIN packages p ON p.id=r.package_id WHERE p.name='a' AND r.version='2.0.0')")
-        for _ in range(2):
-            assert fx.post('/api/rebuild', {'item': 'e/1.0.0/t1'})[0] == 200
-            drain(10)
+        assert fx.post('/api/rebuild', {'item': 'e/1.0.0/t1'})[0] == 200
+        run, failed = fx.dispatches.get(timeout=12)
+        facts = dict(attempt=int(failed['attempt']), run_id=run, run_attempt=1)
+        assert fx.callback(failed, 'claim', **facts).status == 200
+        assert fx.callback(failed, 'report', **facts, status='finished', outcome='failed', reason='seed compilation failed').status == 200
+        fx.runs[run].update(status='completed', conclusion='failure')
+        assert eventually(lambda: next(i for i in fx.status()['items'] if i['id']=='e/1.0.0/t1')['state']=='failed')
+        assert fx.post('/api/retry', {'item': 'e/1.0.0/t1'})[0] == 200
+        drain(11)
+        assert fx.post('/api/rebuild', {'item': 'e/1.0.0/t1'})[0] == 200
+        drain(12)
         publication = sql('SELECT MAX(id) FROM publications')
         process = subprocess.Popen(['node', str(Path(__file__).parent / 'dashboard/browser.mjs'),
             fx.app, str(fx.work / 'chrome'), str(screenshots), 'e/1.0.0/t1', publication, wave, base64.b64encode(hashlib.sha256(x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest()).decode()],

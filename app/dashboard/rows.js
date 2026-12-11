@@ -50,7 +50,7 @@ class DashboardRows {
         for (const a of t.attempts.values()) {
             const doc=t.documents.get(a.document_id), request=t.requests.get(a.document_id), meta=directory.get(a.id);
             const attempt={...a,try:meta?.number,waves:meta?.waves || [],parents:meta?.parents || [],timings:{},bound:bindings.get(a.document_id) || [],
-                request:doc?.operation,kind:doc?.kind,revision:request?.revision,identity:request?.identity,
+                request:doc?.operation,kind:doc?.kind || meta?.kind,revision:request?.revision,identity:request?.identity,
                 run:a.run_id ? "https://github.com/"+model.workflow_repository+"/actions/runs/"+a.run_id : null};
             attempt.bound.sort((a,b)=>a.position-b.position);
             attempts.set(a.id,attempt);
