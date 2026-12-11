@@ -33,6 +33,7 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
             if (tab && message.method==="Network.loadingFinished") { const r=tab.requests.get(p.requestId); if (r) { r.bytes=p.encodedDataLength; } }
             if (tab && message.method==="Network.dataReceived") { const r=tab.requests.get(p.requestId); if (r) { r.decodedBytes+=p.dataLength; if (r.url.endsWith("/events")) { r.bytes+=p.encodedDataLength; } } }
             if (tab && message.method==="Network.eventSourceMessageReceived" && p.eventName==="snapshot") { tab.snapshotBytes=Buffer.byteLength(p.data); tab.snapshotJSON=p.data; }
+            if (tab && message.method==="Fetch.requestPaused") { tab.paused=p.requestId; }
             if (message.method==="Runtime.exceptionThrown") { report.errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); }
         }
     }
@@ -167,6 +168,16 @@ try {
     assert.equal(report.firstLoad.encoding,'gzip');
     for (const [page,hash] of routes) {
         const before=controller.requests.size;
+        if (page==='wave') {
+            await command('Fetch.enable',{patterns:[{urlPattern:'*/api/waves/'+waveId,requestStage:'Request'}]},controller.sid);
+            await evaluate(controller,`location.hash=${JSON.stringify(hash)}`);
+            const deadline=Date.now()+15000;
+            while (!controller.paused && Date.now()<deadline) { await delay(10); }
+            assert(controller.paused,'wave request was not intercepted');
+            assert(await evaluate(controller,'loading && ["kpi","attRows","relRows","content","history","dbody"].every(id=>$(id).textContent.startsWith("Loading ")) && $("timeline").hidden'));
+            await command('Fetch.continueRequest',{requestId:controller.paused},controller.sid);
+            await command('Fetch.disable',{},controller.sid);
+        }
         await route(controller,hash);
         const data=[...controller.requests.values()].slice(before).filter(r=>new URL(r.url).pathname.startsWith('/api/'));
         report.navigation.push({page,requests:data.length,transferredBytes:data.reduce((n,r)=>n+r.bytes,0)});
@@ -182,6 +193,20 @@ try {
     report.cache=waveRequests;
     await command('Target.closeTarget',{targetId:cached.targetId}); tabs.delete(cached.sid);
     if (mode==="measure") {
+        report.matrixClicks=[];
+        for (const width of [390,768,1440]) {
+            await command('Emulation.setDeviceMetricsOverride',{width,height:700,deviceScaleFactor:1,mobile:false},controller.sid);
+            await route(controller,'#/repository/'+encodeURIComponent(repository));
+            await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+            await route(controller,'#/');
+            if (await evaluate(controller,'document.querySelector(".repository-summary button").getAttribute("aria-expanded")==="true"')) { await click(controller,'.repository-summary button'); }
+            await click(controller,'.repository-summary button');
+            assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>0 && !document.querySelector("#content .cell")'));
+            await click(controller,'.repository-summary a'); await waitFor(controller,'route.page==="repository" && !loading');
+            await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+            assert(await evaluate(controller,'document.documentElement.scrollWidth<=innerWidth'));
+            report.matrixClicks.push({width,afterLoad:true,afterExpansion:true});
+        }
         const before=controller.requests.size;
         await command('Page.reload',{},controller.sid); await delay(120);
         await waitFor(controller,'typeof rowStore!=="undefined" && rowStore?.keys && !loading');
