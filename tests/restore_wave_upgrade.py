@@ -76,4 +76,7 @@ def check(build):
         assert kinds == {'restore', 'publish'}, kinds
         assert len(piece['rows']['attempts']) == 2
         assert len(piece['rows']['attempt_parents']) == 1
+        assert len(piece['rows']['availability_changes']) == 2
+        assert all(row['attempt_id'] is not None for _, row in piece['rows']['availability_changes'])
+        assert len(piece['rows']['writer_state_changes']) >= 3
         print('Recorded schema-25 restore and republication upgraded into one restore wave; unknown time/operator preserved')

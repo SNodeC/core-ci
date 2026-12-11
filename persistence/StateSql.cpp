@@ -198,6 +198,8 @@ namespace coreci::persistence {
                 std::set<Id> result;
                 if (!attempts.empty()) {
                     result = waves.attempts.at((first ? attempts.front() : attempts.back())->id);
+                } else if (const auto* event = state.rows<Document>().at(doc).restoreEvent) {
+                    result.insert(event->id);
                 }
                 return result;
             }

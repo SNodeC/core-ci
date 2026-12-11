@@ -292,6 +292,14 @@ namespace coreci::mariadb {
             "INSERT INTO wave_events (kind,restore_document_id) SELECT 'restore',r.document_id FROM restores r WHERE NOT EXISTS(SELECT 1 "
             "FROM wave_events e WHERE e.restore_document_id=r.document_id) ORDER BY r.id",
             "UPDATE attempts a JOIN wave_events e ON e.restore_document_id=a.document_id SET a.event_id=e.id WHERE a.event_id IS NULL",
+            "UPDATE availability_changes c JOIN restores r ON r.id=c.restore_id JOIN attempts a ON a.document_id=r.document_id AND "
+            "a.outcome='restored' SET c.attempt_id=a.id WHERE c.attempt_id IS NULL AND (SELECT COUNT(*) FROM attempts x WHERE "
+            "x.document_id=r.document_id AND x.outcome='restored')=1",
+            "UPDATE availability_changes c JOIN publications p ON p.id=c.publication_id JOIN attempts a ON a.document_id=p.document_id AND "
+            "a.outcome='published' SET c.attempt_id=a.id WHERE c.attempt_id IS NULL AND (SELECT COUNT(*) FROM attempts x WHERE "
+            "x.document_id=p.document_id AND x.outcome='published')=1",
+            "UPDATE writer_state_changes w JOIN wave_events e ON e.restore_document_id=w.document_id SET w.event_id=e.id WHERE w.event_id "
+            "IS NULL",
             "UPDATE publication_items p JOIN publications q ON q.id=p.publication_id JOIN documents d ON d.id=q.document_id SET "
             "p.first_publication=NOT JSON_CONTAINS_PATH(d.body,'one',CONCAT('$.items[',p.position,'].prior_served')) WHERE "
             "p.first_publication IS NULL AND JSON_TYPE(JSON_EXTRACT(d.body,CONCAT('$.items[',p.position,']')))='OBJECT'",

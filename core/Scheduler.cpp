@@ -514,13 +514,8 @@ namespace coreci {
                             });
                             if (old == n.current->bound.end() || old->producer->item.id != selected.first ||
                                 old->output->id != selected.second) {
-                                if (selected.second) {
+                                if (selected.second && pick.disposition == Disposition::Queued) {
                                     origins.insert(s.get<Output>(selected.second).artifact_attempt_id);
-                                } else {
-                                    const auto* producer = s.base.byId.at(selected.first);
-                                    if (producer->item.attempt_id) {
-                                        origins.insert(*producer->item.attempt_id);
-                                    }
                                 }
                             }
                         }
@@ -949,11 +944,11 @@ namespace coreci {
                                 s.put(p);
                                 const auto aid = newAttempt(s, p.document_id, now, Origins{p.pending_event_id, {}});
                                 for (const auto* build : s.base.rows<Document>().at(p.document_id).publication->plan) {
-                                    const auto first = std::ranges::find_if(s.base.rows<PlanItem>(), [&](const auto& row) {
-                                        return row.second.publication_id == p.id && row.second.attempt_id == build->id;
-                                    });
-                                    s.parents<PendingParent>(build->document->request->item_id,
-                                                             {first->second.first_publication == true ? build->id : aid});
+                                    const auto first = s.base.rows<Document>()
+                                                           .at(p.document_id)
+                                                           .publication->itemsByAttempt.at(build->id)
+                                                           ->first_publication;
+                                    s.parents<PendingParent>(build->document->request->item_id, {first == true ? build->id : aid});
                                 }
                                 p.pending_event_id.reset();
                                 s.put(p);

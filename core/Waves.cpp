@@ -12,24 +12,24 @@ namespace coreci {
     Origins publicationOrigin(const State& state, Id publisher, Id build) {
         const auto& actor = state.rows<Attempt>().at(publisher);
         Origins result{actor.event_id, {}};
-        const auto* publication = actor.document->publication;
-        const auto& plan = state.rows<PlanItem>();
-        auto slot = plan.lower_bound({publication->id, 0});
-        while (slot != plan.end() && slot->first.first == publication->id && slot->second.attempt_id != build) {
-            ++slot;
-        }
-        if (slot != plan.end() && slot->first.first == publication->id && slot->second.first_publication == true) {
+        const bool first = actor.document->publication->itemsByAttempt.at(build)->first_publication == true;
+        if (first) {
             result.parents.insert(build);
-        } else if (!result.event) {
+        }
+        if (!result.event) {
             for (Id parent : actor.parents) {
                 const auto& source = state.rows<Attempt>().at(parent);
-                if (source.document->publication) {
+                if (source.document->publication && source.document->publication->itemsByAttempt.contains(build)) {
                     const auto origin = publicationOrigin(state, parent, build);
                     if (origin.event) {
-                        result.event = origin.event;
+                        if (!result.event) {
+                            result.event = origin.event;
+                        } else if (result.event != origin.event) {
+                            result.parents.insert(parent);
+                        }
                     }
                     result.parents.insert(origin.parents.begin(), origin.parents.end());
-                } else {
+                } else if (!source.document->publication && !first) {
                     result.parents.insert(parent);
                 }
             }
@@ -50,8 +50,14 @@ namespace coreci {
     std::set<Id> Waves::outputCause(Id id) const {
         const auto& output = state.rows<Output>().at(id);
         const auto* first = output.availability.empty() ? nullptr : output.availability.front();
-        const auto result = first && first->attempt_id ? cause(publicationOrigin(state, *first->attempt_id, output.artifact_attempt_id))
-                                                       : attempts.at(output.artifact_attempt_id);
+        const auto* publisher = first && first->available && first->publication_id && first->attempt_id
+                                    ? state.rows<Attempt>().at(*first->attempt_id).document->publication
+                                    : nullptr;
+        const auto slot =
+            publisher ? publisher->itemsByAttempt.find(output.artifact_attempt_id) : std::map<Id, const PlanItem*>::const_iterator{};
+        const auto result = publisher && slot != publisher->itemsByAttempt.end() && slot->second->first_publication == true
+                                ? cause(publicationOrigin(state, *first->attempt_id, output.artifact_attempt_id))
+                                : attempts.at(output.artifact_attempt_id);
         return result;
     }
     Waves::Waves(const State& state)
@@ -62,6 +68,10 @@ namespace coreci {
             const auto* document = event.repeated_attempt_id   ? state.rows<Attempt>().at(*event.repeated_attempt_id).document
                                    : event.restore_document_id ? &state.rows<Document>().at(*event.restore_document_id)
                                                                : nullptr;
+            if (document && document->restore &&
+                (document->restore->status == RestoreStatus::Waiting || document->restore->status == RestoreStatus::Active)) {
+                events[id].running = true;
+            }
             if (document && document->request) {
                 events[id].items.insert(document->request->item_id);
             } else if (document && document->publication) {
@@ -120,6 +130,7 @@ namespace coreci {
                                               : outputCause(output.id);
             for (Id root : roots) {
                 events.at(root).last = std::max(events.at(root).last.value_or(row.at), row.at);
+                events.at(root).items.insert(state.get<Request>(output.request_id).item_id);
             }
         }
         for (const auto& node : state.nodes) {

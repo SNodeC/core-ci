@@ -183,9 +183,11 @@ namespace coreci {
         const Stored<Request>* request{};
         const Stored<Publication>* publication{};
         const Restore* restore{};
+        const WaveEvent* restoreEvent{};
     };
     template <>
     struct Stored<Publication> : Publication {
+        std::map<Id, const PlanItem*> itemsByAttempt;
         std::vector<const Stored<Attempt>*> plan;
         std::vector<const Stored<Output>*> retirements;
         const Point* rotates{};

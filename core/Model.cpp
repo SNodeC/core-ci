@@ -71,6 +71,11 @@ namespace coreci {
         }
     }
     namespace {
+        void attach(State& s, const WaveEvent& event) {
+            if (event.restore_document_id) {
+                s.object<Document>(*event.restore_document_id).restoreEvent = &s.get<WaveEvent>(event.id);
+            }
+        }
         void attach(State& s, const Release& r) {
             auto& parsed = s.object<Release>(r.id).parsed;
             parsed = Declaration(r.declaration);
@@ -239,6 +244,7 @@ namespace coreci {
             s.native.emplace(std::tie(split.name, split.version, split.arch, split.sha256), &bin);
         }
         void attach(State& s, const PlanItem& r) {
+            s.object<Publication>(r.publication_id).itemsByAttempt[r.attempt_id] = &s.get<PlanItem>(r.key());
             auto& items = s.object<Publication>(r.publication_id).plan;
             items.resize(std::max(items.size(), std::size_t(r.position) + 1));
             items[r.position] = &s.object<Attempt>(r.attempt_id);
@@ -386,9 +392,13 @@ namespace coreci {
             }
         } else if (item.pending_event_id) {
             result.event = item.pending_event_id;
-        } else if (const auto waiting = waits.find(id);
-                   waiting != waits.end() && waiting->second.second && get<Item>(waiting->second.second).attempt_id) {
-            result.parents.insert(*get<Item>(waiting->second.second).attempt_id);
+        } else if (const auto waiting = waits.find(id); waiting != waits.end() && waiting->second.second) {
+            const auto& producer = get<Item>(waiting->second.second);
+            if (producer.state == ItemState::Enrolled) {
+                result = pending(producer.id);
+            } else if (producer.attempt_id) {
+                result.parents.insert(*producer.attempt_id);
+            }
         } else {
             result = pending(id);
             if (result.empty() && item.attempt_id) {

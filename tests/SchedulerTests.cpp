@@ -16,6 +16,18 @@ namespace {
         Scheduler scheduler;
         State state;
         Json* changedRows{};
+        std::map<Id, Text> immutablePieces;
+        void verifyWaves() {
+            const Waves waves(state);
+            for (const auto& [id, wave] : waves.events) {
+                if (auto old = immutablePieces.find(id); old != immutablePieces.end()) {
+                    CHECK(!wave.running);
+                    CHECK_EQ(persistence::rowSnapshot(state, waves, id).dump(), old->second);
+                } else if (!wave.running) {
+                    immutablePieces[id] = persistence::rowSnapshot(state, waves, id).dump();
+                }
+            }
+        }
         Time now = 123456;
         Json declarations = Json::object(), tags = Json::array();
         Json target{{"id", "native"},
@@ -46,6 +58,7 @@ namespace {
             if (result.code < 400) {
                 change.finish(now);
                 change.apply(state);
+                verifyWaves();
                 if (changedRows && change.changed()) {
                     const auto delta = persistence::rowChanges(change);
                     for (const auto& [table, records] : delta.items()) {
@@ -241,6 +254,9 @@ namespace {
                 change.finish(now);
                 changed = change.changed();
                 change.apply(state);
+                if (changed) {
+                    verifyWaves();
+                }
                 const auto occupied = std::ranges::count_if(state.rows<Attempt>() | std::views::values, reserved);
                 CHECK_EQ(state.slots, static_cast<std::size_t>(occupied));
                 CHECK(state.slots <= options.slots);
@@ -747,9 +763,13 @@ namespace {
         const auto retry = *s.state.get<Attempt>(10).event_id;
         CHECK_EQ(Waves(s.state).attempts.at(10), (std::set<Id>{producer, retry}));
         CHECK(s.state.rows<Attempt>().at(10).parents.empty());
-        s.publish(10);
+        s.now += s.options.queue + 1;
+        s.turn();
+        CHECK_EQ(s.state.rows<Attempt>().at(11).parents, (std::set<Id>{10}));
+        CHECK_EQ(Waves(s.state).attempts.at(11), (std::set<Id>{producer, retry}));
+        s.publish(11);
         const Waves refreshed(s.state);
-        CHECK_EQ(refreshed.attempts.at(11), (std::set<Id>{producer}));
+        CHECK_EQ(refreshed.attempts.at(12), (std::set<Id>{producer}));
         const auto output = s.state.rows<Attempt>().at(5).document->request->output;
         CHECK_EQ(refreshed.outputCause(output->id), (std::set<Id>{producer, retry}));
         const auto state = s.state.byId.at(output->request->item_id)->history.back()->id;
