@@ -274,6 +274,14 @@ selection, the snapshot's selected window and the scoped history endpoint, the t
 control and grid on every page, the track spanning the whole history and opening on
 a wave span, and the release grid on the overview; the full-lists rule applies to the
 remaining lists and the repository matrix.
+Owner amendment (11 December 2026, growing sections, interim): Until the owner
+decides otherwise, grids, lists and every other section with dynamic content show all
+their rows and grow and shrink with their content, at load and during live updates; no
+section has a maximum height or scrolls inside itself. This suspends the reserved
+heights and internal scrolling of the layout amendment and the full-lists rule. Live
+updates still keep scroll position, the row under the pointer and keyboard focus, using
+scroll anchoring so content above the viewport changing height does not move what the
+operator sees.
 
 ---
 
