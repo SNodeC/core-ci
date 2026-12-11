@@ -243,6 +243,37 @@ wave when the runners are idle.
 Each starting event records its kind explicitly. A catalog or registration change
 records the catalog revision it was read from (the Packages commit) and which
 targets or repository registrations changed, so every wave names its exact cause.
+Owner amendment (11 December 2026, waves as the unit of history): A wave is a tree
+of causes. Its root is a starting event; every attempt it causes is a node, and the
+refreshes triggered by that attempt's outputs are its children, so every build is the
+root of its own subwave. The cause belongs to each attempt, not to the request. An
+operator retry or rebuild starts its own wave (kind retry, with operator and the
+attempt it repeats), attached to the build it repeats, even for a single target of a
+single version. A wave is settled when every attempt in its tree is final and no
+refresh it caused is pending; a settled wave never changes and is served as one
+immutable, compressed, cacheable piece holding every row it caused. Attempts recorded
+before waves existed belong to no wave and are reached through their build's tries.
+The stream still carries every committed change. The snapshot carries the current
+state and the rows of running waves, nothing older; every fact stays reachable,
+current state and running waves from snapshot and patches, every settled wave from
+its piece. Responses and the stream are compressed when the browser accepts it.
+Every page shows one entity in the same positions: headline and actions; measures;
+what is wrong; relations, where dependencies and dependents appear as links with
+their state, never as their matrices; content, the entity's children live at their
+latest wave and try; history, a list of identities; details. Overview: repositories,
+expandable to one summary row per version; history lists running waves first, then
+settled ones. Repository: the versions by targets matrix; history lists the waves
+that touched it. Release: its targets and its waves. Build: its tries, each with its
+wave. Wave: its cause, the tree of builds it caused across repositories, its
+subwaves and retry waves, and the only time control, playing back the wave's
+lifetime with the scroll-zoom track and its input mapping. Publication: the published
+builds, earlier publications and restores. Runner lanes appear on the overview and
+the wave page. Addresses name identities (repository, release, build and try, wave,
+publication); only a wave's playback position is a time. This replaces the window
+selection, the snapshot's selected window and the scoped history endpoint, the time
+control and grid on every page, the track spanning the whole history and opening on
+a wave span, and the release grid on the overview; the full-lists rule applies to the
+remaining lists and the repository matrix.
 
 ---
 
