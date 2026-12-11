@@ -12,27 +12,25 @@ namespace coreci {
     Origins publicationOrigin(const State& state, Id publisher, Id build) {
         const auto& actor = state.rows<Attempt>().at(publisher);
         Origins result{actor.event_id, {}};
-        if (!result.event) {
-            const auto* publication = actor.document->publication;
-            const auto& plan = state.rows<PlanItem>();
-            auto slot = plan.lower_bound({publication->id, 0});
-            while (slot != plan.end() && slot->first.first == publication->id && slot->second.attempt_id != build) {
-                ++slot;
-            }
-            if (slot != plan.end() && slot->first.first == publication->id && slot->second.first_publication == true) {
-                result.parents.insert(build);
-            } else {
-                for (Id parent : actor.parents) {
-                    const auto& source = state.rows<Attempt>().at(parent);
-                    if (source.document->publication) {
-                        const auto origin = publicationOrigin(state, parent, build);
-                        if (origin.event) {
-                            result.event = origin.event;
-                        }
-                        result.parents.insert(origin.parents.begin(), origin.parents.end());
-                    } else {
-                        result.parents.insert(parent);
+        const auto* publication = actor.document->publication;
+        const auto& plan = state.rows<PlanItem>();
+        auto slot = plan.lower_bound({publication->id, 0});
+        while (slot != plan.end() && slot->first.first == publication->id && slot->second.attempt_id != build) {
+            ++slot;
+        }
+        if (slot != plan.end() && slot->first.first == publication->id && slot->second.first_publication == true) {
+            result.parents.insert(build);
+        } else if (!result.event) {
+            for (Id parent : actor.parents) {
+                const auto& source = state.rows<Attempt>().at(parent);
+                if (source.document->publication) {
+                    const auto origin = publicationOrigin(state, parent, build);
+                    if (origin.event) {
+                        result.event = origin.event;
                     }
+                    result.parents.insert(origin.parents.begin(), origin.parents.end());
+                } else {
+                    result.parents.insert(parent);
                 }
             }
         }

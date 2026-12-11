@@ -750,6 +750,10 @@ namespace {
         s.publish(10);
         const Waves refreshed(s.state);
         CHECK_EQ(refreshed.attempts.at(11), (std::set<Id>{producer}));
+        const auto output = s.state.rows<Attempt>().at(5).document->request->output;
+        CHECK_EQ(refreshed.outputCause(output->id), (std::set<Id>{producer, retry}));
+        const auto state = s.state.byId.at(output->request->item_id)->history.back()->id;
+        CHECK_EQ(refreshed.itemStates.at(state), (std::set<Id>{producer, retry}));
         CHECK(refreshed.events.at(producer).running);
         CHECK(!refreshed.events.at(retry).running);
     }
