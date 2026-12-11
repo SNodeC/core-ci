@@ -60,6 +60,13 @@ namespace {
         // Recompute prerequisites independently from the declarations and item rows.
         // Only the system under test consumes the stored edge and adjacency indexes.
         void verifyGraph() const {
+            for (const auto& [key, edge] : state.rows<AttemptParent>()) {
+                const auto& child = state.rows<Attempt>().at(edge.attempt_id);
+                const auto& parent = state.rows<Attempt>().at(edge.parent_attempt_id);
+                CHECK(child.parents.contains(parent.id) && parent.children.contains(child.id));
+                CHECK(!(child.document->request && parent.document->publication));
+                CHECK(!(child.document->publication && parent.document->request));
+            }
             std::map<Id, std::vector<std::vector<Id>>> alternatives;
             std::set<Id> effective, active, expected, supported;
             std::map<Id, Id> newestBindable;
@@ -421,8 +428,8 @@ namespace {
         const Waves initial(s.state);
         CHECK_EQ(initial.tries.size(), 2U);
         for (const auto& [id, attempt] : s.state.rows<Attempt>()) {
-            CHECK(attempt.cause.has_value());
-            CHECK(initial.events.at(attempt.cause->at("event").get<Id>()).running);
+            CHECK(attempt.event_id.has_value());
+            CHECK(initial.events.at(*attempt.event_id).running);
             const auto* node = attempt.document->request->node;
             const auto& changes = node->history;
             CHECK_EQ(changes.at(changes.size() - 2)->disposition, "queued");
@@ -569,7 +576,7 @@ namespace {
         Scenario s(1, 0);
         s.add("pkg", {});
         s.load();
-        const auto root = s.state.get<Attempt>(1).cause->at("event").get<Id>();
+        const auto root = *s.state.get<Attempt>(1).event_id;
         CHECK(Waves(s.state).events.at(root).running);
         s.build(1);
         CHECK(Waves(s.state).events.at(root).running);
@@ -650,9 +657,9 @@ namespace {
             if (node->package.name == "c" || node->package.name == "d") {
                 const auto& roots = waves.attempts.at(*node->item.attempt_id);
                 CHECK_EQ(roots, (std::set<Id>{node->package.name == "c" ? a : b}));
-                CHECK(!waves.parents.at(*node->item.attempt_id).empty());
-                CHECK(std::ranges::all_of(waves.parents.at(*node->item.attempt_id), [&](Id parent) {
-                    return s.state.rows<Attempt>().at(parent).document->publication != nullptr;
+                CHECK(!s.state.rows<Attempt>().at(*node->item.attempt_id).parents.empty());
+                CHECK(std::ranges::all_of(s.state.rows<Attempt>().at(*node->item.attempt_id).parents, [&](Id parent) {
+                    return s.state.rows<Attempt>().at(parent).document->request != nullptr;
                 }));
             }
         }
@@ -676,7 +683,8 @@ namespace {
         s.publish(3);
         const Waves publishing(s.state);
         CHECK_EQ(publishing.attempts.at(4), root);
-        CHECK_EQ(publishing.parents.at(4), (std::vector<Id>{2}));
+        CHECK(s.state.rows<Attempt>().at(4).parents.empty());
+        CHECK_EQ(s.state.rows<Attempt>().at(4).document->publication->plan.front()->id, 2U);
         s.publish(4);
         const Waves settled(s.state);
         CHECK(!settled.events.at(*root.begin()).running);
@@ -700,13 +708,50 @@ namespace {
         s.complete(3);
         s.now += 60;
         s.turn();
-        CHECK_EQ(Waves(s.state).parents.at(4), (std::vector<Id>{3}));
+        CHECK_EQ(s.state.rows<Attempt>().at(4).parents, (std::set<Id>{3}));
         s.publish(4);
         const Waves settled(s.state);
         for (const auto& [id, output] : s.state.rows<Output>()) {
-            CHECK_EQ(settled.cause(settled.outputCause(id)), initial.attempts.at(output.artifact_attempt_id));
+            CHECK_EQ(settled.outputCause(id), initial.attempts.at(output.artifact_attempt_id));
         }
         CHECK_EQ(s.state.rows<Output>().size(), 2U);
+    }
+    void firstPublicationRetryKeepsProducerWave() {
+        Scenario s(2, 0);
+        s.add("client", {"sdk"});
+        s.add("sdk", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        s.build(3);
+        s.publish(4);
+        s.apply([&](Changes& tx) {
+            return s.scheduler.admit(tx, "example/sdk", "v2.0.0", Text(40, 'c'));
+        });
+        s.turn();
+        s.build(5);
+        const auto producer = *s.state.get<Attempt>(5).event_id;
+        for (Id aid = 6; aid <= 9; ++aid) {
+            s.claim(aid);
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.complete(aid);
+            s.now += 60 * (aid - 5);
+            s.turn();
+        }
+        CHECK(Waves(s.state).events.at(producer).running);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "retry", {{"publication", s.op(6).at("operation")}}, "operator");
+                  }).code,
+                 200);
+        s.turn();
+        const auto retry = *s.state.get<Attempt>(10).event_id;
+        CHECK_EQ(Waves(s.state).attempts.at(10), (std::set<Id>{producer, retry}));
+        CHECK(s.state.rows<Attempt>().at(10).parents.empty());
+        s.publish(10);
+        const Waves refreshed(s.state);
+        CHECK_EQ(refreshed.attempts.at(11), (std::set<Id>{producer}));
+        CHECK(refreshed.events.at(producer).running);
+        CHECK(!refreshed.events.at(retry).running);
     }
     void recordedRetryKeepsItsAttachment() {
         Scenario s(1, 0);
@@ -714,7 +759,7 @@ namespace {
         s.load();
         s.build(1);
         s.publish(2);
-        const auto root = s.state.get<Attempt>(1).cause->at("event").get<Id>();
+        const auto root = *s.state.get<Attempt>(1).event_id;
         const auto before = persistence::rowSnapshot(s.state, Waves(s.state), root);
         const Id retry = s.state.rows<WaveEvent>().rbegin()->first + 1;
         s.apply([&](Changes& tx) {
@@ -994,9 +1039,8 @@ namespace {
         CHECK_EQ(history.at("attempts").size(), 2U);
         CHECK_EQ(history.at("entries").size(), 1U);
         const Waves causes(s.state);
-        CHECK(s.state.get<Attempt>(9).cause.has_value());
-        CHECK(!causes.parents.at(9).empty());
-        CHECK(causes.attempts.at(9).contains(s.state.get<Attempt>(7).cause->at("event").get<Id>()));
+        CHECK(!s.state.rows<Attempt>().at(9).parents.empty());
+        CHECK(causes.attempts.at(9).contains(*s.state.get<Attempt>(7).event_id));
     }
     void seededEnrollment() {
         Scenario s(2, 0);
@@ -1130,8 +1174,16 @@ namespace {
         s.build(3);
         s.publish(4);
         const auto old = Json::parse(s.op(3).at("body").get<std::string>()).at("closure");
+        const Waves beforeRestore(s.state);
+        std::map<Id, Json> settledPieces;
+        for (Id build : {Id{1}, Id{3}}) {
+            for (Id root : beforeRestore.attempts.at(build)) {
+                CHECK(!beforeRestore.events.at(root).running);
+                settledPieces[root] = persistence::rowSnapshot(s.state, beforeRestore, root);
+            }
+        }
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.action(tx, "restore", {{"target", "pre-x"}});
+                      return s.scheduler.action(tx, "restore", {{"target", "pre-x"}}, "restore operator");
                   }).code,
                  200);
         s.turn();
@@ -1148,12 +1200,23 @@ namespace {
                   }).code,
                  200);
         s.turn();
+        const auto restoreRoot = *s.state.get<Attempt>(5).event_id;
+        const auto& restoreEvent = s.state.get<WaveEvent>(restoreRoot);
+        CHECK(restoreEvent.kind == WaveKind::Restore);
+        CHECK_EQ(restoreEvent.started_by.value(), "restore operator");
+        CHECK_EQ(Waves(s.state).attempts.at(6), (std::set<Id>{restoreRoot}));
+        CHECK_EQ(s.state.rows<Attempt>().at(6).parents, (std::set<Id>{5}));
         const auto plan = Json::parse(s.op(6).at("body").get<std::string>());
         CHECK_EQ(plan.at("items").size(), 2U);
         for (const auto& item : plan.at("items")) {
             CHECK_EQ(item.at("prior_served").size(), 1U);
         }
         s.publish(6, "sdk", sdkFailure);
+        for (const auto& [root, piece] : settledPieces) {
+            CHECK_EQ(persistence::rowSnapshot(s.state, Waves(s.state), root), piece);
+        }
+        CHECK_EQ(Waves(s.state).attempts.at(5), (std::set<Id>{restoreRoot}));
+        CHECK_EQ(Waves(s.state).attempts.at(6), (std::set<Id>{restoreRoot}));
         s.build(7);
         s.publish(8);
         const auto refreshed = s.claim(9);
@@ -1163,23 +1226,23 @@ namespace {
         CHECK_EQ(s.state.rows<Request>().size(), 4U);
         const auto& repaired = s.state.get<Attempt>(7);
         const auto& consumer = s.state.get<Attempt>(9);
-        CHECK(repaired.cause.has_value());
-        const auto& event = s.state.get<WaveEvent>(repaired.cause->at("event").get<Id>());
+        CHECK(repaired.event_id.has_value());
+        const auto& event = s.state.get<WaveEvent>(*repaired.event_id);
         CHECK(event.kind == WaveKind::PublicationRepair);
         CHECK_EQ(event.publication_document_id.value(), s.state.get<Attempt>(6).document_id);
         CHECK_EQ(Waves(s.state).directory(s.state).at("waves").at(std::to_string(event.id)).at("publication_id"),
                  s.state.rows<Document>().at(*event.publication_document_id).publication->id);
-        CHECK(!event.release_id && !consumer.cause->contains("event"));
+        CHECK(!event.release_id && !consumer.event_id);
         const auto& newSdk = *s.state.rows<Request>().at(repaired.document_id).output;
-        CHECK(consumer.cause && std::ranges::any_of(*consumer.cause, [&](const Json& origin) {
-                  return origin.contains("outputs") &&
-                         std::ranges::find(origin.at("outputs"), Json(newSdk.id)) != origin.at("outputs").end();
-              }));
+        CHECK(s.state.rows<Attempt>().at(9).parents.contains(newSdk.artifact_attempt_id));
         const auto& client = s.state.rows<Output>().at(2);
         CHECK_EQ(client.availability.size(), 3U);
         CHECK(client.availability[0]->available && !client.availability[1]->available && client.availability[2]->available);
         CHECK(client.availability[1]->restore_id && client.availability[2]->publication_id);
         CHECK_EQ(client.published_at, client.availability[2]->at);
+        for (const auto& [root, piece] : settledPieces) {
+            CHECK_EQ(persistence::rowSnapshot(s.state, Waves(s.state), root), piece);
+        }
         unsigned accepted = 0, rejected = 0;
         for (const auto& [key, planItem] : s.state.rows<PlanItem>()) {
             if (planItem.publication_id == *client.availability[2]->publication_id) {
@@ -1388,14 +1451,14 @@ namespace {
         Scenario s(1, 0);
         s.add("pkg", {});
         s.load();
-        const auto first = s.state.get<Attempt>(1).cause->at("event").get<Id>();
+        const auto first = *s.state.get<Attempt>(1).event_id;
         s.target["image"] = "fixture:new";
         s.load();
         s.build(1);
         s.publish(2, "pkg", "artifact-expired");
         const auto& next = s.state.rows<Request>().at(s.state.get<Attempt>(3).document_id);
         CHECK_EQ(next.revision, 2U);
-        const auto& catalog = s.state.get<WaveEvent>(s.state.get<Attempt>(3).cause->at("event").get<Id>());
+        const auto& catalog = s.state.get<WaveEvent>(*s.state.get<Attempt>(3).event_id);
         CHECK(catalog.id != first && catalog.kind == WaveKind::CatalogOrRegistrationChange);
     }
     void artifactFailures() {
@@ -1578,6 +1641,7 @@ int main() {
     publisherPreservesIndependentCauses();
     catalogDoesNotTakePublicationCause();
     automaticWriterRetryKeepsPerSlotCauses();
+    firstPublicationRetryKeepsProducerWave();
     recordedRetryKeepsItsAttachment();
     unsupportedWaveSettles();
     failureAttention();

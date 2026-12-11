@@ -33,20 +33,15 @@ namespace coreci {
         bool running{};
         std::optional<Time> last;
     };
+    Origins publicationOrigin(const State&, Id publisher, Id build);
     struct Waves {
         explicit Waves(const State&);
         std::map<Id, Wave> events;
         std::map<Id, std::set<Id>> attempts, passes, itemStates;
-        std::map<Id, std::vector<Id>> parents;
         std::map<Id, unsigned> tries;
         const State& state;
-        Json publicationCause(Id actor, Id build) const;
-        Json outputCause(Id output) const;
-        std::vector<Id> predecessors(const Json&) const;
-        std::set<Id> cause(const Json&) const;
-        std::set<Id> cause(const std::optional<Json>& fact) const {
-            return cause(fact.value_or(Json()));
-        }
+        std::set<Id> cause(const Origins&) const;
+        std::set<Id> outputCause(Id output) const;
         Json directory(const State&) const;
     };
     constexpr Time retentionWindow = 7 * 86400;

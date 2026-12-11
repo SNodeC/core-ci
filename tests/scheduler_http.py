@@ -955,8 +955,8 @@ def check_catalog_waves(build):
         registered = reconcile("f" * 40)
         assert subjects(registered) == ([], ["owner/a\t1"])
         fx.dispatches.get(timeout=12)
-        assert sql("SELECT t.name,q.revision,JSON_VALUE(a.cause,'$.event') FROM requests q JOIN attempts a ON a.document_id=q.document_id JOIN items i ON i.id=q.item_id "
-                   "JOIN targets t ON t.id=i.target_id JOIN wave_events w ON w.id=JSON_VALUE(a.cause,'$.event') "
+        assert sql("SELECT t.name,q.revision,a.event_id FROM requests q JOIN attempts a ON a.document_id=q.document_id JOIN items i ON i.id=q.item_id "
+                   "JOIN targets t ON t.id=i.target_id JOIN wave_events w ON w.id=a.event_id "
                    "WHERE w.kind='catalog or registration change' ORDER BY q.document_id") == [
                        f"t2\t1\t{target_event}", f"t1\t2\t{registered}"]
         stream = Stream(fx)
@@ -992,25 +992,24 @@ def check_wave_upgrade(build):
         fx.process.terminate()
         fx.process.wait(timeout=10)
         # Recreate the preceding DDL, with one request taken and one item still awaiting take-on.
-        for table, field in (("items", "pending_event_id"), ("publications", "pending_event_id")):
+        sql("DROP TABLE attempt_parents,item_pending_parents,pass_events,item_state_change_parents,prerequisite_selection_parents")
+        for table, field in (("items", "pending_event_id"), ("publications", "pending_event_id"), ("attempts","event_id"), ("item_state_changes","event_id"), ("prerequisite_selections","event_id"), ("writer_state_changes","event_id"), ("writer_state_changes","attempt_id")):
             key = sql("SELECT constraint_name FROM information_schema.key_column_usage "
                       f"WHERE table_schema=DATABASE() AND table_name='{table}' AND column_name='{field}' "
-                      "AND referenced_table_name='wave_events'")
+                      "AND referenced_table_name IS NOT NULL")
             sql(f"ALTER TABLE {table} DROP FOREIGN KEY `{key}`, DROP COLUMN {field}")
-        sql("ALTER TABLE attempts DROP COLUMN cause, DROP COLUMN final_pass; "
-            "ALTER TABLE items DROP COLUMN pending_cause; ALTER TABLE passes DROP COLUMN cause; "
-            "ALTER TABLE item_state_changes DROP COLUMN cause; ALTER TABLE prerequisite_selections DROP COLUMN cause; "
-            "ALTER TABLE writer_state_changes DROP COLUMN cause; "
+        sql("ALTER TABLE wave_events DROP FOREIGN KEY fk_wave_repeated_attempt; "
+            "ALTER TABLE attempts DROP COLUMN final_pass; "
             "DROP TABLE wave_event_targets,wave_event_registrations; DROP TABLE wave_events; UPDATE control SET version=24")
         fx.restart()
         assert eventually(lambda: fx.status()["discovery_ready"])
         assert sql("SELECT epoch FROM control WHERE version=26") == epoch
-        assert sql("SELECT cause FROM attempts") == "NULL"
+        assert sql("SELECT event_id FROM attempts") == "NULL"
         assert sql("SELECT COUNT(*) FROM wave_events") == "0"
         assert fx.request("/").status == 200
         assert fx.post("/api/dispatch-paused", {"paused": False})[0] == 200
         fx.dispatches.get(timeout=12)
-        assert sql("SELECT cause FROM attempts ORDER BY id").splitlines() == ["NULL","NULL"]
+        assert sql("SELECT event_id FROM attempts ORDER BY id").splitlines() == ["NULL","NULL"]
         assert fx.webhook("owner/b", "v2.0.0") == 200
         assert eventually(lambda: sql("SELECT COUNT(*) FROM items i JOIN wave_events w ON w.id=i.pending_event_id "
                                       "JOIN releases r ON r.id=w.release_id WHERE r.version='2.0.0'") == "1")
@@ -1126,7 +1125,7 @@ def check_rerun(build):
             fx.process.terminate()
             fx.process.wait(timeout=10)
             sql("ALTER TABLE attempts ADD acknowledged BOOLEAN NOT NULL DEFAULT FALSE; UPDATE attempts SET acknowledged=TRUE; "
-                "DROP TABLE state_acknowledgements; DROP TABLE item_state_changes; DROP TABLE availability_changes; ALTER TABLE publication_items DROP result, DROP failure, DROP reason; DROP TABLE attempt_actions; ALTER TABLE releases DROP admitted_at, DROP admitted_by; "
+                "DROP TABLE state_acknowledgements; DROP TABLE item_state_change_parents; DROP TABLE item_state_changes; DROP TABLE availability_changes; ALTER TABLE publication_items DROP result, DROP failure, DROP reason; DROP TABLE attempt_actions; ALTER TABLE releases DROP admitted_at, DROP admitted_by; "
                 "ALTER TABLE items DROP enrolled_at; UPDATE control SET version=19")
             proxy.arm("UPDATE control SET version=20", "before")
             fx.restart()

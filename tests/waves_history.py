@@ -89,7 +89,7 @@ def check(build):
         old_pieces = {int(id): fx.request('/api/waves/' + id).read() for id in before['waves']}
         assert fx.webhook('owner/a', 'v2.0.0') == 200
         run, values = fx.dispatches.get(timeout=12)
-        root = int(sql("SELECT JSON_VALUE(cause,'$.event') FROM attempts ORDER BY id DESC LIMIT 1"))
+        root = int(sql("SELECT event_id FROM attempts ORDER BY id DESC LIMIT 1"))
         assert fx.request('/api/waves/' + str(root)).status == 409
         finish(run, values)
         publisher, publication = fx.dispatches.get(timeout=12)
@@ -182,3 +182,5 @@ def check(build):
 
 if __name__ == '__main__':
     check(sys.argv[1])
+    from restore_wave_upgrade import check as check_restore_upgrade
+    check_restore_upgrade(sys.argv[1])

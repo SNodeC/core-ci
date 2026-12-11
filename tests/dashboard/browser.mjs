@@ -166,7 +166,9 @@ try {
     report.firstLoad={rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,compressedSnapshotBytes:baseline.reduce((n,r)=>n+r.bytes,0),encoding:baseline[0]?.encoding};
     report.firstLoad.allResources={decodedBodyBytes:[...controller.requests.values()].reduce((n,r)=>n+r.decodedBytes,0),transferredBytes:[...controller.requests.values()].reduce((n,r)=>n+r.bytes,0)};
     assert.equal(report.firstLoad.encoding,'gzip');
+    await route(controller,'#/build/'+buildId);
     for (const [page,hash] of routes) {
+        await evaluate(controller,'window.scrollTo(0,document.documentElement.scrollHeight)');
         const before=controller.requests.size;
         if (page==='wave') {
             await command('Fetch.enable',{patterns:[{urlPattern:'*/api/waves/'+waveId,requestStage:'Request'}]},controller.sid);
@@ -180,11 +182,30 @@ try {
         }
         await route(controller,hash);
         assert(await evaluate(controller,'!["kpi","attRows","relRows","content","history","dbody"].some(id=>$(id).textContent.startsWith("Loading "))'));
+        assert.equal(await evaluate(controller,'window.scrollY'),0,page+' retained the previous page scroll');
+        assert(await evaluate(controller,'$("hclock").textContent.startsWith(" · ") && $("hclock").textContent.endsWith(browserZone)'),'header clock spacing or zone missing');
         const data=[...controller.requests.values()].slice(before).filter(r=>new URL(r.url).pathname.startsWith('/api/'));
         report.navigation.push({page,requests:data.length,transferredBytes:data.reduce((n,r)=>n+r.bytes,0)});
         if (page!=='wave') { assert.equal(data.length,0,page+' fetched data during current navigation'); }
         assert.equal(await evaluate(controller,'$("timeline").hidden'),page!=='wave');
         assert.equal(await evaluate(controller,'document.querySelectorAll("#relRows .matrix").length'),0);
+        if (page==='wave' && mode!=="measure") {
+            assert(await evaluate(controller,`(()=>{
+                const children=[...document.querySelectorAll(".cause-tree li")];
+                let checked=0, valid=true;
+                for (const t of snapshot.tries.filter(t=>t.waves.includes(${JSON.stringify(Number(waveId))}) && t.kind==="build")) {
+                    for (const producer of t.parents) {
+                        const output=[...rowStore.tables.outputs.values()].find(o=>o.artifact_attempt_id===producer);
+                        const change=[...rowStore.tables.availability_changes.values()].find(c=>c.output_id===output?.id && c.available && c.publication_id && c.attempt_id);
+                        if (change && snapshot.tries.find(p=>p.id===change.attempt_id)?.waves.includes(${JSON.stringify(Number(waveId))})) {
+                            checked++;
+                            valid&&=children.some(parent=>parent.dataset.key===String(change.attempt_id) && children.some(node=>node.dataset.key===String(t.id) && parent.contains(node)));
+                        }
+                    }
+                }
+                return checked>0 && valid && [...document.querySelectorAll(".cause-tree ul")].every(list=>new Set([...list.children].map(n=>n.dataset.key)).size===list.children.length);
+            })()`),'recorded publication missing between producer and consumer in the cause tree');
+        }
     }
     if (mode!=="measure") {
         await route(controller,'#/build/'+buildId+'/try/4');

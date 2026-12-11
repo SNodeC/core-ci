@@ -11,6 +11,8 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
 ROWS = {
     "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
+    "attempt_parents": "AttemptParent", "item_pending_parents": "PendingParent", "pass_events": "PassEvent",
+    "item_state_change_parents": "StateParent", "prerequisite_selection_parents": "SelectionParent",
     "releases": "Release", "passes": "Pass", "documents": "Document", "attempts": "Attempt",
     "state_acknowledgements": "StateAcknowledgement", "wave_events": "WaveEvent",
     "wave_event_targets": "WaveTarget", "wave_event_registrations": "WaveRegistration",
@@ -31,7 +33,8 @@ def generate(sql):
     statements = sql.strip().split(";")
     if statements.pop():
         raise ValueError("missing final semicolon")
-    for statement in statements:
+    deferred = rf"ALTER TABLE {IDENT} ADD FOREIGN KEY IF NOT EXISTS {IDENT} \({IDENT}\) REFERENCES {IDENT}\({IDENT}\)"
+    for statement in (s for s in statements if not re.fullmatch(deferred, " ".join(s.split()))):
         table = re.fullmatch(rf"CREATE TABLE IF NOT EXISTS ({IDENT}) \((.*)\) ENGINE=InnoDB", " ".join(statement.split()))
         if not table:
             raise ValueError(f"unsupported CREATE TABLE: {statement}")

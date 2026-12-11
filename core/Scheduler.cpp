@@ -109,11 +109,11 @@ namespace coreci {
             target.erase("emulated");
             return target;
         }
-        void reset(Item& item, Id eligible) {
+        void reset(Changes& s, Item& item, Id eligible) {
             item.state = ItemState::Enrolled;
             item.disposition = Disposition::None;
             item.reason.clear();
-            item.pending_cause.reset();
+            s.parents<PendingParent>(item.id, {});
             item.eligible = eligible;
         }
     } // namespace
@@ -225,7 +225,7 @@ namespace coreci {
                         for (const auto* node : row->second.nodes) {
                             auto item = s.item(*node);
                             if (!taken(item)) {
-                                reset(item, s.pass() + 1);
+                                reset(s, item, s.pass() + 1);
                                 item.pending_event_id = catalogChange.id;
                             } else if (node->current && targets.contains({catalogChange.id, item.target_id})) {
                                 // A taken build keeps its inputs. A later retry may need the changed environment.
@@ -502,9 +502,11 @@ namespace coreci {
                 if (!refresh) {
                     condition = pick;
                 }
-                if (refresh || (prior.state == ItemState::Enrolled && prior.pending_cause && prior.pending_cause->is_array())) {
+                if (refresh ||
+                    (prior.state == ItemState::Enrolled && !prior.pending_event_id && !s.parents<PendingParent>(prior.id).empty() &&
+                     (!prior.attempt_id || !s.parents<PendingParent>(prior.id).contains(*prior.attempt_id)))) {
                     auto i = prior;
-                    i.pending_cause = Json::array();
+                    std::set<Id> origins;
                     for (const auto& [package, selected] : s.selections[prior.id]) {
                         if (selected.first) {
                             const auto old = std::ranges::find_if(n.current->bound, [&](const Bound& b) {
@@ -512,29 +514,22 @@ namespace coreci {
                             });
                             if (old == n.current->bound.end() || old->producer->item.id != selected.first ||
                                 old->output->id != selected.second) {
-                                if (old != n.current->bound.end() && !available(s, old->output->id) && !old->output->availability.empty()) {
-                                    const auto* transition = old->output->availability.back();
-                                    if (transition->attempt_id) {
-                                        i.pending_cause->push_back(Json{{"attempt", *transition->attempt_id}});
-                                    }
-                                }
                                 if (selected.second) {
-                                    i.pending_cause->push_back(Json{{"outputs", Json::array({selected.second})}});
+                                    origins.insert(s.get<Output>(selected.second).artifact_attempt_id);
                                 } else {
                                     const auto* producer = s.base.byId.at(selected.first);
-                                    if (!producer->history.empty() && producer->history.back()->cause) {
-                                        i.pending_cause->push_back(*producer->history.back()->cause);
+                                    if (producer->item.attempt_id) {
+                                        origins.insert(*producer->item.attempt_id);
                                     }
                                 }
                             }
                         }
                     }
                     if (refresh && pick.disposition == Disposition::Queued && s.base.plan.bound != n.current->bound) {
-                        auto origin = i.pending_cause;
-                        reset(i, prior.eligible);
-                        i.pending_cause = std::move(origin);
+                        reset(s, i, prior.eligible);
                         i.disposition = Disposition::Queued;
                     }
+                    s.parents<PendingParent>(i.id, origins);
                     s.put(i);
                 } else if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
                     auto i = prior;
@@ -547,7 +542,7 @@ namespace coreci {
                 s.recordItemState(current.id, now);
                 auto terminal = current;
                 terminal.pending_event_id.reset();
-                terminal.pending_cause.reset();
+                s.parents<PendingParent>(terminal.id, {});
                 s.put(terminal);
             }
             if (condition.disposition == Disposition::Blocked) {
@@ -563,7 +558,7 @@ namespace coreci {
             s.put(Document{id, operation(s, prefix), kind, input.dump()});
             return id;
         }
-        Id newAttempt(Changes& s, Id doc, Time now, std::optional<Json> cause = {}) {
+        Id newAttempt(Changes& s, Id doc, Time now, Origins origin = {}) {
             const auto previous = s.base.rows<Document>().find(doc);
             auto id = s.next<Attempt>();
             s.put(Attempt{.id = id,
@@ -571,7 +566,8 @@ namespace coreci {
                           .number = previous == s.base.rows<Document>().end() ? 1U : unsigned(previous->second.attempts.size() + 1),
                           .dispatched_at = now,
                           .poll_at = now,
-                          .cause = cause});
+                          .event_id = origin.event});
+            s.parents<AttemptParent>(id, origin.parents);
             return id;
         }
         Text space(const Json& item) {
@@ -608,10 +604,13 @@ namespace coreci {
                 i.state = ItemState::Processing;
                 i.disposition = Disposition::None;
                 i.reason.clear();
-                const auto cause = i.pending_event_id ? std::optional<Json>(Json{{"event", *i.pending_event_id}}) : i.pending_cause;
-                i.attempt_id = newAttempt(s, doc, now, cause);
+                auto origin = s.pending(i.id);
+                if (origin.event) {
+                    origin.parents.clear();
+                }
+                i.attempt_id = newAttempt(s, doc, now, origin);
                 i.pending_event_id.reset();
-                i.pending_cause.reset();
+                s.parents<PendingParent>(i.id, {});
             }
             s.put(i);
         }
@@ -772,12 +771,20 @@ namespace coreci {
             if (!plan.empty() || !removals.empty()) {
                 const auto pub = s.next<Publication>();
                 const auto* rotate = rotation(s);
-                Json entries = Json::array(), origin = Json::object();
+                Json entries = Json::array();
+                Origins origin;
                 for (const auto* a : plan) {
-                    s.put(PlanItem{pub, std::uint32_t(entries.size()), a->id});
+                    s.put(PlanItem{.publication_id = pub,
+                                   .position = std::uint32_t(entries.size()),
+                                   .attempt_id = a->id,
+                                   .first_publication = !a->document->request->output});
                     entries.push_back(plannedItem(*a));
                     const auto* node = a->document->request->node;
-                    origin[std::to_string(a->id)] = node->item.pending_cause.value_or(Json());
+                    for (Id parent : s.parents<PendingParent>(node->item.id)) {
+                        if (s.get<Document>(s.get<Attempt>(parent).document_id).kind != Kind::Build) {
+                            origin.parents.insert(parent);
+                        }
+                    }
                 }
                 for (const auto* out : removals) {
                     s.put(Retirement{pub, out->id});
@@ -797,7 +804,7 @@ namespace coreci {
                                   .rotate_point = rotate ? std::optional{rotate->id} : std::nullopt,
                                   .status = PublicationStatus::Active});
                 mark(s, pub, removals);
-                newAttempt(s, doc, now, Json{{"publication", origin}});
+                newAttempt(s, doc, now, origin);
             }
         }
         void settleBuild(Changes& s, Attempt& attempt, Id item) {
@@ -807,7 +814,7 @@ namespace coreci {
                 attempt.reason = "run ended without final report";
             }
             build.reason = attempt.reason;
-            build.pending_cause = attempt.outcome == Outcome::Built ? std::optional<Json>(Json{{"attempt", attempt.id}}) : std::nullopt;
+            s.parents<PendingParent>(build.id, attempt.outcome == Outcome::Built ? std::set<Id>{attempt.id} : std::set<Id>{});
             build.eligible = s.pass() + 1;
             s.put(build);
             attempt.settled = true;
@@ -823,7 +830,7 @@ namespace coreci {
                 due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
                 if (a.outcome && a.number >= 4) {
                     const auto reason = a.reason;
-                    s.actor = Json{{"attempt", a.id}};
+                    s.actor = {{}, {a.id}};
                     if (d.kind == Kind::Publish) {
                         auto pub = s.get<Publication>(d.publication->id);
                         pub.status = PublicationStatus::Failed;
@@ -847,7 +854,7 @@ namespace coreci {
                     settled();
                 } else if (s.slots < opts.slots) {
                     settled();
-                    newAttempt(s, d.id, now, Json{{"attempt", a.id}});
+                    newAttempt(s, d.id, now, Origins{{}, {a.id}});
                 }
             }
         }
@@ -871,7 +878,7 @@ namespace coreci {
                 if (attempt.run_id) {
                     result.fencedRuns.push_back(*attempt.run_id);
                 }
-                auto next = newAttempt(s, attempt.document_id, now, Json{{"attempt", attempt.id}});
+                auto next = newAttempt(s, attempt.document_id, now, Origins{{}, {attempt.id}});
                 if (const auto* request = attempt.document->request) {
                     auto item = s.get<Item>(request->item_id);
                     item.attempt_id = next;
@@ -885,13 +892,12 @@ namespace coreci {
             if (!s.durable()) {
                 auto cutoff = s.pass();
                 if ((!cutoff || s.get<Pass>(cutoff).scanned) && s.base.lastEligible > cutoff) {
-                    Json origin{{"events", Json::array()}};
+                    s.put(Pass{cutoff + 1, now, false});
                     for (const auto& node : s.base.nodes) {
                         if (node->item.eligible == cutoff + 1 && node->item.pending_event_id) {
-                            origin["events"].push_back(*node->item.pending_event_id);
+                            s.put(PassEvent{cutoff + 1, *node->item.pending_event_id});
                         }
                     }
-                    s.put(Pass{cutoff + 1, now, false, origin});
                 } else {
                     if (cutoff && !s.get<Pass>(cutoff).scanned) {
                         auto p = s.get<Pass>(cutoff);
@@ -906,9 +912,9 @@ namespace coreci {
                     for (const auto& n : s.base.nodes) {
                         const bool published = n->item.state == ItemState::Published;
                         const bool refresh = published && changedBindings(s, *n, cutoff) && newestAvailable(s, *n);
-                        if (published && !refresh && n->item.pending_cause) {
+                        if (published && !refresh && !s.parents<PendingParent>(n->item.id).empty()) {
                             auto i = n->item;
-                            i.pending_cause.reset();
+                            s.parents<PendingParent>(i.id, {});
                             s.put(i);
                         }
                         if (!published || refresh || n->waiting) {
@@ -927,7 +933,13 @@ namespace coreci {
                     if (s.slots < config.slots && !s.base.writerOccupied(s.writerRun)) {
                         if (const auto intents = s.base.pendingRestores(); !intents.empty() && !processing) {
                             Restore r = intents.front();
-                            newAttempt(s, r.document_id, now);
+                            Origins origin;
+                            for (const auto& [id, event] : s.base.rows<WaveEvent>()) {
+                                if (event.restore_document_id == r.document_id) {
+                                    origin.event = id;
+                                }
+                            }
+                            newAttempt(s, r.document_id, now, origin);
                             r.status = RestoreStatus::Active;
                             s.put(r);
                         } else if (!s.paused()) {
@@ -935,10 +947,14 @@ namespace coreci {
                                 auto p = s.get<Publication>(id);
                                 p.status = PublicationStatus::Active;
                                 s.put(p);
-                                newAttempt(s,
-                                           p.document_id,
-                                           now,
-                                           p.pending_event_id ? std::optional<Json>(Json{{"event", *p.pending_event_id}}) : std::nullopt);
+                                const auto aid = newAttempt(s, p.document_id, now, Origins{p.pending_event_id, {}});
+                                for (const auto* build : s.base.rows<Document>().at(p.document_id).publication->plan) {
+                                    const auto first = std::ranges::find_if(s.base.rows<PlanItem>(), [&](const auto& row) {
+                                        return row.second.publication_id == p.id && row.second.attempt_id == build->id;
+                                    });
+                                    s.parents<PendingParent>(build->document->request->item_id,
+                                                             {first->second.first_publication == true ? build->id : aid});
+                                }
                                 p.pending_event_id.reset();
                                 s.put(p);
                             } else if ((!s.base.ages.empty() && due(s.base.ages.begin()->first + retentionWindow + 1, now, result)) ||
@@ -1036,10 +1052,9 @@ namespace coreci {
                     publishOutput(s, *a, row, now, pid, attempt.id);
                     i.state = ItemState::Published;
                     i.pending_event_id.reset();
-                    i.pending_cause.reset();
+                    s.parents<PendingParent>(i.id, {});
                     i.reason = row.outcome;
                 } else {
-                    i.pending_cause = Json{{"publication_attempt", attempt.id}, {"build_attempt", a->id}};
                     const auto& failure = row.failure;
                     if (failure == "artifact-unavailable") {
                         auto a = s.get<Attempt>(*i.attempt_id);
@@ -1055,7 +1070,7 @@ namespace coreci {
                     } else {
                         require(failure == "artifact-invalid" || failure == "immutable-conflict", "unknown item failure");
                         i.state = ItemState::Failed;
-                        i.pending_cause.reset();
+                        s.parents<PendingParent>(i.id, {});
                     }
                     i.reason = row.reason;
                 }
@@ -1119,7 +1134,7 @@ namespace coreci {
                     i.disposition = Disposition::None;
                     i.eligible = s.pass() + 1;
                     i.attempt_id = o.artifact_attempt_id;
-                    i.pending_cause = has ? std::nullopt : std::optional<Json>(Json{{"attempt", attempt.id}});
+                    s.parents<PendingParent>(i.id, has ? std::set<Id>{} : std::set<Id>{attempt.id});
                     s.put(i);
                 }
             }
@@ -1304,7 +1319,7 @@ namespace coreci {
             } else if (a.settled && found->document->request) {
                 result = {409, "late final report"};
             } else if (!a.settled && a.run_state != RunState::Superseded) {
-                s.actor = Json{{"attempt", a.id}};
+                s.actor = {{}, {a.id}};
                 a.run_state = RunState::Completed;
                 a.completed_at = a.completed_at.value_or(now);
                 a.outcome = report.outcome;
@@ -1408,6 +1423,11 @@ namespace coreci {
                 r = {409, "rotation in progress"};
             } else if (point != s.base.retained.end()) {
                 auto doc = makeDocument(s, Kind::Restore, "r", {{"target", target}, {"commit", (*point)->target_commit}});
+                WaveEvent event{.at = std::time(nullptr),
+                                .kind = WaveKind::Restore,
+                                .started_by = login.empty() ? std::nullopt : std::optional<Text>(login),
+                                .restore_document_id = doc};
+                recordEvent(s, event);
                 s.put(Restore{s.next<Restore>(), doc, (*point)->id, RestoreStatus::Waiting, {}});
                 pause(true, "restore");
                 r = {};
@@ -1423,7 +1443,7 @@ namespace coreci {
                 s.put(AttemptAction{doc->attempts.back()->id, Action::Retry, at, login});
                 WaveEvent retry{.at = at, .kind = WaveKind::Retry, .started_by = login, .repeated_attempt_id = doc->attempts.back()->id};
                 const auto event = recordEvent(s, retry);
-                s.actor = Json{{"event", event}};
+                s.actor = {event, {}};
                 auto allowed = retiring(s, std::time(nullptr), publication->plan);
                 bool eligible = publication->predecessor == s.base.predecessor() && publication->rotates == rotation(s) &&
                                 std::ranges::all_of(publication->retirements, [&](const auto* out) {
@@ -1432,7 +1452,7 @@ namespace coreci {
                 for (const auto* build : publication->plan) {
                     auto i = s.get<Item>(build->document->request->item_id);
                     i.disposition = Disposition::None;
-                    i.pending_cause = Json{{"event", event}};
+
                     s.put(i);
                 }
                 if (eligible) {
@@ -1494,7 +1514,7 @@ namespace coreci {
                     s.put(AttemptAction{*i.attempt_id, Action::Retry, at, login});
                     WaveEvent retry{.at = at, .kind = WaveKind::Retry, .started_by = login, .repeated_attempt_id = i.attempt_id};
                     i.pending_event_id = recordEvent(s, retry);
-                    reset(i, s.pass() + 1);
+                    reset(s, i, s.pass() + 1);
                     s.put(i);
                     r = {};
                 }

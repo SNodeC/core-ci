@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS releases (
 
 CREATE TABLE IF NOT EXISTS passes (
     id BIGINT UNSIGNED PRIMARY KEY,
-    opened_at BIGINT NOT NULL, scanned BOOLEAN NOT NULL, cause JSON
+    opened_at BIGINT NOT NULL, scanned BOOLEAN NOT NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS documents (
@@ -48,10 +48,11 @@ CREATE TABLE IF NOT EXISTS documents (
 
 CREATE TABLE IF NOT EXISTS wave_events (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, at BIGINT,
-    kind ENUM('admission','catalog or registration change','publication repair','retry') NOT NULL,
+    kind ENUM('admission','catalog or registration change','publication repair','retry','restore') NOT NULL,
     catalog_commit CHAR(40), release_id BIGINT UNSIGNED REFERENCES releases(id),
     publication_document_id BIGINT UNSIGNED REFERENCES documents(id),
-    started_by VARCHAR(255), repeated_attempt_id BIGINT UNSIGNED UNIQUE
+    started_by VARCHAR(255), repeated_attempt_id BIGINT UNSIGNED UNIQUE,
+    restore_document_id BIGINT UNSIGNED UNIQUE REFERENCES documents(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS wave_event_targets (
@@ -82,7 +83,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     settled BOOLEAN NOT NULL DEFAULT FALSE,
     conclusion VARCHAR(40), outcome ENUM('built','failed','published','restored'), reason TEXT NOT NULL,
     report_digest CHAR(64), artifact_id BIGINT UNSIGNED, artifact_digest CHAR(64),
-    cause JSON, final_pass BIGINT UNSIGNED,
+    event_id BIGINT UNSIGNED REFERENCES wave_events(id), final_pass BIGINT UNSIGNED,
     UNIQUE (document_id,number), INDEX (run_state,poll_at)
 ) ENGINE=InnoDB;
 
@@ -117,7 +118,7 @@ CREATE TABLE IF NOT EXISTS items (
     identity CHAR(64),
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id),
     enrolled_at BIGINT,
-    pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id), pending_cause JSON,
+    pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id),
     UNIQUE (release_id,target_id), INDEX (state,eligible)
 ) ENGINE=InnoDB;
 
@@ -186,7 +187,7 @@ CREATE TABLE IF NOT EXISTS publication_items (
     publication_id BIGINT UNSIGNED NOT NULL REFERENCES publications(id), position INT UNSIGNED NOT NULL,
     attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
     result ENUM('published','rejected'), failure VARCHAR(64), reason TEXT, PRIMARY KEY (publication_id,position),
-    UNIQUE (publication_id,attempt_id)
+    first_publication BOOLEAN, UNIQUE (publication_id,attempt_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS publication_retirements (
@@ -231,14 +232,15 @@ CREATE TABLE IF NOT EXISTS item_state_changes (
     item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
     at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, disposition VARCHAR(32) NOT NULL, reason TEXT NOT NULL,
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id), blocker_id BIGINT UNSIGNED REFERENCES items(id),
-    blocking_subject JSON, cause JSON,
+    blocking_subject JSON, event_id BIGINT UNSIGNED REFERENCES wave_events(id),
     INDEX (item_id,id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS writer_state_changes (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     document_id BIGINT UNSIGNED NOT NULL REFERENCES documents(id),
-    at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, reason TEXT NOT NULL, cause JSON,
+    at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, reason TEXT NOT NULL, event_id BIGINT UNSIGNED REFERENCES wave_events(id),
+    attempt_id BIGINT UNSIGNED REFERENCES attempts(id),
     INDEX (document_id,id)
 ) ENGINE=InnoDB;
 
@@ -248,7 +250,7 @@ CREATE TABLE IF NOT EXISTS prerequisite_selections (
     prerequisite VARCHAR(100) NOT NULL,
     producer_id BIGINT UNSIGNED REFERENCES items(id),
     output_id BIGINT UNSIGNED REFERENCES outputs(id),
-    bound_at BIGINT NOT NULL, cause JSON,
+    bound_at BIGINT NOT NULL, event_id BIGINT UNSIGNED REFERENCES wave_events(id),
     INDEX (item_id,prerequisite,id)
 ) ENGINE=InnoDB;
 
@@ -256,3 +258,35 @@ CREATE TABLE IF NOT EXISTS state_acknowledgements (
     state_change_id BIGINT UNSIGNED PRIMARY KEY REFERENCES item_state_changes(id),
     acknowledged_at BIGINT, acknowledged_by VARCHAR(255)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS attempt_parents (
+    attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    parent_attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    PRIMARY KEY (attempt_id,parent_attempt_id), INDEX (parent_attempt_id,attempt_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS item_pending_parents (
+    item_id BIGINT UNSIGNED NOT NULL REFERENCES items(id),
+    parent_attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    PRIMARY KEY (item_id,parent_attempt_id), INDEX (parent_attempt_id,item_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS pass_events (
+    pass_id BIGINT UNSIGNED NOT NULL REFERENCES passes(id),
+    event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id),
+    PRIMARY KEY (pass_id,event_id), INDEX (event_id,pass_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS item_state_change_parents (
+    state_change_id BIGINT UNSIGNED NOT NULL REFERENCES item_state_changes(id),
+    parent_attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    PRIMARY KEY (state_change_id,parent_attempt_id), INDEX (parent_attempt_id,state_change_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS prerequisite_selection_parents (
+    selection_id BIGINT UNSIGNED NOT NULL REFERENCES prerequisite_selections(id),
+    parent_attempt_id BIGINT UNSIGNED NOT NULL REFERENCES attempts(id),
+    PRIMARY KEY (selection_id,parent_attempt_id), INDEX (parent_attempt_id,selection_id)
+) ENGINE=InnoDB;
+
+ALTER TABLE wave_events ADD FOREIGN KEY IF NOT EXISTS fk_wave_repeated_attempt (repeated_attempt_id) REFERENCES attempts(id);

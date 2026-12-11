@@ -9,6 +9,7 @@ const fullClock=t=>localStamp(t)+" ("+browserZone+")";
 const localDate=t=>localStamp(t).slice(0,19).replace(" ","T");
 const missing="not recorded before 2.1.0";
 const stages={build_running:"Building",queued_on_github:"Waiting for a GitHub runner",processing:"Building",enrolled:"Waiting",queued:"Queued",waiting:"Waiting",built:"To publish",published:"Published",failed:"Failed",blocked:"Blocked",unsupported:"Unsupported","publication failed":"Publication failed"};
+history.scrollRestoration="manual";
 let snapshot,rowStore,pageHistory,events,receivedAt,renderFrame,viewSerial=0,loading=false,pointerRow;
 let route={page:"",parts:[]};
 let rowEpoch=null,detailsLoading=false;
@@ -107,7 +108,8 @@ function waveLabel(wave) {
         else if (wave.kind==="admission") {
             const release=pageHistory.releases.find(r=>r.release_id===wave.release_id);
             cause="tag "+(release ? "v"+release.version+" · "+release.package : missing);
-        } else if (wave.kind==="publication repair") { cause="publication repair · publication №"+(wave.publication_id ?? missing); }
+        } else if (wave.kind==="restore") { cause="restore by "+(wave.started_by ?? missing)+" · "+(wave.restored_to_publication_id ? "publication №"+wave.restored_to_publication_id : wave.restored_to_point ?? missing); }
+        else if (wave.kind==="publication repair") { cause="publication repair · publication №"+(wave.publication_id ?? missing); }
         else {
             const targets=[...rowStore.tables.wave_event_targets.values()].filter(r=>r.event_id===wave.id).map(r=>"target "+rowStore.tables.targets.get(r.target_id)?.name);
             const registrations=[...rowStore.tables.wave_event_registrations.values()].filter(r=>r.event_id===wave.id).map(r=>(r.registered ? "registered " : "unregistered ")+rowStore.tables.repositories.get(r.repository_id)?.name);
@@ -151,8 +153,10 @@ function parseRoute() {
 }
 async function navigate(reset=true) {
     const serial=++viewSerial;
+    const previous=route;
     route=parseRoute();
     const address=new URL(location.href);
+    if (reset && (previous.page!==route.page || previous.parts.join("/")!==route.parts.join("/")) && (route.page!=="wave" || !address.searchParams.has("t"))) { window.scrollTo(0,0); }
     if (route.page!=="wave") { address.search=""; history.replaceState(null,"",address); }
     Timeline.open(route.page==="wave" ? Number(route.parts[0]) : null);
     if (reset) {
@@ -323,8 +327,17 @@ function waveTree(parent,wave) {
     const time=Timeline.time(), members=(snapshot.tries || []).filter(t=>t.waves.includes(wave.id));
     const states=wave.state_changes.map(id=>rowStore.tables.item_state_changes.get(id)).filter(Boolean);
     const ids=new Set(members.map(t=>t.id)), children=new Map();
+    const publishedBy=new Map();
+    for (const change of rowStore.tables.availability_changes.values()) {
+        const producer=rowStore.tables.outputs.get(change.output_id)?.artifact_attempt_id;
+        if (producer && change.available && change.publication_id && change.attempt_id && (!publishedBy.has(producer) || publishedBy.get(producer).id>change.id)) { publishedBy.set(producer,change); }
+    }
+    const presentation=new Map(members.map(meta=>[meta.id,meta.kind==="publish" ? [...meta.parents,...(meta.publishes || [])] : meta.parents.map(id=>{
+        const publisher=publishedBy.get(id)?.attempt_id;
+        return publisher && ids.has(publisher) && publisher!==meta.id ? publisher : id;
+    })]));
     for (const meta of members) {
-        const parents=meta.parents.filter(id=>ids.has(id));
+        const parents=[...new Set(presentation.get(meta.id).filter(id=>ids.has(id)))];
         for (const parent of parents.length ? parents : [0]) {
             if (!children.has(parent)) { children.set(parent,[]); }
             children.get(parent).push(meta);
@@ -339,7 +352,7 @@ function waveTree(parent,wave) {
             const identity=b?.id || (pub ? "Publication №"+pub.id : a?.request || missing);
             fields(node.firstChild,[{text:identity,href:b ? buildURL(b.id,meta.number) : pub ? url("publication",pub.id) : null},
                 " · Try "+meta.number+" · "+stateAt(a,time,states),b ? " · subwave" : " · writer"]);
-            const primary=meta.parents.find(id=>ids.has(id)) || 0;
+            const primary=presentation.get(meta.id).find(id=>ids.has(id)) || 0;
             if (parent===primary) { draw(node.lastChild,meta.id); }
             else { node.lastChild.replaceChildren(); node.firstChild.append(element("span"," · shared try")); }
 
@@ -457,6 +470,7 @@ function targets(parent,builds) {
     });
 }
 function render() {
+    if (snapshot) { writeText($("hclock")," · "+localStamp(currentTime()).slice(11,19)+" "+browserZone); }
     if (snapshot) {
         const page=route.page, parts=route.parts, build=pageHistory.builds.find(b=>b.id===parts.slice(0,3).join("/"));
         const release=pageHistory.releases.find(r=>r.id===parts.slice(0,2).join("/")), wave=pageHistory.waves.find(w=>String(w.id)===parts[0]);
@@ -653,7 +667,7 @@ document.addEventListener("click",event=>{
 window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } });
 window.addEventListener("resize",()=>{ if (snapshot) { render(); } });
 setInterval(()=>{
-    if (snapshot) { writeText($("hclock"),localStamp(currentTime()).slice(11,19)); writeText($("uptime"),duration(currentTime()-snapshot.daemon_started_at)); render(); }
+    if (snapshot) { writeText($("uptime"),duration(currentTime()-snapshot.daemon_started_at)); render(); }
 },1000);
 window.onpagehide=()=>events?.close();
 window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"+snapshot.version);

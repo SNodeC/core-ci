@@ -1,4 +1,4 @@
-#include "Model.h"
+#include "Scheduler.h"
 
 #include <charconv>
 
@@ -97,6 +97,14 @@ namespace coreci {
             }
         }
         void index(State& s, const Attempt& a, bool add) {
+            if (a.event_id) {
+                auto& members = s.object<WaveEvent>(*a.event_id).attempts;
+                if (add) {
+                    members.insert(a.id);
+                } else {
+                    members.erase(a.id);
+                }
+            }
             if (add) {
                 if (a.final_pass) {
                     s.lastEligible = std::max(s.lastEligible, *a.final_pass);
@@ -121,6 +129,17 @@ namespace coreci {
             }
             if (reserved(a)) {
                 s.account(a, s.get<Document>(a.document_id).kind, add);
+            }
+        }
+        void index(State& s, const AttemptParent& edge, bool add) {
+            auto& parents = s.object<Attempt>(edge.attempt_id).parents;
+            auto& children = s.object<Attempt>(edge.parent_attempt_id).children;
+            if (add) {
+                parents.insert(edge.parent_attempt_id);
+                children.insert(edge.attempt_id);
+            } else {
+                parents.erase(edge.parent_attempt_id);
+                children.erase(edge.attempt_id);
             }
         }
         void index(State& s, const Publication& r, bool add) {
@@ -348,26 +367,33 @@ namespace coreci {
         }
         return result;
     }
-    Json Changes::cause(Id id) const {
+    Origins Changes::cause(Id id) const {
         const auto& item = get<Item>(id);
-        Json result;
+        Origins result;
         if (item.state == ItemState::Enrolled && item.pending_event_id) {
-            result = {{"event", *item.pending_event_id}};
-        } else if (!actor.is_null()) {
+            result.event = item.pending_event_id;
+        } else if (!actor.empty()) {
             result = actor;
-            if (actor.contains("attempt") && item.attempt_id &&
-                get<Document>(get<Attempt>(actor.at("attempt")).document_id).kind == Kind::Publish) {
-                result = {{"publication_attempt", actor.at("attempt")}, {"build_attempt", *item.attempt_id}};
+            if (item.attempt_id && std::ranges::any_of(actor.parents, [&](Id aid) {
+                    return get<Document>(get<Attempt>(aid).document_id).kind == Kind::Publish;
+                })) {
+                result = {};
+                for (Id publisher : actor.parents) {
+                    const auto origin = publicationOrigin(base, publisher, *item.attempt_id);
+                    result.event = origin.event;
+                    result.parents.insert(origin.parents.begin(), origin.parents.end());
+                }
             }
         } else if (item.pending_event_id) {
-            result = {{"event", *item.pending_event_id}};
+            result.event = item.pending_event_id;
         } else if (const auto waiting = waits.find(id);
                    waiting != waits.end() && waiting->second.second && get<Item>(waiting->second.second).attempt_id) {
-            result = {{"attempt", *get<Item>(waiting->second.second).attempt_id}};
-        } else if (item.pending_cause) {
-            result = *item.pending_cause;
-        } else if (item.attempt_id) {
-            result = {{"attempt", *item.attempt_id}};
+            result.parents.insert(*get<Item>(waiting->second.second).attempt_id);
+        } else {
+            result = pending(id);
+            if (result.empty() && item.attempt_id) {
+                result.parents.insert(*item.attempt_id);
+            }
         }
         return result;
     }
@@ -381,34 +407,30 @@ namespace coreci {
                 const auto old = base.rows<R>().find(id);
                 const auto& row = *edit.row;
                 if (old == base.rows<R>().end() || old->second.status != row.status || old->second.reason != row.reason) {
-                    Json origin;
+                    Origins origin = actor;
                     if constexpr (std::is_same_v<R, Publication>) {
                         if (row.pending_event_id) {
-                            origin = {{"event", *row.pending_event_id}};
+                            origin = {row.pending_event_id, {}};
                         }
                     }
-                    if (origin.is_null() && !actor.is_null()) {
-                        origin = actor;
-                    }
-                    if (origin.is_null()) {
-                        std::optional<Id> writer;
-                        if (actor.contains("attempt")) {
-                            writer = actor.at("attempt").get<Id>();
-                        }
+                    if (origin.empty()) {
                         for (const auto& [aid, edit] : delta<Attempt>()) {
                             if (edit.row && edit.row->document_id == row.document_id) {
-                                writer = aid;
+                                origin.parents = {aid};
                             }
                         }
                         const auto found = base.rows<Document>().find(row.document_id);
-                        if (!writer && found != base.rows<Document>().end() && !found->second.attempts.empty()) {
-                            writer = found->second.attempts.back()->id;
-                        }
-                        if (writer) {
-                            origin = {{"attempt", *writer}};
+                        if (origin.empty() && found != base.rows<Document>().end() && !found->second.attempts.empty()) {
+                            origin.parents.insert(found->second.attempts.back()->id);
                         }
                     }
-                    put(WriterStateChange{sequence++, row.document_id, at, Text(label(row.status)), row.reason, origin});
+                    put(WriterStateChange{sequence++,
+                                          row.document_id,
+                                          at,
+                                          Text(label(row.status)),
+                                          row.reason,
+                                          origin.event,
+                                          origin.parents.empty() ? std::nullopt : std::optional<Id>(*origin.parents.begin())});
                 }
             }
         };
@@ -445,7 +467,10 @@ namespace coreci {
                 if ((old == prior.end() && get<Item>(id).state == ItemState::Enrolled) ||
                     (old != prior.end() && (old->second->producer_id != producer || old->second->output_id != output))) {
                     touched[id] = true;
-                    put(Selection{next<Selection>(), id, package, producer, output, at, cause(id)});
+                    const auto origin = cause(id);
+                    const auto record = next<Selection>();
+                    put(Selection{record, id, package, producer, output, at, origin.event});
+                    parents<SelectionParent>(record, origin.parents);
                 }
             }
         }
@@ -471,10 +496,12 @@ namespace coreci {
         const auto subject = subjects.contains(id)                 ? subjects.at(id)
                              : last && last->reason == item.reason ? last->blocking_subject
                                                                    : std::nullopt;
+        const auto origin = cause(id);
         const bool revisionChanged = prior && prior->item.selected_revision != item.selected_revision;
         if (!last || selectionChanged || revisionChanged || last->blocking_subject != subject || last->state != label(item.state) ||
             last->disposition != disposition || last->reason != item.reason || last->attempt_id != item.attempt_id ||
-            last->blocker_id != dependency || (!staged && last->cause != std::optional<Json>(cause(id)))) {
+            last->blocker_id != dependency ||
+            (!staged && (last->event_id != origin.event || parents<StateParent>(last->id) != origin.parents))) {
             put(ItemStateChange{std::max(next<ItemStateChange>(), next<WriterStateChange>()),
                                 id,
                                 at,
@@ -484,7 +511,8 @@ namespace coreci {
                                 item.attempt_id,
                                 dependency,
                                 subject,
-                                cause(id)});
+                                origin.event});
+            parents<StateParent>(next<ItemStateChange>() - 1, origin.parents);
         }
     }
     bool State::writerOccupied(Id reservedRun) const {

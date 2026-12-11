@@ -9,119 +9,83 @@ namespace coreci {
         }
         return timings;
     }
-    Json Waves::publicationCause(Id actor, Id build) const {
-        const auto& fact = state.get<Attempt>(actor).cause;
-        Json result = fact.value_or(Json());
-        if (fact && fact->contains("publication")) {
-            result = fact->at("publication").value(std::to_string(build), Json());
-        } else if (fact && fact->contains("attempt") && state.rows<Attempt>().at(fact->at("attempt")).document->publication) {
-            result = publicationCause(fact->at("attempt"), build);
-        }
-        return result;
-    }
-    Json Waves::outputCause(Id id) const {
-        const auto& output = state.rows<Output>().at(id);
-        Json result{{"attempt", output.artifact_attempt_id}};
-        if (!output.availability.empty()) {
-            const auto* first = output.availability.front();
-            if (first->attempt_id) {
-                result = publicationCause(*first->attempt_id, output.artifact_attempt_id);
+    Origins publicationOrigin(const State& state, Id publisher, Id build) {
+        const auto& actor = state.rows<Attempt>().at(publisher);
+        Origins result{actor.event_id, {}};
+        if (!result.event) {
+            const auto* publication = actor.document->publication;
+            const auto& plan = state.rows<PlanItem>();
+            auto slot = plan.lower_bound({publication->id, 0});
+            while (slot != plan.end() && slot->first.first == publication->id && slot->second.attempt_id != build) {
+                ++slot;
             }
-        }
-        return result;
-    }
-    std::vector<Id> Waves::predecessors(const Json& fact) const {
-        std::set<Id> found;
-        if (!fact.is_null()) {
-            if (fact.is_array()) {
-                for (const auto& entry : fact) {
-                    const auto nested = predecessors(entry);
-                    found.insert(nested.begin(), nested.end());
-                }
+            if (slot != plan.end() && slot->first.first == publication->id && slot->second.first_publication == true) {
+                result.parents.insert(build);
             } else {
-                if (fact.contains("publication")) {
-                    for (const auto& entry : fact.at("publication")) {
-                        const auto nested = predecessors(entry);
-                        found.insert(nested.begin(), nested.end());
+                for (Id parent : actor.parents) {
+                    const auto& source = state.rows<Attempt>().at(parent);
+                    if (source.document->publication) {
+                        const auto origin = publicationOrigin(state, parent, build);
+                        if (origin.event) {
+                            result.event = origin.event;
+                        }
+                        result.parents.insert(origin.parents.begin(), origin.parents.end());
+                    } else {
+                        result.parents.insert(parent);
                     }
-                }
-                if (fact.contains("publication_attempt")) {
-                    found.insert(fact.at("publication_attempt").get<Id>());
-                }
-                if (fact.contains("outputs")) {
-                    for (Id output : fact.at("outputs")) {
-                        const auto& source = state.rows<Output>().at(output);
-                        const auto* change = source.availability.empty() ? nullptr : source.availability.front();
-                        found.insert(change && change->attempt_id ? *change->attempt_id : source.artifact_attempt_id);
-                    }
-                }
-                if (fact.contains("attempt")) {
-                    found.insert(fact.at("attempt").get<Id>());
                 }
             }
         }
-        return {found.begin(), found.end()};
+        return result;
     }
-    std::set<Id> Waves::cause(const Json& fact) const {
+    std::set<Id> Waves::cause(const Origins& origin) const {
         std::set<Id> result;
-        if (!fact.is_null()) {
-            const auto merge = [&](const Json& entry) {
-                const auto roots = cause(entry);
-                result.insert(roots.begin(), roots.end());
-            };
-            if (fact.is_array()) {
-                for (const auto& entry : fact) {
-                    merge(entry);
-                }
-            } else {
-                if (fact.contains("event")) {
-                    result.insert(fact.at("event").get<Id>());
-                }
-                if (fact.contains("events")) {
-                    for (Id id : fact.at("events")) {
-                        result.insert(id);
-                    }
-                }
-                if (fact.contains("attempt")) {
-                    merge(state.get<Attempt>(fact.at("attempt").get<Id>()).cause.value_or(Json()));
-                }
-                if (fact.contains("outputs")) {
-                    for (Id id : fact.at("outputs")) {
-                        merge(outputCause(id));
-                    }
-                }
-                if (fact.contains("publication")) {
-                    for (const auto& entry : fact.at("publication")) {
-                        merge(entry);
-                    }
-                }
-                if (fact.contains("publication_attempt")) {
-                    merge(publicationCause(fact.at("publication_attempt"), fact.at("build_attempt")));
-                }
-            }
+        if (origin.event) {
+            result.insert(*origin.event);
         }
+        for (Id id : origin.parents) {
+            const auto& roots = attempts.at(id);
+            result.insert(roots.begin(), roots.end());
+        }
+        return result;
+    }
+    std::set<Id> Waves::outputCause(Id id) const {
+        const auto& output = state.rows<Output>().at(id);
+        const auto* first = output.availability.empty() ? nullptr : output.availability.front();
+        const auto result = first && first->attempt_id ? cause(publicationOrigin(state, *first->attempt_id, output.artifact_attempt_id))
+                                                       : attempts.at(output.artifact_attempt_id);
         return result;
     }
     Waves::Waves(const State& state)
         : state(state) {
+        const Changes committed(state);
         for (const auto& [id, event] : state.rows<WaveEvent>()) {
             events[id].last = event.at;
-            if (event.repeated_attempt_id) {
-                const auto& document = *state.rows<Attempt>().at(*event.repeated_attempt_id).document;
-                if (document.request) {
-                    events[id].items.insert(document.request->item_id);
-                } else if (document.publication) {
-                    for (const auto* build : document.publication->plan) {
-                        events[id].items.insert(build->document->request->item_id);
-                    }
+            const auto* document = event.repeated_attempt_id   ? state.rows<Attempt>().at(*event.repeated_attempt_id).document
+                                   : event.restore_document_id ? &state.rows<Document>().at(*event.restore_document_id)
+                                                               : nullptr;
+            if (document && document->request) {
+                events[id].items.insert(document->request->item_id);
+            } else if (document && document->publication) {
+                for (const auto* build : document->publication->plan) {
+                    events[id].items.insert(build->document->request->item_id);
                 }
             }
         }
         std::map<Id, unsigned> counts;
         for (const auto& [id, a] : state.rows<Attempt>()) {
             auto& roots = attempts[id];
-            roots = cause(a.cause);
-            parents[id] = predecessors(a.cause.value_or(Json()));
+            roots = cause(Origins{a.event_id, a.event_id ? std::set<Id>{} : a.parents});
+            if (a.document->publication) {
+                const auto* publication = a.document->publication;
+                const auto& slots = state.rows<PlanItem>();
+                for (auto it = slots.lower_bound({publication->id, 0}); it != slots.end() && it->first.first == publication->id; ++it) {
+                    if (it->second.first_publication == true) {
+                        const auto& inherited = attempts.at(it->second.attempt_id);
+                        roots.insert(inherited.begin(), inherited.end());
+                    }
+                }
+            }
             const auto* request = a.document->request;
             if (request) {
                 tries[id] = ++counts[request->item_id];
@@ -142,7 +106,7 @@ namespace coreci {
         }
         for (const auto& [id, row] : state.rows<ItemStateChange>()) {
             auto& roots = itemStates[id];
-            roots = !row.cause && row.attempt_id ? attempts.at(*row.attempt_id) : cause(row.cause);
+            roots = cause(Origins{row.event_id, committed.parents<StateParent>(id)});
             for (Id root : roots) {
                 auto& wave = events.at(root);
                 wave.items.insert(row.item_id);
@@ -152,25 +116,26 @@ namespace coreci {
         }
         for (const auto& [id, row] : state.rows<AvailabilityChange>()) {
             const auto& output = state.get<Output>(row.output_id);
-            const auto roots = row.attempt_id ? cause(row.available ? publicationCause(*row.attempt_id, output.artifact_attempt_id)
-                                                                    : state.get<Attempt>(*row.attempt_id).cause.value_or(Json()))
-                                              : cause(outputCause(output.id));
+            const auto roots = row.attempt_id ? (row.available && state.rows<Attempt>().at(*row.attempt_id).document->publication
+                                                     ? cause(publicationOrigin(state, *row.attempt_id, output.artifact_attempt_id))
+                                                     : attempts.at(*row.attempt_id))
+                                              : outputCause(output.id);
             for (Id root : roots) {
                 events.at(root).last = std::max(events.at(root).last.value_or(row.at), row.at);
             }
         }
         for (const auto& node : state.nodes) {
             const auto& item = node->item;
-            Json pending = Json::array();
             const bool enrolled = item.state == ItemState::Enrolled && item.disposition != Disposition::Unsupported;
-            const bool built = item.state == ItemState::Built && item.disposition != Disposition::PublicationFailed;
-            if (item.pending_event_id && (enrolled || built || item.state == ItemState::Processing)) {
-                pending.push_back(Json{{"event", *item.pending_event_id}});
+            const bool built = item.state == ItemState::Built;
+            auto origin = committed.pending(item.id);
+            if (!(enrolled || built || item.state == ItemState::Processing)) {
+                origin.event.reset();
             }
-            if (item.pending_cause && ((enrolled && !item.pending_event_id) || built || item.state == ItemState::Published)) {
-                pending.push_back(*item.pending_cause);
+            if (!((enrolled && !item.pending_event_id) || built || item.state == ItemState::Published)) {
+                origin.parents.clear();
             }
-            for (Id root : cause(pending)) {
+            for (Id root : cause(origin)) {
                 events.at(root).running = true;
                 events.at(root).items.insert(item.id);
             }
@@ -219,26 +184,36 @@ namespace coreci {
             const auto* publication =
                 event.publication_document_id ? state.rows<Document>().at(*event.publication_document_id).publication : nullptr;
             row["publication_id"] = publication ? Json(publication->id) : Json(nullptr);
+            const auto* restored = event.restore_document_id ? state.rows<Document>().at(*event.restore_document_id).restore : nullptr;
+            const auto* point = restored ? &state.get<Point>(restored->point_id) : nullptr;
+            row["restored_to_publication_id"] = point && point->publication_id ? Json(*point->publication_id) : Json(nullptr);
+            row["restored_to_point"] = point ? Json(point->name) : Json(nullptr);
             result["waves"][std::to_string(id)] = std::move(row);
         }
         for (const auto& [id, a] : state.rows<Attempt>()) {
             const auto number = a.document->request ? tries.at(id) : a.number;
-            const auto found = parents.find(id);
+            Json publishers = Json::array();
+            if (a.document->publication) {
+                for (const auto* build : a.document->publication->plan) {
+                    publishers.push_back(build->id);
+                }
+            }
             result["tries"].push_back({{"id", id},
                                        {"item_id", a.document->request ? Json(a.document->request->item_id) : Json(nullptr)},
                                        {"number", number},
                                        {"document_id", a.document_id},
                                        {"kind", label(a.document->kind)},
                                        {"waves", attempts.at(id)},
-                                       {"event_id", a.cause && a.cause->contains("event") ? a.cause->at("event") : Json(nullptr)},
-                                       {"parents", found == parents.end() ? std::vector<Id>{} : found->second}});
+                                       {"event_id", a.event_id ? Json(*a.event_id) : Json(nullptr)},
+                                       {"parents", a.parents},
+                                       {"publishes", publishers}});
         }
         result["retained_points"] = Json::array();
         for (const auto* point : state.retained) {
             result["retained_points"].push_back(point->id);
         }
         for (const auto& [id, output] : state.rows<Output>()) {
-            result["output_waves"][std::to_string(id)] = cause(outputCause(id));
+            result["output_waves"][std::to_string(id)] = outputCause(id);
         }
         for (const auto& [id, p] : state.rows<Publication>()) {
             result["publication_ids"].push_back(id);

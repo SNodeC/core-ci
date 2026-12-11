@@ -84,7 +84,20 @@ namespace coreci {
                                  T<ItemStateChange>,
                                  T<StateAcknowledgement>,
                                  T<WriterStateChange>,
-                                 T<Selection>>;
+                                 T<Selection>,
+                                 T<AttemptParent>,
+                                 T<PendingParent>,
+                                 T<PassEvent>,
+                                 T<StateParent>,
+                                 T<SelectionParent>>;
+    struct Origins {
+        std::optional<Id> event;
+        std::set<Id> parents;
+        bool operator==(const Origins&) const = default;
+        bool empty() const {
+            return !event && parents.empty();
+        }
+    };
     struct Declaration {
         struct Requirement {
             Text package;
@@ -178,7 +191,12 @@ namespace coreci {
         const Point* rotates{};
     };
     template <>
+    struct Stored<WaveEvent> : WaveEvent {
+        std::set<Id> attempts;
+    };
+    template <>
     struct Stored<Attempt> : Attempt {
+        std::set<Id> parents, children;
         std::vector<const Stored<Artifact>*> artifacts;
         const Stored<Document>* document{};
     };
@@ -339,8 +357,43 @@ namespace coreci {
         std::map<Id, std::pair<bool, Id>> waits;
         std::map<Id, std::optional<Json>> subjects;
         bool recovered, graphChanged = false;
-        Json actor;
-        Json cause(Id item) const;
+        Origins actor;
+        Origins cause(Id item) const;
+        template <class R>
+        std::set<Id> parents(Id id) const {
+            std::set<Id> result;
+            const auto collect = [&](const auto& rows) {
+                for (auto it = rows.lower_bound({id, 0}); it != rows.end() && it->first.first == id; ++it) {
+                    if constexpr (requires { it->second.row; }) {
+                        if (it->second.row) {
+                            result.insert(it->first.second);
+                        } else {
+                            result.erase(it->first.second);
+                        }
+                    } else {
+                        result.insert(it->first.second);
+                    }
+                }
+            };
+            collect(base.rows<R>());
+            collect(delta<R>());
+            return result;
+        }
+        template <class R>
+        void parents(Id id, const std::set<Id>& values) {
+            for (Id old : parents<R>(id)) {
+                if (!values.contains(old)) {
+                    erase<R>({id, old});
+                }
+            }
+            for (Id value : values) {
+                put(R{id, value});
+            }
+        }
+        Origins pending(Id id) const {
+            return {get<Item>(id).pending_event_id, parents<PendingParent>(id)};
+        }
+
         template <class R>
         auto& delta() {
             return std::get<Edits<R>>(edits);

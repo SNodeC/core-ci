@@ -212,8 +212,22 @@ namespace coreci::persistence {
                 bool current = !wave && !attempt && !publication && !item;
                 bool include = false;
                 std::set<Id> roots;
-                if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
-                              std::is_same_v<R, AttemptAction>) {
+                if constexpr (std::is_same_v<R, PendingParent>) {
+                    include = current;
+                } else if constexpr (std::is_same_v<R, AttemptParent>) {
+                    roots = waves.attempts.at(row.attempt_id);
+                    include = (current && currentAttempts.contains(row.attempt_id)) || row.attempt_id == attempt ||
+                              (item && state.rows<Attempt>().at(row.attempt_id).document->request &&
+                               state.rows<Attempt>().at(row.attempt_id).document->request->item_id == item) ||
+                              publicationDocument(state.get<Attempt>(row.attempt_id).document_id);
+                } else if constexpr (std::is_same_v<R, StateParent>) {
+                    include = includes<ItemStateChange>(row.state_change_id, state.rows<ItemStateChange>().at(row.state_change_id));
+                } else if constexpr (std::is_same_v<R, SelectionParent>) {
+                    include = includes<Selection>(row.selection_id, state.rows<Selection>().at(row.selection_id));
+                } else if constexpr (std::is_same_v<R, PassEvent>) {
+                    include = includes<Pass>(row.pass_id, state.rows<Pass>().at(row.pass_id));
+                } else if constexpr (std::is_same_v<R, Attempt> || std::is_same_v<R, Timing> || std::is_same_v<R, Artifact> ||
+                                     std::is_same_v<R, AttemptAction>) {
                     const Id aid = [&] {
                         Id result{};
                         if constexpr (std::is_same_v<R, Attempt>) {
@@ -267,7 +281,7 @@ namespace coreci::persistence {
                         roots = waves.itemStates.at(row.id);
                         include = current && state.byId.at(row.item_id)->history.back() == &row;
                     } else {
-                        roots = waves.cause(row.cause);
+                        roots = waves.cause(Origins{row.event_id, Changes(state).parents<SelectionParent>(row.id)});
                         include = current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row;
                     }
                     include |= item && item == row.item_id && roots.empty();
@@ -284,14 +298,15 @@ namespace coreci::persistence {
                         return result;
                     }();
                     const auto& out = state.rows<Output>().at(output);
-                    roots = waves.cause(waves.outputCause(output));
+                    roots = waves.outputCause(output);
                     if constexpr (std::is_same_v<R, Output>) {
                         include = current;
                     }
                     if constexpr (std::is_same_v<R, AvailabilityChange>) {
                         if (row.attempt_id) {
-                            roots = waves.cause(row.available ? waves.publicationCause(*row.attempt_id, out.artifact_attempt_id)
-                                                              : state.get<Attempt>(*row.attempt_id).cause.value_or(Json()));
+                            roots = row.available && state.rows<Attempt>().at(*row.attempt_id).document->publication
+                                        ? waves.cause(publicationOrigin(state, *row.attempt_id, out.artifact_attempt_id))
+                                        : waves.attempts.at(*row.attempt_id);
                         }
                         include = current && out.availability.back() == &row;
                     }
@@ -339,7 +354,7 @@ namespace coreci::persistence {
                     }
                     include |= publication && publication == pid;
                 } else if constexpr (std::is_same_v<R, WriterStateChange>) {
-                    roots = waves.cause(row.cause);
+                    roots = waves.cause(Origins{row.event_id, row.attempt_id ? std::set<Id>{*row.attempt_id} : std::set<Id>{}});
                     const auto& doc = state.rows<Document>().at(row.document_id);
                     include = current && documents.contains(row.document_id) && writerHeads.at(row.document_id) == key;
                     include |= publicationDocument(row.document_id);
@@ -347,7 +362,10 @@ namespace coreci::persistence {
                 } else if constexpr (std::is_same_v<R, StateAcknowledgement>) {
                     include = current;
                 } else if constexpr (std::is_same_v<R, Pass>) {
-                    roots = waves.cause(row.cause);
+                    const auto& events = state.rows<PassEvent>();
+                    for (auto it = events.lower_bound({row.id, 0}); it != events.end() && it->first.first == row.id; ++it) {
+                        roots.insert(it->second.event_id);
+                    }
                     if (const auto found = waves.passes.find(row.id); found != waves.passes.end()) {
                         roots.insert(found->second.begin(), found->second.end());
                     }

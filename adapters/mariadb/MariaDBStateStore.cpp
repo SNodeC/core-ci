@@ -73,7 +73,12 @@ namespace coreci::mariadb {
                                                          {StateAcknowledgement::table, 24},
                                                          {WaveEvent::table, 25},
                                                          {WaveTarget::table, 25},
-                                                         {WaveRegistration::table, 25}};
+                                                         {WaveRegistration::table, 25},
+                                                         {AttemptParent::table, 26},
+                                                         {PendingParent::table, 26},
+                                                         {PassEvent::table, 26},
+                                                         {StateParent::table, 26},
+                                                         {SelectionParent::table, 26}};
         std::size_t known = 0;
         bool valid = true;
         for (const auto& table : persistence::tables()) {
@@ -133,7 +138,16 @@ namespace coreci::mariadb {
                 load(done);
             });
         };
-        if (version == "18") {
+        if (!present.contains(WaveEvent::table) && hasTables(18) &&
+            (version == "18" || version == "19" || version == "20" || version == "21" || version == "22" || version == "23" ||
+             version == "24")) {
+            createSchema(
+                schema.find("CREATE TABLE IF NOT EXISTS wave_events"),
+                [this, done] {
+                    load(done);
+                },
+                schema.find("CREATE TABLE IF NOT EXISTS attempts"));
+        } else if (version == "18") {
             auto seed = [this, advance] {
                 auto finish = [this, advance] {
                     execute("ALTER TABLE control DROP COLUMN IF EXISTS paused, DROP COLUMN IF EXISTS paused_at, "
@@ -226,8 +240,13 @@ namespace coreci::mariadb {
                             });
                 },
                 schema.find("CREATE TABLE IF NOT EXISTS items", start));
-        } else if (version == "25" && present.size() == persistence::tables().size()) {
-            upgradeWaves(0, advance);
+        } else if (version == "25" && hasTables(25)) {
+            createSchema(
+                schema.find("CREATE TABLE IF NOT EXISTS attempt_parents"),
+                [this, advance] {
+                    upgradeWaves(0, advance);
+                },
+                schema.find("ALTER TABLE wave_events"));
         } else if (version == "26" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
@@ -240,42 +259,57 @@ namespace coreci::mariadb {
     void MariaDBStateStore::upgradeWaves(std::size_t step, std::function<void()> done) {
         static const std::vector<Text> statements{
             "ALTER TABLE wave_events MODIFY at BIGINT, MODIFY kind ENUM('admission','catalog or registration change','publication "
-            "repair','retry') NOT NULL, "
-            "ADD COLUMN IF NOT EXISTS started_by VARCHAR(255), ADD COLUMN IF NOT EXISTS repeated_attempt_id BIGINT UNSIGNED UNIQUE",
-            "ALTER TABLE attempts ADD COLUMN IF NOT EXISTS cause JSON, ADD COLUMN IF NOT EXISTS final_pass BIGINT UNSIGNED",
-            "ALTER TABLE items ADD COLUMN IF NOT EXISTS pending_cause JSON",
-            "UPDATE items SET pending_cause=JSON_OBJECT('attempt',attempt_id) WHERE state='built' AND attempt_id IS NOT NULL AND "
-            "pending_cause IS NULL",
-            "ALTER TABLE passes ADD COLUMN IF NOT EXISTS cause JSON",
+            "repair','retry','restore') NOT NULL, ADD COLUMN IF NOT EXISTS started_by VARCHAR(255), ADD COLUMN IF NOT EXISTS "
+            "repeated_attempt_id BIGINT UNSIGNED UNIQUE, ADD COLUMN IF NOT EXISTS restore_document_id BIGINT UNSIGNED UNIQUE REFERENCES "
+            "documents(id)",
+            "ALTER TABLE attempts ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id), ADD COLUMN IF NOT EXISTS "
+            "final_pass BIGINT UNSIGNED",
             "ALTER TABLE publications ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
-            "ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS cause JSON",
-            "ALTER TABLE prerequisite_selections ADD COLUMN IF NOT EXISTS cause JSON",
-            "ALTER TABLE writer_state_changes ADD COLUMN IF NOT EXISTS cause JSON",
+            "ALTER TABLE publication_items ADD COLUMN IF NOT EXISTS first_publication BOOLEAN",
+            "ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+            "ALTER TABLE prerequisite_selections ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
+            "ALTER TABLE writer_state_changes ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id), ADD COLUMN IF "
+            "NOT EXISTS attempt_id BIGINT UNSIGNED REFERENCES attempts(id)",
             "ALTER TABLE availability_changes ADD COLUMN IF NOT EXISTS attempt_id BIGINT UNSIGNED REFERENCES attempts(id)",
             "IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='requests' AND "
-            "column_name='event_id') THEN "
-            "UPDATE attempts a JOIN requests r ON r.document_id=a.document_id SET a.cause=JSON_OBJECT('event',r.event_id) WHERE a.number=1 "
-            "AND r.event_id IS NOT NULL AND a.cause IS "
-            "NULL; END IF",
+            "column_name='event_id') THEN UPDATE attempts a JOIN requests r ON r.document_id=a.document_id SET a.event_id=r.event_id WHERE "
+            "a.number=1 AND r.event_id IS NOT NULL AND a.event_id IS NULL; END IF",
             "IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='frozen_bindings' AND "
-            "column_name='triggered_refresh') THEN "
-            "UPDATE attempts a SET cause=(SELECT JSON_OBJECT('outputs',JSON_ARRAYAGG(b.output_id ORDER BY b.position)) FROM "
-            "frozen_bindings b "
-            "WHERE b.request_id=a.document_id AND b.triggered_refresh) WHERE a.number=1 AND a.cause IS NULL AND EXISTS (SELECT 1 FROM "
-            "frozen_bindings b WHERE b.request_id=a.document_id AND b.triggered_refresh); END IF",
+            "column_name='triggered_refresh') THEN INSERT IGNORE INTO attempt_parents SELECT a.id,o.artifact_attempt_id FROM attempts a "
+            "JOIN frozen_bindings b ON b.request_id=a.document_id JOIN outputs o ON o.id=b.output_id WHERE a.number=1 AND a.event_id IS "
+            "NULL AND b.triggered_refresh; END IF",
             "INSERT INTO wave_events (at,kind,started_by,repeated_attempt_id) SELECT a.acted_at,'retry',a.acted_by,a.attempt_id FROM "
-            "attempt_actions a "
-            "WHERE a.action='retry' AND NOT EXISTS(SELECT 1 FROM wave_events e WHERE e.repeated_attempt_id=a.attempt_id) ORDER BY "
-            "a.acted_at,a.attempt_id",
+            "attempt_actions a WHERE a.action='retry' AND NOT EXISTS(SELECT 1 FROM wave_events e WHERE e.repeated_attempt_id=a.attempt_id) "
+            "ORDER BY a.acted_at,a.attempt_id",
             "UPDATE attempts a JOIN attempts p ON p.document_id=a.document_id AND p.number+1=a.number JOIN wave_events e ON "
-            "e.repeated_attempt_id=p.id "
-            "SET a.cause=JSON_OBJECT('event',e.id) WHERE e.kind='retry' AND a.cause IS NULL",
+            "e.repeated_attempt_id=p.id SET a.event_id=e.id WHERE e.kind='retry' AND a.event_id IS NULL",
             "UPDATE items i JOIN wave_events e ON e.repeated_attempt_id=i.attempt_id SET i.pending_event_id=e.id WHERE i.state='enrolled' "
             "AND NOT EXISTS(SELECT 1 FROM attempts a JOIN attempts p ON p.id=e.repeated_attempt_id WHERE a.document_id=p.document_id AND "
             "a.number=p.number+1)",
-            "UPDATE publications p JOIN attempts a ON a.document_id=p.document_id JOIN wave_events e ON e.repeated_attempt_id=a.id "
-            "SET p.pending_event_id=e.id WHERE p.status='retry' AND a.number=(SELECT MAX(n.number) FROM attempts n WHERE "
+            "UPDATE publications p JOIN attempts a ON a.document_id=p.document_id JOIN wave_events e ON e.repeated_attempt_id=a.id SET "
+            "p.pending_event_id=e.id WHERE p.status='retry' AND a.number=(SELECT MAX(n.number) FROM attempts n WHERE "
             "n.document_id=p.document_id)",
+            "INSERT INTO wave_events (kind,restore_document_id) SELECT 'restore',r.document_id FROM restores r WHERE NOT EXISTS(SELECT 1 "
+            "FROM wave_events e WHERE e.restore_document_id=r.document_id) ORDER BY r.id",
+            "UPDATE attempts a JOIN wave_events e ON e.restore_document_id=a.document_id SET a.event_id=e.id WHERE a.event_id IS NULL",
+            "UPDATE publication_items p JOIN publications q ON q.id=p.publication_id JOIN documents d ON d.id=q.document_id SET "
+            "p.first_publication=NOT JSON_CONTAINS_PATH(d.body,'one',CONCAT('$.items[',p.position,'].prior_served')) WHERE "
+            "p.first_publication IS NULL AND JSON_TYPE(JSON_EXTRACT(d.body,CONCAT('$.items[',p.position,']')))='OBJECT'",
+            "INSERT IGNORE INTO item_state_change_parents SELECT id,attempt_id FROM item_state_changes WHERE attempt_id IS NOT NULL",
+            "INSERT IGNORE INTO attempt_parents SELECT a.id,r.id FROM availability_changes c JOIN availability_changes old ON "
+            "old.output_id=c.output_id AND old.id=(SELECT MAX(x.id) FROM availability_changes x WHERE x.output_id=c.output_id AND "
+            "x.id<c.id) JOIN restores restore ON restore.id=old.restore_id JOIN attempts r ON r.document_id=restore.document_id AND "
+            "r.outcome='restored' JOIN publications pub ON pub.id=c.publication_id JOIN attempts a ON a.document_id=pub.document_id AND "
+            "a.outcome='published' WHERE c.available AND NOT old.available AND a.event_id IS NULL AND (SELECT COUNT(*) FROM attempts x "
+            "WHERE x.document_id=r.document_id AND x.outcome='restored')=1 AND (SELECT COUNT(*) FROM attempts x WHERE "
+            "x.document_id=a.document_id AND x.outcome='published')=1",
+            "INSERT IGNORE INTO item_pending_parents SELECT i.id,i.attempt_id FROM items i JOIN attempts a ON a.id=i.attempt_id WHERE "
+            "i.state='built' AND NOT EXISTS(SELECT 1 FROM outputs o WHERE o.request_id=a.document_id)",
+            "INSERT IGNORE INTO item_pending_parents SELECT i.id,a.id FROM items i JOIN attempts build ON build.id=i.attempt_id JOIN "
+            "outputs o ON o.request_id=build.document_id JOIN availability_changes c ON c.output_id=o.id AND c.id=(SELECT MAX(x.id) FROM "
+            "availability_changes x WHERE x.output_id=o.id) JOIN restores r ON r.id=c.restore_id JOIN attempts a ON "
+            "a.document_id=r.document_id AND a.outcome='restored' WHERE i.state='built' AND NOT c.available AND (SELECT COUNT(*) FROM "
+            "attempts x WHERE x.document_id=a.document_id AND x.outcome='restored')=1",
             "ALTER TABLE requests DROP COLUMN IF EXISTS event_id",
             "ALTER TABLE frozen_bindings DROP COLUMN IF EXISTS triggered_refresh"};
         if (step == statements.size() - 2) {
@@ -305,7 +339,7 @@ namespace coreci::mariadb {
                 upgradeWaves(step + 1, done);
             });
         } else {
-            done();
+            createSchema(schema.find("ALTER TABLE wave_events"), done);
         }
     }
 
