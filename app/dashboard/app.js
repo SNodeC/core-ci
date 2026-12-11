@@ -77,7 +77,7 @@ function record(parent,entries) {
 function table(parent,headers,rows,keyOf,cells) {
     let grid=parent.querySelector(":scope > table");
     if (!grid) {
-        grid=element("table");
+        parent.replaceChildren(); grid=element("table");
         const head=grid.createTHead().insertRow();
         for (const label of headers) { head.append(element("th",label)); }
         grid.createTBody(); parent.append(grid);

@@ -179,6 +179,7 @@ try {
             await command('Fetch.disable',{},controller.sid);
         }
         await route(controller,hash);
+        assert(await evaluate(controller,'!["kpi","attRows","relRows","content","history","dbody"].some(id=>$(id).textContent.startsWith("Loading "))'));
         const data=[...controller.requests.values()].slice(before).filter(r=>new URL(r.url).pathname.startsWith('/api/'));
         report.navigation.push({page,requests:data.length,transferredBytes:data.reduce((n,r)=>n+r.bytes,0)});
         if (page!=='wave') { assert.equal(data.length,0,page+' fetched data during current navigation'); }
