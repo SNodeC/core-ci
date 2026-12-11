@@ -243,7 +243,9 @@ namespace coreci::mariadb {
             "repair','retry') NOT NULL, "
             "ADD COLUMN IF NOT EXISTS started_by VARCHAR(255), ADD COLUMN IF NOT EXISTS repeated_attempt_id BIGINT UNSIGNED UNIQUE",
             "ALTER TABLE attempts ADD COLUMN IF NOT EXISTS cause JSON, ADD COLUMN IF NOT EXISTS final_pass BIGINT UNSIGNED",
-            "ALTER TABLE items ADD COLUMN IF NOT EXISTS refresh_cause JSON",
+            "ALTER TABLE items ADD COLUMN IF NOT EXISTS pending_cause JSON",
+            "UPDATE items SET pending_cause=JSON_OBJECT('attempt',attempt_id) WHERE state='built' AND attempt_id IS NOT NULL AND "
+            "pending_cause IS NULL",
             "ALTER TABLE passes ADD COLUMN IF NOT EXISTS cause JSON",
             "ALTER TABLE publications ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
             "ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS cause JSON",

@@ -998,7 +998,7 @@ def check_wave_upgrade(build):
                       "AND referenced_table_name='wave_events'")
             sql(f"ALTER TABLE {table} DROP FOREIGN KEY `{key}`, DROP COLUMN {field}")
         sql("ALTER TABLE attempts DROP COLUMN cause, DROP COLUMN final_pass; "
-            "ALTER TABLE items DROP COLUMN refresh_cause; ALTER TABLE passes DROP COLUMN cause; "
+            "ALTER TABLE items DROP COLUMN pending_cause; ALTER TABLE passes DROP COLUMN cause; "
             "ALTER TABLE item_state_changes DROP COLUMN cause; ALTER TABLE prerequisite_selections DROP COLUMN cause; "
             "ALTER TABLE writer_state_changes DROP COLUMN cause; "
             "DROP TABLE wave_event_targets,wave_event_registrations; DROP TABLE wave_events; UPDATE control SET version=24")

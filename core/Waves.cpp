@@ -14,6 +14,8 @@ namespace coreci {
         Json result = fact.value_or(Json());
         if (fact && fact->contains("publication")) {
             result = fact->at("publication").value(std::to_string(build), Json());
+        } else if (fact && fact->contains("attempt") && state.rows<Attempt>().at(fact->at("attempt")).document->publication) {
+            result = publicationCause(fact->at("attempt"), build);
         }
         return result;
     }
@@ -43,8 +45,8 @@ namespace coreci {
                         found.insert(nested.begin(), nested.end());
                     }
                 }
-                if (fact.contains("build_attempt")) {
-                    found.insert(fact.at("build_attempt").get<Id>());
+                if (fact.contains("publication_attempt")) {
+                    found.insert(fact.at("publication_attempt").get<Id>());
                 }
                 if (fact.contains("outputs")) {
                     for (Id output : fact.at("outputs")) {
@@ -54,10 +56,7 @@ namespace coreci {
                     }
                 }
                 if (fact.contains("attempt")) {
-                    const auto id = fact.at("attempt").get<Id>();
-                    if (state.rows<Attempt>().at(id).document->request) {
-                        found.insert(id);
-                    }
+                    found.insert(fact.at("attempt").get<Id>());
                 }
             }
         }
@@ -162,13 +161,14 @@ namespace coreci {
         }
         for (const auto& node : state.nodes) {
             const auto& item = node->item;
-            auto pending = item.pending_event_id ? std::optional<Json>(Json{{"event", *item.pending_event_id}}) : item.refresh_cause;
-            if (!pending && !node->history.empty() && (item.state == ItemState::Enrolled || item.state == ItemState::Built) &&
-                item.disposition != Disposition::Unsupported && item.disposition != Disposition::PublicationFailed) {
-                pending = node->history.back()->cause;
-                if (!pending && node->history.back()->attempt_id) {
-                    pending = Json{{"attempt", *node->history.back()->attempt_id}};
-                }
+            Json pending = Json::array();
+            const bool enrolled = item.state == ItemState::Enrolled && item.disposition != Disposition::Unsupported;
+            const bool built = item.state == ItemState::Built && item.disposition != Disposition::PublicationFailed;
+            if (item.pending_event_id && (enrolled || built || item.state == ItemState::Processing)) {
+                pending.push_back(Json{{"event", *item.pending_event_id}});
+            }
+            if (item.pending_cause && ((enrolled && !item.pending_event_id) || built || item.state == ItemState::Published)) {
+                pending.push_back(*item.pending_cause);
             }
             for (Id root : cause(pending)) {
                 events.at(root).running = true;
@@ -216,7 +216,9 @@ namespace coreci {
             row["started_by"] = event.started_by ? Json(*event.started_by) : Json(nullptr);
             row["repeated_attempt_id"] = event.repeated_attempt_id ? Json(*event.repeated_attempt_id) : Json(nullptr);
             row["catalog_commit"] = event.catalog_commit ? Json(*event.catalog_commit) : Json(nullptr);
-            row["publication_document_id"] = event.publication_document_id ? Json(*event.publication_document_id) : Json(nullptr);
+            const auto* publication =
+                event.publication_document_id ? state.rows<Document>().at(*event.publication_document_id).publication : nullptr;
+            row["publication_id"] = publication ? Json(publication->id) : Json(nullptr);
             result["waves"][std::to_string(id)] = std::move(row);
         }
         for (const auto& [id, a] : state.rows<Attempt>()) {

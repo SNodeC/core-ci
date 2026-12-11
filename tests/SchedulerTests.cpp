@@ -658,6 +658,56 @@ namespace {
         }
         CHECK(!waves.events.at(a).running && !waves.events.at(b).running);
     }
+    void catalogDoesNotTakePublicationCause() {
+        Scenario s(2, 0);
+        s.add("a", {});
+        s.add("b", {});
+        s.load();
+        const auto root = Waves(s.state).attempts.at(2);
+        const auto item = s.state.rows<Attempt>().at(2).document->request->item_id;
+        s.build(1);
+        s.target["image"] = "fixture:during-build";
+        s.load();
+        s.build(2);
+        CHECK_EQ(Waves(s.state).itemStates.at(s.state.byId.at(item)->history.back()->id), root);
+        s.target["image"] = "fixture:awaiting-publication";
+        s.load();
+        CHECK(Waves(s.state).events.at(*root.begin()).running);
+        s.publish(3);
+        const Waves publishing(s.state);
+        CHECK_EQ(publishing.attempts.at(4), root);
+        CHECK_EQ(publishing.parents.at(4), (std::vector<Id>{2}));
+        s.publish(4);
+        const Waves settled(s.state);
+        CHECK(!settled.events.at(*root.begin()).running);
+        const auto piece = persistence::rowSnapshot(s.state, settled, *root.begin());
+        s.target["image"] = "fixture:after-publication";
+        s.load();
+        CHECK_EQ(persistence::rowSnapshot(s.state, Waves(s.state), *root.begin()), piece);
+    }
+    void automaticWriterRetryKeepsPerSlotCauses() {
+        Scenario s(2, 10);
+        s.add("a", {});
+        s.add("b", {});
+        s.load();
+        const Waves initial(s.state);
+        s.build(1);
+        s.build(2);
+        s.now += 11;
+        s.turn();
+        s.claim(3);
+        s.report(3, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+        s.complete(3);
+        s.now += 60;
+        s.turn();
+        CHECK_EQ(Waves(s.state).parents.at(4), (std::vector<Id>{3}));
+        s.publish(4);
+        const Waves settled(s.state);
+        for (const auto& [id, output] : s.state.rows<Output>()) {
+            CHECK_EQ(settled.cause(settled.outputCause(id)), initial.attempts.at(output.artifact_attempt_id));
+        }
+        CHECK_EQ(s.state.rows<Output>().size(), 2U);
+    }
     void recordedRetryKeepsItsAttachment() {
         Scenario s(1, 0);
         s.add("pkg", {});
@@ -1117,6 +1167,8 @@ namespace {
         const auto& event = s.state.get<WaveEvent>(repaired.cause->at("event").get<Id>());
         CHECK(event.kind == WaveKind::PublicationRepair);
         CHECK_EQ(event.publication_document_id.value(), s.state.get<Attempt>(6).document_id);
+        CHECK_EQ(Waves(s.state).directory(s.state).at("waves").at(std::to_string(event.id)).at("publication_id"),
+                 s.state.rows<Document>().at(*event.publication_document_id).publication->id);
         CHECK(!event.release_id && !consumer.cause->contains("event"));
         const auto& newSdk = *s.state.rows<Request>().at(repaired.document_id).output;
         CHECK(consumer.cause && std::ranges::any_of(*consumer.cause, [&](const Json& origin) {
@@ -1524,6 +1576,8 @@ int main() {
     newestFailedPrerequisite();
     waveSnapshots();
     publisherPreservesIndependentCauses();
+    catalogDoesNotTakePublicationCause();
+    automaticWriterRetryKeepsPerSlotCauses();
     recordedRetryKeepsItsAttachment();
     unsupportedWaveSettles();
     failureAttention();

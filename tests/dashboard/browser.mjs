@@ -210,7 +210,7 @@ try {
             assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>0 && !document.querySelector("#content .cell")'));
             await click(controller,'.repository-summary a'); await waitFor(controller,'route.page==="repository" && !loading');
             await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
-            assert(await evaluate(controller,'document.documentElement.scrollWidth<=innerWidth'));
+            assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'));
             report.matrixClicks.push({width,afterLoad:true,afterExpansion:true});
         }
         const before=controller.requests.size;
@@ -233,7 +233,7 @@ try {
             const tab=await open(hash,width,true); tab.page=page;
             await evaluate(tab,'$("dd").open=true');
             if (page==='overview') { await waitFor(tab,'modeHistoryLoaded'); }
-            assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth'),page+' overflows '+width);
+            assert(await evaluate(tab,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'),page+' overflows '+width);
             assert(await evaluate(tab,'[...document.querySelectorAll(".box,#content,#attRows,#relRows,#history,#dbody,.versions,.cause-tree")].every(e=>getComputedStyle(e).maxHeight==="none" && !["auto","scroll"].includes(getComputedStyle(e).overflowY))'));
             assert(await evaluate(tab,'[...document.querySelectorAll("button:disabled,input:disabled")].every(e=>e.title.length>0)'));
             await command('Emulation.setDeviceMetricsOverride',{width,height:400,deviceScaleFactor:1,mobile:false},tab.sid);
@@ -270,8 +270,8 @@ try {
             report.layout.push({page:tab.page,width:tab.width,maxShift:tab.maxShift,firstShift:tab.firstShift,samples:tab.samples,focusKept:tab.focusKept,pointerKept:tab.pointerKept});
             await command('Emulation.setDeviceMetricsOverride',{width:tab.width,height:1000,deviceScaleFactor:1,mobile:false},tab.sid);
             await delay(60);
-            const {cssContentSize:{width,height}}=await command('Page.getLayoutMetrics',{},tab.sid);
-            const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
+            const {cssContentSize:{height}}=await command('Page.getLayoutMetrics',{},tab.sid);
+            const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:tab.width,height,scale:1}},tab.sid);
             await writeFile(join(screenshots,`${tab.page}-${tab.width}.png`),Buffer.from(data,'base64'));
         }
     }

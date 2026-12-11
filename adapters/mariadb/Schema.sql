@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS items (
     identity CHAR(64),
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id),
     enrolled_at BIGINT,
-    pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id), refresh_cause JSON,
+    pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id), pending_cause JSON,
     UNIQUE (release_id,target_id), INDEX (state,eligible)
 ) ENGINE=InnoDB;
 

@@ -351,7 +351,7 @@ namespace coreci {
     Json Changes::cause(Id id) const {
         const auto& item = get<Item>(id);
         Json result;
-        if (item.pending_event_id) {
+        if (item.state == ItemState::Enrolled && item.pending_event_id) {
             result = {{"event", *item.pending_event_id}};
         } else if (!actor.is_null()) {
             result = actor;
@@ -359,11 +359,13 @@ namespace coreci {
                 get<Document>(get<Attempt>(actor.at("attempt")).document_id).kind == Kind::Publish) {
                 result = {{"publication_attempt", actor.at("attempt")}, {"build_attempt", *item.attempt_id}};
             }
+        } else if (item.pending_event_id) {
+            result = {{"event", *item.pending_event_id}};
         } else if (const auto waiting = waits.find(id);
                    waiting != waits.end() && waiting->second.second && get<Item>(waiting->second.second).attempt_id) {
             result = {{"attempt", *get<Item>(waiting->second.second).attempt_id}};
-        } else if (item.refresh_cause) {
-            result = *item.refresh_cause;
+        } else if (item.pending_cause) {
+            result = *item.pending_cause;
         } else if (item.attempt_id) {
             result = {{"attempt", *item.attempt_id}};
         }

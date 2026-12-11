@@ -113,6 +113,7 @@ namespace coreci {
             item.state = ItemState::Enrolled;
             item.disposition = Disposition::None;
             item.reason.clear();
+            item.pending_cause.reset();
             item.eligible = eligible;
         }
     } // namespace
@@ -501,9 +502,9 @@ namespace coreci {
                 if (!refresh) {
                     condition = pick;
                 }
-                if (refresh || prior.refresh_cause) {
+                if (refresh || (prior.state == ItemState::Enrolled && prior.pending_cause && prior.pending_cause->is_array())) {
                     auto i = prior;
-                    i.refresh_cause = Json::array();
+                    i.pending_cause = Json::array();
                     for (const auto& [package, selected] : s.selections[prior.id]) {
                         if (selected.first) {
                             const auto old = std::ranges::find_if(n.current->bound, [&](const Bound& b) {
@@ -514,27 +515,27 @@ namespace coreci {
                                 if (old != n.current->bound.end() && !available(s, old->output->id) && !old->output->availability.empty()) {
                                     const auto* transition = old->output->availability.back();
                                     if (transition->attempt_id) {
-                                        i.refresh_cause->push_back(Json{{"attempt", *transition->attempt_id}});
+                                        i.pending_cause->push_back(Json{{"attempt", *transition->attempt_id}});
                                     }
                                 }
                                 if (selected.second) {
-                                    i.refresh_cause->push_back(Json{{"outputs", Json::array({selected.second})}});
+                                    i.pending_cause->push_back(Json{{"outputs", Json::array({selected.second})}});
                                 } else {
                                     const auto* producer = s.base.byId.at(selected.first);
                                     if (!producer->history.empty() && producer->history.back()->cause) {
-                                        i.refresh_cause->push_back(*producer->history.back()->cause);
+                                        i.pending_cause->push_back(*producer->history.back()->cause);
                                     }
                                 }
                             }
                         }
                     }
-                    s.put(i);
                     if (refresh && pick.disposition == Disposition::Queued && s.base.plan.bound != n.current->bound) {
-                        i = s.item(n);
+                        auto origin = i.pending_cause;
                         reset(i, prior.eligible);
+                        i.pending_cause = std::move(origin);
                         i.disposition = Disposition::Queued;
-                        s.put(i);
                     }
+                    s.put(i);
                 } else if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
                     auto i = prior;
                     i.disposition = pick.disposition;
@@ -546,6 +547,7 @@ namespace coreci {
                 s.recordItemState(current.id, now);
                 auto terminal = current;
                 terminal.pending_event_id.reset();
+                terminal.pending_cause.reset();
                 s.put(terminal);
             }
             if (condition.disposition == Disposition::Blocked) {
@@ -564,9 +566,6 @@ namespace coreci {
         Id newAttempt(Changes& s, Id doc, Time now, std::optional<Json> cause = {}) {
             const auto previous = s.base.rows<Document>().find(doc);
             auto id = s.next<Attempt>();
-            if (!cause && previous != s.base.rows<Document>().end() && !previous->second.attempts.empty()) {
-                cause = previous->second.attempts.back()->cause;
-            }
             s.put(Attempt{.id = id,
                           .document_id = doc,
                           .number = previous == s.base.rows<Document>().end() ? 1U : unsigned(previous->second.attempts.size() + 1),
@@ -609,10 +608,10 @@ namespace coreci {
                 i.state = ItemState::Processing;
                 i.disposition = Disposition::None;
                 i.reason.clear();
-                const auto cause = i.pending_event_id ? std::optional<Json>(Json{{"event", *i.pending_event_id}}) : i.refresh_cause;
+                const auto cause = i.pending_event_id ? std::optional<Json>(Json{{"event", *i.pending_event_id}}) : i.pending_cause;
                 i.attempt_id = newAttempt(s, doc, now, cause);
                 i.pending_event_id.reset();
-                i.refresh_cause.reset();
+                i.pending_cause.reset();
             }
             s.put(i);
         }
@@ -778,8 +777,7 @@ namespace coreci {
                     s.put(PlanItem{pub, std::uint32_t(entries.size()), a->id});
                     entries.push_back(plannedItem(*a));
                     const auto* node = a->document->request->node;
-                    origin[std::to_string(a->id)] =
-                        node->history.empty() || !node->history.back()->cause ? Json() : *node->history.back()->cause;
+                    origin[std::to_string(a->id)] = node->item.pending_cause.value_or(Json());
                 }
                 for (const auto* out : removals) {
                     s.put(Retirement{pub, out->id});
@@ -809,6 +807,7 @@ namespace coreci {
                 attempt.reason = "run ended without final report";
             }
             build.reason = attempt.reason;
+            build.pending_cause = attempt.outcome == Outcome::Built ? std::optional<Json>(Json{{"attempt", attempt.id}}) : std::nullopt;
             build.eligible = s.pass() + 1;
             s.put(build);
             attempt.settled = true;
@@ -848,7 +847,7 @@ namespace coreci {
                     settled();
                 } else if (s.slots < opts.slots) {
                     settled();
-                    newAttempt(s, d.id, now);
+                    newAttempt(s, d.id, now, Json{{"attempt", a.id}});
                 }
             }
         }
@@ -872,7 +871,7 @@ namespace coreci {
                 if (attempt.run_id) {
                     result.fencedRuns.push_back(*attempt.run_id);
                 }
-                auto next = newAttempt(s, attempt.document_id, now);
+                auto next = newAttempt(s, attempt.document_id, now, Json{{"attempt", attempt.id}});
                 if (const auto* request = attempt.document->request) {
                     auto item = s.get<Item>(request->item_id);
                     item.attempt_id = next;
@@ -907,9 +906,9 @@ namespace coreci {
                     for (const auto& n : s.base.nodes) {
                         const bool published = n->item.state == ItemState::Published;
                         const bool refresh = published && changedBindings(s, *n, cutoff) && newestAvailable(s, *n);
-                        if (published && !refresh && n->item.refresh_cause) {
+                        if (published && !refresh && n->item.pending_cause) {
                             auto i = n->item;
-                            i.refresh_cause.reset();
+                            i.pending_cause.reset();
                             s.put(i);
                         }
                         if (!published || refresh || n->waiting) {
@@ -1037,8 +1036,10 @@ namespace coreci {
                     publishOutput(s, *a, row, now, pid, attempt.id);
                     i.state = ItemState::Published;
                     i.pending_event_id.reset();
+                    i.pending_cause.reset();
                     i.reason = row.outcome;
                 } else {
+                    i.pending_cause = Json{{"publication_attempt", attempt.id}, {"build_attempt", a->id}};
                     const auto& failure = row.failure;
                     if (failure == "artifact-unavailable") {
                         auto a = s.get<Attempt>(*i.attempt_id);
@@ -1054,6 +1055,7 @@ namespace coreci {
                     } else {
                         require(failure == "artifact-invalid" || failure == "immutable-conflict", "unknown item failure");
                         i.state = ItemState::Failed;
+                        i.pending_cause.reset();
                     }
                     i.reason = row.reason;
                 }
@@ -1117,6 +1119,7 @@ namespace coreci {
                     i.disposition = Disposition::None;
                     i.eligible = s.pass() + 1;
                     i.attempt_id = o.artifact_attempt_id;
+                    i.pending_cause = has ? std::nullopt : std::optional<Json>(Json{{"attempt", attempt.id}});
                     s.put(i);
                 }
             }
@@ -1429,6 +1432,7 @@ namespace coreci {
                 for (const auto* build : publication->plan) {
                     auto i = s.get<Item>(build->document->request->item_id);
                     i.disposition = Disposition::None;
+                    i.pending_cause = Json{{"event", event}};
                     s.put(i);
                 }
                 if (eligible) {
