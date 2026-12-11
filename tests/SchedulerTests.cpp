@@ -650,6 +650,9 @@ namespace {
             if (node->package.name == "c" || node->package.name == "d") {
                 const auto& roots = waves.attempts.at(*node->item.attempt_id);
                 CHECK_EQ(roots, (std::set<Id>{node->package.name == "c" ? a : b}));
+                CHECK(std::ranges::all_of(waves.parents.at(*node->item.attempt_id), [&](Id parent) {
+                    return s.state.rows<Attempt>().at(parent).document->publication != nullptr;
+                }));
             }
         }
         CHECK(!waves.events.at(a).running && !waves.events.at(b).running);

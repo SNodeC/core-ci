@@ -48,7 +48,9 @@ namespace coreci {
                 }
                 if (fact.contains("outputs")) {
                     for (Id output : fact.at("outputs")) {
-                        found.insert(state.get<Output>(output).artifact_attempt_id);
+                        const auto& source = state.rows<Output>().at(output);
+                        const auto* change = source.availability.empty() ? nullptr : source.availability.front();
+                        found.insert(change && change->attempt_id ? *change->attempt_id : source.artifact_attempt_id);
                     }
                 }
                 if (fact.contains("attempt")) {
