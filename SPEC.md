@@ -257,10 +257,12 @@ The stream still carries every committed change. The snapshot carries the curren
 state and the rows of running waves, nothing older; every fact stays reachable,
 current state and running waves from snapshot and patches, every settled wave from
 its piece. Responses and the stream are compressed when the browser accepts it.
-Every page shows one entity in the same positions: headline and actions; measures;
-what is wrong; relations, where dependencies and dependents appear as links with
-their state, never as their matrices; content, the entity's children live at their
-latest wave and try; history, a list of identities; details. Overview: repositories,
+Every page shows one entity in the same positions, ordered by what the operator needs
+first: headline and actions; measures; content, the entity's children live at their
+latest wave and try; what is wrong; history, a list of identities; relations, where
+dependencies and dependents appear as links with their state, never as their
+matrices; runner lanes; details, collapsed. A position without content of its own
+does not appear. The owner's mockup is the visual specification of every page. Overview: repositories,
 expandable to one summary row per version; history lists running waves first, then
 settled ones. Repository: the versions by targets matrix; history lists the waves
 that touched it. Release: its targets and its waves. Build: its tries, each with its
@@ -282,6 +284,14 @@ heights and internal scrolling of the layout amendment and the full-lists rule. 
 updates still keep scroll position, the row under the pointer and keyboard focus, using
 scroll anchoring so content above the viewport changing height does not move what the
 operator sees.
+Owner amendment (11 December 2026, restores and publication membership): A restore is
+an operator starting event like a retry (kind restore, with operator and the
+publication it restores to); it starts its own wave, which owns the restore attempt
+and every republication it causes. A refresh's parent edges point to the build
+attempts that produced its triggering outputs, never to the publication that made
+them available. A publication attempt belongs to the waves of its cause: the builds
+it publishes for the first time, or the restore that made it republish. Republishing
+a build never adds rows to that build's settled wave.
 
 ---
 
