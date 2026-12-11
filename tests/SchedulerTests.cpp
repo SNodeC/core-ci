@@ -654,6 +654,29 @@ namespace {
         }
         CHECK(!waves.events.at(a).running && !waves.events.at(b).running);
     }
+    void recordedRetryKeepsItsAttachment() {
+        Scenario s(1, 0);
+        s.add("pkg", {});
+        s.load();
+        s.build(1);
+        s.publish(2);
+        const auto root = s.state.get<Attempt>(1).cause->at("event").get<Id>();
+        const auto before = persistence::rowSnapshot(s.state, Waves(s.state), root);
+        const Id retry = s.state.rows<WaveEvent>().rbegin()->first + 1;
+        s.apply([&](Changes& tx) {
+            tx.put(WaveEvent{
+                .id = retry, .at = std::nullopt, .kind = WaveKind::Retry, .started_by = "recorded operator", .repeated_attempt_id = 1});
+            tx.put(AttemptAction{1, Action::Retry, {}, "recorded operator"});
+            return Result{};
+        });
+        const Waves waves(s.state);
+        CHECK(waves.events.at(retry).attempts.empty());
+        CHECK(!waves.events.at(retry).last);
+        CHECK(waves.directory(s.state).at("waves").at(std::to_string(retry)).at("last").is_null());
+        CHECK_EQ(waves.events.at(retry).items, (std::set<Id>{s.state.rows<Attempt>().at(1).document->request->item_id}));
+        CHECK_EQ(waves.directory(s.state).at("waves").at(std::to_string(retry)).at("repositories").size(), 1U);
+        CHECK_EQ(persistence::rowSnapshot(s.state, waves, root), before);
+    }
     void unsupportedWaveSettles() {
         Scenario s(1, 0);
         s.add("pkg", {});
@@ -1497,6 +1520,7 @@ int main() {
     newestFailedPrerequisite();
     waveSnapshots();
     publisherPreservesIndependentCauses();
+    recordedRetryKeepsItsAttachment();
     unsupportedWaveSettles();
     failureAttention();
     replacementPublication();

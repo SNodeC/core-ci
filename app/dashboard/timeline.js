@@ -21,7 +21,10 @@ const Timeline=(()=>{
         address.searchParams.set("range",[Math.round(left),Math.round(right)].join(","));
         history.replaceState(null,"",address);
     }
-    function wave() { return id==null ? null : snapshot?.waves[String(id)]; }
+    function wave() {
+        const value=id==null ? null : snapshot?.waves[String(id)];
+        return value && (value.at!=null || value.last!=null) ? value : null;
+    }
     function updateBounds() {
         const current=wave();
         if (current) {
@@ -36,6 +39,7 @@ const Timeline=(()=>{
         const current=wave();
         $("timeline").hidden=!current;
         if (current) {
+            if (!mounted) { bind(); }
             const previous=upper, atEnd=right>=upper;
             updateBounds();
             if (live && atEnd) { right=upper; if (left>lower) { left+=upper-previous; } }
@@ -156,7 +160,7 @@ const Timeline=(()=>{
             host.onlostpointercapture=host.onpointercancel=()=>{ gesture=null; };
         }
         window.addEventListener("keydown",event=>{
-            if (id!=null && !event.target.closest("input,select,textarea") && !(event.key===" " && event.target.closest("button,a")) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            if (wave() && !event.target.closest("input,select,textarea") && !(event.key===" " && event.target.closest("button,a")) && !event.altKey && !event.ctrlKey && !event.metaKey) {
                 const keys={ArrowLeft:()=>step(-1),ArrowRight:()=>step(1)," ":play,Home:first,End:modeLive,
                     "+":()=>zoom(1.25,cursor),"=":()=>zoom(1.25,cursor),"-":()=>zoom(.8,cursor),Z:()=>{ if (event.shiftKey) { fit(); } }};
                 if (keys[event.key]) { event.preventDefault(); keys[event.key](); }
@@ -165,8 +169,8 @@ const Timeline=(()=>{
     }
     function open(value) {
         stop(); id=value; live=true;
-        $("timeline").hidden=id==null;
-        if (id!=null) {
+        $("timeline").hidden=!wave();
+        if (wave()) {
             if (!mounted) { bind(); }
             updateBounds(); left=lower; right=upper;
             const params=new URL(location.href).searchParams, at=Number(params.get("t"));
@@ -177,6 +181,6 @@ const Timeline=(()=>{
             $("speed").value=String(speed); draw();
         }
     }
-    function tick() { if (id!=null && live) { render(); } }
-    return {open,draw,tick,time:()=>id==null ? currentTime() : live ? upper : cursor,playback:()=>id!=null && !live};
+    function tick() { if (wave() && live) { render(); } }
+    return {open,draw,tick,time:()=>!wave() ? currentTime() : live ? upper : cursor,playback:()=>Boolean(wave()) && !live};
 })();

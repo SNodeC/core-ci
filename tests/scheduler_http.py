@@ -962,6 +962,9 @@ def check_catalog_waves(build):
         stream = Stream(fx)
         try:
             model = stream.next()[2]
+            repository = next(pk[0] for pk, r in model["rows"]["repositories"] if r["name"] == "owner/a")
+            assert model["waves"][removed]["repositories"] == [repository]
+            assert not model["waves"][removed]["attempts"]
             for event, revision in ((target_event, "c"), (registered, "f")):
                 assert model["waves"][event]["catalog_commit"] == revision * 40
                 assert any(t["event_id"] == int(event) and int(event) in t["waves"] for t in model["tries"])

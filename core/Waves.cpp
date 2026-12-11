@@ -104,7 +104,17 @@ namespace coreci {
     Waves::Waves(const State& state)
         : state(state) {
         for (const auto& [id, event] : state.rows<WaveEvent>()) {
-            events[id].last = event.at.value_or(0);
+            events[id].last = event.at;
+            if (event.repeated_attempt_id) {
+                const auto& document = *state.rows<Attempt>().at(*event.repeated_attempt_id).document;
+                if (document.request) {
+                    events[id].items.insert(document.request->item_id);
+                } else if (document.publication) {
+                    for (const auto* build : document.publication->plan) {
+                        events[id].items.insert(build->document->request->item_id);
+                    }
+                }
+            }
         }
         std::map<Id, unsigned> counts;
         for (const auto& [id, a] : state.rows<Attempt>()) {
@@ -118,7 +128,7 @@ namespace coreci {
             for (Id root : roots) {
                 auto& wave = events.at(root);
                 wave.attempts.insert(id);
-                wave.last = std::max(wave.last, a.completed_at.value_or(a.dispatched_at));
+                wave.last = std::max(wave.last.value_or(a.dispatched_at), a.completed_at.value_or(a.dispatched_at));
                 wave.running |= !a.settled;
                 if (a.final_pass) {
                     passes[*a.final_pass].insert(root);
@@ -130,11 +140,13 @@ namespace coreci {
             }
         }
         for (const auto& [id, row] : state.rows<ItemStateChange>()) {
-            const auto roots = !row.cause && row.attempt_id ? attempts.at(*row.attempt_id) : cause(row.cause);
+            auto& roots = itemStates[id];
+            roots = !row.cause && row.attempt_id ? attempts.at(*row.attempt_id) : cause(row.cause);
             for (Id root : roots) {
                 auto& wave = events.at(root);
                 wave.items.insert(row.item_id);
-                wave.last = std::max(wave.last, row.at);
+                wave.stateChanges.insert(id);
+                wave.last = std::max(wave.last.value_or(row.at), row.at);
             }
         }
         for (const auto& [id, row] : state.rows<AvailabilityChange>()) {
@@ -143,7 +155,7 @@ namespace coreci {
                                                                     : state.get<Attempt>(*row.attempt_id).cause.value_or(Json()))
                                               : cause(outputCause(output.id));
             for (Id root : roots) {
-                events.at(root).last = std::max(events.at(root).last, row.at);
+                events.at(root).last = std::max(events.at(root).last.value_or(row.at), row.at);
             }
         }
         for (const auto& node : state.nodes) {
@@ -172,12 +184,31 @@ namespace coreci {
             {"waves", Json::object()}, {"tries", Json::array()}, {"publication_ids", Json::array()}, {"output_waves", Json::object()}};
         for (const auto& [id, wave] : events) {
             const auto& event = state.get<WaveEvent>(id);
+            std::set<Id> repositories;
+            const auto repository = [&](Id release) {
+                return state.get<Package>(state.get<Release>(release).package_id).repository_id;
+            };
+            for (Id item : wave.items) {
+                repositories.insert(repository(state.get<Item>(item).release_id));
+            }
+            if (event.release_id) {
+                repositories.insert(repository(*event.release_id));
+            }
+            for (const auto& [key, registration] : state.rows<WaveRegistration>()) {
+                if (registration.event_id == id) {
+                    repositories.insert(registration.repository_id);
+                }
+            }
             Json row{{"id", id},
                      {"kind", label(event.kind)},
                      {"running", wave.running},
-                     {"last", wave.last},
+                     {"last", wave.last ? Json(*wave.last) : Json(nullptr)},
                      {"items", wave.items},
+                     {"repositories", repositories},
                      {"attempts", wave.attempts}};
+            if (wave.running) {
+                row["state_changes"] = wave.stateChanges;
+            }
             row["at"] = event.at ? Json(*event.at) : Json(nullptr);
             row["release_id"] = event.release_id ? Json(*event.release_id) : Json(nullptr);
             row["started_by"] = event.started_by ? Json(*event.started_by) : Json(nullptr);

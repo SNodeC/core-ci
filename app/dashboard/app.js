@@ -129,6 +129,7 @@ async function loadPiece(id) {
         }).catch(error=>{ pieces.delete(id); throw error; }));
     }
     const data=await pieces.get(id); rowStore.apply(data.rows,true);
+    snapshot.waves[String(id)].state_changes=(data.rows.item_state_changes || []).map(([key])=>key[0]);
 }
 async function loadTry(id) {
     if (!legacyTries.has(id)) {
@@ -471,13 +472,14 @@ function render() {
             if (page==="wave" && wave) {
                 own=own.map(b=>{
                     const a=b.attempts.filter(a=>wave.attempts.includes(a.id) && a.dispatched_at<=Timeline.time()).at(-1);
-                    const changes=b.changes.filter(c=>c.at<=Timeline.time()).map(c=>({...c,acknowledgement:(!Timeline.playback() || c.acknowledgement?.acknowledged_at<=Timeline.time()) ? c.acknowledgement : null}));
+                    const changes=b.changes.filter(c=>wave.state_changes.includes(c.id) && c.at<=Timeline.time()).map(c=>({...c,acknowledgement:(!Timeline.playback() || c.acknowledgement?.acknowledged_at<=Timeline.time()) ? c.acknowledgement : null}));
                     const phase=stateAt(a,Timeline.time()), last=changes.at(-1);
-                    const stage=a ? ({Published:"published",Building:"build_running",Failed:"failed","To publish":"built","Waiting for a GitHub runner":"queued_on_github"})[phase] || "enrolled" : last?.disposition || last?.state || "enrolled";
+                    const stage=a ? ({Published:"published",Building:"build_running",Failed:"failed","To publish":"built","Waiting for a GitHub runner":"queued_on_github"})[phase] || "enrolled" : last?.disposition || last?.state || "unknown";
                     return {...b,stage,changes,displayTry:b.tries.find(t=>t.id===a?.id),attention:["failed","blocked","publication failed"].includes(stage) && !last?.acknowledgement};
                 });
             }
-            const relevantWaves=pageHistory.waves.filter(w=>!page || page==="wave" ? !page || w.id===wave?.id : w.items.some(id=>own.some(b=>b.item_id===id)))
+            const relevantWaves=pageHistory.waves.filter(w=>!page || (page==="wave" ? w.id===wave?.id : page==="repository" ?
+                w.repositories.includes(pageHistory.repositories.find(r=>r.name===parts[0])?.id) : (page==="release" && w.release_id===release?.release_id) || w.items.some(id=>own.some(b=>b.item_id===id))))
                 .sort((a,b)=>Number(b.running)-Number(a.running) || (b.at || 0)-(a.at || 0) || b.id-a.id);
             const failures=own.filter(b=>b.attention);
             anchored(()=>{
@@ -528,7 +530,10 @@ function render() {
                     table($("history"),["Wave","Cause","State"],relevantWaves,w=>w.id,w=>[{text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),w.running ? "Running" : "Settled"]);
                 }
                 const ack=build?.changes.at(-1)?.acknowledgement;
-                const facts=page==="wave" ? [["Cause",waveLabel(wave)],["Started",timeText(wave?.at)],["Last attempt",timeText(wave?.last)]] :
+                const repeated=wave?.repeated_attempt_id && pageHistory.directory.get(wave.repeated_attempt_id);
+                const repeatedBuild=repeated && pageHistory.builds.find(b=>b.item_id===repeated.item_id);
+                const facts=page==="wave" ? [["Cause",waveLabel(wave)],["Started",timeText(wave?.at)],["Last attempt",timeText(wave?.last)],
+                    ...(wave?.repeated_attempt_id ? [["Repeated try",repeatedBuild ? {text:repeatedBuild.id+" · Try "+repeated.number,href:buildURL(repeatedBuild.id,repeated.number)} : "Attempt №"+wave.repeated_attempt_id]] : [])] :
                     page==="build" ? [["Identity",build?.identity],["Current try",build?.tries.at(-1)?.number],["Acknowledgement",ack ? timeText(ack.acknowledged_at)+" · "+(ack.acknowledged_by ?? missing) : "Not acknowledged"],
                         ...Object.entries(build?.attempts.find(a=>a.try===(parts[3]==="try" ? Number(parts[4]) : build.tries.at(-1)?.number))?.timings || {}).map(([name,value])=>[name,duration(value)])] :
                     page==="release" ? [["Source commit",release?.source_commit],["Admitted",timeText(release?.admitted_at)],["Admitted by",release?.admitted_by]] :
@@ -578,7 +583,8 @@ function receive(event) {
             rowStore.apply(rows);
             const {waves,tries,publication_ids,last_build_seconds,output_waves,...rest}=metadata;
             Object.assign(snapshot,rest); Object.assign(snapshot.actions,actions);
-            Object.assign(snapshot.waves,waves); Object.assign(snapshot.output_waves,output_waves);
+            for (const [id,wave] of Object.entries(waves || {})) { snapshot.waves[id]={...snapshot.waves[id],...wave}; }
+            Object.assign(snapshot.output_waves,output_waves);
             Object.assign(snapshot.last_build_seconds,last_build_seconds);
             if (tries) { snapshot.tries.push(...tries); }
             if (publication_ids) { snapshot.publication_ids.push(...publication_ids); }

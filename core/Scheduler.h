@@ -29,14 +29,14 @@ namespace coreci {
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
     struct Wave {
-        std::set<Id> attempts, items;
+        std::set<Id> attempts, items, stateChanges;
         bool running{};
-        Time last{};
+        std::optional<Time> last;
     };
     struct Waves {
         explicit Waves(const State&);
         std::map<Id, Wave> events;
-        std::map<Id, std::set<Id>> attempts, passes;
+        std::map<Id, std::set<Id>> attempts, passes, itemStates;
         std::map<Id, std::vector<Id>> parents;
         std::map<Id, unsigned> tries;
         const State& state;

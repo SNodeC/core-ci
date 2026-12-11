@@ -263,13 +263,11 @@ namespace coreci::persistence {
                     include |= item && state.rows<Document>().at(doc).request && state.rows<Document>().at(doc).request->item_id == item;
                     include |= publicationDocument(doc);
                 } else if constexpr (std::is_same_v<R, ItemStateChange> || std::is_same_v<R, Selection>) {
-                    roots = waves.cause(row.cause);
                     if constexpr (std::is_same_v<R, ItemStateChange>) {
-                        if (!row.cause && row.attempt_id) {
-                            roots = waves.attempts.at(*row.attempt_id);
-                        }
+                        roots = waves.itemStates.at(row.id);
                         include = current && state.byId.at(row.item_id)->history.back() == &row;
                     } else {
+                        roots = waves.cause(row.cause);
                         include = current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row;
                     }
                     include |= item && item == row.item_id && roots.empty();
