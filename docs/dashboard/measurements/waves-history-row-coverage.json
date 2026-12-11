@@ -1,0 +1,63 @@
+{
+  "dump_sha256": "26e819eda9c17e4493fb04de1e7956caad9aa1a2dd4050a1ee7dea9b1d426930",
+  "schema_upgrade": "25 to 26 in place; epoch preserved",
+  "recorded_retry_roots": 2,
+  "coverage": {
+    "artifact_splits": 24349,
+    "attempts": 1879,
+    "attempt_actions": 51,
+    "attempt_timings": 5752,
+    "availability_changes": 222,
+    "control": 1,
+    "dispatch_changes": 2,
+    "documents": 1828,
+    "edges": 3688,
+    "frozen_bindings": 1847,
+    "inventory": 24349,
+    "items": 884,
+    "item_state_changes": 1834,
+    "outputs": 1438,
+    "packages": 6,
+    "passes": 1879,
+    "prerequisite_selections": 433,
+    "publications": 289,
+    "publication_items": 1438,
+    "publication_retirements": 0,
+    "releases": 31,
+    "repositories": 6,
+    "requests": 1539,
+    "restores": 0,
+    "retention_marks": 0,
+    "revision_seeds": 1045,
+    "rollback_members": 4311,
+    "rollback_points": 290,
+    "state_acknowledgements": 49,
+    "targets": 40,
+    "wave_events": 4,
+    "wave_event_registrations": 0,
+    "wave_event_targets": 0,
+    "writer_state_changes": 339
+  },
+  "pieces": [
+    {
+      "name": "piece-1.json",
+      "raw_bytes": 3571870,
+      "gzip_bytes": 509104
+    },
+    {
+      "name": "piece-2.json",
+      "raw_bytes": 89201,
+      "gzip_bytes": 12527
+    },
+    {
+      "name": "piece-3.json",
+      "raw_bytes": 13177,
+      "gzip_bytes": 2135
+    },
+    {
+      "name": "piece-4.json",
+      "raw_bytes": 20557,
+      "gzip_bytes": 2877
+    }
+  ]
+}

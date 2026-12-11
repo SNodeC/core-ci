@@ -1,0 +1,216 @@
+{
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 4371
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "cache": [
+    {
+      "url": "https://localhost:58499/api/waves/7",
+      "bytes": 0,
+      "decodedBytes": 34439,
+      "cached": true,
+      "headers": {
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "Content-Encoding": "gzip",
+        "ETag": "\"3beef48cd562c51996afc0bdbe736f982ca5006f14c6204fdf28d84d394d59ea\"",
+        "Content-Length": "4040",
+        "Date": "Fri, 11 Dec 2026 20:07:55 GMT",
+        "Content-Type": "application/json",
+        "Vary": "Accept-Encoding",
+        "X-Powered-By": "SNode.C"
+      },
+      "encoding": "gzip"
+    }
+  ],
+  "layout": [
+    {
+      "page": "overview",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 77,
+      "focusKept": true,
+      "pointerKept": true
+    }
+  ],
+  "errors": [],
+  "firstLoad": {
+    "rawSnapshotBytes": 176158,
+    "gzipSnapshotBytes": 12268,
+    "compressedSnapshotBytes": 0,
+    "encoding": "gzip",
+    "allResources": {
+      "decodedBodyBytes": 297642,
+      "transferredBytes": 122525
+    }
+  },
+  "historicalRetry": {
+    "try": 4,
+    "frozenInputs": 4
+  },
+  "playback": "Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds",
+  "cycles": 26
+}
