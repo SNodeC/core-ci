@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from database import database, eventually
 from fixture import fixture
 from checks import Stream
-from scheduler_http import finish_build, publication_fields
+from scheduler_http import finish_build, publication_fields, native_inventory
 
 
 def check(build, screenshots):
@@ -35,6 +35,11 @@ def check(build, screenshots):
         for source in fx.sources.values():
             source['targets'] = [t['id'] for t in targets]
             source['build'] = {'deb': 'ci/deb.sh'}
+        for name in 'fghz':
+            repo = 'owner/' + name
+            fx.registry['repositories'].append(repo)
+            fx.sources[repo] = dict(fx.sources['owner/a'], package=name, title=name, depends_on=['f'] if name in 'gh' else [],
+                                    targets=['t2'] if name == 'z' else ['t1'])
         fx.ready()
         assert fx.request('/').status == 200
 
@@ -56,7 +61,14 @@ def check(build, screenshots):
                 try:
                     run, values = fx.dispatches.get(timeout=.25)
                     if 'request_id' in values:
-                        finish_build(fx, run, values)
+                        # Real dispatch, claim and completion at distinct instants.
+                        facts = dict(attempt=int(values['attempt']), run_id=run, run_attempt=1)
+                        fx.advance(3)
+                        assert fx.callback(values, 'claim', **facts).status == 200
+                        fx.advance(7)
+                        assert fx.callback(values, 'report', **facts, status='finished', outcome='built', artifact_id=5,
+                                           artifact_digest='a' * 64, inventory=native_inventory(fx, values)).status == 200
+                        fx.runs[run].update(status='completed', conclusion='success')
                     else:
                         assert fx.callback(values, 'report', **publication_fields(fx, values, run)).status == 200
                         fx.runs[run].update(status='completed', conclusion='success')
@@ -66,7 +78,7 @@ def check(build, screenshots):
                     done = int(sql('SELECT COUNT(*) FROM outputs')) >= count and not state['slots'] and not state['ready'] and all(not w['running'] for w in snapshot()['waves'].values())
             assert done, {'output_count': sql('SELECT COUNT(*) FROM outputs'), 'pending': fx.status()['ready'], 'slots': fx.status()['slots']}
 
-        for repo in fx.registry['repositories']:
+        for repo in fx.registry['repositories'][:5]:
             assert fx.webhook(repo) == 200
         drain(5)
         assert fx.webhook('owner/a', 'v2.0.0') == 200
@@ -83,6 +95,16 @@ def check(build, screenshots):
         drain(11)
         assert fx.post('/api/rebuild', {'item': 'e/1.0.0/t1'})[0] == 200
         drain(12)
+        point = sql('SELECT name FROM rollback_points ORDER BY publication_id DESC LIMIT 1')
+        fx.advance(10)
+        assert fx.post('/api/restore', {'target': point})[0] == 200
+        run, restore = fx.dispatches.get(timeout=12)
+        facts = dict(attempt=int(restore['attempt']), run_id=run, run_attempt=1)
+        assert fx.callback(restore, 'claim', **facts).status == 200
+        assert fx.callback(restore, 'report', **facts, status='finished', outcome='restored', **fx.plan(restore)).status == 200
+        fx.runs[run].update(status='completed', conclusion='success')
+        assert fx.post('/api/dispatch-paused', {'paused': False})[0] == 200
+        fx.advance(10)
         # Keep a real frozen publication active so its page also grows and shrinks
         # as writer failures and operator retries change its attention section.
         assert fx.post('/api/rebuild', {'item': 'b/1.0.0/t1'})[0] == 200
@@ -91,6 +113,15 @@ def check(build, screenshots):
         run, writing = fx.dispatches.get(timeout=12)
         live_wave = sql("SELECT event_id FROM attempts a JOIN documents d ON d.id=a.document_id WHERE d.operation=X'" + writing_build['request_id'].encode().hex() + "' ORDER BY a.number DESC LIMIT 1")
         publication = sql("SELECT p.id FROM publications p JOIN documents d ON d.id=p.document_id WHERE d.operation=X'" + writing['publication_id'].encode().hex() + "'")
+        for name in 'fghz':
+            assert fx.webhook('owner/' + name) == 200
+        run, failed = fx.dispatches.get(timeout=12)
+        assert fx.plan(failed)['package'] == 'f'
+        facts = dict(attempt=int(failed['attempt']), run_id=run, run_attempt=1)
+        assert fx.callback(failed, 'claim', **facts).status == 200
+        assert fx.callback(failed, 'report', **facts, status='finished', outcome='failed', reason='Compiler failed in the package tests').status == 200
+        fx.runs[run].update(status='completed', conclusion='failure')
+        assert eventually(lambda: sum(i['stage'] == 'blocked' for i in fx.status()['items']) >= 2)
         process = subprocess.Popen(['node', str(Path(__file__).parent / 'dashboard/browser.mjs'),
             fx.app, str(fx.work / 'chrome'), str(screenshots), 'e/1.0.0/t1', publication, wave, base64.b64encode(hashlib.sha256(x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest()).decode(), 'live', live_wave, str(fx.clock_path)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
