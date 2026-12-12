@@ -47,7 +47,7 @@ def measure(build, dump, output, largest=None):
             key = subprocess.check_output([*cli, 'probe', '-e', "SELECT CONCAT(p.name,'/',r.version,'/',t.name) FROM items i JOIN releases r ON r.id=i.release_id JOIN packages p ON p.id=r.package_id JOIN targets t ON t.id=i.target_id WHERE p.name='core-ci' AND r.version='2.2.1' LIMIT 1"], text=True).strip()
             publication = subprocess.check_output([*cli, 'probe', '-e', 'SELECT MAX(id) FROM publications'], text=True).strip()
             certificate = x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-            subprocess.run(['node', str(Path(__file__).parent / 'dashboard/browser.mjs'), fx.app, str(fx.work / 'chrome'), str(output), key, publication, str(wave), base64.b64encode(hashlib.sha256(certificate).digest()).decode(), 'measure'], check=True, timeout=18)
+            subprocess.run(['node', str(Path(__file__).parent / 'dashboard/browser.mjs'), fx.app, str(fx.work / 'chrome'), str(output), key, publication, str(wave), base64.b64encode(hashlib.sha256(certificate).digest()).decode(), 'measure'], check=True, timeout=75)
             (output / 'transport-measurements.json').write_text(json.dumps(report, indent=2) + '\n')
             print(json.dumps(report))
 

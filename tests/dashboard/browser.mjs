@@ -33,7 +33,10 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
             if (tab && message.method==="Network.loadingFinished") { const r=tab.requests.get(p.requestId); if (r) { r.bytes=p.encodedDataLength; r.finished=true; } }
             if (tab && message.method==="Network.dataReceived") { const r=tab.requests.get(p.requestId); if (r) { r.decodedBytes+=p.dataLength; if (r.url.endsWith("/events")) { r.bytes+=p.encodedDataLength; } } }
             if (tab && message.method==="Network.eventSourceMessageReceived" && p.eventName==="snapshot") { tab.snapshotBytes=Buffer.byteLength(p.data); tab.snapshotJSON=p.data; }
-            if (tab && message.method==="Fetch.requestPaused") { tab.paused=p.requestId; }
+            if (tab && message.method==="Fetch.requestPaused") {
+                tab.paused=p.requestId;
+                if (p.request.url.endsWith('/api/restore')) { tab.submitted=JSON.parse(p.request.postData).target; }
+            }
             if (message.method==="Runtime.exceptionThrown") { report.errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); }
         }
     }
@@ -188,6 +191,115 @@ async function capture(tab,name,viewport=false) {
     const {data}=await command('Page.captureScreenshot',{format:'png',...options},tab.sid);
     await writeFile(join(screenshots,name+'.png'),Buffer.from(data,'base64'));
 }
+async function touchChecks() {
+    const tab=await open('#/repository/owner%2Fa',390,true);
+    await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2},tab.sid);
+    const tap=async selector=>{
+        const point=await evaluate(tab,`(()=>{
+            const el=document.querySelector(${JSON.stringify(selector)});
+            el.scrollIntoView({block:"center"});
+            const r=el.getBoundingClientRect();
+            return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height};
+        })()`);
+        assert(point.width>=44 && point.height>=44,selector+' '+JSON.stringify(point));
+        await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]},tab.sid);
+        await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]},tab.sid);
+        await delay(110);
+    };
+    await waitFor(tab,'$("supported").checked && document.querySelectorAll(".matrix .cell").length===2');
+    await tap('#legend label');
+    await waitFor(tab,'!$("supported").checked && document.querySelectorAll(".matrix .unsupported").length===78');
+    assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth && document.querySelector(".matrix tbody a").innerText==="2.0.0"'));
+    await capture(tab,'expanded-matrix',true);
+    await tap('.matrix .published');
+    await waitFor(tab,'route.page==="build" && !loading && route.parts[1]==="2.0.0"');
+    await tap('#crumb a[href^="#/repository/"]');
+    await waitFor(tab,'route.page==="repository" && !loading');
+    await tap('.logo');
+    await waitFor(tab,'route.page==="" && !loading');
+    await tap('.repository-summary button');
+    await waitFor(tab,'document.querySelector(".version-summary a")');
+    await command('Emulation.setEmulatedMedia',{features:[{name:"prefers-color-scheme",value:"dark"}]},tab.sid);
+    for (const [page,hash] of makeRoutes()) {
+        await route(tab,page==='build' ? hash+'/try/3' : hash);
+        assert(await evaluate(tab,'matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.scrollWidth<=innerWidth'));
+        if (page==='build') {
+            assert.equal(await evaluate(tab,'getComputedStyle(document.querySelector(".try-result .failed")).color'),'rgb(255, 132, 137)');
+        }
+        await evaluate(tab,'window.scrollTo(0,0)');
+        await capture(tab,'dark-'+page,true);
+    }
+    await route(tab,'#/wave/'+waveId);
+    assert(await evaluate(tab,'document.querySelectorAll(".cause-tree ul ul ul ul ul .node").length && $("content").innerText.includes("Same shared work") && $("content").innerText.includes("Refresh via")'));
+    await tap('#first');
+    await waitFor(tab,'Timeline.playback()');
+    await tap('#fwd');
+    await tap('#back');
+    await tap('#play');
+    await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
+    report.emulatedTouch=['matrix filter','version order','cell','parent','overview','expansion','wave controls'];
+}
+// Enlarge a private browser projection only. Never submit actions with these synthetic identities.
+async function scaleChecks() {
+    const tab=await open('#/',320,true);
+    await evaluate(tab,`(()=>{
+        events.close();
+        const build=pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)});
+        const originals=snapshot.tries.filter(t=>t.item_id===build.item_id);
+        for (const t of originals) { t.number+=300; }
+        for (let i=1;i<=300;i++) {
+            snapshot.tries.push({...originals[0],number:i,id:10000+i,document_id:10000+i,waves:[],outcome:"failed"});
+            snapshot.waves[10000+i]={...Object.values(snapshot.waves)[0],id:10000+i,attempts:[],items:[],running:false};
+        }
+        const t=rowStore.tables;
+        const repo=t.repositories.values().find(r=>r.name===build.repo);
+        for (let i=1;i<=60;i++) {
+            t.repositories.set(10000+i,{...repo,id:10000+i,name:"research/build-tools-"+i,declaration:{title:"Distribution integration "+i}});
+        }
+        pageHistory=rowStore.history(snapshot);
+        for (const b of pageHistory.builds.filter(b=>["e","f"].includes(b.package) && b.target==="t1")) {
+            b.stage="failed";
+            b.reason="Package verification failed in the distribution-specific integration tests. ".repeat(10);
+            b.attention=true;
+            b.actions=["acknowledge","retry"];
+        }
+        render();
+    })()`);
+    assert(await evaluate(tab,'$("history").querySelectorAll("tbody tr").length>300 && document.querySelectorAll(".repository-summary").length>60 && $("attRows").querySelectorAll(".failure-group").length>=2 && $("attention").offsetTop<$("content-section").offsetTop'));
+    await click(tab,'.failure summary');
+    assert(await evaluate(tab,'document.querySelector(".failure details").open && document.querySelector(".failure p").innerText.length>500'));
+    await click(tab,'.failure summary');
+    await capture(tab,'long-reasons',true);
+    await route(tab,'#/build/'+buildId);
+    await waitFor(tab,'document.querySelector(".try-tabs select")?.options.length===305');
+    await route(tab,'#/build/'+buildId+'/try/303');
+    assert(await evaluate(tab,'$("hlRest").textContent.includes("Published") && document.querySelector(".try-result .failed") && document.querySelector(".try-tabs select").selectedIndex===302 && document.querySelector(".try-result").getBoundingClientRect().bottom<innerHeight'));
+    await capture(tab,'hundreds-of-tries',true);
+    await evaluate(tab,`(()=>{
+        const repo=rowStore.tables.repositories.values().find(r=>r.name==="owner/e");
+        repo.name="distribution-engineering/continuous-integration-for-embedded-platforms";
+        for (const t of rowStore.tables.targets.values()) {
+            t.environment.distribution=t.id%2 ? "firmware" : "stable-linux";
+            t.environment.release=String(20+t.id%6);
+            t.environment.arch="aarch64-cortex-a53-"+t.id;
+        }
+        pageHistory=rowStore.history(snapshot);
+    })()`);
+    await route(tab,'#/repository/distribution-engineering%2Fcontinuous-integration-for-embedded-platforms');
+    await click(tab,'#legend label');
+    for (const width of [320,390,600,601,760,761,768,900,901,1100,1440]) {
+        await command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:false},tab.sid);
+        await delay(80);
+        assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth && document.querySelectorAll(".matrix .cell").length===40 && document.querySelectorAll(".matrix th.group").length>=3'),'long target matrix at '+width);
+    }
+    await command('Emulation.setDeviceMetricsOverride',{width:390,height:820,deviceScaleFactor:1,mobile:false},tab.sid);
+    await evaluate(tab,'window.scrollTo(0,0)');
+    tab.width=390;
+    await delay(80);
+    await capture(tab,'long-matrix',true);
+    await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
+    report.syntheticScale={extraWaves:300,extraRepositories:60,tries:305,distributions:2,targets:40};
+}
 async function operatorChecks(tab) {
     const check=async(expression,message)=>assert(await evaluate(tab,expression),message+'\n'+await evaluate(tab,'document.querySelector("main").innerText.slice(0,900)'));
     const resize=async width=>{
@@ -225,6 +337,7 @@ async function operatorChecks(tab) {
     await capture(tab,'paused-failure');
     await resize(390);
     await capture(tab,'paused-failure-mobile');
+    await check('$("running").innerText.includes("blocked") && $("running").innerText.includes("Awaiting runner") && !$("running").innerText.includes("executing")', 'blocked waves and writer wait are not executing');
     await check('document.querySelector("#attRows .pri").getBoundingClientRect().top<innerHeight','root intervention visible on mobile');
     await click(tab,'#acts button');
     await waitFor(tab,'!snapshot.paused && $("toast").innerText.includes("accepted")');
@@ -255,10 +368,10 @@ async function operatorChecks(tab) {
     await evaluate(tab,'$("admit-tag").value="v6.2.1"; $("admit-tag").dispatchEvent(new Event("input"))');
     await route(tab,'#/repository/owner%2Fe');
     await check('!$("admit-tag").value && document.querySelector("#acts button").disabled && $("legend").offsetTop<$("content").offsetTop','repository-specific tag and legend');
-    for (const width of [390,560,768,890,1024,1440]) {
+    for (const width of [320,360,390,560,600,601,760,761,768,890,900,901,1024,1440]) {
         await resize(width);
         await check('Math.abs($("admit-tag").getBoundingClientRect().top-document.querySelector("#acts button").getBoundingClientRect().top)<20', 'tag and admission stay together at '+width);
-        await check('document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll(".matrix .cell")].every(e=>e.getBoundingClientRect().width>=(innerWidth<=900?32:18))','matrix sizes '+width);
+        await check('document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll(".matrix .cell")].every(e=>e.getBoundingClientRect().width>=(innerWidth<=900?44:18))','matrix sizes '+width);
     }
     await route(tab,'#/build/'+buildId+'/try/3');
     await check('$("hlRest").innerText.includes("Current build · Published") && $("content").innerText.includes("Historical try 3") && document.querySelector(".try-result .failed").innerText==="Failed" && !document.querySelector("#acts button")','selected failure separate from current success');
@@ -294,12 +407,46 @@ async function operatorChecks(tab) {
     await capture(tab,'playback');
     await seek(a.completed_at);
     await check(`![...document.querySelectorAll(".lane")].some(n=>n.dataset.key==${a.id})`,'runner removed at completion');
+    const bounds=await evaluate(tab,`(()=>{
+        const w=snapshot.waves[route.parts[0]];
+        const phases=w.attempts.map(id=>pageHistory.attempts.get(id));
+        return {start:w.at,end:w.last,phases:phases.map(a=>[a.id,a.dispatched_at,a.claimed_at,a.completed_at,a.outcome,a.kind]),
+            retries:pageHistory.waves.filter(r=>w.attempts.includes(r.repeated_attempt_id)).map(r=>[r.id,r.at])};
+    })()`);
+    const instants=[...new Set([bounds.start,bounds.end,...bounds.phases.flatMap(([,d,c,e])=>[d-1,d,c-1,c,e-1,e])])].filter(t=>t>=bounds.start && t<=bounds.end).sort((a,b)=>a-b);
+    for (const t of instants) {
+        await seek(t);
+        const facts=await evaluate(tab,`({
+            time:Timeline.time(),playback:Timeline.playback(),summary:$("hlRest").textContent,
+            jobs:[...document.querySelectorAll(".lane")].map(e=>[+e.dataset.key,e.innerText]),
+            writers:[...document.querySelectorAll(".node.pub")].map(n=>[+n.dataset.writer,n.innerText]),
+            retries:[...document.querySelectorAll(".node.retry a")].map(n=>n.hash)
+        })`);
+        assert.equal(facts.playback,t<bounds.end);
+        if (facts.playback) { assert.equal(facts.time,t); }
+        assert.equal(facts.summary.includes("Settled"),t===bounds.end);
+        for (const [id,start,claim,end,outcome,kind] of bounds.phases) {
+            const job=facts.jobs.find(([key])=>key===id);
+            assert.equal(!!job,start<=t && t<end,'slot membership '+id+' at '+t);
+            if (job) { assert(job[1].includes(claim==null || t<claim ? "Waiting for a GitHub runner" : kind==="build" ? "Building" : "Publishing")); }
+            if (kind==="publish") {
+                const node=facts.writers.find(([key])=>key===id);
+                assert.equal(!!node,start<=t,'publication visibility '+id+' at '+t);
+                if (node) { assert.equal(node[1].includes('Published'),end<=t && outcome==='published'); }
+            }
+        }
+        for (const [id,at] of bounds.retries) { assert.equal(facts.retries.includes('#/wave/'+id),!facts.playback || at<=t); }
+    }
+    assert(bounds.retries.length && bounds.phases.some(([,start,claim,end,,kind])=>kind==='publish' && start<claim && claim<end));
+    await check('$("clock").textContent.includes("Wave end") && Timeline.time()>snapshot.waves[route.parts[0]].last', 'settled lifetime and present have different clocks');
+    report.boundaries={instants:instants.length,tries:bounds.phases.length,retries:bounds.retries.length};
     await route(tab,'#/publication/'+publicationId);
     await check('$("content-title").innerText==="Planned builds" && $("content").innerText.includes("Planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
     await check(`(()=>{const rows=[...$("history").querySelectorAll("tbody tr")]; const times=rows.map(r=>r.lastChild.firstChild.title); return rows[1].innerText.includes("Restore") && rows[2].innerText.includes("Publication") && times.every((t,i)=>!i||t<=times[i-1]) && !$("history").innerText.includes("Open to view");})()`,'publication and restore interleaving');
     const available=await evaluate(tab,'$("hlRest").querySelector("a").hash');
     await route(tab,available);
     await check('$("hlRest").innerText.includes("Currently available") && $("content-title").textContent==="Publication results" && $("content").querySelector(".published") && !$("content").innerText.includes("Planned")','successfully served contents of the restored publication');
+    await check('$("content").querySelector("caption").textContent.includes("Current feed") && $("hlRest").textContent.includes("restored by wave")', 'operation and restored whole feed have different scope');
     await capture(tab,'current-publication');
     await route(tab,'#/publication/'+publicationId);
     await click(tab,'#restore summary');
@@ -314,12 +461,26 @@ async function operatorChecks(tab) {
     await click(tab,'#confirm button[value="cancel"]');
     assert(![...tab.requests.values()].some(r=>r.url.endsWith('/api/restore')));
     await intercept('restore');
-    await click(tab,'#restore-actions button'); await click(tab,'#confirm button[value="restore"]');
+    const confirmed=await evaluate(tab,'rowStore.tables.rollback_points.get(+$("restore-point").value).name');
+    await click(tab,'#restore-actions button');
+    await evaluate(tab,'$("restore-point").selectedIndex=0; render()');
+    await check('$("confirm").open && !$("scope").innerText.includes($("restore-point").selectedOptions[0].text) && $("scope").innerText.includes("paused")','live re-render must keep the original confirmed scope');
+    await click(tab,'#confirm button[value="restore"]');
     await intercepted();
+    assert.equal(tab.submitted,confirmed,'confirmed point replaced while dialog was open');
     await command('Fetch.fulfillRequest',{requestId:tab.paused,responseCode:409,body:Buffer.from(JSON.stringify({message:'rotation in progress'})).toString('base64')},tab.sid);
     await command('Fetch.disable',{},tab.sid);
     await waitFor(tab,'$("toast").innerText.includes("rotation in progress")');
     await check('$("toast").getBoundingClientRect().bottom<=innerHeight && $("toast").getBoundingClientRect().top>=0','restore rejection in viewport');
+    await click(tab,'#toast button');
+    await intercept('restore');
+    await click(tab,'#restore-actions button');
+    await click(tab,'#confirm button[value="restore"]');
+    await intercepted();
+    await command('Fetch.failRequest',{requestId:tab.paused,errorReason:'ConnectionClosed'},tab.sid);
+    await command('Fetch.disable',{},tab.sid);
+    await waitFor(tab,'$("toast").innerText.includes("Outcome unknown")');
+    await capture(tab,'restore-unknown',true);
     await click(tab,'#toast button');
     await command('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
@@ -332,7 +493,7 @@ async function operatorChecks(tab) {
     await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'$("connection").innerText==="Live" && !document.querySelector(".live.stale")');
-    report.operatorChecks=['attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
+    report.operatorChecks=['restore confirmed target across re-render and unknown outcome','wave dispatch, claim, execution, writer completion, settlement and retry boundaries','attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
 }
 const [pkg,version,target]=buildId.split("/");
 let repository;
@@ -419,7 +580,7 @@ try {
         assert(await evaluate(controller,`document.querySelector('[role="tab"][aria-selected="true"]').textContent.startsWith("Try 2")`));
         report.tryTabs='Native click and ArrowRight name and select the corresponding try';
     }
-    if (mode!=="measure") { await trackCheck(controller); await operatorChecks(controller); }
+    if (mode!=="measure") { await trackCheck(controller); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
     const cached=await open('#/wave/'+waveId,1440);
     await delay(100);
     const waveRequests=[...cached.requests.values()].filter(r=>r.url.endsWith('/api/waves/'+waveId));
@@ -428,6 +589,23 @@ try {
     await command('Target.closeTarget',{targetId:cached.targetId}); tabs.delete(cached.sid);
     if (mode==="measure") {
         assert(await evaluate(controller,'snapshot.publication_ids.length>200 && $("history").querySelectorAll("tr").length>=snapshot.publication_ids.length && !$("history").textContent.includes("Open to view")'));
+        report.retained=await evaluate(controller,'({repositories:pageHistory.repositories.length,versions:pageHistory.releases.length,targets:pageHistory.targets.length,items:pageHistory.items.size,attempts:snapshot.tries.length,waves:pageHistory.waves.length,publications:snapshot.publication_ids.length})');
+        for (const width of [390,768,1440]) {
+            controller.width=width;
+            await command('Emulation.setDeviceMetricsOverride',{width,height:840,deviceScaleFactor:1,mobile:false},controller.sid);
+            for (const [page,hash] of routes) {
+                await route(controller,hash);
+                await waitFor(controller,'!loading && !loadError');
+                assert(await evaluate(controller,'document.documentElement.scrollWidth<=innerWidth'),page+' overflows retained data at '+width);
+                await capture(controller,'retained-'+page+'-'+width,true);
+            }
+        }
+        const retirement=await evaluate(controller,'pageHistory.publications.find(p=>p.status==="active" && !p.plan.length)?.id');
+        if (retirement) {
+            await route(controller,'#/publication/'+retirement);
+            assert(await evaluate(controller,'document.querySelector("#content caption").innerText.includes("planned retirement")'));
+            report.localRetirementPlan=retirement;
+        }
         report.matrixClicks=[];
         for (const width of [390,768,1440]) {
             await command('Emulation.setDeviceMetricsOverride',{width,height:700,deviceScaleFactor:1,mobile:false},controller.sid);

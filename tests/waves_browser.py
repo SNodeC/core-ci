@@ -71,7 +71,10 @@ def check(build, screenshots):
                                            artifact_digest='a' * 64, inventory=native_inventory(fx, values)).status == 200
                         fx.runs[run].update(status='completed', conclusion='success')
                     else:
-                        assert fx.callback(values, 'report', **publication_fields(fx, values, run)).status == 200
+                        fx.advance(2)
+                        report = publication_fields(fx, values, run)
+                        fx.advance(4)
+                        assert fx.callback(values, 'report', **report).status == 200
                         fx.runs[run].update(status='completed', conclusion='success')
                     fx.advance(5)
                 except queue.Empty:
