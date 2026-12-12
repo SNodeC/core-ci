@@ -299,7 +299,7 @@ function matrix(parent,builds) {
         });
         syncRows(grid.tBodies[0],versions,r=>r,()=>element("tr"),(tr,release)=>{
             syncRows(tr,[null,...chunk],t=>t?.id || "version",()=>element("td"),(td,t)=>{
-                if (!t) { fields(td,[{text:release,href:url("release",...release.split("/"))}]); }
+                if (!t) { fields(td,[{text:release.split("/")[1],href:url("release",...release.split("/"))}]); }
                 else {
                     const b=builds.find(b=>b.release===release && b.target_id===t.id);
                     if (b) {
