@@ -1,0 +1,35 @@
+{
+  "production_source": "dbc242b8e00d091ed24ac144f615a9747afaf7da",
+  "checkout": "/home/voc/projects/snodec/core-ci",
+  "branch": "waves-history",
+  "compiler": "c++ (Debian 16.2.0-8) 16.2.0",
+  "configurations": {
+    "release": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+      "CMAKE_CXX_FLAGS": "",
+      "snodec_DIR": "/usr/local/lib/cmake/snodec",
+      "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+      "build_path": "/home/voc/projects/snodec/build/codex/core-ci/waves-history-installed",
+      "binary_sha256": "a4132b0d6a93e35ed4edf7fffac3ceada5b47e84e55adb3aebbd8a4caffc1ee7"
+    },
+    "sanitized": {
+      "CMAKE_BUILD_TYPE": "Debug",
+      "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+      "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+      "snodec_DIR": "/usr/local/lib/cmake/snodec",
+      "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+      "build_path": "/home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized",
+      "binary_sha256": "968d13ebafe3d640b5e7ba7ea07b3a8dd5610feefe788615133a84333dc69fa3"
+    }
+  },
+  "asset_delivery": "Dashboard assets are served directly from the canonical source tree; no C++ source changed in this UI pass.",
+  "test_revision": "d34faeff5ff6587a8d39c8ec933ad55c24f4ddcf",
+  "assets": {
+    "app/dashboard/rows.js": "5e52517015d6ce91e7ee4c92c089d654be62e1bc749ace51aa2f2ff72f6bf8be",
+    "app/dashboard/style.css": "a8c5cad56fe393bc8ff63bb28b6d99ae503e7b8c781fb797f0bbc13906f96e0f",
+    "app/dashboard/timeline.js": "1229f9e179445746beea937ce1b6a43cdeadfe443e510728cd07087246297d73",
+    "app/dashboard/index.html": "f35c17690027eb9128709e3540f1ccf05e50c1cf021ff07d7e34ac88f6f742b6",
+    "app/dashboard/app.js": "75deabf8360693caa4d350b2b0f5fac967f312f98e842335ac170547715a04ea"
+  }
+}

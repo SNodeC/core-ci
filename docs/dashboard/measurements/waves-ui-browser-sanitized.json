@@ -1,0 +1,1668 @@
+{
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 4356
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "cache": [
+    {
+      "url": "https://localhost:46459/api/waves/7",
+      "bytes": 0,
+      "decodedBytes": 33796,
+      "cached": true,
+      "headers": {
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "Content-Encoding": "gzip",
+        "ETag": "\"2f440801a1d3b6e38d4fdcb410fb5eda27f13ae2df954880fe7ddbb55de09d84\"",
+        "Content-Length": "4025",
+        "Date": "Sat, 12 Dec 2026 18:46:46 GMT",
+        "Content-Type": "application/json",
+        "Vary": "Accept-Encoding",
+        "X-Powered-By": "SNode.C"
+      },
+      "encoding": "gzip",
+      "finished": true
+    }
+  ],
+  "layout": [
+    {
+      "page": "overview",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 18,
+      "shrank": 6
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 13,
+      "shrank": 6
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 13,
+      "shrank": 6
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 13,
+      "shrank": 6
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 10,
+      "shrank": 7
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 5,
+      "shrank": 5
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 13,
+      "shrank": 11
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 13,
+      "shrank": 6
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 10,
+      "shrank": 3
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 5,
+      "shrank": 4
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 11,
+      "shrank": 8
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 5,
+      "shrank": 5
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 12,
+      "shrank": 8
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 12,
+      "shrank": 6
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 11,
+      "shrank": 4
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 2,
+      "shrank": 1
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 7,
+      "shrank": 10
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 74,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 5,
+      "shrank": 5
+    }
+  ],
+  "appearance": [
+    {
+      "page": "overview",
+      "width": 390,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 48.6875,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 64.53125,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 530.84375,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "action": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "400",
+          "line": "17.4px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 24
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 48.6875,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 64.53125,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 807.34375,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "primaryAction": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(37, 125, 224)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(37, 125, 224)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 24
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 48.6875,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 64.53125,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 3185.90625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 48.6875,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.1875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 842.609375,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "action": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "400",
+          "line": "17.4px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 24
+        },
+        "tryTab": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "7px 12px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "6px",
+          "height": 50.78125,
+          "x": 37
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 48.6875,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 64.53125,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 1002.203125,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "track": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "5px",
+          "height": 38,
+          "x": 37
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.1875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 97.234375,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "restoreAction": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(217, 54, 62)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(217, 54, 62)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 240.859375
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 41.6875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 245.390625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "action": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "400",
+          "line": "17.4px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 591.671875
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 41.6875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 362.25,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "primaryAction": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(37, 125, 224)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(37, 125, 224)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 24
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 41.6875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 1364.40625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.1875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 590.890625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "action": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "400",
+          "line": "17.4px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 24
+        },
+        "tryTab": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "7px 12px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "6px",
+          "height": 50.78125,
+          "x": 37
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 41.6875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 530.390625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "track": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "5px",
+          "height": 38,
+          "x": 236.5
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "18px",
+          "weight": "600",
+          "line": "22.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 22.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.1875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 71.390625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "restoreAction": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(217, 54, 62)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(217, 54, 62)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 24
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "26px",
+          "weight": "600",
+          "line": "32.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 32.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 18.84375,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 245.390625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "action": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "400",
+          "line": "17.4px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 1263.671875
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "26px",
+          "weight": "600",
+          "line": "32.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 32.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 18.84375,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 221.015625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "primaryAction": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(37, 125, 224)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(37, 125, 224)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 1277.046875
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "26px",
+          "weight": "600",
+          "line": "32.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 32.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 18.84375,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 1364.40625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "26px",
+          "weight": "600",
+          "line": "32.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 32.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.1875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 532.109375,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "action": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "400",
+          "line": "17.4px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 1059.890625
+        },
+        "tryTab": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "7px 12px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "6px",
+          "height": 50.78125,
+          "x": 37
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "26px",
+          "weight": "600",
+          "line": "32.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 32.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 18.84375,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 530.390625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "track": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "5px",
+          "height": 38,
+          "x": 236.5
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "values": {
+        "header": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px 24px",
+          "border": "",
+          "borderRadius": "0px",
+          "height": 44,
+          "x": 0
+        },
+        "headline": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "26px",
+          "weight": "600",
+          "line": "32.5px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "0px none rgb(20, 23, 26)",
+          "borderRadius": "0px",
+          "height": 32.5,
+          "x": 24
+        },
+        "measures": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "0px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.1875,
+          "x": 24
+        },
+        "panel": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "13px",
+          "weight": "400",
+          "line": "18.85px",
+          "color": "rgb(20, 23, 26)",
+          "padding": "0px",
+          "border": "1px solid rgb(227, 230, 233)",
+          "borderRadius": "8px",
+          "height": 71.390625,
+          "x": 24
+        },
+        "sectionTitle": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(93, 102, 112)",
+          "padding": "9px 12px 5px",
+          "border": "0px none rgb(93, 102, 112)",
+          "borderRadius": "0px",
+          "height": 31.390625,
+          "x": 25
+        },
+        "restoreAction": {
+          "font": "Geist, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+          "size": "12px",
+          "weight": "600",
+          "line": "17.4px",
+          "color": "rgb(217, 54, 62)",
+          "padding": "0px 10px",
+          "border": "1px solid rgb(217, 54, 62)",
+          "borderRadius": "5px",
+          "height": 28,
+          "x": 1300.09375
+        }
+      }
+    }
+  ],
+  "errors": [],
+  "scrollPrecision": {
+    "requested": 100.25,
+    "scrollTo": 100,
+    "scrollBy": 100,
+    "element": 100
+  },
+  "firstLoad": {
+    "rawFrameBytes": 175718,
+    "gzipFrameBytes": 12801,
+    "rawSnapshotBytes": 175653,
+    "gzipSnapshotBytes": 12768,
+    "compressedSnapshotBytes": 0,
+    "encoding": "gzip",
+    "allResources": {
+      "decodedBodyBytes": 316712,
+      "transferredBytes": 142101
+    }
+  },
+  "historicalRetry": {
+    "try": 4,
+    "frozenInputs": 4
+  },
+  "tryTabs": "Native click and ArrowRight name and select the corresponding try",
+  "playback": "Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds",
+  "cycles": 6
+}

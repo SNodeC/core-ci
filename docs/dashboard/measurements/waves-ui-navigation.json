@@ -1,0 +1,99 @@
+{
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 524671
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "cache": [
+    {
+      "url": "https://localhost:50111/api/waves/1",
+      "bytes": 0,
+      "decodedBytes": 3665665,
+      "cached": true,
+      "headers": {
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "Content-Encoding": "gzip",
+        "ETag": "\"4668ae01db8ce9ffca2d28eb5e34de999a317bebdeef331fe69fb5154262857c\"",
+        "Content-Length": "524338",
+        "Date": "Sat, 12 Dec 2026 18:49:22 GMT",
+        "Content-Type": "application/json",
+        "Vary": "Accept-Encoding",
+        "X-Powered-By": "SNode.C"
+      },
+      "encoding": "gzip",
+      "finished": true
+    }
+  ],
+  "layout": [],
+  "appearance": [],
+  "errors": [],
+  "scrollPrecision": {
+    "requested": 100.25,
+    "scrollTo": 100,
+    "scrollBy": 100,
+    "element": 100
+  },
+  "firstLoad": {
+    "rawFrameBytes": 2298509,
+    "gzipFrameBytes": 363671,
+    "rawSnapshotBytes": 2298446,
+    "gzipSnapshotBytes": 363606,
+    "compressedSnapshotBytes": 363680,
+    "encoding": "gzip",
+    "allResources": {
+      "decodedBodyBytes": 2439656,
+      "transferredBytes": 505781
+    }
+  },
+  "matrixClicks": [
+    {
+      "width": 390,
+      "afterLoad": true,
+      "afterExpansion": true
+    },
+    {
+      "width": 768,
+      "afterLoad": true,
+      "afterExpansion": true
+    },
+    {
+      "width": 1440,
+      "afterLoad": true,
+      "afterExpansion": true
+    }
+  ],
+  "reload": {
+    "rawFrameBytes": 2298509,
+    "gzipFrameBytes": 363672,
+    "rawSnapshotBytes": 2298446,
+    "gzipSnapshotBytes": 363608,
+    "observedStreamBytes": 343833
+  }
+}
