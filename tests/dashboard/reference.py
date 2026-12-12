@@ -1,4 +1,4 @@
-"""Render the owner's unchanged six-page HTML with the dashboard's local font."""
+"""Render the six-page reference with the dashboard's local font."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
@@ -9,7 +9,7 @@ import threading
 root = Path(__file__).resolve().parents[2]
 reference = (root / 'docs/dashboard/entity-pages-reference.html').read_text()
 # These are test-rendering substitutions only: omit the mockup toolbar and resolve
-# the reference's Geist face locally. The committed owner reference is unchanged.
+# the reference's Geist face locally. The rendering substitutions do not ship.
 reference = re.sub(r'<link[^>]+(?:fonts.googleapis|fonts.gstatic)[^>]+>', '', reference)
 reference = reference.replace('</head>', '<style>@font-face{font-family:Geist;src:url(/geist.woff2);font-weight:100 900}.mock{display:none!important}</style></head>')
 
