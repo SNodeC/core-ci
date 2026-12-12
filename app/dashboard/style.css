@@ -69,7 +69,6 @@ a:hover { text-decoration: underline; }
 .crumb>span+span::before { content: " › "; }
 #hlRest>span+span::before { content: " · "; color: var(--mute); }
 .sp { flex: 1; }
-.head:has(#admission:not([hidden])) h1 { flex-basis: 270px; }
 .head { padding-block: 16px 4px; gap: 10px 16px; }
 h1 {
     flex: 1 1 420px;
