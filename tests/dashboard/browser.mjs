@@ -185,6 +185,86 @@ async function trackCheck(tab) {
     assert(await evaluate(tab,'!Timeline.playback()'));
     report.playback='Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds';
 }
+async function eventNavigation() {
+    const tab=await open('#/wave/'+waveId,768,true);
+    const key=async(key,code)=>{
+        for (const type of ['keyDown','keyUp']) { await command('Input.dispatchKeyEvent',{type,key,windowsVirtualKeyCode:code},tab.sid); }
+    };
+    // A pending dependent changes state between real job timestamps in this isolated tab.
+    const expected=await evaluate(tab,`(()=>{
+        const w=snapshot.waves[route.parts[0]], tables=rowStore.tables;
+        const attempts=w.attempts.map(id=>pageHistory.attempts.get(id));
+        const first=attempts.find(a=>a.kind==="build" && a.completed_at-a.claimed_at>=7);
+        const item=pageHistory.builds.find(b=>b.package==='g' && b.target==='t1').item_id;
+        w.items.push(item);
+        const start=first.claimed_at, changed=[];
+        for (const [offset,disposition] of [[1,"blocked"],[3,"waiting"],[4,"queued"]]) {
+            const id=100000+offset;
+            tables.item_state_changes.set(id,{id,item_id:item,at:start+offset,attempt_id:null,state:"enrolled",disposition,reason:"Waiting for a prerequisite"});
+            changed.push(id);
+        }
+        tables.state_acknowledgements.set(changed[0],{acknowledged_at:start+2,acknowledged_by:"operator"});
+        const producer=first.id, later=w.last+20;
+        snapshot.waves[9001]={id:9001,kind:"retry",at:start+3,repeated_attempt_id:producer,attempts:[],items:[],running:false};
+        snapshot.waves[9002]={...snapshot.waves[9001],id:9002,at:later};
+        snapshot.waves[9003]={...snapshot.waves[9001],id:9003,at:start+5,repeated_attempt_id:999999};
+        w.state_changes.push(...changed);
+        pageHistory=rowStore.history(snapshot);
+        render();
+        const marks=[w.at,w.last,...attempts.flatMap(a=>[a.dispatched_at,a.claimed_at,a.completed_at]),
+            ...w.state_changes.map(id=>tables.item_state_changes.get(id).at),start+2,
+            ...[...tables.writer_state_changes.values()].filter(c=>c.event_id===w.id || w.attempts.includes(c.attempt_id)).map(c=>c.at),
+            ...[...tables.availability_changes.values()].filter(c=>w.attempts.includes(c.attempt_id)).map(c=>c.at)];
+        return {start,changed,marks: [...new Set(marks.filter(t=>t!=null && t>=w.at && t<=w.last))].sort((a,b)=>a-b),
+            jobs:attempts.map(a=>[a.id,a.dispatched_at,a.claimed_at,a.completed_at])};
+    })()`);
+    const {start,marks,jobs}=expected;
+    assert(!marks.includes(start+5) && marks.includes(start+1) && marks.includes(start+2));
+    const verify=async t=>{
+        const state=await evaluate(tab,`({
+            time:Timeline.time(), playback:Timeline.playback(),address:+new URL(location.href).searchParams.get("t"),
+            clock:$("tl-time").valueAsNumber===Date.parse(localDate(Timeline.time())+"Z") && $("clock").innerText.includes(localStamp(Timeline.time())),
+            cursor:Number($("tcur").getAttribute("x1")),summary:$("hlRest").textContent,
+            nodes:[...document.querySelectorAll(".node.retry a")].map(a=>a.hash),
+            slots:[...document.querySelectorAll("#lanes .lane")].map(n=>+n.dataset.key),
+            counts:Object.fromEntries([...$("kpi").children].map(n=>[n.dataset.measure,+n.lastChild.innerText]))
+        })`);
+        assert(state.playback && state.clock && state.cursor>=0 && state.cursor<=1000,JSON.stringify(state));
+        assert.equal(state.time,t); assert.equal(state.address,t);
+        assert.equal(state.nodes.includes("#/wave/9001"),t>=start+3);
+        assert(!state.nodes.includes("#/wave/9002") && !state.nodes.includes("#/wave/9003"));
+        assert.deepEqual(state.slots,jobs.filter(([,a,,b])=>a<=t && t<b).map(([id])=>id));
+        if (t>=start && t<=start+4) {
+            assert.equal(state.counts.Blocked||0,Number(t===start+1 || t===start+2));
+            assert.equal(state.summary.includes("acknowledged"),t===start+2);
+            assert.equal(state.counts.Waiting||0,Number(t===start+3));
+        }
+    };
+    await click(tab,'#first');
+    await key('+',187);
+    await verify(marks[0]);
+    const pt=await evaluate(tab,'(()=>{const r=$("tsvg").getBoundingClientRect();return {x:r.x+22,y:r.y+12};})()');
+    await command("Input.dispatchMouseEvent",{type:"mouseWheel",...pt,deltaX:90,deltaY:0},tab.sid);
+    await waitFor(tab,'Number(new URL(location.href).searchParams.get("range").split(",")[0])>snapshot.waves[route.parts[0]].at');
+    for (const direction of [1,-1]) {
+        const times=direction>0 ? marks : marks.toReversed();
+        if (direction<0) { await verify(times[0]); }
+        for (const t of times.slice(1)) {
+            await click(tab,direction>0 ? '#fwd' : '#back');
+            await verify(t);
+        }
+    }
+    await evaluate(tab,'$("speed").value="10"; $("speed").dispatchEvent(new Event("change"));document.activeElement.blur()');
+    for (const t of marks.slice(1)) { await key("ArrowRight",39); await verify(t); }
+    await key("ArrowRight",39);
+    assert(await evaluate(tab,'!Timeline.playback() && [...document.querySelectorAll(".node.retry a")].some(a=>a.hash==="#/wave/9002")'));
+    for (const t of marks.toReversed()) { await key("ArrowLeft",37); await verify(t); }
+    await evaluate(tab,`$("tl-time").value=localDate(${start+5}); $("tl-time").dispatchEvent(new Event("change"))`);
+    await key("ArrowRight",39); await verify(marks.find(t=>t>start+5));
+    await key("ArrowLeft",37); await verify(start+4);
+    await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
+    report.eventSteps={distinct:marks.length,buttonAndKeyVisits:marks.length*4,betweenClaimAndCompletion:[1,2,3,4],scope:"one wave"};
+}
 async function capture(tab,name,viewport=false) {
     const {cssContentSize}=await command('Page.getLayoutMetrics',{},tab.sid);
     const clip={x:0,y:0,width:tab.width,height:cssContentSize.height,scale:1};
@@ -424,7 +504,7 @@ async function operatorChecks(tab) {
             writers:[...document.querySelectorAll(".node.pub")].map(n=>[+n.dataset.writer,n.innerText]),
             retries:[...document.querySelectorAll(".node.retry a")].map(n=>n.hash)
         })`);
-        assert.equal(facts.playback,t<bounds.end);
+        assert(facts.playback,'recorded end stays in playback');
         if (facts.playback) {
             assert.equal(facts.time,t);
             assert(await evaluate(tab,`$("tl-time").valueAsNumber===Date.parse(localDate(${t})+"Z")`),'exact local time control at '+t);
@@ -443,7 +523,9 @@ async function operatorChecks(tab) {
         for (const [id,at] of bounds.retries) { assert.equal(facts.retries.includes('#/wave/'+id),!facts.playback || at<=t); }
     }
     assert(bounds.retries.length && bounds.phases.some(([,start,claim,end,,kind])=>kind==='publish' && start<claim && claim<end));
-    await check('$("clock").textContent.includes("Wave end") && Timeline.time()>snapshot.waves[route.parts[0]].last', 'settled lifetime and present have different clocks');
+    await check('$("clock").textContent.includes("Wave end") && Timeline.time()===snapshot.waves[route.parts[0]].last && !document.querySelector(".node.retry")','recorded end excludes later retries');
+    await click(tab,'#fwd');
+    await check('!Timeline.playback() && document.querySelector(".node.retry") && $("clock").textContent.includes("Wave end") && Timeline.time()>snapshot.waves[route.parts[0]].last', 'settled lifetime and present have different clocks');
     report.boundaries={instants:instants.length,minuteAndNextSecond:instants.includes(minute) && instants.includes(minute+1),tries:bounds.phases.length,retries:bounds.retries.length};
     assert(report.boundaries.minuteAndNextSecond);
     await route(tab,'#/publication/'+publicationId);
@@ -586,7 +668,7 @@ try {
         assert(await evaluate(controller,`document.querySelector('[role="tab"][aria-selected="true"]').textContent.startsWith("Try 2")`));
         report.tryTabs='Native click and ArrowRight name and select the corresponding try';
     }
-    if (mode!=="measure") { await trackCheck(controller); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
+    if (mode!=="measure") { await trackCheck(controller); await eventNavigation(); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
     const cached=await open('#/wave/'+waveId,1440);
     await delay(100);
     const waveRequests=[...cached.requests.values()].filter(r=>r.url.endsWith('/api/waves/'+waveId));

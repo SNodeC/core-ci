@@ -411,13 +411,13 @@ function tries(parent,build,meta,attempt) {
 function childWaves(wave) {
     const attempts=new Set(wave.attempts), children=[];
     for (const w of pageHistory.waves.toSorted((a,b)=>a.id-b.id)) {
-        if (attempts.has(w.repeated_attempt_id) && (!Timeline.playback() || w.at!=null && w.at<=Timeline.time())) {
+        if (attempts.has(w.repeated_attempt_id)) {
             children.push(w); for (const id of w.attempts) { attempts.add(id); }
         }
     }
     return children;
 }
-function waveTree(parent,wave,retries,builds,time,members) {
+function waveTree(parent,wave,retries,builds,time,members,marks) {
     const states=Map.groupBy(builds.flatMap(b=>b.changes),c=>c.attempt_id);
     for (const b of builds.filter(b=>!b.displayTry && b.stage!=="unsupported")) {
         const last=b.changes.at(-1), pending=!Timeline.playback() && wave.running;
@@ -428,7 +428,10 @@ function waveTree(parent,wave,retries,builds,time,members) {
     const ids=new Set(members.map(t=>t.id)), groups=new Map(), owners=new Map(), publishedBy=new Map();
     for (const change of rowStore.tables.availability_changes.values()) {
         const producer=rowStore.tables.outputs.get(change.output_id)?.artifact_attempt_id;
-        if (change.at<=time && producer && change.available && change.publication_id && change.attempt_id && (!publishedBy.has(producer) || publishedBy.get(producer).id>change.id)) { publishedBy.set(producer,change); }
+        if (change.available && change.publication_id && ids.has(producer) && ids.has(change.attempt_id)) {
+            marks.push(change.at);
+            if (change.at<=time && (!publishedBy.has(producer) || publishedBy.get(producer).id>change.id)) { publishedBy.set(producer,change); }
+        }
     }
     for (const meta of members) {
         const build=pageHistory.items.get(meta.item_id);
@@ -685,10 +688,20 @@ function render() {
                 (page==="release" && b.release===parts.slice(0,2).join("/")) || (page==="build" && b===build) ||
                 (page==="wave" && wave?.items.includes(b.item_id)));
             if (pub) { own=pub.plan.map(r=>({stage:r.result==="published" ? "published" : r.result==="rejected" ? "failed" : "built"})); }
+            const retries=wave ? childWaves(wave) : [], marks=retries.map(w=>w.at);
+            let writerChange;
             if (wave) {
+                for (const c of rowStore.tables.writer_state_changes.values()) {
+                    if (c.event_id===wave.id || wave.attempts.includes(c.attempt_id)) {
+                        marks.push(c.at);
+                        if (c.at<=time && (!writerChange || c.id>writerChange.id)) { writerChange=c; }
+                    }
+                }
                 own=own.map(b=>{
                     const a=b.attempts.findLast(a=>wave.attempts.includes(a.id) && a.dispatched_at<=time);
-                    const changes=b.changes.filter(c=>wave.state_changes?.includes(c.id) && c.at<=time)
+                    const history=b.changes.filter(c=>wave.state_changes?.includes(c.id));
+                    for (const c of history) { marks.push(c.at,c.acknowledgement?.acknowledged_at); }
+                    const changes=history.filter(c=>c.at<=time)
                         .map(c=>({...c,acknowledgement:!playback || c.acknowledgement?.acknowledged_at!=null && c.acknowledgement.acknowledged_at<=time ? c.acknowledgement : null}));
                     const last=changes.at(-1), current=last && last.id===b.state_change;
                     const stage=last && last.state!=="processing" ? last.disposition || last.state : stageAt(a,time,changes);
@@ -697,7 +710,7 @@ function render() {
                         attention:playback ? ["failed","blocked","publication failed"].includes(stage) && !last?.acknowledgement : current && b.attention};
                 }).filter(b=>b.displayTry || b.changes.length || !playback && wave.running && b.pending_event_id===wave.id);
             }
-            const relevantWaves=(wave ? childWaves(wave) : pageHistory.waves.filter(w=>!page || (page==="repository" ?
+            const relevantWaves=(wave ? retries.filter(w=>!playback || w.at!=null && w.at<=time) : pageHistory.waves.filter(w=>!page || (page==="repository" ?
                 w.repositories.includes(pageHistory.repositories.find(r=>r.name===parts[0])?.id) : (page==="release" && w.release_id===release?.release_id) || w.items.some(id=>own.some(b=>b.item_id===id)))))
                 .sort((a,b)=>(!playback && Number(b.running)-Number(a.running)) || (b.at || 0)-(a.at || 0) || b.id-a.id);
             const {counts,completion,problems,supported,outstanding}=progress(own);
@@ -713,7 +726,8 @@ function render() {
             const summary=build ? "Current build · "+stateName(build.stage)+(build.current ? " · Try "+build.current.try : "") :
                 pub ? (pub.status==="active" && writer && !writer.completed_at ? stateName(stageAt(writer,time)) : stateName(pub.status))+(pub.settled_at ? " · "+timeText(pub.settled_at) : "") :
                 wave && !own.length ? "No build activity" : completion;
-            const writerStage=stageAt(lastWriter,time), risk=failedRestore || issues.length || pub?.status==="ineligible" || problems || writerStage==="failed";
+            const writerStage=writerChange && (!lastWriter || writerChange.at>(lastWriter.completed_at ?? time)) ? writerChange.state : stageAt(lastWriter,time);
+            const risk=failedRestore || issues.length || pub?.status==="ineligible" || problems || writerStage==="failed";
             const moving=running.length || active.length || pageHistory.waves.some(w=>w.restore_status==="active");
             const acknowledged=own.filter(b=>b.acknowledged).length;
             const problemsText=["failed","blocked"].filter(s=>counts.get(s)).map(s=>counts.get(s)+" "+s).join(" · ");
@@ -728,8 +742,8 @@ function render() {
                 if (playback) { status.unshift("Playback · "+clock); }
             }
             if (acknowledged) { status.push({text:(page && !build ? problemsText+" · " : "")+acknowledged+" acknowledged",className:"act"}); }
-            if (lastWriter) {
-                const id=pageHistory.directory.get(lastWriter.id).publication_id;
+            if (lastWriter || writerChange) {
+                const id=lastWriter ? pageHistory.directory.get(lastWriter.id).publication_id : pageHistory.publications.find(p=>p.document_id===writerChange.document_id)?.id;
                 status.push(id ? publicationLink(id,stateName(writerStage)+" · publication") : "Restore · "+stateName(writerStage));
             }
             if (running.length && !wave && !pub && !build) { status.push(plural(running.length,"wave")+" running"); }
@@ -749,7 +763,7 @@ function render() {
             }
             fields($("hlRest"),status);
             const warnings=issues.flatMap(p=>[publicationLink(p.id,"Publication failed")," · "+[...new Set(p.reason.trim().split("\n"))].join(" ")]);
-            if (writerStage==="failed") { warnings.push(lastWriter.reason || (lastWriter.kind==="restore" ? "Restore failed" : "Publication failed")); }
+            if (writerStage==="failed") { warnings.push(writerChange?.reason || lastWriter?.reason || (lastWriter?.kind==="restore" ? "Restore failed" : "Publication failed")); }
             if (failedRestore) { warnings.push({text:"Last restore failed · wave №"+restore.id,href:url("wave",restore.id)}); }
             fields($("writer-issue"),warnings);
 
@@ -794,7 +808,7 @@ function render() {
                 targets($("unsupported").lastChild,own.filter(b=>b.stage==="unsupported"));
             }
             else if (build) { tries($("content"),build,selected,selectedAttempt); }
-            else if (wave) { waveTree($("content"),wave,relevantWaves,own,time,attempts.map(a=>pageHistory.directory.get(a.id))); }
+            else if (wave) { waveTree($("content"),wave,relevantWaves,own,time,attempts.map(a=>pageHistory.directory.get(a.id)),marks); }
             else if (!page) { overview($("content"),own); }
             $("unsupported").hidden=page!=="release" || !counts.get("unsupported");
             $("activity").hidden=Boolean(page || !running.length);
@@ -845,7 +859,7 @@ function render() {
             });
             $("lanes-section").hidden=page ? !wave || !slots.length : false;
             writeText($("capacity"),wave ? "Runners in this wave" : "Runner lanes · "+slots.length+" of "+snapshot.capacity+" occupied · "+(snapshot.capacity-slots.length)+" available");
-            Timeline.draw();
+            Timeline.draw(marks);
         }
     }); }
 }

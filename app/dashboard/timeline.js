@@ -3,11 +3,6 @@
 // Playback belongs to a wave's lifetime. Other entities always show their current state.
 const Timeline=(()=>{
     let id=null,live=true,playing=false,cursor=0,left=0,right=1,lower=0,upper=1,steps=[],speed=1000,stamp=0,frameId;
-    function svg(tag,attributes={}) {
-        const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
-        for (const [name,value] of Object.entries(attributes)) { node.setAttribute(name,value); }
-        return node;
-    }
     function seconds(value,reference) {
         const wall=Date.parse(value+"Z")/1000, candidate=wall+new Date(reference*1000).getTimezoneOffset()*60;
         const matches=t=>Number.isFinite(t) && localDate(t)===new Date(wall*1000).toISOString().slice(0,19);
@@ -29,46 +24,49 @@ const Timeline=(()=>{
         const current=wave(), attempts=current?.attempts.map(id=>pageHistory.attempts.get(id)).filter(Boolean);
         if (current) {
             lower=current.at ?? (attempts.length ? Math.min(...attempts.map(a=>a.dispatched_at)) : current.last);
-            upper=Math.max(lower+1,current.running ? currentTime() : current.last);
-            steps=[...new Set([lower,upper,...attempts.flatMap(a=>[a.dispatched_at,a.claimed_at,a.completed_at].filter(t=>t!=null))])].sort((a,b)=>a-b);
-            if (live) { cursor=current.running ? upper : current.last; }
-            else { cursor=Math.min(cursor,upper); }
+            upper=current.running ? currentTime() : current.last;
+            cursor=live ? upper : Math.max(lower,Math.min(cursor,upper));
         }
         return attempts;
     }
-    function draw() {
+    function draw(marks) {
         const current=wave();
         $("timeline").hidden=!current;
         if (current) {
             const previous=upper, atEnd=right>=upper;
             const attempts=updateBounds();
+            if (marks) {
+                const times=[lower,current.last,...marks,...attempts.flatMap(a=>[a.dispatched_at,a.claimed_at,a.completed_at])];
+                steps=[...new Set(times.filter(t=>t!=null && lower<=t && t<=upper))].sort((a,b)=>a-b);
+            }
             if (live && atEnd) { right=upper; if (left>lower) { left+=upper-previous; } }
-            left=Math.max(lower,Math.min(left,upper-1)); right=Math.min(upper,Math.max(left+1,right));
+            left=Math.max(lower,Math.min(left,upper-1)); right=Math.max(left+1,Math.min(upper,right));
             const axis=$("tsvg"), width=1000, height=34;
             axis.setAttribute("viewBox","0 0 "+width+" "+height);
             const x=t=>(t-left)*width/(right-left);
-            const samples=[left,...steps.filter(t=>left<t && t<right),right];
+            const edges=new Set(attempts.flatMap(a=>[a.dispatched_at,a.completed_at]));
+            const samples=[left,...[...edges].filter(t=>left<t && t<right).sort((a,b)=>a-b),right];
             const intervals=samples.slice(0,-1).map((at,i)=>({at,end:samples[i+1],count:attempts.filter(a=>a.dispatched_at<=at && (a.completed_at==null || a.completed_at>at)).length}));
             const peak=Math.max(1,...intervals.map(i=>i.count));
-            let bars=axis.querySelector("g");
-            if (!bars) { bars=svg("g"); axis.append(bars,svg("line",{id:"tcur",y1:0,y2:height,stroke:"var(--ink)","stroke-width":3})); }
-            syncRows(bars,intervals,p=>p.at,()=>svg("rect"),(rect,p)=>{
+            syncRows(axis.firstElementChild,intervals,p=>p.at,()=>document.createElementNS(axis.namespaceURI,"rect"),(rect,p)=>{
                 const h=Math.min(height,Math.max(1,p.count*height/peak));
                 for (const [k,v] of Object.entries({x:x(p.at),y:height-h,width:Math.max(0,x(p.end)-x(p.at)),height:h,fill:"var(--build)",opacity:p.count ? .6 : .1})) { rect.setAttribute(k,v); }
             });
             const line=$("tcur"); line.setAttribute("x1",x(cursor)); line.setAttribute("x2",x(cursor));
-            const thumb=$("zoom-thumb"); thumb.style.left=(left-lower)*100/(upper-lower)+"%"; thumb.style.width=(right-left)*100/(upper-lower)+"%";
+            const thumb=$("zoom-thumb"), span=Math.max(1,upper-lower);
+            thumb.style.left=(left-lower)*100/span+"%"; thumb.style.width=(right-left)*100/span+"%";
             writeText($("play"),playing ? "Pause" : "Run");
             $("play").title=playing ? "Pause playback (Space)" : "Run playback (Space)";
             $("liveTag").hidden=!live || staleAt!=null; $("speed").hidden=live;
             if (document.activeElement!==$("tl-time")) { $("tl-time").value=localDate(cursor); }
-            writeText($("clock").firstElementChild,(live && !current.running ? "Wave end · " : "")+localStamp(live && !current.running ? current.last : cursor)); $("clock").title=fullClock(cursor);
+            writeText($("clock").firstElementChild,(!current.running && cursor===upper ? "Wave end · " : "")+localStamp(cursor)); $("clock").title=fullClock(cursor);
         }
     }
     function stop() { playing=false; cancelAnimationFrame(frameId); }
-    function modeLive() { stop(); live=true; updateBounds(); right=upper; save(); render(); }
-    function seek(value) {
-        stop(); cursor=Math.max(lower,Math.min(upper,value)); live=cursor>=upper;
+    function modeLive() { seek(upper,true); }
+    function seek(value,present=false) {
+        stop(); cursor=Math.max(lower,Math.min(upper,Math.floor(value))); live=present || wave().running && cursor===upper;
+        if (cursor<left || cursor>right) { range(cursor-(right-left)/2,cursor+(right-left)/2); }
         save(); render();
     }
     function range(a,b) {
@@ -76,14 +74,16 @@ const Timeline=(()=>{
         left=Math.max(lower,Math.min(a,upper-size)); right=left+size; save(); draw();
     }
     function step(direction) {
-        const next=direction>0 ? steps.find(t=>t>cursor) : steps.findLast(t=>t<cursor);
-        seek(next ?? (direction>0 ? upper : lower));
+        const at=live ? Infinity : Math.floor(cursor);
+        const next=direction>0 ? steps.find(t=>t>at) : steps.findLast(t=>t<at);
+        if (next!=null) { seek(next); }
+        else if (direction>0) { modeLive(); }
     }
     function frame(at) {
         if (playing) {
             const previous=Math.floor(cursor);
             cursor=Math.min(upper,cursor+(at-stamp)*speed/1000); stamp=at;
-            if (cursor>=upper) { modeLive(); }
+            if (cursor>=upper) { seek(upper); }
             else {
                 if (Math.floor(cursor)!==previous) { render(); }
                 frameId=requestAnimationFrame(frame);
@@ -119,10 +119,7 @@ const Timeline=(()=>{
         $("tl-time").setAttribute("aria-label","Cursor time ("+browserZone+")");
         $("tl-time").onchange=()=>{
             const value=seconds($("tl-time").value,cursor);
-            if (Number.isFinite(value)) {
-                if (value<left || value>right) { range(value-(right-left)/2,value+(right-left)/2); }
-                seek(value);
-            }
+            if (Number.isFinite(value)) { seek(value); }
         };
         axis.ondblclick=fit;
         axis.addEventListener("wheel",event=>{
@@ -172,7 +169,7 @@ const Timeline=(()=>{
         if (wave()) {
             updateBounds(); left=lower; right=upper;
             const params=new URL(location.href).searchParams, at=Number(params.get("t"));
-            if (params.has("t") && Number.isFinite(at)) { cursor=Math.max(lower,Math.min(upper,at)); live=cursor>=upper; }
+            if (params.has("t") && Number.isFinite(at)) { cursor=Math.max(lower,Math.min(upper,at)); live=wave().running && cursor>=upper; }
             const saved=params.get("range")?.split(",").map(Number);
             if (saved?.length===2 && saved.every(Number.isFinite) && saved[0]<saved[1]) { left=Math.max(lower,saved[0]); right=Math.min(upper,saved[1]); }
             try { speed=Number(sessionStorage.getItem("speed/wave/"+id)) || 1000; } catch { speed=1000; }
