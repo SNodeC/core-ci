@@ -138,6 +138,9 @@ namespace coreci::app {
                         patch["tries"].push_back(attempt);
                     }
                 }
+                if ((!changes->delta<Publication>().empty() || !changes->delta<Restore>().empty()) && state->lastWriter) {
+                    patch["current_publication"] = directory.at("current_publication");
+                }
                 if (!changes->delta<Point>().empty()) {
                     patch["retained_points"] = directory.at("retained_points");
                 }

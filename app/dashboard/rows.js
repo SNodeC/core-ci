@@ -45,7 +45,7 @@ class DashboardRows {
         for (const binding of t.frozen_bindings.values()) {
             if (!bindings.has(binding.request_id)) { bindings.set(binding.request_id,[]); }
             const output=t.outputs.get(binding.output_id), request=output && t.requests.get(output.request_id);
-            bindings.get(binding.request_id).push({...binding,producer:request && builds.get(request.item_id)?.id,revision:request?.revision});
+            bindings.get(binding.request_id).push({...binding,producer:request && builds.get(request.item_id)?.id,number:directory.get(output?.artifact_attempt_id)?.number,revision:request?.revision});
         }
         for (const a of t.attempts.values()) {
             const doc=t.documents.get(a.document_id), request=t.requests.get(a.document_id), meta=directory.get(a.id);
@@ -71,25 +71,9 @@ class DashboardRows {
             b.blocker=builds.get(change?.blocker_id)?.id;
             b.acknowledged=Boolean(change?.acknowledgement);
             b.actions=model.actions?.[String(b.item_id)] || [];
+            b.attention=b.actions.includes("acknowledge");
             b.current=a;
             b.request=a?.request; b.attempt=a?.number; b.state_change=change?.id;
-        }
-        const families=new Map();
-        for (const b of builds.values()) {
-            const group=b.package+"/"+b.target;
-            if (!families.has(group)) { families.set(group,[]); }
-            families.get(group).push(b);
-        }
-        for (const peers of families.values()) {
-            peers.sort((a,b)=>sortName.compare(b.version,a.version));
-            let published;
-            for (const b of peers) {
-                if (["failed","blocked","publication failed"].includes(b.stage)) {
-                    b.attention=!b.acknowledged && !published;
-                    b.superseded_by=published;
-                }
-                if (!published && b.outputs.length) { published=b.id; }
-            }
         }
         const publications=[...t.publications.values()].map(p=>({...p,plan:[...t.publication_items.values()].filter(r=>r.publication_id===p.id)
             .sort((a,b)=>a.position-b.position).map(r=>({...r,attempt:attempts.get(r.attempt_id),build:builds.get(directory.get(r.attempt_id)?.item_id ?? t.requests.get(t.attempts.get(r.attempt_id)?.document_id)?.item_id)}))}));

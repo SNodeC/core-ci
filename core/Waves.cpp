@@ -196,6 +196,9 @@ namespace coreci {
             const auto* restored = event.restore_document_id ? state.rows<Document>().at(*event.restore_document_id).restore : nullptr;
             const auto* point = restored ? &state.get<Point>(restored->point_id) : nullptr;
             row["restored_to_publication_id"] = point && point->publication_id ? Json(*point->publication_id) : Json(nullptr);
+            if (restored) {
+                row["restore_status"] = label(restored->status);
+            }
             row["restored_to_point"] = point ? Json(point->name) : Json(nullptr);
             result["waves"][std::to_string(id)] = std::move(row);
         }
@@ -216,6 +219,20 @@ namespace coreci {
                                        {"event_id", a.event_id ? Json(*a.event_id) : Json(nullptr)},
                                        {"parents", a.parents},
                                        {"publishes", publishers}});
+            auto& summary = result["tries"].back();
+            if (a.outcome) {
+                summary["outcome"] = label(*a.outcome);
+            }
+            if (const auto* publication = a.document->publication) {
+                summary["publication_id"] = publication->id;
+                summary["dispatched_at"] = a.dispatched_at;
+                summary["publication_status"] = label(publication->status);
+            }
+        }
+        if (state.lastWriter) {
+            const auto& doc = *state.lastWriter->document;
+            const auto id = doc.publication ? std::optional{doc.publication->id} : state.get<Point>(doc.restore->point_id).publication_id;
+            result["current_publication"] = id ? Json(*id) : Json(nullptr);
         }
         result["retained_points"] = Json::array();
         for (const auto* point : state.retained) {
