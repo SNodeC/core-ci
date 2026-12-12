@@ -113,6 +113,17 @@ async function operate(tab,name,body) {
     const value=await evaluate(tab,`fetch('/api/'+${JSON.stringify(name)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(body)})}).then(async r=>({status:r.status,body:await r.text()}))`,true);
     assert.equal(value.status,200,value.body);
 }
+async function sampleAnchors() {
+    for (const tab of tabs.values()) {
+        if (tab.anchor) {
+            const value=await evaluate(tab,`(()=>{const r=__anchor.getBoundingClientRect();const hit=document.elementFromPoint(${tab.anchor.x},${tab.anchor.y});return {top:r.top,x:r.x,width:r.width,height:r.height,flow:r.top+scrollY-(parseFloat(document.body.style.translate.split(" ")[1]) || 0),focus:document.activeElement===__anchor,pointer:__pointerRow.contains(hit) && __pointerRow.getBoundingClientRect().top===${tab.anchor.rowTop},hit:hit?.tagName};})()`);
+            if (value.flow>tab.flow) { tab.grew++; } else if (value.flow<tab.flow) { tab.shrank++; } tab.flow=value.flow;
+            if (!value.pointer && !tab.firstPointerMiss) { tab.firstPointerMiss={expected:tab.anchor,actual:value}; }
+            if (!tab.firstShift && value.top!==tab.anchor.top) { tab.firstShift={...value,expectedTop:tab.anchor.top}; }
+            tab.maxShift=Math.max(tab.maxShift,Math.abs(value.top-tab.anchor.top)); tab.focusKept&&=value.focus; tab.pointerKept&&=value.pointer; tab.samples++;
+        }
+    }
+}
 async function trackCheck(tab) {
     await route(tab,'#/wave/'+waveId);
     const range=()=>evaluate(tab,'new URL(location.href).searchParams.get("range")?.split(",").map(Number)');
@@ -333,7 +344,15 @@ try {
         } else if (state.stage==='failed' && !state.ack) { await operate(controller,'acknowledge',{item:buildId,state_change:state.change}); }
         else if (state.stage==='failed' && state.ack) { await operate(controller,'retry',{item:buildId}); }
         const publication=await evaluate(controller,`(()=>{const p=pageHistory.publications.find(p=>p.id===Number(${JSON.stringify(publicationId)}));const a=[...pageHistory.attempts.values()].filter(a=>a.document_id===p?.document_id).at(-1);return {p,a};})()`);
-        if (publication.p?.status==='failed') { await operate(controller,'retry',{publication:publication.a.request}); }
+        if (publication.p?.status==='failed') {
+            // Observe the failed state on every subscriber before the operator
+            // resolves it; otherwise two rendered states can fall between samples.
+            const subscribers=[...tabs.values()].filter(t=>t.anchor), id=Number(publicationId);
+            await Promise.all(subscribers.map(t=>waitFor(t,`rowStore.tables.publications.get(${id})?.status==="failed" && !renderFrame`)));
+            await sampleAnchors();
+            await operate(controller,'retry',{publication:publication.a.request});
+            await Promise.all(subscribers.map(t=>waitFor(t,`rowStore.tables.publications.get(${id})?.status!=="failed" && !renderFrame`)));
+        }
         else if (publication.a?.run_id && !publication.a.outcome && ['dispatched','claimed'].includes(publication.a.run_state)) {
             console.log('SIM_RUN_STARTED '+publication.a.run_id);
             await callback(controller,publication.a,'claim');
@@ -341,15 +360,7 @@ try {
             console.log('SIM_RUN_COMPLETED '+publication.a.run_id); console.log('SIM_ADVANCE 241');
         } else if (publication.a?.outcome && publication.p?.status==='active') { console.log('SIM_ADVANCE 241'); }
         await delay(700);
-        for (const tab of tabs.values()) {
-            if (tab.anchor) {
-                const value=await evaluate(tab,`(()=>{const r=__anchor.getBoundingClientRect();const hit=document.elementFromPoint(${tab.anchor.x},${tab.anchor.y});return {top:r.top,x:r.x,width:r.width,height:r.height,flow:r.top+scrollY-(parseFloat(document.body.style.translate.split(" ")[1]) || 0),focus:document.activeElement===__anchor,pointer:__pointerRow.contains(hit) && __pointerRow.getBoundingClientRect().top===${tab.anchor.rowTop},hit:hit?.tagName};})()`);
-                if (value.flow>tab.flow) { tab.grew++; } else if (value.flow<tab.flow) { tab.shrank++; } tab.flow=value.flow;
-                if (!value.pointer && !tab.firstPointerMiss) { tab.firstPointerMiss={expected:tab.anchor,actual:value}; }
-                if (!tab.firstShift && value.top!==tab.anchor.top) { tab.firstShift={...value,expectedTop:tab.anchor.top}; }
-                tab.maxShift=Math.max(tab.maxShift,Math.abs(value.top-tab.anchor.top)); tab.focusKept&&=value.focus; tab.pointerKept&&=value.pointer; tab.samples++;
-            }
-        }
+        await sampleAnchors();
     }
     for (const tab of tabs.values()) {
         if (tab.anchor) {
