@@ -1,0 +1,2 @@
+Wave across two repositories, subwaves, retry and overlap; 60 settled-piece rows match MariaDB; REST and flushed SSE gzip/deflate verified
+Wave across two repositories, subwaves, retry and overlap; 60 settled-piece rows match MariaDB; REST and flushed SSE gzip/deflate verified

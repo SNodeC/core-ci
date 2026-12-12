@@ -1,0 +1,180 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized
+      Start 35: Y_Http_Rerun
+      Start 12: Y_Http
+      Start 10: Y_WavesHistory
+ 1/43 Test #10: Y_WavesHistory ...................   Passed   27.89 sec
+      Start 18: Y_DashboardGuidance
+ 2/43 Test #12: Y_Http ...........................   Passed   32.93 sec
+      Start 26: Y_Http_Recovery
+ 3/43 Test #35: Y_Http_Rerun .....................   Passed   34.46 sec
+      Start 43: Y_Http_Restore
+ 4/43 Test #18: Y_DashboardGuidance ..............   Passed   26.20 sec
+      Start 16: Y_ClaimDeadline
+ 5/43 Test #26: Y_Http_Recovery ..................   Passed   23.62 sec
+      Start 11: Y_WavesBrowser
+ 6/43 Test #43: Y_Http_Restore ...................   Passed   22.42 sec
+      Start 42: Y_Http_Repository_Policy
+ 7/43 Test #16: Y_ClaimDeadline ..................   Passed   22.59 sec
+      Start 30: Y_Http_Claimed_Cancel
+ 8/43 Test #42: Y_Http_Repository_Policy .........   Passed   20.17 sec
+      Start 27: Y_Http_Dispatch_4xx
+ 9/43 Test #11: Y_WavesBrowser ...................***Failed   37.51 sec
+Created TensorFlow Lite XNNPACK delegate for CPU.
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Timeline.playback() && $("tl-time").value===localDate(Timeline.time())
+Wave №7 · tag v2.0.0 · a
+Playback · 2026-12-13 00:22:00 CET
+Awaiting runner
+2 of 3 published
+Waiting for a GitHub runner · publication №8
+Published
+2
+To publish
+1
+Unsupported
+39
+Cause tree
+Run
+Live
+×1
+×10
+×100
+×1000
+×10000
+2026-12-13 00:22:00 CET
+a 2.0.0
+Build
+t1 · Published
+1/1
+Publication №6
+Try 1 · Published
+b 1.0.0
+Refresh via №6 · subwave
+t1 · Published
+1/1
+Publication №7
+Try 1 · Published
+c 1.0.0
+Refresh via №6 · subwave
+t1 · To publish
+0/1
+Publication №8
+Try 1 · Waiting for a GitHub runner
+Runners in this wave
+W
+Publication №8 · Waiting for a GitHub runner
+0 m 6 s
+Relations · present day
+↑ Depends on
+a 1.0.0
+1/1
+↓ Used by
+d 1.0.0
+1/1
+Details
+    at waitFor (file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:59:5)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async trackCheck (file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:176:5)
+    at async file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:583:29 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.24.0
+[391236:391321:1213/001906.974273:ERROR:content/browser/devtools/devtools_pipe_handler.cc:187] Connection terminated while reading from pipe
+Traceback (most recent call last):
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 147, in <module>
+    check(sys.argv[1], target)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 141, in check
+    assert process.wait(timeout=10) == 0
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+      Start 15: Y_ListenerRecovery
+10/43 Test #30: Y_Http_Claimed_Cancel ............   Passed   20.47 sec
+      Start 17: Y_DispatchTitles
+11/43 Test #27: Y_Http_Dispatch_4xx ..............   Passed   20.93 sec
+      Start 40: Y_Http_Atomic_Publication
+12/43 Test #15: Y_ListenerRecovery ...............   Passed   18.29 sec
+      Start 37: Y_Http_WaveUpgrade
+13/43 Test #17: Y_DispatchTitles .................   Passed   16.16 sec
+      Start 39: Y_Http_Apply_Recovery
+14/43 Test #40: Y_Http_Atomic_Publication ........   Passed   15.59 sec
+      Start 32: Y_Http_Kill_Sent
+15/43 Test #32: Y_Http_Kill_Sent .................   Passed   14.09 sec
+      Start 41: Y_Http_Publish_Pending
+16/43 Test #37: Y_Http_WaveUpgrade ...............   Passed   16.11 sec
+      Start 13: Y_Http_Dashboard
+17/43 Test #39: Y_Http_Apply_Recovery ............   Passed   16.51 sec
+      Start 25: Y_Http_SseKeepalive
+18/43 Test #41: Y_Http_Publish_Pending ...........   Passed   13.03 sec
+      Start 19: Y_Http_StreamResume
+19/43 Test #13: Y_Http_Dashboard .................   Passed   12.36 sec
+      Start 21: Y_Http_SseCoalescing
+20/43 Test #25: Y_Http_SseKeepalive ..............   Passed   12.21 sec
+      Start 34: Y_Http_Pagination
+21/43 Test #34: Y_Http_Pagination ................   Passed    9.05 sec
+      Start 29: Y_Http_Dispatch_Connection
+22/43 Test #19: Y_Http_StreamResume ..............   Passed   11.37 sec
+      Start 31: Y_Http_Kill_Pending
+23/43 Test #21: Y_Http_SseCoalescing .............   Passed   11.38 sec
+      Start 33: Y_Http_Kill_Claimed
+24/43 Test #29: Y_Http_Dispatch_Connection .......   Passed    7.91 sec
+      Start  1: SchedulerTests
+25/43 Test #31: Y_Http_Kill_Pending ..............   Passed    8.98 sec
+      Start 28: Y_Http_Dispatch_5xx
+26/43 Test #33: Y_Http_Kill_Claimed ..............   Passed    9.22 sec
+      Start 36: Y_Http_CatalogWaves
+27/43 Test  #1: SchedulerTests ...................   Passed    8.83 sec
+      Start 14: Y_Http_Auth
+28/43 Test #28: Y_Http_Dispatch_5xx ..............   Passed    7.88 sec
+      Start 24: Y_Http_SseRevocation
+29/43 Test #36: Y_Http_CatalogWaves ..............   Passed    8.86 sec
+      Start 22: Y_Http_SseUnchangedRun
+30/43 Test #14: Y_Http_Auth ......................   Passed    7.99 sec
+      Start 20: Y_Http_StreamRows
+31/43 Test #24: Y_Http_SseRevocation .............   Passed    7.85 sec
+      Start 38: Y_Http_Report_Size
+32/43 Test #22: Y_Http_SseUnchangedRun ...........   Passed    7.36 sec
+      Start 23: Y_Http_SseExpiry
+33/43 Test #20: Y_Http_StreamRows ................   Passed    7.39 sec
+      Start  9: Y_RevisionFloors
+34/43 Test #23: Y_Http_SseExpiry .................   Passed    6.71 sec
+      Start  8: A_SlimSource
+35/43 Test #38: Y_Http_Report_Size ...............   Passed    7.58 sec
+      Start  7: A_AppToken
+36/43 Test  #7: A_AppToken .......................   Passed    0.14 sec
+      Start  4: A_WebhookHmac
+37/43 Test  #4: A_WebhookHmac ....................   Passed    0.04 sec
+      Start  5: A_CallbackHmac
+38/43 Test  #5: A_CallbackHmac ...................   Passed    0.03 sec
+      Start  6: A_TagPages
+39/43 Test  #6: A_TagPages .......................   Passed    0.03 sec
+      Start  3: Y_SchemaRows
+40/43 Test  #8: A_SlimSource .....................   Passed    0.26 sec
+      Start  2: Package_Upgrade
+41/43 Test  #2: Package_Upgrade ..................   Passed    0.01 sec
+42/43 Test  #3: Y_SchemaRows .....................   Passed    0.03 sec
+43/43 Test  #9: Y_RevisionFloors .................   Passed    4.11 sec
+
+98% tests passed, 1 tests failed out of 43
+
+Label Time Summary:
+adapters       =   0.50 sec*proc (5 tests)
+browser        =  37.51 sec*proc (1 test)
+integration    = 547.18 sec*proc (35 tests)
+mariadb        = 547.18 sec*proc (35 tests)
+
+Total Test time (real) = 187.31 sec
+
+The following tests FAILED:
+	 11 - Y_WavesBrowser (Failed)                           browser integration mariadb
+Errors while running CTest
