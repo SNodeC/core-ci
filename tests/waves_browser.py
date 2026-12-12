@@ -138,7 +138,13 @@ def check(build, screenshots):
                 fx.advance(int(line.split()[1]))
             elif line.startswith('SIM_RUN_COMPLETED '):
                 fx.runs[int(line.split()[1])].update(status='completed', conclusion='failure')
-        assert process.wait(timeout=10) == 0
+        status = process.wait(timeout=10)
+        log = (fx.work / 'daemon.log').read_text()
+        print('Fixture before shutdown', dict(daemon=fx.process.poll(), simulator=fx.thread.is_alive(),
+              offset=fx.offset, timeouts=log.count('timeout'), epoll=log.count('epoll_ctl MOD failed'),
+              status=status, wall=time.time()))
+        assert fx.process.poll() is None and fx.thread.is_alive()
+        assert status == 0
 
 
 if __name__ == '__main__':

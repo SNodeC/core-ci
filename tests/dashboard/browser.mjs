@@ -26,6 +26,14 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
         } else {
             const tab=tabs.get(message.sessionId), p=message.params;
             if (tab && message.method==="Network.requestWillBeSent") { tab.requests.set(p.requestId,{url:p.request.url,bytes:0,decodedBytes:0}); }
+            if (tab && message.method==="Network.loadingFailed") {
+                const r=tab.requests.get(p.requestId);
+                if (report.liveNetworkFailures && (r?.url.includes("/api/") || r?.url.includes("/events"))) {
+                    const failure={path:new URL(r.url).pathname,error:p.errorText};
+                    console.log("NETWORK",Date.now(),failure);
+                    report.liveNetworkFailures.push(failure);
+                }
+            }
             if (tab && message.method==="Network.responseReceived") {
                 Object.assign(tab.requests.get(p.requestId) || {},{cached:p.response.fromDiskCache || p.response.fromPrefetchCache,headers:p.response.headers,encoding:p.response.headers["Content-Encoding"] || p.response.headers["content-encoding"]});
             }
@@ -104,8 +112,9 @@ async function callback(tab,attempt,route,extra={}) {
     const raw=new URLSearchParams(values).toString(), stamp=String(Math.floor(Date.now()/1000)+Number(await readFile(clockFile,"utf8")));
     const signature=createHmac("sha256","fixture-callback").update(stamp+"."+raw).digest("hex");
     const endpoint=new URL(`/api/v1/${attempt.kind==="publish" ? "publications" : "requests"}/${encodeURIComponent(attempt.request)}/${route}`,origin);
+    // A worker callback has its own connection. Never reuse its socket across a virtual clock jump.
     const value=await new Promise((resolve,reject)=>{
-        const req=request(endpoint,{method:"POST",rejectUnauthorized:false,headers:{"Content-Type":"application/x-www-form-urlencoded","Content-Length":Buffer.byteLength(raw),"X-CoreCI-Timestamp":stamp,"X-CoreCI-Signature-256":"sha256="+signature}},res=>{
+        const req=request(endpoint,{agent:false,method:"POST",rejectUnauthorized:false,headers:{"Content-Type":"application/x-www-form-urlencoded","Content-Length":Buffer.byteLength(raw),"X-CoreCI-Timestamp":stamp,"X-CoreCI-Signature-256":"sha256="+signature}},res=>{
             let body=""; res.setEncoding("utf8").on("data",part=>{body+=part;}).on("end",()=>resolve({status:res.statusCode,body}));
         });
         req.on("error",reject); req.end(raw);
@@ -766,7 +775,8 @@ try {
     }
     // Real GitHubSim reports and authenticated owner actions make the sections grow and shrink.
     const end=Date.now()+60000;
-    let cycle=0;
+    let cycle=0, writerRetries=0;
+    report.liveNetworkFailures=[];
     while (Date.now()<end) {
         const state=await evaluate(controller,`(()=>{const b=pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)}); return {stage:b.stage,ack:b.acknowledged,change:b.changes.at(-1)?.id,current:b.current};})()`);
         if (state.stage==='published') { await operate(controller,'rebuild',{item:buildId}); }
@@ -783,6 +793,7 @@ try {
             const subscribers=[...tabs.values()].filter(t=>t.anchor), id=Number(publicationId);
             await Promise.all(subscribers.map(t=>waitFor(t,`rowStore.tables.publications.get(${id})?.status==="failed" && !renderFrame`)));
             await sampleAnchors();
+            writerRetries++;
             if (!report.failedWriter) {
                 const failed=subscribers.find(t=>t.page==="publication" && t.width===1440);
                 assert(await evaluate(failed,'$("hlRest").textContent.includes("Failed") && !$("attention").hidden && $("attention").offsetTop<$("content-section").offsetTop && $("acts").innerText.includes("Retry publication")'));
@@ -801,8 +812,12 @@ try {
             console.log('SIM_RUN_STARTED '+publication.a.run_id);
             await callback(controller,publication.a,'claim');
             await callback(controller,publication.a,'report',{status:'finished',outcome:'failed',failure:'writer-failure',reason:('Signing failed for the live publication layout check.\n').repeat(1+cycle%5)});
-            console.log('SIM_RUN_COMPLETED '+publication.a.run_id); console.log('SIM_ADVANCE 241');
-        } else if (publication.a?.outcome && publication.p?.status==='active') { console.log('SIM_ADVANCE 241'); }
+            console.log('SIM_RUN_COMPLETED '+publication.a.run_id);
+            // Advance once to this attempt's reconciliation deadline, after the report is observable.
+            const id=publication.a.id;
+            await Promise.all([...tabs.values()].filter(t=>t.anchor).map(t=>waitFor(t,`pageHistory.attempts.get(${id})?.outcome==="failed" && !renderFrame`)));
+            console.log("SIM_ADVANCE "+Math.min(900,60*publication.a.number));
+        }
         await delay(700);
         await sampleAnchors();
     }
@@ -817,11 +832,17 @@ try {
     await route(controller,'#/build/'+buildId);
     assert(await evaluate(controller,'document.querySelector(".try-tabs select")?.options.length>6 && document.querySelector(".try-result").offsetTop<document.querySelector(".try-tabs").offsetTop'),"many tries must leave the result first");
     report.cycles=cycle;
+    report.writerRetries=writerRetries;
+    console.log("Accepted writer retries",writerRetries);
+    assert(writerRetries>=2);
+    report.liveStreams=[...tabs.values()].filter(t=>t.anchor).map(t=>[...t.requests.values()].filter(r=>r.url.includes("/events")).length);
+    assert.deepEqual(report.liveStreams,Array(18).fill(1));
     await writeFile(join(screenshots,'browser-measurements.json'),JSON.stringify(report,null,2)+'\n');
     assert(cycle>=3,'live scenario did not exercise enough changes');
     assert(report.layout.every(r=>r.maxShift===0 && r.focusKept && r.pointerKept),JSON.stringify(report.layout));
     assert(report.layout.every(r=>r.grew>0 && r.shrank>0),'sections above each anchor must both grow and shrink: '+JSON.stringify(report.layout));
     assert.deepEqual(report.errors,[]);
+    assert.deepEqual(report.liveNetworkFailures,[]);
     console.log(JSON.stringify({pages:6,widths:[390,768,1440],liveSeconds:60,cycles:cycle,maxShift:Math.max(...report.layout.map(r=>r.maxShift)),cacheBytes:report.cache.reduce((n,r)=>n+r.bytes,0)}));
     }
     }
