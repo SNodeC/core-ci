@@ -2,7 +2,7 @@
 
 // Playback belongs to a wave's lifetime. Other entities always show their current state.
 const Timeline=(()=>{
-    let id=null,live=true,playing=false,mounted=false,cursor=0,left=0,right=1,lower=0,upper=1,steps=[],speed=1000,stamp=0,frameId;
+    let id=null,live=true,playing=false,cursor=0,left=0,right=1,lower=0,upper=1,steps=[],speed=1000,stamp=0,frameId;
     function svg(tag,attributes={}) {
         const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
         for (const [name,value] of Object.entries(attributes)) { node.setAttribute(name,value); }
@@ -26,28 +26,27 @@ const Timeline=(()=>{
         return value && (value.at!=null || value.last!=null) ? value : null;
     }
     function updateBounds() {
-        const current=wave();
+        const current=wave(), attempts=current?.attempts.map(id=>pageHistory.attempts.get(id)).filter(Boolean);
         if (current) {
-            const attempts=[...pageHistory.attempts.values()].filter(a=>current.attempts.includes(a.id));
             lower=current.at ?? (attempts.length ? Math.min(...attempts.map(a=>a.dispatched_at)) : current.last);
             upper=Math.max(lower+1,current.running ? currentTime() : current.last);
             steps=[...new Set([lower,upper,...attempts.flatMap(a=>[a.dispatched_at,a.claimed_at,a.completed_at].filter(t=>t!=null))])].sort((a,b)=>a-b);
-            if (live) { cursor=upper; }
+            if (live) { cursor=current.running ? upper : current.last; }
+            else { cursor=Math.min(cursor,upper); }
         }
+        return attempts;
     }
     function draw() {
         const current=wave();
         $("timeline").hidden=!current;
         if (current) {
-            if (!mounted) { bind(); }
             const previous=upper, atEnd=right>=upper;
-            updateBounds();
+            const attempts=updateBounds();
             if (live && atEnd) { right=upper; if (left>lower) { left+=upper-previous; } }
             left=Math.max(lower,Math.min(left,upper-1)); right=Math.min(upper,Math.max(left+1,right));
             const axis=$("tsvg"), width=1000, height=34;
             axis.setAttribute("viewBox","0 0 "+width+" "+height);
             const x=t=>(t-left)*width/(right-left);
-            const attempts=[...pageHistory.attempts.values()].filter(a=>current.attempts.includes(a.id));
             const samples=[left,...steps.filter(t=>left<t && t<right),right];
             const intervals=samples.slice(0,-1).map((at,i)=>({at,end:samples[i+1],count:attempts.filter(a=>a.dispatched_at<=at && (a.completed_at==null || a.completed_at>at)).length}));
             const peak=Math.max(1,...intervals.map(i=>i.count));
@@ -63,7 +62,7 @@ const Timeline=(()=>{
             $("play").title=playing ? "Pause playback (Space)" : "Run playback (Space)";
             $("liveTag").hidden=!live || staleAt!=null; $("speed").hidden=live;
             if (document.activeElement!==$("tl-time")) { $("tl-time").value=localDate(cursor); }
-            writeText($("clock").firstElementChild,localStamp(cursor)); $("clock").title=fullClock(cursor);
+            writeText($("clock").firstElementChild,(live && !current.running ? "Wave end · " : "")+localStamp(live && !current.running ? current.last : cursor)); $("clock").title=fullClock(cursor);
         }
     }
     function stop() { playing=false; cancelAnimationFrame(frameId); }
@@ -98,8 +97,7 @@ const Timeline=(()=>{
             playing=true; stamp=performance.now(); save(); frameId=requestAnimationFrame(frame); render();
         }
     }
-    function bind() {
-        mounted=true;
+    document.addEventListener("DOMContentLoaded",()=>{
         const axis=$("tsvg"), bar=$("zoom-bar");
         const focus=event=>{
             const rect=axis.getBoundingClientRect();
@@ -167,12 +165,11 @@ const Timeline=(()=>{
                 if (keys[event.key]) { event.preventDefault(); keys[event.key](); }
             }
         });
-    }
+    });
     function open(value) {
         stop(); id=value; live=true;
         $("timeline").hidden=!wave();
         if (wave()) {
-            if (!mounted) { bind(); }
             updateBounds(); left=lower; right=upper;
             const params=new URL(location.href).searchParams, at=Number(params.get("t"));
             if (params.has("t") && Number.isFinite(at)) { cursor=Math.max(lower,Math.min(upper,at)); live=cursor>=upper; }
@@ -182,5 +179,5 @@ const Timeline=(()=>{
             $("speed").value=String(speed); draw();
         }
     }
-    return {open,draw,time:()=>!wave() ? currentTime() : live ? upper : cursor,playback:()=>Boolean(wave()) && !live};
+    return {open,draw,time:()=>live ? currentTime() : Math.floor(cursor),playback:()=>Boolean(wave()) && !live};
 })();
