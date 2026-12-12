@@ -1,8 +1,10 @@
 # Six-page dashboard gate
 
+This is the historical report for `b3c1316`. See the [operator review](operator-review/README.md) for current behavior, captures and measurements.
+
 Production/UI source: `dbc242b8e00d091ed24ac144f615a9747afaf7da`. Canonical checkout: `/home/voc/projects/snodec/core-ci`, branch `waves-history`, draft PR #123. This pass replaces the previous dashboard presentation with the owner's six-page reference. It changes no C++ backend, schema, cause, settling, snapshot or compression code.
 
-The [owner's HTML](../entity-pages-reference.html) is committed verbatim: SHA-256 `c04eb5c0c7bdc5fe3f29845ce01a7da4a27c205e946aac31018d925f9dd33dde`. SPEC remains at `3288a736784c528dc32c6f6d06d3dc1fbaa4fe935f0c1d1332bd1b11d0b35733`. The test renderer only omits the mockup toolbar and resolves its Geist font locally; these substitutions do not modify the reference or ship in the dashboard.
+The [owner's HTML](https://github.com/SNodeC/core-ci/blob/b3c1316742acff8b22363b0d0d80f6018f956378/docs/dashboard/entity-pages-reference.html) is committed verbatim: SHA-256 `c04eb5c0c7bdc5fe3f29845ce01a7da4a27c205e946aac31018d925f9dd33dde`. SPEC remains at `3288a736784c528dc32c6f6d06d3dc1fbaa4fe935f0c1d1332bd1b11d0b35733`. The test renderer only omits the mockup toolbar and resolves its Geist font locally; these substitutions do not modify the reference or ship in the dashboard.
 
 ## Model and presentation
 

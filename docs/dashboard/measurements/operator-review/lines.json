@@ -1,0 +1,309 @@
+{
+  "previous": "b3c1316742acff8b22363b0d0d80f6018f956378",
+  "default_branch": "5ab450ea9a326d52be244d86381b54d1facf2da5",
+  "source": "ea585bfe19338960d59ff8fad056cb46bb728be7",
+  "ceiling": 9382,
+  "source_with_generator": 9086,
+  "ddl": 292,
+  "production": 9378,
+  "generated_bindings_separate": 786,
+  "ui_revision": {
+    "added": 656,
+    "removed": 660,
+    "net": -4,
+    "files": [
+      {
+        "path": "app/Dashboard.cpp",
+        "added": 3,
+        "removed": 0
+      },
+      {
+        "path": "app/dashboard/app.js",
+        "added": 451,
+        "removed": 299
+      },
+      {
+        "path": "app/dashboard/index.html",
+        "added": 14,
+        "removed": 6
+      },
+      {
+        "path": "app/dashboard/rows.js",
+        "added": 2,
+        "removed": 18
+      },
+      {
+        "path": "app/dashboard/style.css",
+        "added": 165,
+        "removed": 333
+      },
+      {
+        "path": "app/dashboard/timeline.js",
+        "added": 4,
+        "removed": 4
+      },
+      {
+        "path": "core/Waves.cpp",
+        "added": 17,
+        "removed": 0
+      }
+    ]
+  },
+  "tests": {
+    "added": 221,
+    "removed": 13,
+    "net": 208,
+    "files": [
+      {
+        "path": "tests/dashboard/browser.mjs",
+        "added": 180,
+        "removed": 5
+      },
+      {
+        "path": "tests/dashboard/reference.py",
+        "added": 2,
+        "removed": 2
+      },
+      {
+        "path": "tests/waves_browser.py",
+        "added": 39,
+        "removed": 6
+      }
+    ]
+  },
+  "whole_pr": {
+    "added": 2733,
+    "removed": 2737,
+    "net": -4,
+    "files": [
+      {
+        "path": "adapters/mariadb/MariaDBStateStore.cpp",
+        "added": 121,
+        "removed": 5,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "adapters/mariadb/MariaDBStateStore.h",
+        "added": 1,
+        "removed": 0,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "adapters/mariadb/Schema.sql",
+        "added": 63,
+        "removed": 27,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "adapters/mariadb/rows.py",
+        "added": 4,
+        "removed": 1,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "app/ApiRouter.cpp",
+        "added": 15,
+        "removed": 14,
+        "feature": "snapshot and compression"
+      },
+      {
+        "path": "app/App.cpp",
+        "added": 18,
+        "removed": 19,
+        "feature": "snapshot and compression"
+      },
+      {
+        "path": "app/Dashboard.cpp",
+        "added": 150,
+        "removed": 63,
+        "feature": "settling and pieces"
+      },
+      {
+        "path": "app/Dashboard.h",
+        "added": 4,
+        "removed": 2,
+        "feature": "settling and pieces"
+      },
+      {
+        "path": "app/Http.h",
+        "added": 89,
+        "removed": 2,
+        "feature": "snapshot and compression"
+      },
+      {
+        "path": "app/WebhookRouter.cpp",
+        "added": 11,
+        "removed": 11,
+        "feature": "snapshot and compression"
+      },
+      {
+        "path": "app/dashboard/app.js",
+        "added": 882,
+        "removed": 391,
+        "feature": "pages"
+      },
+      {
+        "path": "app/dashboard/index.html",
+        "added": 24,
+        "removed": 32,
+        "feature": "pages"
+      },
+      {
+        "path": "app/dashboard/rows.js",
+        "added": 61,
+        "removed": 184,
+        "feature": "pages"
+      },
+      {
+        "path": "app/dashboard/style.css",
+        "added": 264,
+        "removed": 177,
+        "feature": "pages"
+      },
+      {
+        "path": "app/dashboard/timeline.js",
+        "added": 148,
+        "removed": 1514,
+        "feature": "pages"
+      },
+      {
+        "path": "core/Model.cpp",
+        "added": 104,
+        "removed": 5,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "core/Model.h",
+        "added": 66,
+        "removed": 4,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "core/Scheduler.cpp",
+        "added": 123,
+        "removed": 46,
+        "feature": "schema and causes"
+      },
+      {
+        "path": "core/Scheduler.h",
+        "added": 15,
+        "removed": 5,
+        "feature": "settling and pieces"
+      },
+      {
+        "path": "core/Timeline.cpp",
+        "added": 0,
+        "removed": 168,
+        "feature": "removed mechanisms"
+      },
+      {
+        "path": "core/Waves.cpp",
+        "added": 249,
+        "removed": 0,
+        "feature": "settling and pieces"
+      },
+      {
+        "path": "persistence/StateSql.cpp",
+        "added": 316,
+        "removed": 66,
+        "feature": "snapshot and compression"
+      },
+      {
+        "path": "persistence/StateSql.h",
+        "added": 5,
+        "removed": 1,
+        "feature": "snapshot and compression"
+      }
+    ]
+  },
+  "whole_pr_by_feature": {
+    "schema and causes": 482,
+    "snapshot and compression": 454,
+    "settling and pieces": 418,
+    "pages": 1379,
+    "removed mechanisms and replacements": -2737
+  },
+  "whole_pr_tests": {
+    "added": 1563,
+    "removed": 879,
+    "net": 684,
+    "files": [
+      {
+        "path": "tests/SchedulerTests.cpp",
+        "added": 320,
+        "removed": 87
+      },
+      {
+        "path": "tests/dashboard/README.md",
+        "added": 4,
+        "removed": 2
+      },
+      {
+        "path": "tests/dashboard/browser.mjs",
+        "added": 533,
+        "removed": 220
+      },
+      {
+        "path": "tests/dashboard/read_rows.cjs",
+        "added": 6,
+        "removed": 3
+      },
+      {
+        "path": "tests/dashboard/reference.py",
+        "added": 42,
+        "removed": 0
+      },
+      {
+        "path": "tests/dashboard/timeline.mjs",
+        "added": 0,
+        "removed": 353
+      },
+      {
+        "path": "tests/dashboard/track.mjs",
+        "added": 0,
+        "removed": 136
+      },
+      {
+        "path": "tests/restore_wave_upgrade.py",
+        "added": 82,
+        "removed": 0
+      },
+      {
+        "path": "tests/scheduler_http.py",
+        "added": 32,
+        "removed": 78
+      },
+      {
+        "path": "tests/stream_rows.py",
+        "added": 10,
+        "removed": 0
+      },
+      {
+        "path": "tests/wave_payloads.cpp",
+        "added": 64,
+        "removed": 0
+      },
+      {
+        "path": "tests/waves_browser.py",
+        "added": 144,
+        "removed": 0
+      },
+      {
+        "path": "tests/waves_dump.py",
+        "added": 83,
+        "removed": 0
+      },
+      {
+        "path": "tests/waves_history.py",
+        "added": 186,
+        "removed": 0
+      },
+      {
+        "path": "tests/waves_transport.py",
+        "added": 57,
+        "removed": 0
+      }
+    ]
+  },
+  "test_revision": "ff3978aabdd51099369641837e894f9c8d3a7c04"
+}

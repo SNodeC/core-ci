@@ -1,0 +1,46 @@
+{
+  "full_suites_started_at": "3c14c846dbf14be0006e04f4c6a5529ef07b13b8",
+  "compiler": "c++ (Debian 16.2.0-8) 16.2.0",
+  "browser": "Google Chrome 159.0.8154.58",
+  "builds": {
+    "rel": {
+      "path": "/home/voc/projects/snodec/build/codex/core-ci/waves-history-installed",
+      "settings": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+        "CMAKE_CXX_FLAGS": "",
+        "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+        "snodec_DIR": "/usr/local/lib/cmake/snodec",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_HOME_DIRECTORY": "/home/voc/projects/snodec/core-ci"
+      },
+      "binary_sha256": "60cf3ca7f6320b541e92a4f05bb94ba18eb04edd6b7489c73a30e00a81f4e39a"
+    },
+    "san": {
+      "path": "/home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized",
+      "settings": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+        "snodec_DIR": "/usr/local/lib/cmake/snodec",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_HOME_DIRECTORY": "/home/voc/projects/snodec/core-ci"
+      },
+      "binary_sha256": "371ee0a7d60c75b2aac4a1a8248899484ae1e7d90dcecdd482e9ad315da1a1b0"
+    }
+  },
+  "reference": "f2b15d997803fb40df3da8d76d89f0ee964f3886bb82a890ff8d78cc5d0946b9",
+  "spec": "3288a736784c528dc32c6f6d06d3dc1fbaa4fe935f0c1d1332bd1b11d0b35733",
+  "test_revision": "ff3978aabdd51099369641837e894f9c8d3a7c04",
+  "assets": {
+    "app/dashboard/rows.js": "7779f9d6aa434540d16efa6c4ab9dc2b250afb191826fad01eb0ff3bd6d0e373",
+    "app/dashboard/geist-latin.woff2": "e9a2eb9def9d16a5606ba6770dbecea55746cb01d53f480bee4fb4dfac25ff7f",
+    "app/dashboard/style.css": "9517d6b7abedf8c1b9fc5cc5ea70c3fcf407bf5df0df35b3267858ac351ca3c0",
+    "app/dashboard/timeline.js": "c9e8d21981ef0e525a480cc5641c846a28fcc442019f7967d534e460ec6b5243",
+    "app/dashboard/index.html": "641f2546591f4d8bc6b8558af86b63079dee7df48c38ab344b0cb05cf8e29c76",
+    "app/dashboard/app.js": "614cdfb129bb82e144a342ec2007945522bfc29921eddb7b19cd89f1ed3fda3e",
+    "app/dashboard/Geist-OFL.txt": "fb64c1011862d97fe49c633ad9180ffd80a61aab6ff220a2935704e8a0c3a7c4"
+  },
+  "production_source": "ea585bfe19338960d59ff8fad056cb46bb728be7"
+}
