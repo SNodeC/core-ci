@@ -443,9 +443,9 @@ async function operatorChecks(tab) {
         for (const [id,at] of bounds.retries) { assert.equal(facts.retries.includes('#/wave/'+id),!facts.playback || at<=t); }
     }
     assert(bounds.retries.length && bounds.phases.some(([,start,claim,end,,kind])=>kind==='publish' && start<claim && claim<end));
-    assert(report.boundaries.minuteAndNextSecond);
     await check('$("clock").textContent.includes("Wave end") && Timeline.time()>snapshot.waves[route.parts[0]].last', 'settled lifetime and present have different clocks');
     report.boundaries={instants:instants.length,minuteAndNextSecond:instants.includes(minute) && instants.includes(minute+1),tries:bounds.phases.length,retries:bounds.retries.length};
+    assert(report.boundaries.minuteAndNextSecond);
     await route(tab,'#/publication/'+publicationId);
     await check('$("content-title").innerText==="Planned builds" && $("content").innerText.includes("Planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
     await check(`(()=>{const rows=[...$("history").querySelectorAll("tbody tr")]; const times=rows.map(r=>r.lastChild.firstChild.title); return rows[1].innerText.includes("Restore") && rows[2].innerText.includes("Publication") && times.every((t,i)=>!i||t<=times[i-1]) && !$("history").innerText.includes("Open to view");})()`,'publication and restore interleaving');
