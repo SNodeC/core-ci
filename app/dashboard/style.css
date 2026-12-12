@@ -38,14 +38,14 @@ button,input,select {
     padding: 3px 8px;
 }
 button,summary { cursor: pointer; }
-button:disabled { cursor: not-allowed; color: var(--mute); }
+button:disabled { cursor: not-allowed; color: var(--mute); background: var(--panel); border-style: dashed; }
 a { color: var(--build); text-decoration: none; }
 a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--build); outline-offset: 2px; }
 [hidden],.facts thead,.phase:empty { display: none !important; }
 .btn { min-height: 28px; padding: 0 10px; font-size: 12px; }
-.btn.pri { border-color: var(--build); color: var(--build); font-weight: 600; }
-.btn.warn { border-color: var(--fail); color: var(--fail); }
+.btn.pri:enabled { border-color: var(--build); color: var(--build); font-weight: 600; }
+.btn.warn:enabled { border-color: var(--fail); color: var(--fail); }
 #toast,dialog {
     max-width: min(440px,90vw);
     background: var(--bg);
@@ -67,7 +67,7 @@ a:hover { text-decoration: underline; }
 .crumb,.live,.kind,.action>span,.legend,.rem,.cnt,.facts td:first-child { color: var(--mute); }
 .crumb a { color: inherit; }
 .crumb>span+span::before { content: " › "; }
-#hlRest>span+span::before { content: " · "; color: var(--mute); }
+#hlRest { display: flex; flex-wrap: wrap; gap: 5px 16px; }
 .sp { flex: 1; }
 .head { padding-block: 16px 4px; gap: 10px 16px; }
 h1 {
@@ -95,7 +95,8 @@ h1 {
 .built,.play,.publishing,.restoring,.active,.retry { --state: var(--pub); }
 .queued,.unsupported { --state: var(--queue); }
 .act,.failed,.blocked,.publication.failed,.stale { --state: var(--fail); }
-.play,.stale,#writer-issue:not(:empty),.consequence .state { color: var(--state,var(--fail)); font-weight: 600; }
+.paused,.play { color: light-dark(#895600,#ffbe46); font-weight: 600; }
+.stale,#writer-issue:not(:empty),#hlRest .act { color: var(--state,var(--fail)); font-weight: 600; }
 .kpi { gap: 4px 18px; margin: 6px 0 16px; color: var(--mute); }
 .kpi b { color: var(--ink); font-weight: 600; }
 .action,.tl,[role="tab"] { display: flex; flex-direction: column; align-items: flex-start; }
@@ -107,9 +108,11 @@ h2 { padding: 9px 12px 5px; }
 h3 { font-weight: 500; margin: 6px 0 4px; }
 summary { padding: 9px 12px; }
 #attention { border-left: 3px solid var(--fail); }
-#attention h2,.failure-group>div:first-child { color: var(--fail); }
-.failure>input { width: 18px; height: 18px; margin: 0; }
-.failure .state { margin-left: 6px; }
+#attention h2,.failure .state { color: var(--fail); font-weight: 600; }
+#attention input { width: 18px; height: 18px; margin: 0; }
+.failure-group label,.selection-tools { display: flex; align-items: center; justify-content: flex-end; color: var(--mute); gap: 8px; font-size: 12px; }
+.failure span+span,.failure-group>div:first-child span+span { margin-left: 8px; }
+.failure>div:first-child>span:last-child:not(:empty) { display: block; margin: 2px 0; }
 .failure-group { padding-block: 6px; }
 .failure-group+.failure-group,.repository+.repository,.relation+.relation,.node { border-top: 1px solid var(--rule); }
 .failure,.relation,.repository-summary,.version-summary,.node,.lane,.scrub {
@@ -119,8 +122,9 @@ summary { padding: 9px 12px; }
     gap: 10px;
     min-height: 30px;
 }
-.failure { --columns: 22px minmax(0,1fr) auto; gap: 8px; }
-.consequence { padding-left: 24px; }
+.failure { --columns: 1fr auto auto; }
+.consequence { margin-left: 10px; padding-left: 14px; border-left: 1px solid var(--wait); font-size: 12px; }
+.consequence .state { color: var(--mute); }
 #relRows { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 6px 24px; }
 .relation { --columns: 1fr minmax(0,32%) auto; }
 .repository-summary,.version-summary { --columns: 28px minmax(120px,190px) 88px 1fr 150px 92px; }
@@ -258,8 +262,9 @@ footer {
     .node .cells { grid-column: 1 / -1; grid-row: 2; }
     .cause-tree ul:not(:empty) { padding-left: 6px; }
     .cause-tree ul ul ul ul ul:not(:empty) { padding-left: 0; border: 0; }
-    .failure { --columns: 24px 1fr; padding-block: 4px; }
-    .failure .acts { grid-column: 2; }
+    .failure { --columns: 1fr auto; gap: 2px; padding-block: 4px; }
+    .failure .acts { grid-column: 1; }
+    .failure input { grid-column: 2; grid-row: 1 / 3; }
     footer { margin-inline: 14px; }
 }
 @media (max-width: 600px) {

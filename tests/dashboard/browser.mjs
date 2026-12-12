@@ -207,6 +207,7 @@ async function operatorChecks(tab) {
     await route(tab,'#/');
     await check('$("hlText").textContent==="Needs attention" && $("hlRest").textContent.includes("running") && $("hlRest").querySelector("a")', 'simultaneous live activity, failure and current feed');
     await check('document.querySelectorAll(".failure-group").length===1 && document.querySelectorAll(".consequence").length===2 && document.querySelectorAll("#attRows .pri").length===1 && !document.querySelector(".consequence .pri")','only the root of two blocked builds can be retried');
+    await check('$("attRows").compareDocumentPosition($("selection-tools")) & Node.DOCUMENT_POSITION_FOLLOWING && document.querySelector(".failure .pri").offsetTop<document.querySelector(".consequence").offsetTop', 'root retry precedes consequences and bulk acknowledgement');
     await check('$("attention").getBoundingClientRect().top<innerHeight && $("attention").offsetTop<$("activity").offsetTop && $("activity").offsetTop<$("lanes-section").offsetTop && $("lanes-section").offsetTop<$("content-section").offsetTop && $("content-section").offsetTop<$("history-section").offsetTop','operational order');
     await check('!document.querySelector(".pipeline .unsupported") && $("capacity").textContent.includes("available") && $("hlRest").textContent.includes("5 of 9 published")','supported counts and available capacity');
     await check('[...$("history").querySelectorAll("tbody tr")].some(row=>row.innerText.includes("1 failed") && row.innerText.includes("Settled")) && !$("history").innerText.includes("40 tries")',"settlement does not imply success and unsupported configurations are not build tries");
@@ -228,10 +229,12 @@ async function operatorChecks(tab) {
     await click(tab,'#acts button');
     await waitFor(tab,'!snapshot.paused && $("toast").innerText.includes("accepted")');
     await click(tab,'#toast button');
-    await click(tab,'.failure-group>div:first-child input');
+    await click(tab,'.failure-group>label input');
     await click(tab,'#selection-tools [data-key="acknowledge"] button');
     await waitFor(tab,'$("attention").hidden && $("toast").innerText.includes("3 acknowledged")');
     await click(tab,'#toast button');
+    await check('$("hlText").textContent==="1 failed · 2 blocked" && $("hlRest").textContent.includes("3 acknowledged") && $("hl").classList.contains("act")',"positive problem statement after acknowledgement");
+    await capture(tab,'acknowledged-group');
     await route(tab,'#/build/f/1.0.0/t1');
     await check('$("hlRest").innerText.includes("Failed") && $("content").innerText.includes("Acknowledged") && $("content").innerText.includes("owner") && $("hl").classList.contains("act")','acknowledged failure remains failed');
     await capture(tab,'acknowledged');
@@ -271,6 +274,7 @@ async function operatorChecks(tab) {
     await check('document.querySelector(".try-tabs select") && [...$("crumb").querySelectorAll("a")].every(a=>a.offsetWidth && a.getBoundingClientRect().right<=innerWidth)','compact selection and parent navigation');
     await click(tab,'.try-result a');
     await waitFor(tab,'route.parts[4]==="5" && !loading');
+    await check('document.querySelector(".try-result .built") && document.querySelector(".try-result").innerText.includes("Available now") && document.querySelector(".try-result").offsetTop<document.querySelector(".try-phase").offsetTop', 'execution, publication and current availability before timing');
     await click(tab,'.package-files button');
     await waitFor(tab,'$("dd").open && document.querySelector(".artifacts tbody tr")');
     await check('$("dd").getBoundingClientRect().top<innerHeight && document.querySelector(".frozen-inputs a").hash.includes("/try/")','packages and frozen producer links');
