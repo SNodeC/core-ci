@@ -836,7 +836,7 @@ function render() {
                 const meta=pageHistory.directory.get(a.id), item=pageHistory.items.get(meta.item_id);
                 const claimed=a.claimed_at!=null && a.claimed_at<=time, elapsed=time-(claimed ? a.claimed_at : a.dispatched_at);
                 const job=item ? {text:item.id+" · Try "+meta.number,href:buildURL(item.id,meta.number)} : meta.publication_id ? publicationLink(meta.publication_id) : "Restore";
-                fields(node.children[1],[job," · "+stateName(stageAt(a,time))]);
+                fields(node.children[1],[job," · "+(!claimed && innerWidth<=600 ? "Awaiting runner" : stateName(stageAt(a,time)))]);
                 const estimate=staleAt==null && !playback && claimed && item && snapshot.last_build_seconds?.[item.package+"/"+item.target];
                 const bar=node.children[2]; bar.hidden=!estimate;
                 bar.firstChild.style.width=estimate ? Math.min(100,elapsed*100/estimate)+"%" : "0%";
