@@ -29,17 +29,12 @@ class DashboardRows {
         for (const i of t.items.values()) {
             const r=releases.get(i.release_id), target=t.targets.get(i.target_id), env=target.environment || {};
             builds.set(i.id,{...i,item_id:i.id,id:r.id+"/"+target.name,release:r.id,repo:r.repository,package:r.package,version:r.version,
-                target:target.name,distribution:env.distribution_label || env.distribution || target.name,architecture:env.arch || target.name,
-                revision:i.selected_revision,stage:i.disposition || i.state,changes:[],selections:[],attempts:[],tries:[],outputs:[]});
+                target:target.name,platform:env.release,distribution:env.distribution_label || env.distribution || target.name,architecture:env.arch || target.name,
+                revision:i.selected_revision,stage:i.disposition || i.state,changes:[],attempts:[],tries:[]});
         }
         for (const meta of directory.values()) { builds.get(meta.item_id)?.tries.push(meta); }
         for (const c of t.item_state_changes.values()) {
             builds.get(c.item_id)?.changes.push({...c,acknowledgement:t.state_acknowledgements.get(c.id)});
-        }
-        for (const c of t.prerequisite_selections.values()) { builds.get(c.item_id)?.selections.push(c); }
-        for (const output of t.outputs.values()) {
-            const request=t.requests.get(output.request_id);
-            if (request) { builds.get(request.item_id)?.outputs.push({...output,revision:request.revision,identity:request.identity}); }
         }
         const bindings=new Map();
         for (const binding of t.frozen_bindings.values()) {
@@ -62,7 +57,6 @@ class DashboardRows {
         }
         for (const b of builds.values()) {
             b.changes.sort((a,c)=>a.id-c.id);
-            b.selections.sort((a,c)=>a.id-c.id);
             b.attempts.sort((a,c)=>a.id-c.id);
             b.tries.sort((a,c)=>a.number-c.number);
             const change=b.changes.at(-1), a=attempts.get(b.attempt_id);
@@ -83,7 +77,11 @@ class DashboardRows {
         });
         const dispatch=[...t.dispatch_changes.values()].sort((a,b)=>a.id-b.id).at(-1);
         model.paused=Boolean(dispatch?.paused);
-        return {items:builds,builds:[...builds.values()],releases:[...releases.values()],attempts,publications,slots,dispatch,directory,
-            waves:Object.values(model.waves || {}),targets:[...t.targets.values()],repositories:[...t.repositories.values()]};
+        const targets=[...t.targets.values()].sort(({environment:a},{environment:b})=>sortName.compare(a?.distribution,b?.distribution) ||
+            sortName.compare(b?.release,a?.release) || sortName.compare(a?.arch,b?.arch));
+        const rank=new Map(targets.map((t,i)=>[t.id,i])), title=r=>r.declaration?.title || r.name;
+        const ordered=[...builds.values()].sort((a,b)=>sortName.compare(a.package,b.package) || sortName.compare(b.version,a.version) || rank.get(a.target_id)-rank.get(b.target_id));
+        return {items:builds,builds:ordered,releases:[...releases.values()],attempts,publications,slots,dispatch,directory,
+            waves:Object.values(model.waves || {}),targets,repositories:[...t.repositories.values()].sort((a,b)=>sortName.compare(title(a),title(b)))};
     }
 }
