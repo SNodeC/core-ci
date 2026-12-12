@@ -173,7 +173,8 @@ async function trackCheck(tab) {
     await command('Input.dispatchMouseEvent',{type:'mouseMoved',...center},tab.sid);
     await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...center},tab.sid);
     await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...center},tab.sid);
-    await waitFor(tab,'Timeline.playback() && $("tl-time").value===localDate(Timeline.time())');
+    // A native datetime-local control omits ":00" at an exact minute.
+    await waitFor(tab,'Timeline.playback() && $("tl-time").valueAsNumber===Date.parse(localDate(Timeline.time())+"Z")');
     await key('+',187); const closer=await range(); await key('-',189); const farther=await range();
     assert(farther[1]-farther[0]>closer[1]-closer[0]);
     await key('Home',36); await key('ArrowRight',39);
@@ -413,7 +414,8 @@ async function operatorChecks(tab) {
         return {start:w.at,end:w.last,phases:phases.map(a=>[a.id,a.dispatched_at,a.claimed_at,a.completed_at,a.outcome,a.kind]),
             retries:pageHistory.waves.filter(r=>w.attempts.includes(r.repeated_attempt_id)).map(r=>[r.id,r.at])};
     })()`);
-    const instants=[...new Set([bounds.start,bounds.end,...bounds.phases.flatMap(([,d,c,e])=>[d-1,d,c-1,c,e-1,e])])].filter(t=>t>=bounds.start && t<=bounds.end).sort((a,b)=>a-b);
+    const minute=Math.ceil(bounds.start/60)*60;
+    const instants=[...new Set([bounds.start,bounds.end,minute,minute+1,...bounds.phases.flatMap(([,d,c,e])=>[d-1,d,c-1,c,e-1,e])])].filter(t=>t>=bounds.start && t<=bounds.end).sort((a,b)=>a-b);
     for (const t of instants) {
         await seek(t);
         const facts=await evaluate(tab,`({
@@ -423,7 +425,10 @@ async function operatorChecks(tab) {
             retries:[...document.querySelectorAll(".node.retry a")].map(n=>n.hash)
         })`);
         assert.equal(facts.playback,t<bounds.end);
-        if (facts.playback) { assert.equal(facts.time,t); }
+        if (facts.playback) {
+            assert.equal(facts.time,t);
+            assert(await evaluate(tab,`$("tl-time").valueAsNumber===Date.parse(localDate(${t})+"Z")`),'exact local time control at '+t);
+        }
         assert.equal(facts.summary.includes("Settled"),t===bounds.end);
         for (const [id,start,claim,end,outcome,kind] of bounds.phases) {
             const job=facts.jobs.find(([key])=>key===id);
@@ -438,8 +443,9 @@ async function operatorChecks(tab) {
         for (const [id,at] of bounds.retries) { assert.equal(facts.retries.includes('#/wave/'+id),!facts.playback || at<=t); }
     }
     assert(bounds.retries.length && bounds.phases.some(([,start,claim,end,,kind])=>kind==='publish' && start<claim && claim<end));
+    assert(report.boundaries.minuteAndNextSecond);
     await check('$("clock").textContent.includes("Wave end") && Timeline.time()>snapshot.waves[route.parts[0]].last', 'settled lifetime and present have different clocks');
-    report.boundaries={instants:instants.length,tries:bounds.phases.length,retries:bounds.retries.length};
+    report.boundaries={instants:instants.length,minuteAndNextSecond:instants.includes(minute) && instants.includes(minute+1),tries:bounds.phases.length,retries:bounds.retries.length};
     await route(tab,'#/publication/'+publicationId);
     await check('$("content-title").innerText==="Planned builds" && $("content").innerText.includes("Planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
     await check(`(()=>{const rows=[...$("history").querySelectorAll("tbody tr")]; const times=rows.map(r=>r.lastChild.firstChild.title); return rows[1].innerText.includes("Restore") && rows[2].innerText.includes("Publication") && times.every((t,i)=>!i||t<=times[i-1]) && !$("history").innerText.includes("Open to view");})()`,'publication and restore interleaving');
