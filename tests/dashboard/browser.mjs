@@ -262,7 +262,7 @@ async function operatorChecks(tab) {
     }
     await route(tab,'#/build/'+buildId+'/try/3');
     await check('$("hlRest").innerText.includes("Current build · Published") && $("content").innerText.includes("Historical try 3") && document.querySelector(".try-result .failed").innerText==="Failed" && !document.querySelector("#acts button")','selected failure separate from current success');
-    await check('getComputedStyle(document.querySelector(".try-result .failed")).color===getComputedStyle(document.querySelector(".try-result")).getPropertyValue("--fail").trim().replace("#d9363e","rgb(217, 54, 62)")','failed try color');
+    await check('getComputedStyle(document.querySelector(".try-result .failed")).color==="rgb(189, 38, 49)"','failed try color');
     await check(`(()=>{
         const attempt=pageHistory.attempts.get(selectedTry(pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)})).id);
         const seconds=[attempt.claimed_at-attempt.dispatched_at,attempt.completed_at-attempt.claimed_at];
