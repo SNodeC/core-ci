@@ -276,12 +276,14 @@ try {
         for (const width of [390,768,1440]) {
             await command('Emulation.setDeviceMetricsOverride',{width,height:700,deviceScaleFactor:1,mobile:false},controller.sid);
             await route(controller,'#/repository/'+encodeURIComponent(repository));
+            assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'),'production repository matrix overflows '+width);
             await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
             await route(controller,'#/');
             if (await evaluate(controller,'document.querySelector(".repository-summary button").getAttribute("aria-expanded")==="true"')) { await click(controller,'.repository-summary button'); }
             await click(controller,'.repository-summary button');
             assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>0 && !document.querySelector("#content .cell")'));
             await click(controller,'.repository-summary a'); await waitFor(controller,'route.page==="repository" && !loading');
+            assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'),'expanded production repository matrix overflows '+width);
             await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
             assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'));
             report.matrixClicks.push({width,afterLoad:true,afterExpansion:true});
