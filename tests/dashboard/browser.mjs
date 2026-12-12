@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
-import {gzipSync} from "node:zlib";
+import {constants,gzipSync} from "node:zlib";
 import {createHmac} from "node:crypto";
 import {request} from "node:https";
-import {mkdir,writeFile} from "node:fs/promises";
+import {mkdir,readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
-const [origin,profile,screenshots,buildId,publicationId,waveId,certificateKey,mode,liveWaveId]=process.argv.slice(2);
+const [origin,profile,screenshots,buildId,publicationId,waveId,certificateKey,mode,liveWaveId,clockFile]=process.argv.slice(2);
 assert.equal(new URL(origin).hostname,"localhost");
 const chrome=spawn(process.env.CHROME_BIN || "google-chrome",[
     "--headless","--no-first-run","--disable-background-networking","--ignore-certificate-errors-spki-list="+certificateKey,
@@ -68,6 +68,10 @@ async function open(hash,width,isolated=false) {
     await evaluate(tab,"document.fonts.ready",true);
     return tab;
 }
+function frameSize(tab) {
+    const data=JSON.parse(tab.snapshotJSON), frame=Buffer.from('event: snapshot\ndata: '+tab.snapshotJSON+'\nid: '+data.run+':'+data.version+'\n\n');
+    return {rawFrameBytes:frame.length,gzipFrameBytes:gzipSync(frame,{level:6,finishFlush:constants.Z_SYNC_FLUSH}).length};
+}
 async function snapshotTransferred(tab,after=0) {
     const end=Date.now()+15000;
     const complete=()=>[...tab.requests.values()].slice(after).filter(r=>r.url.endsWith('/events')).reduce((n,r)=>n+r.decodedBytes,0)>=tab.snapshotBytes && [...tab.requests.values()].slice(after).every(r=>r.url.endsWith('/events') || r.finished);
@@ -94,7 +98,7 @@ async function click(tab,selector) {
 }
 async function callback(tab,attempt,route,extra={}) {
     const values={attempt:attempt.number,run_id:attempt.run_id,run_attempt:1,...extra};
-    const raw=new URLSearchParams(values).toString(), stamp=String(await evaluate(tab,'currentTime()'));
+    const raw=new URLSearchParams(values).toString(), stamp=String(Math.floor(Date.now()/1000)+Number(await readFile(clockFile,"utf8")));
     const signature=createHmac("sha256","fixture-callback").update(stamp+"."+raw).digest("hex");
     const endpoint=new URL(`/api/v1/${attempt.kind==="publish" ? "publications" : "requests"}/${encodeURIComponent(attempt.request)}/${route}`,origin);
     const value=await new Promise((resolve,reject)=>{
@@ -193,7 +197,7 @@ try {
     report.scrollPrecision=await evaluate(controller,'(()=>{const before=scrollY;scrollTo(0,100.25);const to=scrollY;scrollBy(0,.25);const by=scrollY;document.scrollingElement.scrollTop=100.25;const element=document.scrollingElement.scrollTop;scrollTo(0,before);return {requested:100.25,scrollTo:to,scrollBy:by,element};})()');
     await snapshotTransferred(controller);
     const baseline=[...controller.requests.values()].filter(r=>r.url.endsWith('/events'));
-    report.firstLoad={rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,compressedSnapshotBytes:baseline.reduce((n,r)=>n+r.bytes,0),encoding:baseline[0]?.encoding};
+    report.firstLoad={...frameSize(controller),rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,compressedSnapshotBytes:baseline.reduce((n,r)=>n+r.bytes,0),encoding:baseline[0]?.encoding};
     report.firstLoad.allResources={decodedBodyBytes:[...controller.requests.values()].reduce((n,r)=>n+r.decodedBytes,0),transferredBytes:[...controller.requests.values()].reduce((n,r)=>n+r.bytes,0)};
     assert.equal(report.firstLoad.encoding,'gzip');
     await route(controller,'#/build/'+buildId);
@@ -276,7 +280,9 @@ try {
         await waitFor(controller,'typeof rowStore!=="undefined" && rowStore?.keys && !loading');
         await snapshotTransferred(controller,before);
         const requests=[...controller.requests.values()].slice(before).filter(r=>r.url.endsWith('/events'));
-        report.reload={rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,transferredBytes:requests.reduce((n,r)=>n+r.bytes,0)};
+        // Open EventSource transfer counters may trail the decoded frame. Report
+        // the complete frame's zlib size separately from that browser counter.
+        report.reload={...frameSize(controller),rawSnapshotBytes:controller.snapshotBytes,gzipSnapshotBytes:gzipSync(controller.snapshotJSON).length,observedStreamBytes:requests.reduce((n,r)=>n+r.bytes,0)};
         await writeFile(join(screenshots,'browser-measurements.json'),JSON.stringify(report,null,2)+'\n');
     } else {
     routes=makeRoutes().map(([page,hash])=>[page,page==='wave' ? '#/wave/'+(liveWaveId || waveId) : hash]);
@@ -292,10 +298,12 @@ try {
         for (const [page,hash] of routes) {
             const tab=await open(hash,width,true); tab.page=page;
             if (page==='overview') { await click(tab,'.repository-summary button'); }
+            if (page==='wave') { await route(tab,'#/wave/'+waveId); }
             report.appearance.push({page,width,values:await appearance(tab)});
             const {cssContentSize:{height}}=await command('Page.getLayoutMetrics',{},tab.sid);
             const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
             await writeFile(join(screenshots,`${page}-${width}.png`),Buffer.from(data,'base64'));
+            if (page==='wave') { await route(tab,hash); }
             await evaluate(tab,'$("dd").open=true');
             if (page==='overview') { await waitFor(tab,'modeHistoryLoaded'); }
             const fits=await evaluate(tab,'document.documentElement.scrollWidth<=document.documentElement.clientWidth');
@@ -325,12 +333,12 @@ try {
         else if (state.stage==='failed' && state.ack) { await operate(controller,'retry',{item:buildId}); }
         const publication=await evaluate(controller,`(()=>{const p=pageHistory.publications.find(p=>p.id===Number(${JSON.stringify(publicationId)}));const a=[...pageHistory.attempts.values()].filter(a=>a.document_id===p?.document_id).at(-1);return {p,a};})()`);
         if (publication.p?.status==='failed') { await operate(controller,'retry',{publication:publication.a.request}); }
-        else if (publication.a?.run_id && ['dispatched','claimed'].includes(publication.a.run_state)) {
+        else if (publication.a?.run_id && !publication.a.outcome && ['dispatched','claimed'].includes(publication.a.run_state)) {
             console.log('SIM_RUN_STARTED '+publication.a.run_id);
             await callback(controller,publication.a,'claim');
             await callback(controller,publication.a,'report',{status:'finished',outcome:'failed',failure:'writer-failure',reason:('Signing failed for the live publication layout check.\n').repeat(1+cycle%5)});
             console.log('SIM_RUN_COMPLETED '+publication.a.run_id); console.log('SIM_ADVANCE 241');
-        } else if (publication.a?.run_state==='completed' && publication.p?.status==='active') { console.log('SIM_ADVANCE 241'); }
+        } else if (publication.a?.outcome && publication.p?.status==='active') { console.log('SIM_ADVANCE 241'); }
         await delay(700);
         for (const tab of tabs.values()) {
             if (tab.anchor) {

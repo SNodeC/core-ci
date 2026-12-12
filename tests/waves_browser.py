@@ -23,6 +23,9 @@ def check(build, screenshots):
     with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, virtual_clock=True, coreci_options={'github_slots': '8', 'batch-delay': '0',
                 'queue-deadline': '600', 'execution-deadline': '600'}) as fx:
+        # Layout advances the fixture clock through writer backoffs; expiry has
+        # separate checks and must not interrupt this minute of authenticated input.
+        fx.token_lifetime = 86_400
         targets = fx.catalog['targets']
         targets.extend(dict(targets[0], id=f't{index}') for index in range(3, 41))
         for target in targets:
@@ -89,7 +92,7 @@ def check(build, screenshots):
         live_wave = sql("SELECT event_id FROM attempts a JOIN documents d ON d.id=a.document_id WHERE d.operation=X'" + writing_build['request_id'].encode().hex() + "' ORDER BY a.number DESC LIMIT 1")
         publication = sql("SELECT p.id FROM publications p JOIN documents d ON d.id=p.document_id WHERE d.operation=X'" + writing['publication_id'].encode().hex() + "'")
         process = subprocess.Popen(['node', str(Path(__file__).parent / 'dashboard/browser.mjs'),
-            fx.app, str(fx.work / 'chrome'), str(screenshots), 'e/1.0.0/t1', publication, wave, base64.b64encode(hashlib.sha256(x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest()).decode(), 'live', live_wave],
+            fx.app, str(fx.work / 'chrome'), str(screenshots), 'e/1.0.0/t1', publication, wave, base64.b64encode(hashlib.sha256(x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest()).decode(), 'live', live_wave, str(fx.clock_path)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in process.stdout:
             print(line, end='', flush=True)
