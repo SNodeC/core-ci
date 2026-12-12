@@ -394,6 +394,7 @@ footer {
     font-size: 12px;
 }
 #toast {
+    padding-inline: 24px;
     color: var(--fail);
 }
 @media (max-width: 768px) {
