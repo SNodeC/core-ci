@@ -42,7 +42,7 @@ button:disabled { cursor: not-allowed; color: var(--mute); background: var(--pan
 a { color: var(--build); text-decoration: none; }
 a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--build); outline-offset: 2px; }
-[hidden],.facts thead,.phase:empty { display: none !important; }
+[hidden],.facts thead,.phase:empty,.list:has(tbody:empty) thead { display: none !important; }
 .btn { min-height: 28px; padding: 0 10px; font-size: 12px; }
 .btn.pri:enabled { border-color: var(--build); color: var(--build); font-weight: 600; }
 .btn.warn:enabled { border-color: var(--fail); color: var(--fail); }
@@ -204,10 +204,10 @@ td .state:not(:first-child) { margin-left: 6px; }
 .frozen-inputs>div>div { padding-block: 3px; }
 .cause-tree,.cause-tree ul { list-style: none; margin: 0; padding: 0; }
 .cause-tree ul:not(:empty) { border-left: 1px solid var(--wait); padding-left: 14px; }
-.node { --columns: minmax(150px,34%) 1fr auto; padding-block: 3px; }
+.node { --columns: minmax(150px,27%) 1fr auto; padding-block: 3px; align-items: start; }
 .cause-tree ul .who::before { content: "└"; color: var(--mute); }
 .cnt { justify-content: flex-end; }
-.cells .cell { width: auto; aspect-ratio: auto; padding: 3px 8px; color: var(--ink); background: var(--panel); border-left: 3px solid var(--state,var(--wait)); }
+.cells .cell { width: auto; font-size: 12px; font-weight: 500; aspect-ratio: auto; padding: 3px 8px; color: var(--ink); background: var(--panel); border-left: 3px solid var(--state,var(--wait)); }
 caption { color: var(--mute); text-align: left; padding-block: 4px; }
 .lane { --columns: 44px 1fr minmax(80px,30%) 62px; }
 .lane>span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -246,6 +246,8 @@ footer {
     button,.btn,input:not([type="checkbox"]),select,summary,.legend label,.logo,.failure-group label { min-height: 44px; }
     button,.failure-group label { min-width: 44px; }
     .matrix td:first-child a,.cells .cell,.crumb a,.list a,.relation a,.repository-summary>a,.version-summary>a,.who a,.failure a,.try-result a,.frozen-inputs a { display: inline-flex; align-items: center; min-height: 44px; }
+    .node { --columns: 1fr auto; }
+    .node .cells { grid-column: 1 / -1; grid-row: 2; }
     .scrub { --columns: 1fr; }
     #zoom-bar { height: 24px; }
     #zoom-thumb span { width: 18px; }
@@ -257,8 +259,6 @@ footer {
     .repository-summary,.version-summary { --columns: 44px minmax(0,1fr) 88px; gap: 4px 8px; padding-block: 5px; }
     :is(.repository-summary,.version-summary) .pipeline { grid-column: 2 / -1; }
     :is(.repository-summary,.version-summary) .cnt { grid-column: 2; justify-content: flex-start; }
-    .node { --columns: 1fr auto; }
-    .node .cells { grid-column: 1 / -1; grid-row: 2; }
     .cause-tree ul:not(:empty) { padding-left: 6px; }
     .cause-tree ul ul ul ul ul:not(:empty) { padding-left: 0; border: 0; }
     .failure { --columns: 1fr auto; gap: 2px; padding-block: 4px; }

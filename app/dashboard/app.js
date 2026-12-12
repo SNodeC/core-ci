@@ -8,7 +8,7 @@ const localStamp=t=>localTimestamp.format(t*1000);
 const fullClock=t=>localStamp(t)+" ("+browserZone+")";
 const localDate=t=>localStamp(t).slice(0,19).replace(" ","T");
 const missing="not recorded before 2.1.0";
-const stages={publishing:"Publishing",restoring:"Restoring",superseded:"Superseded",active:"Publishing",retry:"Retry pending",restored:"Restored",ineligible:"No longer eligible",unknown:"Unknown",build_running:"Building",queued_on_github:"Waiting for a GitHub runner",processing:"Building",enrolled:"Waiting",queued:"Queued",waiting:"Waiting",built:"To publish",published:"Published",failed:"Failed",blocked:"Blocked",unsupported:"Unsupported","publication failed":"Publication failed"};
+const stages={publishing:"Publishing",restoring:"Restoring",superseded:"Superseded",active:"Publication in progress",retry:"Retry pending",restored:"Restored",ineligible:"No longer eligible",unknown:"Unknown",build_running:"Building",queued_on_github:"Waiting for a GitHub runner",processing:"Building",enrolled:"Waiting",queued:"Queued",waiting:"Waiting",built:"To publish",published:"Published",failed:"Failed",blocked:"Blocked",unsupported:"Unsupported","publication failed":"Publication failed"};
 history.scrollRestoration="manual";
 let snapshot,rowStore,pageHistory,events,receivedAt,renderFrame,viewSerial=0,loading=false,pointerRow;
 let route={page:"",parts:[]};
@@ -656,7 +656,7 @@ function render() {
         const page=route.page, parts=route.parts, build=pageHistory.builds.find(b=>b.id===parts.slice(0,3).join("/"));
         const release=pageHistory.releases.find(r=>r.id===parts.slice(0,2).join("/")), wave=page==="wave" && snapshot.waves[parts[0]];
         const pub=page==="publication" && pageHistory.publications.find(p=>String(p.id)===parts[0]);
-        const writer=pub && [...pageHistory.attempts.values()].findLast(a=>a.document_id===pub.document_id);
+        const writer=pub && [...pageHistory.attempts.values()].filter(a=>a.document_id===pub.document_id).sort((a,b)=>b.number-a.number)[0];
         $("admission").hidden=page!=="repository"; $("restore").hidden=page!=="publication"; $("legend").hidden=page!=="repository" || loading;
         const selected=selectedTry(build), selectedAttempt=pageHistory.attempts.get(selected?.id);
         const playback=page==="wave" && Timeline.playback();
@@ -711,7 +711,7 @@ function render() {
             const lastWriter=attempts.findLast(a=>a.kind!=="build");
             const settled=wave && !wave.running && (!playback || wave.last!=null && wave.last<=time);
             const summary=build ? "Current build · "+stateName(build.stage)+(build.current ? " · Try "+build.current.try : "") :
-                pub ? stateName(pub.status)+(pub.settled_at ? " · "+timeText(pub.settled_at) : "") :
+                pub ? (pub.status==="active" && writer && !writer.completed_at ? stateName(stageAt(writer,time)) : stateName(pub.status))+(pub.settled_at ? " · "+timeText(pub.settled_at) : "") :
                 wave && !own.length ? "No build activity" : completion;
             const writerStage=stageAt(lastWriter,time), risk=failedRestore || issues.length || pub?.status==="ineligible" || problems || writerStage==="failed";
             const moving=running.length || active.length || pageHistory.waves.some(w=>w.restore_status==="active");
@@ -742,7 +742,7 @@ function render() {
                 }
                 else if (snapshot.current_publication) { status.push(publicationLink(snapshot.current_publication,"Current publication")); }
                 if (pub?.status==="published" && pub.id!==snapshot.current_publication) { status.push("Historical publication"); }
-                for (const p of active) { if (p!==pub) { status.push(publicationLink(p.id,stateName(p.status))); } }
+                for (const p of active) { if (p!==pub) { status.push(publicationLink(p.id,p.status==="retry" ? "Publication retry pending" : pageHistory.slots.some(a=>a.document_id===p.document_id && a.claimed_at) ? "Publishing" : "Pending publication")); } }
                 for (const w of pageHistory.waves.filter(w=>["waiting","active"].includes(w.restore_status))) {
                     status.push({text:(w.restore_status==="waiting" ? "Restore pending" : "Restoring")+" · wave №"+w.id,href:url("wave",w.id)});
                 }
