@@ -14,8 +14,11 @@
 </header>
 
 <main class="wrap">
-<section class="head" aria-live="polite"><h1 class="hl" id="hl"><span class="mark" aria-hidden="true"></span><span id="hlText">Connecting</span><span class="rest" id="hlRest"></span></h1><label id="admission" hidden>Stable tag <input id="admit-tag" placeholder="v1.2.3" aria-label="Stable tag"></label><label id="restore" hidden>Restore to <select id="restore-point" aria-label="Retained publication"></select></label><div id="acts" class="acts"></div></section>
+<section class="head" aria-live="polite"><h1 class="hl" id="hl"><span class="mark" aria-hidden="true"></span><span id="hlText">Connecting</span><span class="rest" id="hlRest"></span></h1><label id="admission" hidden>Stable tag <input id="admit-tag" placeholder="v1.2.3" aria-label="Stable tag"></label><div id="acts" class="acts"></div></section>
 <div id="kpi" class="kpi" aria-label="Measures"></div>
+<section class="box" id="attention" hidden><h2>Needs attention</h2><div class="inner"><div id="writer-issue"></div><div id="selection-tools" class="selection-tools"></div><div id="attRows"></div></div></section>
+<section class="box" id="activity" hidden><h2>Running waves</h2><div class="inner" id="running"></div></section>
+<section class="box" id="lanes-section" hidden><h2 id="capacity">Runner lanes</h2><div class="inner" id="lanes"></div></section>
 <section class="box" id="content-section"><h2 id="content-title">Content</h2>
 <section id="timeline" aria-label="Wave playback" hidden>
   <div class="scrub">
@@ -32,11 +35,16 @@
   </div>
 
 </section>
-<div class="inner" id="content"></div><div class="inner legend" id="legend" hidden></div></section>
-<section class="box" id="attention"><h2>What is wrong</h2><div class="inner"><div id="selection-tools" class="selection-tools"></div><div id="attRows"></div></div></section>
-<section class="box" id="history-section"><h2 id="history-title">Waves</h2><div class="inner" id="history"></div></section>
+<div class="inner legend" id="legend" hidden></div><div class="inner" id="content"></div></section>
+<details class="box" id="restore" hidden><summary>Restore a retained publication</summary><div class="inner acts"><label>Restore to <select id="restore-point" aria-label="Retained publication"></select></label><div id="restore-actions"></div></div></details>
 <section class="box" id="relations"><h2>Relations</h2><div class="inner" id="relRows"></div></section>
-<section class="box" id="lanes-section" hidden><h2>Runner lanes</h2><div class="inner" id="lanes"></div></section>
+<section class="box" id="history-section"><h2 id="history-title">Waves</h2><div class="inner" id="history"></div></section>
+<details class="box" id="unsupported" hidden><summary></summary><div class="inner"></div></details>
 <details id="dd" class="box"><summary>Details <span id="dsum"></span></summary><div id="dbody"></div></details>
-</main><div id="toast" role="status"></div><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
+</main>
+<dialog id="confirm" aria-labelledby="question"><form method="dialog">
+  <h2 id="question">Restore the package feed?</h2><p id="scope"></p>
+  <div class="acts"><button autofocus value="cancel">Cancel</button><button class="btn warn" value="restore">Confirm restore</button></div>
+</form></dialog>
+<div id="toast" role="status" popover="manual"><span></span> <button aria-label="Dismiss notification">×</button></div><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
 <span id="session"></span><span>Online since <time id="online">—</time> · <time id="uptime">—</time></span></footer></body></html>

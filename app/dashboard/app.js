@@ -8,14 +8,15 @@ const localStamp=t=>localTimestamp.format(t*1000);
 const fullClock=t=>localStamp(t)+" ("+browserZone+")";
 const localDate=t=>localStamp(t).slice(0,19).replace(" ","T");
 const missing="not recorded before 2.1.0";
-const stages={build_running:"Building",queued_on_github:"Waiting for a GitHub runner",processing:"Building",enrolled:"Waiting",queued:"Queued",waiting:"Waiting",built:"To publish",published:"Published",failed:"Failed",blocked:"Blocked",unsupported:"Unsupported","publication failed":"Publication failed"};
+const stages={active:"Publishing",retry:"Retry pending",restored:"Restored",ineligible:"No longer eligible",unknown:"Unknown",build_running:"Building",queued_on_github:"Waiting for a GitHub runner",processing:"Building",enrolled:"Waiting",queued:"Queued",waiting:"Waiting",built:"To publish",published:"Published",failed:"Failed",blocked:"Blocked",unsupported:"Unsupported","publication failed":"Publication failed"};
 history.scrollRestoration="manual";
 let snapshot,rowStore,pageHistory,events,receivedAt,renderFrame,viewSerial=0,loading=false,pointerRow;
 let route={page:"",parts:[]};
-let detailsLoading=false,loadError;
+let detailsLoading=false,loadError,staleAt;
+const pending=new Set();
 let selectionAnchor=null,modeHistoryLoaded=false;
 const pieces=new Map(),expanded=new Set(),selectedFailures=new Map();
-const currentTime=()=>snapshot.generated_at+Math.floor((performance.now()-receivedAt)/1000);
+const currentTime=()=>staleAt ?? snapshot.generated_at+Math.floor((performance.now()-receivedAt)/1000);
 const url=(...parts)=>"#/"+parts.map(encodeURIComponent).join("/");
 const buildURL=(id,number)=>{
     const selected=number ?? pageHistory?.builds.find(b=>b.id===id)?.tries.at(-1)?.number;
@@ -24,6 +25,7 @@ const buildURL=(id,number)=>{
 const stateName=state=>stages[state] || state || "Unknown";
 const plural=(n,one,many=one+"s")=>n+" "+(n===1 ? one : many);
 const timeText=t=>t==null ? missing : fullClock(t);
+const timestamp=t=>t==null ? missing : {text:localStamp(t).slice(0,16),title:fullClock(t)};
 function duration(value) {
     const seconds=Math.max(0,Math.floor(value)), minutes=Math.floor(seconds/60);
     return minutes>=60 ? Math.floor(minutes/60)+" h "+minutes%60+" m" : minutes+" m "+seconds%60+" s";
@@ -65,9 +67,12 @@ function fields(parent,values) {
             writeText(node.firstChild,v.label); writeText(node.lastChild,v.value);
         } else if (v.href) {
             let link=node.firstElementChild;
-            if (!link) { link=element("a"); node.replaceChildren(link); }
+            if (link?.tagName!=="A") { link=element("a"); node.replaceChildren(link); }
             writeText(link,v.text); link.href=v.href;
-        } else { writeText(node,v.text ?? v); }
+        } else {
+            if (node.childElementCount) { node.replaceChildren(); }
+            writeText(node,v.text ?? v);
+        }
         node.className=v.className || (v.state ? "state "+v.state : "");
         node.title=v.title ?? (v.label ? v.label+": "+v.value : node.textContent);
         if (v.label) { node.dataset.measure=v.label; node.setAttribute("aria-label",node.title); }
@@ -86,7 +91,9 @@ function table(parent,headers,rows,keyOf,cells) {
         grid.createTBody(); parent.append(grid);
     }
     syncRows(grid.tBodies[0],rows,keyOf,()=>element("tr"),(tr,row)=>{
-        syncRows(tr,cells(row),(_,i)=>i,()=>element("td"),(td,value)=>fields(td,Array.isArray(value) ? value : [value ?? "—"]));
+        syncRows(tr,cells(row),(_,i)=>i,()=>element("td"),(td,value,i)=>{
+            td.dataset.label=headers[i]; fields(td,Array.isArray(value) && value.length ? value : [Array.isArray(value) ? "—" : value ?? "—"]);
+        });
     });
 }
 function section(parent,name,label) {
@@ -176,8 +183,12 @@ async function navigate(reset=true) {
     if (reset && (previous.page!==route.page || previous.parts.join("/")!==route.parts.join("/")) && (route.page!=="wave" || !address.searchParams.has("t"))) { document.body.style.translate=""; window.scrollTo(0,0); }
     if (route.page!=="wave") { address.search=""; history.replaceState(null,"",address); }
     Timeline.open(route.page==="wave" ? Number(route.parts[0]) : null);
+    loadError=null;
     if (reset) {
-        $("dd").open=false;
+        for (const panel of document.querySelectorAll("details")) { panel.open=false; }
+        $("admit-tag").value="";
+        $("content-section")[route.page==="wave" ? "after" : "before"]($("lanes-section"));
+        $("history-section")[route.page==="wave" ? "after" : "before"]($("relations"));
         for (const id of ["acts","kpi","attRows","selection-tools","relRows","content","history","dbody","lanes"]) { $(id).replaceChildren(); }
         selectedFailures.clear(); loading=true; render();
     }
@@ -193,41 +204,39 @@ async function navigate(reset=true) {
         }
         if (serial===viewSerial) { projectRows(); loading=false; render(); if ($("dd").open) { loadDetails(); } }
         if (serial===viewSerial && refocus) { document.querySelector('[role="tab"][aria-selected="true"]')?.focus({preventScroll:true}); }
-    } catch (error) { if (serial===viewSerial) { loading=false; writeText($("toast"),error.message); render(); } }
+    } catch (error) { if (serial===viewSerial) { loading=false; loadError=error.message; render(); } }
 }
-async function action(name,body) {
+function feedback(message) {
+    writeText($("toast").firstChild,message);
+    $("toast").showPopover();
+}
+async function submit(e) {
+    const name=e.key, body=e.body, label=e.text+" · "+(body.item || body.repo || body.publication || body.target || "CI system");
+    pending.add(e.scope); feedback("Submitting "+label+"…"); render();
     try {
         const response=await fetch("/api/"+name,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-        writeText($("toast"),(await response.json()).message);
-    } catch { writeText($("toast"),"Connection lost while submitting the action"); }
+        const result=await response.json();
+        feedback(label+" · "+(response.ok ? "Request accepted" : "Request failed")+" · "+result.message);
+    } catch { feedback(label+" · Outcome unknown. Check the current state before trying again."); }
+    pending.delete(e.scope); render();
 }
 function actions(parent,entries) {
     syncRows(parent,entries,e=>e.key,()=>{
         const row=element("span",undefined,"action"); row.append(element("button"),element("span")); return row;
     },(row,e)=>{
-        const button=row.querySelector("button");
-        button.className="btn"+(e.key.startsWith("restore-") ? " warn" : e.key==="admit" || (e.key==="retry" && !e.reason) ? " pri" : "");
-        writeText(button,e.text); button.disabled=Boolean(e.reason); button.title=e.reason || e.text;
-        button.onclick=e.run; button.setAttribute("aria-description",e.reason || e.text); writeText(row.lastChild,e.reason || "");
+        const button=row.firstChild;
+        e.scope=e.key+"/"+(e.body?.item || e.body?.publication || e.body?.repo || "");
+        const reason=Timeline.playback() ? "Playback cursor is not at the present" : staleAt!=null ? "Waiting for live data" :
+            pending.has(e.scope) ? "Submitting…" : e.reason || "";
+        button.className="btn"+(e.key==="restore" ? " warn" : e.key==="retry" ? " pri" : "");
+        writeText(button,e.text); button.disabled=Boolean(reason); button.title=reason || e.text;
+        button.onclick=e.run || (()=>submit(e)); button.setAttribute("aria-description",button.title); writeText(row.lastChild,reason);
     });
 }
 function buildActions(build,meta) {
-    const current=build.tries.at(-1)?.id===meta?.id, paused=Timeline.playback();
-    const unavailable=build.stage==="published" ? "Build is already published" : !build.current ? "No try has been recorded" :
-        build.current.outcome==="built" ? "This try built successfully · "+(build.reason || stateName(build.stage)) :
-        ["processing","build_running","queued_on_github"].includes(build.stage) ? "The current try is unfinished" :
-        build.reason || stateName(build.stage);
-    const retryReason=paused ? "Playback cursor is not at the present" : !current ? "A newer try is current" :
-        !build.actions.includes("retry") ? unavailable : "";
-    const ack=build.changes.at(-1)?.acknowledgement;
-    const ackReason=paused ? "Playback cursor is not at the present" : !current ? "A newer try is current" : ack ?
-        "Acknowledged "+timeText(ack.acknowledged_at)+" by "+(ack.acknowledged_by ?? missing) :
-        !build.actions.includes("acknowledge") ? "No unacknowledged failure" : "";
-    return [{key:"retry",text:"Retry",reason:retryReason,run:()=>action("retry",{item:build.id,request:build.current?.request,attempt:build.current?.number})},
-        {key:"rebuild",text:"Rebuild",reason:paused ? "Playback cursor is not at the present" : !current ? "A newer try is current" :
-            !build.actions.includes("rebuild") ? build.stage==="published" ? "Target is not currently supported" : "Only a published build can be rebuilt" : "",
-            run:()=>action("rebuild",{item:build.id,request:build.current?.request,attempt:build.current?.number})},
-        {key:"acknowledge",text:"Acknowledge",reason:ackReason,run:()=>action("acknowledge",{item:build.id,state_change:build.changes.at(-1)?.id})}];
+    const current=build.tries.at(-1)?.id===meta?.id;
+    return current ? build.actions.map(key=>({key,text:{acknowledge:"Acknowledge",rebuild:"Rebuild",retry:"Retry"}[key],
+        body:key==="acknowledge" ? {item:build.id,state_change:build.changes.at(-1)?.id} : {item:build.id,request:build.current?.request,attempt:build.current?.number}})) : [];
 }
 function stateAt(attempt,time,scoped) {
     let state="Not started";
@@ -455,7 +464,7 @@ function publication(parent,pub) {
     });
 }
 function attention(builds) {
-    const failures=builds.filter(b=>b.attention), groups=new Map();
+    const failures=builds.filter(b=>b.attention).sort((a,b)=>Number(a.stage==="blocked")-Number(b.stage==="blocked")), groups=new Map();
     for (const [id,state] of selectedFailures) {
         if (!failures.some(b=>b.item_id===id && b.changes.at(-1)?.id===state)) { selectedFailures.delete(id); }
     }
@@ -464,8 +473,8 @@ function attention(builds) {
         const seen=new Set();
         while (root.stage==="blocked" && root.blocker && !seen.has(root.item_id)) {
             seen.add(root.item_id);
-            const parent=pageHistory.builds.find(p=>p.id===root.blocker);
-            if (parent && ["failed","blocked"].includes(parent.stage) && !seen.has(parent.item_id)) { root=parent; }
+            const parent=(route.page==="wave" ? builds : pageHistory.builds).find(p=>p.id===root.blocker);
+            if (parent && ["failed","blocked","publication failed"].includes(parent.stage) && !seen.has(parent.item_id)) { root=parent; }
             else { seen.add(root.item_id); }
         }
         const subject=root.changes.at(-1)?.blocking_subject;
@@ -476,7 +485,7 @@ function attention(builds) {
     const entries=[...groups.values()], ordered=entries.flatMap(g=>g.members);
     const choose=(b,event,checkbox=false)=>{
         const toggle=event.ctrlKey || event.metaKey || checkbox;
-        if (event.shiftKey && selectionAnchor!=null) {
+        if (event.shiftKey && ordered.some(b=>b.item_id===selectionAnchor)) {
             const first=ordered.findIndex(b=>b.item_id===selectionAnchor), last=ordered.indexOf(b);
             if (!event.ctrlKey && !event.metaKey) { selectedFailures.clear(); }
             for (const member of ordered.slice(Math.min(first,last),Math.max(first,last)+1)) { selectedFailures.set(member.item_id,member.changes.at(-1).id); }
@@ -501,26 +510,31 @@ function attention(builds) {
             for (const b of g.members) { if (input.checked) { selectedFailures.set(b.item_id,b.changes.at(-1).id); } else { selectedFailures.delete(b.item_id); } }
             render();
         };
-        fields(group.firstChild.lastChild,[{text:g.root.id,href:buildURL(g.root.id)}," · "+(g.root.reason || stateName(g.root.stage))]);
+        const external=!g.members.includes(g.root), blocked=g.members.filter(b=>b.stage==="blocked").length;
+        group.firstChild.hidden=g.members.length===1 && !external;
+        fields(group.firstChild.lastChild,[external ? {text:g.root.id,href:buildURL(g.root.id,g.root.displayTry?.number)} : "Root cause",
+            " · "+(g.root.reason || stateName(g.root.stage))+(blocked ? " · "+blocked+" blocked" : "")]);
         syncRows(group.lastChild,g.members,b=>b.item_id,()=>{
             const row=element("div",undefined,"failure"); const input=element("input"); input.type="checkbox";
             row.append(input,element("div"),element("div",undefined,"acts")); return row;
         },(row,b)=>{
-            const input=row.firstChild; input.checked=selectedFailures.has(b.item_id); input.disabled=Timeline.playback();
-            input.title=input.disabled ? "Playback cursor is not at the present" : "Select "+b.id; input.setAttribute("aria-label",input.title);
+            const input=row.firstChild; input.checked=selectedFailures.has(b.item_id); input.disabled=Timeline.playback() || !b.actions.includes("acknowledge");
+            input.title=input.disabled ? Timeline.playback() ? "Playback cursor is not at the present" : "Failure is no longer current" : "Select "+b.id; input.setAttribute("aria-label",input.title);
             input.onclick=event=>{ event.stopPropagation(); choose(b,event,true); };
-            row.onclick=event=>{ if (!event.target.closest("a,button,input")) { choose(b,event); } };
-            fields(row.children[1],[{text:b.id,href:buildURL(b.id)}," · "+stateName(b.stage)]);
+            row.onclick=event=>{ if (!input.disabled && !event.target.closest("a,button,input")) { choose(b,event); } };
+            row.classList.toggle("consequence",b.stage==="blocked");
+            fields(row.children[1],[{text:b.id,href:buildURL(b.id,b.displayTry?.number)},{text:stateName(b.stage),state:b.stage},
+                group.firstChild.hidden && b.reason ? " · "+b.reason : ""]);
             actions(row.lastChild,buildActions(b,b.displayTry || b.tries.at(-1)).filter(a=>a.key!=="rebuild" && (b.stage==="failed" || a.key==="acknowledge")));
         });
     });
-    if (!entries.length) { writeText($("attRows"),"No unacknowledged failure"); }
-    const reason=Timeline.playback() ? "Playback cursor is not at the present" : "";
+    $("selection-tools").hidden=failures.length<2;
+    $("attention").hidden=!entries.length && !$("writer-issue").textContent;
     actions($("selection-tools"),entries.length ? [
-        {key:"select",text:"Select all",reason,run:()=>{ for (const b of failures) { selectedFailures.set(b.item_id,b.changes.at(-1).id); } render(); }},
-        {key:"none",text:"None",reason,run:()=>{ selectedFailures.clear(); render(); }},
-        {key:"ack",text:"Acknowledge selected ("+selectedFailures.size+")",reason:reason || (!selectedFailures.size ? "No failure selected" : ""),
-            run:()=>action("acknowledge",{items:[...selectedFailures].map(([id,state_change])=>({item:pageHistory.builds.find(b=>b.item_id===id).id,state_change}))})}
+        {key:"select",text:"Select all",run:()=>{ for (const b of failures) { selectedFailures.set(b.item_id,b.changes.at(-1).id); } render(); }},
+        {key:"none",text:"None",run:()=>{ selectedFailures.clear(); render(); }},
+        {key:"acknowledge",text:"Acknowledge selected ("+selectedFailures.size+")",reason:selectedFailures.size ? "" : "No failure selected",
+            body:{items:[...selectedFailures].map(([id,state_change])=>({item:pageHistory.items.get(id).id,state_change}))}}
     ] : []);
 }
 function timingFacts(build,attempt) {
@@ -549,11 +563,17 @@ function targets(parent,builds) {
         (b.tries.at(-1)?.waves || []).map(id=>({text:"wave №"+id,href:url("wave",id),className:"wave-link"})),
         b.current ? duration((b.current.completed_at ?? currentTime())-b.current.dispatched_at) : "—"]);
 }
+const publicationLink=(id,label="Publication")=>({text:label+" №"+id,href:url("publication",id)});
+function waveList(host,waves) {
+    table(host,["Wave","Cause","Started","Duration","Builds","State"],waves,w=>w.id,w=>[
+        {text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),timestamp(w.at),w.at!=null && w.last!=null ? duration((w.running ? currentTime() : w.last)-w.at) : missing,
+        plural(w.items.length,"build"),{text:w.running ? "Running" : "Settled",state:w.running ? "build_running" : "settled"}]);
+}
 function render() {
     if (snapshot) { anchored(()=>{
         const page=route.page, parts=route.parts, build=pageHistory.builds.find(b=>b.id===parts.slice(0,3).join("/"));
-        const release=pageHistory.releases.find(r=>r.id===parts.slice(0,2).join("/")), wave=pageHistory.waves.find(w=>String(w.id)===parts[0]);
-        const pub=pageHistory.publications.find(p=>String(p.id)===parts[0]);
+        const release=pageHistory.releases.find(r=>r.id===parts.slice(0,2).join("/")), wave=page==="wave" && snapshot.waves[parts[0]];
+        const pub=page==="publication" && pageHistory.publications.find(p=>String(p.id)===parts[0]);
         const writer=pub && [...pageHistory.attempts.values()].findLast(a=>a.document_id===pub.document_id);
         $("admission").hidden=page!=="repository"; $("restore").hidden=page!=="publication"; $("legend").hidden=page!=="repository" || loading;
         if (page==="repository") { fields($("legend"),pipelineOrder.map(state=>({text:stateName(state),className:state}))); }
@@ -564,17 +584,22 @@ function render() {
         writeText($("uptime"),duration(currentTime()-snapshot.daemon_started_at));
         writeText($("hclock")," · "+(playback ? clock.slice(11) : clock.slice(11,16)+" "+clock.slice(20))); $("hclock").title=fullClock(playback ? Timeline.time() : currentTime());
         document.querySelector(".live").classList.toggle("play",playback);
-        if (events?.readyState===EventSource.OPEN && snapshot.discovery_ready && !snapshot.load_error) { writeText($("connection"),playback ? "Playback" : "Live"); }
+        if (staleAt==null) { writeText($("connection"),playback ? "Playback" : "Live"); }
         const title=page==="repository" ? parts[0] : page==="release" ? parts.slice(0,2).join("/") : page==="build" ? build ? build.package+" "+build.version+" · "+targetLabel(build) : "Build unavailable" :
             page==="wave" ? "Wave №"+parts[0] : page==="publication" ? "Publication №"+parts[0] : "Overview";
         fields($("crumb"),[{text:"Overview",href:url()},...(build || release ? [{text:build?.repo || release.repository,href:url("repository",build?.repo || release.repository)}] : []),
             ...(build ? [{text:build.release.replace("/"," "),href:url("release",...build.release.split("/"))}] : []),...(page ? [{text:title}] : [])]);
-        if (loading) {
-            writeText($("hlText"),title); writeText($("hlRest"),"Loading"); document.title=title+" · core-ci";
-            for (const id of ["acts","kpi","attRows","relRows","content","history","dbody"]) { writeText($(id),"Loading "+title+"…"); }
-            $("lanes-section").hidden=Boolean(page && page!=="wave"); writeText($("lanes"),"Loading runners…");
-            $("timeline").hidden=true;
+        const absent=(page==="build" && (!build || parts[3] && !selectedAttempt)) || (page==="wave" && !wave) || (page==="publication" && !pub) ||
+            (page==="release" && !release) || (page==="repository" && !pageHistory.repositories.some(r=>r.name===parts[0]));
+        if (loading || loadError || absent) {
+            if (absent && !loading) { loadError ||= "No record for this address"; }
+            writeText($("hlText"),title); writeText($("hlRest"),loadError || "Loading"); document.title=title+" · core-ci";
+            $("hl").className="hl wait";
+            for (const id of ["kpi","attRows","relRows","content","history","dbody"]) { writeText($(id),loadError || "Loading "+title+"…"); }
+            for (const id of ["attention","activity","restore","lanes-section","relations","history-section","unsupported","timeline","dd","content-section"]) { $(id).hidden=true; }
+
         } else {
+            $("dd").hidden=$("content-section").hidden=false;
             let own=pageHistory.builds.filter(b=>!page || (page==="repository" && b.repo===parts[0]) ||
                 (page==="release" && b.release===parts.slice(0,2).join("/")) || (page==="build" && b===build) ||
                 (page==="wave" && wave?.items.includes(b.item_id)) || (page==="publication" && pub?.plan.some(p=>p.build===b)));
@@ -596,39 +621,65 @@ function render() {
                         displayTry:b.tries.find(t=>t.id===a?.id),attention:["failed","blocked","publication failed"].includes(stage) && !last?.acknowledgement};
                 });
             }
-            const relevantWaves=(page==="wave" && wave ? childWaves(wave) : pageHistory.waves.filter(w=>!page || (page==="repository" ?
+            const relevantWaves=(wave ? childWaves(wave) : pageHistory.waves.filter(w=>!page || (page==="repository" ?
                 w.repositories.includes(pageHistory.repositories.find(r=>r.name===parts[0])?.id) : (page==="release" && w.release_id===release?.release_id) || w.items.some(id=>own.some(b=>b.item_id===id)))))
                 .sort((a,b)=>Number(b.running)-Number(a.running) || (b.at || 0)-(a.at || 0) || b.id-a.id);
-            const failures=own.filter(b=>b.attention), {counts,completion}=progress(own), running=pageHistory.waves.filter(w=>w.running).length;
-            const summary=page==="build" && build ? stateName(build.stage)+" · "+plural(build.tries.length,"try","tries") : page==="publication" ?
-                (pub?.status || "Unavailable")+(pub?.settled_at ? " · "+timeText(pub.settled_at) : "") :
-                (page==="wave" ? (wave?.running ? "Running" : "Settled")+" · " : "")+completion+" · "+plural(failures.length,"unacknowledged failure");
-            writeText($("hlText"),!page ? running ? plural(running,"wave")+" running" : snapshot.paused ? "Dispatch paused" : failures.length ? plural(failures.length,"failure")+(failures.length===1 ? " needs attention" : " need attention") : "No wave running" : page==="wave" ? title+" · "+waveLabel(wave) : title); document.title=title+" · core-ci";
-            $("hl").className="hl "+(failures.length ? "act" : own.some(b=>["build_running","processing","queued_on_github","queued","built"].includes(b.stage)) ? "run" : own.some(b=>!["published","unsupported"].includes(b.stage)) ? "wait" : "ok");
-            writeText($("hlRest"),playback ? "Playback · "+localStamp(Timeline.time()) : summary);
+            const failures=own.filter(b=>b.attention), {counts,completion,problems,supported,outstanding}=progress(own);
+            const running=relevantWaves.filter(w=>w.running), dispatch=pageHistory.dispatch;
+            const active=pageHistory.publications.filter(p=>["active","retry"].includes(p.status));
+            const issues=pageHistory.publications.filter(p=>p.status==="failed" && (!page || p===pub));
+            const summary=build ? "Current build · "+stateName(build.stage)+(build.current ? " · Try "+build.current.try : "") :
+                pub ? stateName(pub.status)+(pub.settled_at ? " · "+timeText(pub.settled_at) : "") :
+                (wave ? (playback ? "Playback · "+localStamp(Timeline.time())+" · " : "")+(playback || wave.running ? "Running" : "Settled")+" · " : "")+completion;
+            const risk=issues.length || problems, moving=wave ? playback || wave.running : running.length || active.includes(pub);
+            const headline=issues.length || failures.length ? "Needs attention" : risk ? "No unacknowledged failure" : "Overview";
+            writeText($("hlText"),wave ? title+" · "+waveLabel(wave) : page ? title : headline); document.title=title+" · core-ci";
+            $("hl").className="hl "+(risk ? "act" : moving ? "run" : staleAt!=null || outstanding || !supported ? "wait" : "ok");
+            const status=[summary];
+            if (!page) { status.push(plural(running.length,"wave")+" running"); }
+            if (!playback && snapshot.paused) { status.push("Dispatch paused since "+timeText(dispatch.changed_at)+" by "+(dispatch.changed_by ?? missing)); }
+            if (!page || pub) {
+                if (snapshot.current_publication) { status.push(publicationLink(snapshot.current_publication,"Current publication")); }
+                for (const p of active) { if (p!==pub) { status.push(publicationLink(p.id,stateName(p.status))); } }
+                for (const w of pageHistory.waves.filter(w=>["waiting","active"].includes(w.restore_status))) {
+                    status.push({text:(w.restore_status==="waiting" ? "Restore pending" : "Restoring")+" · wave №"+w.id,href:url("wave",w.id)});
+                }
+            }
+            fields($("hlRest"),status);
+            fields($("writer-issue"),issues.flatMap(p=>[publicationLink(p.id,"Publication failed")," · "+(p.reason || "Review publication")]));
             let commands=[];
             if (!page) {
-                const reason=Timeline.playback() ? "Playback cursor is not at the present" : !snapshot.discovery_ready ? "Repository discovery is not ready" : "";
-                commands=[{key:"pause",text:snapshot.paused ? "Resume" : "Pause",reason:reason || (snapshot.paused && [...rowStore.tables.restores.values()].some(r=>["waiting","active"].includes(r.status)) ? "A restore is pending" : ""),run:()=>action("dispatch-paused",{paused:!snapshot.paused})},
-                    {key:"reconcile",text:"Reconcile",reason,run:()=>action("reconcile",{})}];
+                const restoring=pageHistory.waves.some(w=>["waiting","active"].includes(w.restore_status));
+                commands=[{key:"dispatch-paused",text:snapshot.paused ? "Resume" : "Pause",reason:snapshot.paused && restoring ? "A restore is pending" : "",body:{paused:!snapshot.paused}},
+                    {key:"reconcile",text:"Reconcile",body:{}}];
             } else if (page==="repository") {
-                commands=[{key:"admit",text:"Admit tag",reason:!snapshot.discovery_ready ? "Repository discovery is not ready" :
-                    !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test($("admit-tag").value) ? "Enter a stable vA.B.C tag" : "",run:()=>action("admit-tag",{repo:parts[0],tag:$("admit-tag").value})}];
+                const tag=$("admit-tag").value;
+                commands=[{key:"admit-tag",text:"Admit tag",reason:/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag) ? "" : "Enter a stable vA.B.C tag",body:{repo:parts[0],tag}}];
             } else if (page==="build" && build) { commands=buildActions(build,selected); }
             if (page==="publication") {
                 const points=(snapshot.retained_points || []).map(id=>rowStore.tables.rollback_points.get(id)).filter(Boolean);
                 syncRows($("restore-point"),points,p=>p.id,()=>element("option"),(option,p)=>{ option.value=p.id; writeText(option,p.publication_id ? "Publication №"+p.publication_id : p.name); });
                 const point=points.find(p=>String(p.id)===$("restore-point").value);
                 const writerBusy=pageHistory.slots.some(s=>s.kind!=="build") || pageHistory.publications.some(p=>["active","retry"].includes(p.status)) || [...rowStore.tables.restores.values()].some(r=>r.status==="active");
-                commands=[...(pub?.status==="failed" ? [{key:"retry",text:"Retry publication",reason:writerBusy ? "Writer is busy" : "",
-                    run:()=>action("retry",{publication:rowStore.tables.documents.get(pub.document_id)?.operation})}] : []),
-                    {key:"restore-to",text:"Restore",reason:!point ? "No retained publication" : pageHistory.publications.some(p=>["active","retry"].includes(p.status) && p.rotate_point===point.id) ? "Rotation in progress" : "",run:()=>action("restore",{target:point.name})}];
+                if (pub.status==="failed") {
+                    commands=[{key:"retry",text:"Retry publication",reason:writerBusy ? "Writer is busy" : "",body:{publication:rowStore.tables.documents.get(pub.document_id)?.operation}}];
+                }
+                const reason=!point ? "No retained publication" : active.some(p=>p.rotate_point===point.id) ? "Rotation in progress" : "";
+                const restore={key:"restore",text:"Restore…",reason,body:{target:point?.name},run:()=>{
+                    const dialog=$("confirm");
+                    writeText($("scope"),$("restore-point").selectedOptions[0].textContent+" will replace the entire package feed for all consumers. Dispatch will pause.");
+                    dialog.returnValue="cancel";
+                    dialog.onclose=()=>{ if (dialog.returnValue==="restore" && staleAt==null) { submit(restore); } };
+                    dialog.showModal();
+                }};
+                actions($("restore-actions"),[restore]);
             }
             actions($("acts"),commands);
             fields($("kpi"),page==="build" && build ? timingFacts(build,selectedAttempt).map(([label,value])=>({key:label,label,value,className:"tl"})) :
                 page==="publication" ? [["Builds",own.length],["State",pub?.status || "Unavailable"],["Elapsed",writer ? duration((writer.completed_at ?? currentTime())-writer.dispatched_at) : "—"]].map(([label,value])=>({key:label,label,value,className:"tl"})) :
-                [...counts].map(([state,value])=>({key:state,label:stateName(state),value,className:"k "+state+(value ? "" : " zero")})));
-            attention(own);
+                [...counts].filter(([,n])=>n).map(([state,value])=>({key:state,label:stateName(state),value,className:"k "+state})));
+            $("kpi").title=build || pub ? "" : own.length+" configured · "+supported+" supported · "+outstanding+" outstanding";
+            attention(build || pub ? [] : own);
             const ownIds=new Set(own.map(b=>b.item_id)), upstream=new Set(), downstream=new Set();
             for (const edge of rowStore.tables.edges.values()) {
                 if (ownIds.has(edge.consumer_id) && !ownIds.has(edge.producer_id)) { upstream.add(edge.producer_id); }
@@ -642,26 +693,30 @@ function render() {
                     host.className="relation"; fields(host,id ? [{text:"Publication №"+id,href:url("publication",id)},pageHistory.publications.find(p=>p.id===id)?.status || "Open to view"] : ["None"]);
                 } else { links(host,pageHistory.builds.filter(b=>ids.has(b.item_id))); }
             }
-            writeText($("content-title"),({repository:"Versions × targets",release:"Targets",build:"Tries",wave:"Cause tree",publication:"Published builds"})[page] || "Repositories");
+            writeText($("content-title"),({repository:"Versions × targets",release:"Supported targets",build:"Tries",wave:"Cause tree",publication:"Published builds"})[page] || "Repositories");
             if (page==="repository") { matrix($("content"),own); }
-            else if (page==="release") { targets($("content"),own); }
+            else if (page==="release") {
+                targets($("content"),own.filter(b=>b.stage!=="unsupported")); $("content-section").hidden=!supported;
+                writeText($("unsupported").firstChild,"Unsupported targets ("+counts.get("unsupported")+")");
+                targets($("unsupported").lastChild,own.filter(b=>b.stage==="unsupported"));
+            }
             else if (page==="build" && build) { tries($("content"),build); }
             else if (page==="wave" && wave) { waveTree($("content"),wave,relevantWaves); }
             else if (page==="publication") { publication($("content"),pub); }
             else if (!page) { overview($("content"),own); }
             else { writeText($("content"),"Entity unavailable"); }
-            $("history-section").hidden=page==="build" || (page!=="publication" && !relevantWaves.length);
-            writeText($("history-title"),({repository:"Waves that touched this repository",release:"Waves that touched this version",wave:"Subwaves and retry waves",publication:"Publications and restores"})[page] || "Waves");
+            $("unsupported").hidden=page!=="release" || !counts.get("unsupported");
+            $("activity").hidden=Boolean(page || !running.length);
+            if (!page) { waveList($("running"),running); }
+            const historyRows=page ? relevantWaves : relevantWaves.filter(w=>!w.running);
+            $("history-section").hidden=page==="build" || (!pub && !historyRows.length);
+            writeText($("history-title"),({repository:"Waves that touched this repository",release:"Waves that touched this version",wave:"Subwaves and retry waves",publication:"Publications and restores"})[page] || "Settled waves");
             if (page==="publication") {
                 const entries=[...(snapshot.publication_ids || []).map(id=>({key:"publication/"+id,pub:pageHistory.publications.find(p=>p.id===id),id})),...pageHistory.waves.filter(w=>w.kind==="restore").map(w=>({key:"restore/"+w.id,wave:w}))].toReversed();
                 table($("history"),["Publication or restore","State","Waves","Builds","Time"],entries,r=>r.key,r=>r.wave ? [
                     {text:"Restore wave №"+r.wave.id,href:url("wave",r.wave.id)},r.wave.running ? "Running" : "Settled",waveLabel(r.wave),plural(r.wave.items.length,"build"),timeText(r.wave.at)] : [
                     {text:"Publication №"+r.id,href:url("publication",r.id)},r.pub?.status || "Open to view",(snapshot.publication_waves?.[String(r.id)] || []).map(id=>({text:"wave №"+id,href:url("wave",id),className:"wave-link"})),r.pub?.plan ? plural(r.pub.plan.length,"build") : "Open to view",r.pub?.settled_at ? timeText(r.pub.settled_at) : "—"]);
-            } else {
-                table($("history"),["Wave","Cause","Time","Duration","Builds","State"],relevantWaves,w=>w.id,w=>[
-                    {text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),timeText(w.at),w.at!=null && w.last!=null ? duration((w.running ? currentTime() : w.last)-w.at) : missing,
-                    plural(w.items.length,"build"),{text:w.running ? "Running" : "Settled",state:w.running ? "build_running" : "published"}]);
-            }
+            } else { waveList($("history"),historyRows); }
             const ack=build?.changes.at(-1)?.acknowledgement;
             const repeated=wave?.repeated_attempt_id && pageHistory.directory.get(wave.repeated_attempt_id);
             const repeatedBuild=repeated && pageHistory.builds.find(b=>b.item_id===repeated.item_id);
@@ -685,7 +740,6 @@ function render() {
                 table(section($("dbody"),"inventory","Published files"),["Path","Served SHA-256"],inventory,r=>r.id,r=>[r.path,r.served_sha256]);
                 if (selectedAttempt?.outcome==="built" && !artifacts.length) { writeText($("dsum"),"Loading build artifacts…"); } else { writeText($("dsum"),""); }
             }
-            $("lanes-section").hidden=Boolean(page && page!=="wave");
             const slots=page==="wave" ? [...pageHistory.attempts.values()].filter(a=>wave?.attempts.includes(a.id) && a.dispatched_at<=Timeline.time() && (a.completed_at==null || a.completed_at>Timeline.time())).map(a=>({...a,since:a.claimed_at ?? a.dispatched_at,build:pageHistory.builds.find(b=>b.attempts.some(t=>t.id===a.id))})) : pageHistory.slots;
             syncRows($("lanes"),slots,a=>a.id,()=>{
                 const node=element("div"); node.append(element("span",undefined,"kind"),element("span"),element("span",undefined,"lb"),element("span",undefined,"rem")); return node;
@@ -698,13 +752,20 @@ function render() {
                 bar.firstChild.style.width=estimate ? Math.min(100,(currentTime()-a.since)*100/estimate)+"%" : "0%";
                 bar.title=estimate ? "Estimate from the last recorded build: "+duration(estimate) : "No recorded duration estimate"; writeText(node.lastChild,duration(currentTime()-a.since));
             });
-            if (!slots.length) { writeText($("lanes"),plural(snapshot.capacity,"slot")+" free"); }
+            $("lanes-section").hidden=page ? !wave || !slots.length : false;
+            writeText($("capacity"),wave ? "Runners in this wave" : "Runner lanes · "+slots.length+" of "+snapshot.capacity+" occupied · "+(snapshot.capacity-slots.length)+" available");
             Timeline.draw();
         }
     }); }
 }
 function projectRows() { pageHistory=rowStore.history(snapshot); }
-function setConnection(text) { anchored(()=>writeText($("connection"),text)); }
+function setConnection(text) {
+    staleAt=text==="Live" ? null : snapshot && currentTime();
+    anchored(()=>{
+        document.querySelector(".live").classList.toggle("stale",text!=="Live");
+        writeText($("connection"),staleAt==null ? text : text+" · Stale · last sync "+localStamp(snapshot.generated_at).slice(11,19));
+    });
+}
 function receive(event) {
     const data=JSON.parse(event.data), initial=event.type==="snapshot", first=!snapshot;
     if (!initial && (!snapshot || event.lastEventId!==snapshot.run+":"+data.version || data.version!==snapshot.version+1)) { connect(); }
@@ -736,9 +797,10 @@ function receive(event) {
 function connect(resume) {
     setConnection(events ? "Reconnecting…" : "Connecting"); events?.close();
     events=new EventSource("/events"+(resume ? "?resume="+encodeURIComponent(resume) : ""));
+    events.onopen=()=>setConnection(snapshot ? "Synchronizing" : "Loading");
     events.addEventListener("snapshot",receive); events.addEventListener("patch",receive);
     events.addEventListener("caught-up",event=>{ if (JSON.parse(event.data)===snapshot?.run+":"+snapshot?.version) { setConnection("Live"); } });
-    events.onerror=()=>setConnection(events.readyState===EventSource.CLOSED ? "Disconnected · reload to reconnect" : "Reconnecting…");
+    events.onerror=()=>{ setConnection(events.readyState===EventSource.CLOSED ? "Disconnected · reload to reconnect" : "Reconnecting…"); render(); };
 }
 async function loadDetails() {
     if ($("dd").open && !detailsLoading) {
@@ -751,12 +813,13 @@ async function loadDetails() {
                 if (meta) { await loadAttempt(meta,true); }
             }
             projectRows(); render();
-        } catch (error) { writeText($("toast"),error.message); }
+        } catch (error) { writeText($("dsum"),error.message); }
         detailsLoading=false;
     }
 }
 $("admit-tag").oninput=render; $("restore-point").onchange=render;
 $("dd").ontoggle=loadDetails;
+$("toast").onclick=()=>$("toast").hidePopover();
 document.addEventListener("click",event=>{
     const href=event.target.closest("a")?.getAttribute("href");
     if (href?.startsWith("#/") && href!==location.hash && !event.defaultPrevented && event.button===0 &&
