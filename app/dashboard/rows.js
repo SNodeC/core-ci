@@ -99,7 +99,7 @@ class DashboardRows {
         });
         const dispatch=[...t.dispatch_changes.values()].sort((a,b)=>a.id-b.id).at(-1);
         model.paused=Boolean(dispatch?.paused);
-        return {builds:[...builds.values()],releases:[...releases.values()],attempts,publications,slots,dispatch,directory,
+        return {items:builds,builds:[...builds.values()],releases:[...releases.values()],attempts,publications,slots,dispatch,directory,
             waves:Object.values(model.waves || {}),targets:[...t.targets.values()],repositories:[...t.repositories.values()]};
     }
 }

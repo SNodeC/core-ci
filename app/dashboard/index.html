@@ -10,13 +10,13 @@
     <path d="M56.93 18.98A17 17 0 1 0 56.93 45.02" stroke="#257de0" stroke-width="7" stroke-linecap="round" fill="none"/>
     <circle cx="46" cy="32" r="10" fill="#2f8f5b"/>
   </svg><span>core-ci</span></a><span class="crumb" id="crumb"></span><span class="sp"></span>
-  <span class="live"><i></i><span id="connection" role="status">Connecting</span><span class="num" id="hclock"></span></span>
+  <span class="live"><i></i><span><span id="connection" role="status">Connecting</span><span class="num" id="hclock"></span></span></span>
 </header>
 
 <main class="wrap">
-<section class="head" aria-live="polite"><div class="hrow"><h1 id="hl"><span id="hlText">Connecting</span><span id="hlRest"></span></h1><div id="acts" class="acts"></div></div><div id="kpi" class="kpi"></div></section>
-<section class="box" id="attention"><h2>What is wrong</h2><div id="selection-tools" class="selection-tools"></div><div id="attRows"></div></section>
-<section class="box" id="relations"><h2>Relations</h2><div id="relRows"></div></section>
+<section class="head" aria-live="polite"><h1 class="hl" id="hl"><span class="mark" aria-hidden="true"></span><span id="hlText">Connecting</span><span class="rest" id="hlRest"></span></h1><label id="admission" hidden>Stable tag <input id="admit-tag" placeholder="v1.2.3" aria-label="Stable tag"></label><label id="restore" hidden>Restore to <select id="restore-point" aria-label="Retained publication"></select></label><div id="acts" class="acts"></div></section>
+<div id="kpi" class="kpi" aria-label="Measures"></div>
+<section class="box" id="content-section"><h2 id="content-title">Content</h2>
 <section id="timeline" aria-label="Wave playback" hidden>
   <div class="scrub">
     <div class="ctl" role="group" aria-label="Playback">
@@ -32,9 +32,11 @@
   </div>
 
 </section>
-<section class="box" id="content-section"><h2 id="content-title">Content</h2><div id="content"></div></section>
-<section class="box" id="lanes-section" hidden><h2>Runner lanes</h2><div id="lanes"></div></section>
-<section class="box"><h2>History</h2><div id="history"></div></section>
+<div class="inner" id="content"></div><div class="inner legend" id="legend" hidden></div></section>
+<section class="box" id="attention"><h2>What is wrong</h2><div class="inner"><div id="selection-tools" class="selection-tools"></div><div id="attRows"></div></div></section>
+<section class="box" id="history-section"><h2 id="history-title">Waves</h2><div class="inner" id="history"></div></section>
+<section class="box" id="relations"><h2>Relations</h2><div class="inner" id="relRows"></div></section>
+<section class="box" id="lanes-section" hidden><h2>Runner lanes</h2><div class="inner" id="lanes"></div></section>
 <details id="dd" class="box"><summary>Details <span id="dsum"></span></summary><div id="dbody"></div></details>
 </main><div id="toast" role="status"></div><footer><span>© Volker Christian · core-ci v<strong id="daemon-version">—</strong> · Powered by SNode.C</span>
 <span id="session"></span><span>Online since <time id="online">—</time> · <time id="uptime">—</time></span></footer></body></html>

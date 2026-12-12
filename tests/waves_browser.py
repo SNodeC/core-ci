@@ -80,14 +80,23 @@ def check(build, screenshots):
         drain(11)
         assert fx.post('/api/rebuild', {'item': 'e/1.0.0/t1'})[0] == 200
         drain(12)
-        publication = sql('SELECT MAX(id) FROM publications')
+        # Keep a real frozen publication active so its page also grows and shrinks
+        # as writer failures and operator retries change its attention section.
+        assert fx.post('/api/rebuild', {'item': 'b/1.0.0/t1'})[0] == 200
+        run, writing_build = fx.dispatches.get(timeout=12)
+        finish_build(fx, run, writing_build)
+        run, writing = fx.dispatches.get(timeout=12)
+        live_wave = sql("SELECT event_id FROM attempts a JOIN documents d ON d.id=a.document_id WHERE d.operation=X'" + writing_build['request_id'].encode().hex() + "' ORDER BY a.number DESC LIMIT 1")
+        publication = sql("SELECT p.id FROM publications p JOIN documents d ON d.id=p.document_id WHERE d.operation=X'" + writing['publication_id'].encode().hex() + "'")
         process = subprocess.Popen(['node', str(Path(__file__).parent / 'dashboard/browser.mjs'),
-            fx.app, str(fx.work / 'chrome'), str(screenshots), 'e/1.0.0/t1', publication, wave, base64.b64encode(hashlib.sha256(x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest()).decode()],
+            fx.app, str(fx.work / 'chrome'), str(screenshots), 'e/1.0.0/t1', publication, wave, base64.b64encode(hashlib.sha256(x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).digest()).decode(), 'live', live_wave],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in process.stdout:
             print(line, end='', flush=True)
             if line.startswith('SIM_RUN_STARTED '):
                 fx.runs[int(line.split()[1])].update(status='in_progress')
+            elif line.startswith('SIM_ADVANCE '):
+                fx.advance(int(line.split()[1]))
             elif line.startswith('SIM_RUN_COMPLETED '):
                 fx.runs[int(line.split()[1])].update(status='completed', conclusion='failure')
         assert process.wait(timeout=10) == 0

@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>core-ci 2.3 dashboard mockup</title>
+<meta name="claude:search" content="Clickable mockup of the core-ci 2.3 build dashboard with six pages: overview of repositories, repository version matrix, release targets, build tries, wave cause tree with playback, and publication. Operators see state at a glance, what needs action, and how a release wave propagated through dependent packages. It looks like a calm light operations console with small coloured state cells and pipeline bars.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE an operator's instrument: "is everything fine, where must I act, what is moving" before anything else
+   ORDER on every page: headline+actions · measures · content (the entity's children) · what is wrong · waves · relations · runner lanes · details
+   COLOUR core-ci state colours only; red only when something needs the operator */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111315);--ink:light-dark(#14171a,#e7e9eb);--mute:light-dark(#5d6670,#9aa3ab);--rule:light-dark(#e3e6e9,#2a2e33);--panel:light-dark(#f6f7f8,#181b1e);--build:#257de0;--pub:#e89a00;--done:#2f8f5b;--queue:#8996a0;--wait:#b3bec4;--fail:#d9363e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.num,td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit;color:inherit}
+a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--build);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.mock{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 24px;background:var(--panel);border-bottom:1px solid var(--rule);font-size:12px;color:var(--mute)}
+.mock b{color:var(--ink)}
+.mock nav{display:flex;flex-wrap:wrap;gap:4px}
+.mock nav a{padding:3px 9px;border:1px solid var(--rule);border-radius:12px;background:var(--bg);color:var(--ink)}
+.mock nav a.on{border-color:var(--build);color:var(--build);font-weight:600}
+</style>
+<div class="mock"><b>Mockup · core-ci 2.3</b><nav id="pages"></nav><span>Sample data · click anything blue</span></div>
+
+<style>
+.wrap{padding:0 24px;max-width:1440px}
+.top{display:flex;align-items:center;gap:14px;height:44px;border-bottom:1px solid var(--rule);padding:0 24px}
+.logo{display:flex;align-items:center;gap:6px;font-weight:700;font-size:15px;color:var(--ink)}
+.logo svg{width:18px;height:18px}
+.crumb{color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumb a{color:var(--mute)}.crumb b{color:var(--ink);font-weight:500}
+.top .sp{flex:1}
+.live{display:flex;align-items:center;gap:6px;color:var(--mute);white-space:nowrap}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--done)}
+.live.play i{background:var(--pub)}.live.play{color:var(--pub);font-weight:600}
+.head{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-start;padding:18px 0 4px}
+.hl{flex:1 1 420px;font-size:clamp(18px,2.2vw,26px);line-height:1.25;font-weight:600;letter-spacing:-.01em;margin:0;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.hl .mark{width:12px;height:12px;border-radius:50%;flex:none;align-self:center}
+.hl.ok .mark{background:var(--done)}.hl.run .mark{background:var(--build)}.hl.act .mark{background:var(--fail)}.hl.wait .mark{background:var(--wait)}
+.hl .rest{font-weight:500;color:var(--mute);font-size:.72em}
+.hl .rest .bad{color:var(--fail);font-weight:600}
+.acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.btn{height:28px;padding:0 10px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px;white-space:nowrap}
+.btn:hover{border-color:var(--mute)}.btn.pri{border-color:var(--build);color:var(--build);font-weight:600}
+.btn.warn{border-color:var(--fail);color:var(--fail);font-weight:600}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.tag{height:28px;width:9ch;border:1px solid var(--rule);border-radius:5px;padding:0 8px;background:var(--bg)}
+.kpi{display:flex;flex-wrap:wrap;gap:4px 18px;margin:6px 0 16px;color:var(--mute)}
+.kpi .k{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.kpi b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;min-width:2ch}
+.kpi .k.z{opacity:.45}
+.kpi .tl{display:flex;flex-direction:column;line-height:1.3;min-width:96px}.kpi .tl span{font-size:11px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.d0{border:2px solid var(--wait)}.d1{background:var(--queue)}.d2{background:var(--build)}.d3{background:var(--pub)}.d4{background:var(--done)}.d5{background:var(--fail)}.d6{border:2px solid var(--fail)}.d7{border:1px dashed var(--mute)}
+</style>
+<header class="top"><a class="logo" href="#overview" aria-label="core-ci overview"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 14L37.28 27.1M14 32H36M14 50L37.28 36.9" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="14" cy="14" r="7" fill="currentColor"/><circle cx="14" cy="32" r="7" fill="currentColor"/><circle cx="14" cy="50" r="7" fill="currentColor"/><path d="M56.93 18.98A17 17 0 1 0 56.93 45.02" stroke="#257de0" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="46" cy="32" r="10" fill="#2f8f5b"/></svg>core-ci</a><span class="crumb" id="crumb"></span><span class="sp"></span><span class="live" id="live"><i></i><span id="liveText"></span></span></header>
+
+<style>
+.box{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
+.box>h2{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:600;color:var(--mute);margin:0;padding:9px 12px 5px}
+.box>h2 .sp{flex:1}.box>h2 .hint{font-weight:400}
+.inner{padding:0 12px 10px}
+.rowl{display:grid;align-items:center;gap:12px;min-height:30px;border-top:1px solid var(--rule)}
+.rowl:first-child{border-top:0}
+.repo{grid-template-columns:18px minmax(120px,190px) 84px minmax(0,1fr) 150px 92px}
+.repo .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.repo .sub{color:var(--mute)}
+.ver{grid-template-columns:18px minmax(120px,190px) 84px minmax(0,1fr) 150px 92px;min-height:26px;border-top:1px dashed var(--rule)}
+.ver .nm{padding-left:12px;white-space:nowrap}
+.caret{border:0;background:none;cursor:pointer;color:var(--mute);width:18px;height:22px;padding:0;font-size:11px}
+.pipe{display:flex;height:12px;border-radius:3px;overflow:hidden;background:var(--rule);gap:1px}
+.pipe i{display:block;height:100%}
+.ver .pipe{height:8px}
+.cnt{display:flex;gap:6px;justify-content:flex-end;color:var(--mute);white-space:nowrap}.cnt b{color:var(--ink);font-weight:600}
+.flag{color:var(--fail);font-weight:600}.flag.bl{color:var(--fail);font-weight:500}
+.chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:10px;background:var(--panel);color:var(--mute);font-size:12px;white-space:nowrap}
+.chip.run{color:var(--build);background:color-mix(in srgb,var(--build) 10%,transparent)}
+.chip.run i{width:6px;height:6px;border-radius:50%;background:var(--build);animation:pulse 1.6s infinite}
+.chip.ok{color:var(--done);background:color-mix(in srgb,var(--done) 10%,transparent)}
+.chip.bad{color:var(--fail);background:color-mix(in srgb,var(--fail) 10%,transparent)}
+@keyframes pulse{50%{opacity:.25}}
+.s-0{background:var(--wait)}.s-1{background:var(--queue)}.s-2{background:var(--build)}.s-3{background:var(--pub)}.s-4{background:var(--done)}.s-5{background:var(--fail)}
+.s-6{background:repeating-linear-gradient(135deg,var(--fail) 0 2px,transparent 2px 5px)}
+.s-0w{background:repeating-linear-gradient(135deg,var(--wait) 0 2px,transparent 2px 5px)}
+@media(max-width:760px){.repo,.ver{grid-template-columns:18px minmax(0,1fr) 84px;row-gap:4px;padding:4px 0}.repo .pipe,.ver .pipe{grid-column:2/-1}.repo .cnt,.ver .cnt{grid-column:2/3;justify-content:flex-start}.repo .w,.ver .w{grid-column:3}}
+</style>
+
+<style>
+.mx{overflow-x:auto;padding:0 12px 10px}
+.mx table{border-collapse:collapse;font-size:12px}
+.mx th{font-weight:500;color:var(--mute);text-align:left;padding:2px 0;white-space:nowrap}
+.mx th.g{border-left:1px solid var(--rule);padding-left:4px;font-weight:600;color:var(--ink)}
+.mx th.t{writing-mode:vertical-rl;transform:rotate(180deg);height:92px;padding:4px 0;font-weight:400;font-size:11px;text-align:left}
+.mx td{padding:2px 0;white-space:nowrap}
+.mx td.l{padding-right:14px}.mx td.l a{font-weight:600}
+.mx td.c{width:18px;text-align:center}
+.mx td.cnt2{padding-left:12px;color:var(--mute)}
+.mx tr.cur td{background:color-mix(in srgb,var(--build) 5%,transparent)}
+.cell{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:middle}
+.cell.c0{border:2px solid var(--wait)}.cell.c1{background:var(--queue)}.cell.c2{background:var(--build)}.cell.c3{background:var(--pub)}.cell.c4{background:var(--done)}.cell.c5{background:var(--fail)}.cell.c6{border:2px solid var(--fail);background:repeating-linear-gradient(135deg,var(--fail) 0 1.5px,transparent 1.5px 4px)}
+.cell.ack{opacity:.55}
+a.cl:hover .cell{outline:2px solid var(--ink);outline-offset:1px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mute);font-size:12px;padding:6px 12px 10px;border-top:1px solid var(--rule)}
+.legend span{display:flex;align-items:center;gap:5px}
+</style>
+
+<style>
+.att .grp{border-top:1px solid var(--rule);padding:6px 0}
+.att .grp:first-of-type{border-top:0}
+.att .it{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:30px}
+.att .it.child{padding-left:28px;min-height:26px;color:var(--mute)}
+.att .it .why{color:var(--mute)}
+.att .it b{font-weight:600}
+.att .it.root b{color:var(--fail)}
+.att .bar{display:flex;gap:6px;align-items:center;padding:2px 0 8px;flex-wrap:wrap}
+.att .none{color:var(--mute);min-height:30px;display:flex;align-items:center}
+.att input{width:15px;height:15px}
+@media(max-width:600px){.att .it{grid-template-columns:22px minmax(0,1fr)}.att .it .acts{grid-column:2}.att .it.child{padding-left:16px}}
+</style>
+
+<style>
+table.list{width:100%;border-collapse:collapse}
+table.list th{font-size:12px;font-weight:500;color:var(--mute);text-align:left;padding:4px 8px 4px 0;border-bottom:1px solid var(--rule)}
+table.list td{padding:6px 8px 6px 0;border-bottom:1px solid var(--rule);vertical-align:middle}
+table.list tr:last-child td{border-bottom:0}
+table.list td.mut{color:var(--mute)}
+@media(max-width:600px){table.list thead{display:none}table.list tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:7px 0;border-bottom:1px solid var(--rule)}table.list td{border:0;padding:0}table.list td:nth-child(n+3){grid-column:2}}
+.minibar{display:flex;height:6px;width:120px;border-radius:3px;overflow:hidden;background:var(--rule);gap:1px}
+.minibar i{display:block}
+.rel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px}
+.rel h3{font-size:12px;font-weight:500;color:var(--mute);margin:4px 0}
+.rel .r{display:grid;grid-template-columns:minmax(0,1fr) 120px 64px;gap:10px;align-items:center;min-height:28px;border-top:1px solid var(--rule)}
+.rel .r .why{color:var(--mute);font-size:12px}
+@media(max-width:760px){.rel{grid-template-columns:1fr}}
+</style>
+
+<style>
+.lanes{padding:0 12px 10px;display:grid;gap:3px}
+.lane{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(80px,30%) 62px;gap:10px;align-items:center;height:20px}
+.lane .id{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.lane .job{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lane .lb{height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
+.lane .lb i{display:block;height:100%;background:var(--build)}
+.lane.writer .lb i{background:var(--pub)}.lane.writer .job{font-weight:600}
+.lane.idle .job{color:var(--mute)}
+.lane .rem{text-align:right;color:var(--mute);font-variant-numeric:tabular-nums}
+details.box>summary{cursor:pointer;padding:9px 12px;font-size:12px;font-weight:600;color:var(--mute)}
+.kv{display:grid;grid-template-columns:minmax(120px,200px) minmax(0,1fr);gap:4px 16px;padding:0 12px 12px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;overflow-wrap:anywhere}
+.foot{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--mute);font-size:12px;padding:10px 0 28px;border-top:1px solid var(--rule);margin-top:6px}
+</style>
+
+<style>
+.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
+.tabs button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:7px 12px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);cursor:pointer;text-align:left;min-width:170px}
+.tabs button b{font-weight:600}.tabs button span{font-size:12px;color:var(--mute)}
+.tabs button.on{border-color:var(--build);box-shadow:inset 0 -2px 0 var(--build)}
+.phase{display:flex;height:22px;border-radius:4px;overflow:hidden;margin:0 12px 4px;gap:1px}
+.phase i{display:flex;align-items:center;padding-left:6px;color:#fff;font-size:11px;font-style:normal;white-space:nowrap;overflow:hidden}
+.phl{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;margin:0 12px 10px}
+.files{columns:2 260px;padding:0 12px 10px;font-size:12px;color:var(--mute)}
+.files div{break-inside:avoid;padding:1px 0}
+.res{margin:0 12px 10px;padding:8px 10px;border-radius:6px;background:var(--panel)}
+.res.bad{background:color-mix(in srgb,var(--fail) 8%,transparent)}
+.res b{font-weight:600}.res.bad b{color:var(--fail)}
+</style>
+
+<style>
+.tree{padding:0 12px 10px}
+.node{display:grid;grid-template-columns:minmax(220px,34%) minmax(0,1fr) 92px;gap:12px;align-items:center;min-height:28px;border-top:1px solid var(--rule)}
+.node:first-child{border-top:0}
+.node .who{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}
+.node .who .ind{flex:none;color:var(--wait);font-family:ui-monospace,Menlo,monospace;white-space:pre}
+.node .who a{font-weight:600}
+.node .who .k{color:var(--mute);font-size:12px}
+.node .cells{display:flex;flex-wrap:wrap;gap:2px}
+.node .cells .cell{width:12px;height:12px}
+.node.pub .who a{color:var(--pub)}
+.node.retry{background:color-mix(in srgb,var(--build) 5%,transparent)}
+.node.retry .who a{color:var(--build)}
+.scrub{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 12px 0}
+.ctl{display:flex;gap:4px;align-items:center}
+.ctl button{height:26px;min-width:30px;padding:0 6px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px}
+.ctl .ctlbox{box-sizing:border-box;height:26px;width:76px;border:1px solid var(--rule);border-radius:5px;background:var(--bg);font-size:12px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center}
+.ctl .ctlbox.on{border-color:var(--build);color:var(--build);font-weight:600}
+.track{position:relative;height:38px;border-radius:5px;background:var(--panel);overflow:hidden;cursor:ew-resize}
+.track svg{position:absolute;inset:0;width:100%;height:100%}
+.zbar{position:relative;height:10px;margin:5px 0 0;border-radius:5px;background:var(--panel)}
+.zbar i{position:absolute;top:0;bottom:0;border-radius:5px;background:var(--wait)}
+.zbar i::before,.zbar i::after{content:"";position:absolute;top:1px;bottom:1px;width:4px;border-radius:2px;background:var(--mute)}
+.zbar i::before{left:1px}.zbar i::after{right:1px}
+.clock{font-size:14px;font-weight:600;min-width:15ch;text-align:right;font-variant-numeric:tabular-nums}
+.ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;padding:2px 12px 10px}
+@media(max-width:760px){.node{grid-template-columns:minmax(0,1fr) 80px}.node .cells{grid-column:1/-1;padding-bottom:4px}.scrub{grid-template-columns:1fr}.clock{text-align:left}}
+</style>
+
+<main class="wrap" id="app"></main>
+<div class="wrap"><div class="foot"><span>© Volker Christian · core-ci v<b>2.3.0</b> · Powered by SNode.C</span><span>me@vchrist.at</span><span>Online since 11.12. 18:02 CET · 3 h 22 m</span></div></div>
+
+<script>
+{
+/* ---------- sample data ---------- */
+const T = [
+ ['Debian','trixie','amd64'],['Debian','trixie','arm64'],['Debian','trixie','armhf'],
+ ['Debian','forky','amd64'],['Debian','forky','arm64'],['Debian','forky','armhf'],
+ ['Debian','sid','amd64'],['Debian','sid','arm64'],['Debian','sid','armhf'],
+ ['Ubuntu','resolute','amd64'],['Ubuntu','resolute','arm64'],
+ ['Fedora','43','x86_64'],['Fedora','43','aarch64'],['Fedora','44','x86_64'],['Fedora','44','aarch64'],
+ ['Raspberry Pi OS','trixie','arm64']];
+const tid = t => (t[0]==='Raspberry Pi OS'?'raspberrypios':t[0].toLowerCase())+'-'+t[1]+'-'+t[2];
+const tname = t => t[0]+' '+t[1]+' · '+t[2];
+const ST = ['Waiting','Queued','Building','To publish','Published','Failed','Blocked','Unsupported'];
+const CODE = {w:0,q:1,b:2,t:3,p:4,f:5,x:6};
+const REPOS = [
+ {k:'snodec',name:'SNode.C',full:'SNodeC/snode.c',deps:[],range:{},vers:[
+   ['5.0.1','pppppppppppppppp',6],['5.0.0','pppppppppppppppp',null],['4.2.2','pppppppppppppppp',null]]},
+ {k:'snodec-idp',name:'SNode.C IDP',full:'SNodeC/snodec-idp',deps:['snodec'],range:{snodec:'>=5.0.0,<6.0.0'},vers:[
+   ['2.1.0','ttbbbbbbfqqqqqqq',7],['2.0.0','pppppppppppppppp',6]]},
+ {k:'aisuite',name:'AISuite',full:'SNodeC/AISuite',deps:['snodec'],range:{snodec:'>=5.0.0,<6.0.0'},vers:[
+   ['2.0.0','pppppppppppppppp',6],['1.1.0','pppppppppppppppp',null]]},
+ {k:'mqttsuite',name:'MQTTSuite',full:'SNodeC/MQTTSuite',deps:['snodec'],range:{snodec:'>=5.0.0,<6.0.0'},vers:[
+   ['1.3.0','pppppptttbbbbqqq',5],['1.2.0','pppppppppppppppp',6]]},
+ {k:'codexui',name:'CodexUI',full:'SNodeC/CodexUI',deps:['aisuite','snodec'],range:{aisuite:'>=2.0.0,<3.0.0',snodec:'>=5.0.0,<6.0.0'},vers:[
+   ['0.6.0','ppppppppfppppppp',6],['0.5.1','pppppppppppppppp',null],['0.5.0','pppppppppppppppp',null]]},
+ {k:'core-ci',name:'core-ci',full:'SNodeC/core-ci',deps:['snodec-idp','snodec'],range:{'snodec-idp':'>=2.0,<2.2',snodec:'>=5.0.0,<6.0.0'},vers:[
+   ['2.2.1','wwwwwwwwxwwwwwww',7],['2.2.0','pppppppppppppppp',6]]}
+];
+const repo = k => REPOS.find(r=>r.k===k);
+const states = s => [...s].map(c=>CODE[c]);
+const count = arr => { const c=[0,0,0,0,0,0,0,0]; arr.forEach(v=>c[v]++); return c; };
+const allCells = r => r.vers.flatMap(v=>states(v[1]));
+const WAVES = [
+ {n:7,run:true,kind:'tag',cause:'tag v2.1.0 · snodec-idp',by:'admission',start:'21:12',end:null,dur:'12 m',builds:32,res:'2 to publish · 6 building · 1 failed · 15 waiting'},
+ {n:5,run:true,kind:'tag',cause:'tag v1.3.0 · mqttsuite',by:'admission',start:'20:58',end:null,dur:'26 m',builds:16,res:'6 published · 4 building'},
+ {n:8,run:false,kind:'retry',cause:'retry · codexui 0.6.0 · Debian forky · armhf',by:'vchrist',start:'20:47',end:'20:55',dur:'8 m',builds:1,res:'1 published'},
+ {n:6,run:false,kind:'tag',cause:'tag v5.0.1 · snodec',by:'admission',start:'19:30',end:'20:44',dur:'1 h 14 m',builds:96,res:'95 published · 1 failed'},
+ {n:4,run:false,kind:'tag',cause:'tag v2.2.1 · core-ci',by:'admission',start:'10.12. 08:18',end:'10.12. 08:51',dur:'33 m',builds:16,res:'16 published'},
+ {n:3,run:false,kind:'tag',cause:'tag v0.6.0 · codexui',by:'admission',start:'09.12. 16:02',end:'09.12. 16:40',dur:'38 m',builds:16,res:'16 published'},
+ {n:2,run:false,kind:'tag',cause:'tag v2.0.0 · aisuite',by:'admission',start:'09.12. 11:10',end:'09.12. 12:02',dur:'52 m',builds:32,res:'32 published'},
+ {n:1,run:false,kind:'catalog',cause:'catalog change · Packages 8ef706b · +2 targets',by:'catalog',start:'08.12. 21:40',end:'08.12. 22:31',dur:'51 m',builds:24,res:'24 published'}
+];
+const wavesOf = k => WAVES.filter(w=> (w.cause.includes(' '+k) && !w.cause.includes(k+'-')) || (k==='snodec' && w.n===6) || ({aisuite:[6,2],codexui:[6,8,3],'core-ci':[7,6,4],'snodec-idp':[7,6],mqttsuite:[5,6]}[k]||[]).includes(w.n)).filter((w,i,a)=>a.indexOf(w)===i);
+const ATT = [
+ {root:{r:'snodec-idp',v:'2.1.0',t:8,try:1,wave:7,why:'workflow failed · test step "auth flow" exited 1 · 21:19'},blocked:[{r:'core-ci',v:'2.2.1',t:8,why:'waits on this build'}]},
+ {root:{r:'codexui',v:'0.6.0',t:8,try:1,wave:6,why:'workflow failed · link step: undefined reference to QtWebSockets · 20:31'},blocked:[]}
+];
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const pipeOrder = [4,3,2,1,0,6,5];
+const pipe = (c,cls='pipe') => { const tot=c.reduce((a,b)=>a+b,0)-c[7]||1; return `<div class="${cls}" title="${pipeOrder.filter(i=>c[i]).map(i=>ST[i]+' '+c[i]).join(' · ')}">${pipeOrder.filter(i=>c[i]).map(i=>`<i class="${i===0?'s-0w':i===6?'s-6':'s-'+i}" style="width:${c[i]/tot*100}%"></i>`).join('')}</div>`; };
+const cnt = c => { const tot=c.reduce((a,b)=>a+b,0)-c[7]; return `<span class="cnt"><b class="num">${c[4]}/${tot}</b>${c[5]?`<span class="flag">✕${c[5]}</span>`:''}${c[6]?`<span class="flag bl">⊘${c[6]}</span>`:''}</span>`; };
+const waveChip = n => { const w=WAVES.find(x=>x.n===n); return w? `<a class="chip ${w.run?'run':''}" href="#wave-${n}">${w.run?'<i></i>':''}wave №${n}</a>`:'<span class="chip">before waves</span>'; };
+const vid = v => v.replace(/\./g,'-');
+const relHref = (k,v) => `#release-${k}-${vid(v)}`;
+const buildHref = (k,v,t) => `#build-${k}-${vid(v)}-${tid(T[t])}`;
+const cellA = (k,v,t,s,extra='') => `<a class="cl" href="${buildHref(k,v,t)}" title="${k} ${v} · ${tname(T[t])} · ${ST[s]}${extra}"><span class="cell c${s}"></span></a>`;
+const kpi = c => `<div class="kpi">${[4,3,2,1,0,6,5,7].map(i=>`<span class="k ${c[i]?'':'z'}"><span class="dot d${i}"></span>${ST[i]} <b>${c[i]}</b></span>`).join('')}</div>`;
+const head = (cls,title,rest,acts='') => `<div class="head"><h1 class="hl ${cls}"><span class="mark"></span><span>${title}</span><span class="rest">${rest}</span></h1><div class="acts">${acts}</div></div>`;
+const box = (title,body,extra='') => `<section class="box"><h2>${title}<span class="sp"></span>${extra}</h2>${body}</section>`;
+const legend = () => `<div class="legend">${[4,3,2,1,0,6,5].map(i=>`<span><span class="cell c${i}" style="width:11px;height:11px"></span>${ST[i]}</span>`).join('')}<span>· hover a cell for details, click to open the build</span></div>`;
+
+function attention(filterRepo){
+  const groups = ATT.filter(g=>!filterRepo || g.root.r===filterRepo || g.blocked.some(b=>b.r===filterRepo));
+  if(!groups.length) return box('What is wrong','<div class="inner att"><div class="none">No unacknowledged failure</div></div>');
+  const it = (x,root) => `<div class="it ${root?'root':'child'}"><input type="checkbox" aria-label="select ${x.r} ${x.v} ${tname(T[x.t])}"><span>${root?'':'└ '}<a href="${buildHref(x.r,x.v,x.t)}"><b>${x.r} ${x.v} · ${tname(T[x.t])}</b></a> ${root?`· <span class="flag">Failed</span> · try ${x.try} · <a href="#wave-${x.wave}">wave №${x.wave}</a><br><span class="why">${x.why}</span>`:`· Blocked · <span class="why">${x.why}</span>`}</span>${root?'<span class="acts"><button class="btn pri">Retry</button><button class="btn">Acknowledge</button></span>':'<span class="acts"><button class="btn">Acknowledge</button></span>'}</div>`;
+  const body = `<div class="inner att"><div class="bar"><button class="btn">Select all</button><button class="btn">None</button><button class="btn" disabled>Acknowledge selected (0)</button></div>${groups.map(g=>`<div class="grp">${it(g.root,true)}${g.blocked.map(b=>it(b,false)).join('')}</div>`).join('')}</div>`;
+  return box(`What is wrong <span class="flag">· ${groups.length} root cause${groups.length>1?'s':''}</span>`, body, '<span class="hint">blocked builds are listed under their root</span>');
+}
+function wavesTable(list,title='Waves'){
+  if(!list.length) return '';
+  const rows = list.map(w=>`<tr><td><a href="#wave-${w.n}"><b>Wave №${w.n}</b></a></td><td>${w.cause}${w.kind==='retry'?` <span class="chip">by ${w.by}</span>`:''}</td><td class="mut n">${w.start}${w.end?' – '+w.end:''}</td><td class="mut n">${w.dur}</td><td class="mut">${w.builds} build${w.builds>1?'s':''} · ${w.res}</td><td>${w.run?'<span class="chip run"><i></i>Running</span>':(w.res.includes('failed')?'<span class="chip bad">Settled · failures</span>':'<span class="chip ok">Settled</span>')}</td></tr>`).join('');
+  return box(title, `<div class="inner" style="overflow-x:auto"><table class="list"><thead><tr><th>Wave</th><th>Cause</th><th>Time</th><th>Duration</th><th>Builds</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>`, '<span class="hint">running first · open a wave to follow or play it back</span>');
+}
+function lanes(only){
+  const jobs = [
+   ['snodec-idp 2.1.0 · Debian trixie · armhf',.72,'1 m 50 s'],['snodec-idp 2.1.0 · Debian forky · amd64',.64,'2 m 10 s'],['snodec-idp 2.1.0 · Debian forky · arm64',.55,'2 m 40 s'],['snodec-idp 2.1.0 · Debian forky · armhf',.41,'3 m 30 s'],['snodec-idp 2.1.0 · Debian sid · amd64',.30,'4 m 05 s'],['snodec-idp 2.1.0 · Debian sid · arm64',.12,'5 m 20 s'],
+   ['mqttsuite 1.3.0 · Ubuntu resolute · amd64',.81,'1 m 10 s'],['mqttsuite 1.3.0 · Ubuntu resolute · arm64',.66,'2 m 00 s'],['mqttsuite 1.3.0 · Fedora 43 · x86_64',.38,'3 m 45 s'],['mqttsuite 1.3.0 · Fedora 43 · aarch64',.20,'4 m 50 s']];
+  const rows=[]; for(let i=0;i<20;i++){ const j=jobs[i]; rows.push(j?`<div class="lane${only&&!j[0].startsWith(only)?' idle':''}"><span class="id">${i+1}</span><span class="job">${j[0]}</span><span class="lb"><i style="width:${j[1]*100}%"></i></span><span class="rem">${j[2]}</span></div>`:(i<12?'':'')); }
+  const idle = 20-jobs.length;
+  return box('Runner lanes', `<div class="lanes">${rows.join('')}<div class="lane idle"><span class="id">11–20</span><span class="job">${idle} slots free</span><span class="lb"></span><span class="rem"></span></div><div class="lane writer"><span class="id">W</span><span class="job">Publication №291 · writing 2 builds of wave №7</span><span class="lb"><i style="width:45%"></i></span><span class="rem">40 s</span></div></div>`, `<span class="hint">${jobs.length} of 20 slots busy · 9 builds queued</span>`);
+}
+const details = (rows) => `<details class="box"><summary>Details</summary><dl class="kv">${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details>`;
+function relations(up,down){
+  const r = x => `<div class="r"><span><a href="${x.href}">${x.label}</a> <span class="why">${x.why||''}</span></span>${pipe(x.c,'minibar')}${cnt(x.c)}</div>`;
+  return box('Relations', `<div class="inner rel"><div><h3>↑ Depends on</h3>${up.length?up.map(r).join(''):'<div class="r"><span class="why">nothing</span></div>'}</div><div><h3>↓ Used by</h3>${down.length?down.map(r).join(''):'<div class="r"><span class="why">nothing</span></div>'}</div></div>`);
+}
+const latest = r => r.vers[0];
+const relOf = k => { const r=repo(k), v=latest(r); return {href:relHref(k,v[0]),label:`${r.name} ${v[0]}`,c:count(states(v[1]))}; };
+
+/* ---------- pages ---------- */
+const P = {};
+let expanded = new Set(['codexui']);
+
+P.overview = () => {
+  const c = count(REPOS.flatMap(allCells));
+  const repoRows = REPOS.map(r=>{
+    const rc=count(allCells(r)); const runs=[...new Set(r.vers.map(v=>v[2]).filter(n=>n && WAVES.find(w=>w.n===n).run))];
+    const open=expanded.has(r.k);
+    const vers = open? r.vers.map(v=>{const vc=count(states(v[1]));return `<div class="rowl ver"><span></span><a class="nm" href="${relHref(r.k,v[0])}">${r.name} <b>${v[0]}</b></a><span class="sub"></span>${pipe(vc)}${cnt(vc)}<span class="w">${v[2]?waveChip(v[2]):''}</span></div>`}).join(''):'';
+    return `<div class="rowl repo"><button class="caret" data-x="${r.k}" aria-expanded="${open}" aria-label="${open?'collapse':'expand'} ${r.name}">${open?'▼':'▶'}</button><a class="nm" href="#repo-${r.k}">${r.name}</a><span class="sub">${r.vers.length} versions</span>${pipe(rc)}${cnt(rc)}<span class="w">${runs.map(waveChip).join(' ')}</span></div>${vers}`;
+  }).join('');
+  return head('act','2 waves running',`<span class="bad">2 failures need you</span> · 10 of 20 slots busy · next publication in 40 s`,'<button class="btn">Pause</button><button class="btn">Reconcile</button>')
+   + kpi(c)
+   + box('Repositories', `<div class="inner">${repoRows}</div>`, '<span class="hint">all versions · bar in pipeline order · ✕ failed · ⊘ blocked</span>')
+   + attention()
+   + wavesTable(WAVES)
+   + lanes()
+   + details([['Daemon','core-ci 2.3.0 · SNode.C 5.0.1 · run 7f3a…'],['Dispatch','enabled · 20 slots'],['Catalog','SNodeC/Packages 8ef706b · 16 targets'],['Database','schema 26 · epoch 4234ed61']]);
+};
+
+P.repo = k => {
+  const r = repo(k); const c=count(allCells(r));
+  const groups=[]; T.forEach((t,i)=>{ const key=t[0]+' '+(t[0]==='Ubuntu'||t[0]==='Raspberry Pi OS'?'':t[1]); const g=groups.at(-1); if(g&&g.k===t[0]) g.n++; else groups.push({k:t[0],n:1}); });
+  const mx = `<div class="mx"><table><thead><tr><th></th>${groups.map(g=>`<th class="g" colspan="${g.n}">${g.k}</th>`).join('')}<th></th><th></th></tr><tr><th>Version</th>${T.map(t=>`<th class="t">${t[1]} ${t[2]}</th>`).join('')}<th></th><th></th></tr></thead><tbody>${r.vers.map((v,vi)=>{const s=states(v[1]); const vc=count(s); return `<tr class="${vi===0?'cur':''}"><td class="l"><a href="${relHref(k,v[0])}">${v[0]}</a></td>${s.map((x,i)=>`<td class="c">${cellA(k,v[0],i,x)}</td>`).join('')}<td class="cnt2">${cnt(vc)}</td><td class="cnt2">${v[2]?waveChip(v[2]):'<span class="chip">before waves</span>'}</td></tr>`}).join('')}</tbody></table></div>${legend()}`;
+  const up = r.deps.map(d=>({...relOf(d),why:r.range[d]}));
+  const down = REPOS.filter(x=>x.deps.includes(k)).map(x=>relOf(x.k));
+  const bad = c[5]+c[6];
+  return head(bad?'act':(c[2]||c[1]||c[3]?'run':'ok'), r.full, `${c[4]} of ${c.reduce((a,b)=>a+b,0)} published${bad?` · <span class="bad">${c[5]} failed${c[6]?`, ${c[6]} blocked`:''}</span>`:''}`, '<label class="acts">Stable tag <input class="tag" value="v0.6.1" aria-label="stable tag"></label><button class="btn pri">Admit tag</button>')
+   + kpi(c)
+   + box('Versions × targets', mx, '<span class="hint">each cell: latest try of the latest wave</span>')
+   + attention(k)
+   + wavesTable(wavesOf(k),'Waves that touched this repository')
+   + relations(up,down)
+   + details([['Repository',`<a href="#">github.com/${r.full}</a>`],['Registered','08.12. 21:40 · catalog Packages 8ef706b'],['Declaration','ci/packages.json at the admitted tag'],['Default branch','master']]);
+};
+
+P.release = (k,v) => {
+  const r=repo(k); const ver=r.vers.find(x=>x[0]===v)||r.vers[0]; const s=states(ver[1]); const c=count(s);
+  const rows = s.map((x,i)=>{ const tries = (k==='codexui'&&i===5)?2:1; const w = (k==='codexui'&&i===5)?8:ver[2]; return `<tr><td><a href="${buildHref(k,ver[0],i)}">${tname(T[i])}</a></td><td><span class="dot d${x}"></span> ${ST[x]}</td><td class="mut n">try ${tries}</td><td>${w?waveChip(w):'—'}</td><td class="mut n">${x===4?(5+i%7)+' m '+(10+i*3%50)+' s':x===2?'building · '+(1+i%4)+' m':'—'}</td></tr>`; }).join('');
+  const up = r.deps.map(d=>({...relOf(d),why:'selected producer '+latest(repo(d))[0]}));
+  const down = REPOS.filter(x=>x.deps.includes(k)).map(x=>relOf(x.k));
+  const bad=c[5]+c[6];
+  return head(bad?'act':(c[2]||c[1]||c[3]?'run':'ok'), `${k} ${ver[0]}`, `${c[4]} of 16 published${c[5]?` · <span class="bad">${c[5]} failed</span>`:''} · holds up ${k==='snodec-idp'?16:0} builds`, '')
+   + kpi(c)
+   + box('Targets', `<div class="inner" style="overflow-x:auto"><table class="list"><thead><tr><th>Target</th><th>State</th><th>Try</th><th>Wave</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table></div>`, '<span class="hint">latest try per target</span>')
+   + attention(k)
+   + wavesTable(wavesOf(k),'Waves that touched this version')
+   + relations(up,down)
+   + details([['Tag',`v${ver[0]} · commit 3e1c9a7`],['Admitted','09.12. 16:02 by vchrist'],['Declaration','ci/packages.json · 16 targets'],['Ranges',Object.entries(r.range).map(([a,b])=>a+' '+b).join(' · ')||'none']]);
+};
+
+let tryOpen = 2;
+P.build = (k,v,ti) => {
+  const failedFirst = (k==='codexui' && ti===5);
+  const tries = failedFirst ? [
+    {n:1,wave:6,cause:'refresh · snodec 5.0.1 published',state:5,at:'20:12',res:'Failed · workflow failed · link step: undefined reference to QtWebSockets',ph:[['Queued',8,1],['Dispatched',4,1],['Claimed',6,2],['Building',62,2],['Reported',4,5]]},
+    {n:2,wave:8,cause:'retry by vchrist',state:4,at:'20:47',res:'Published in publication №288 · 4 packages',ph:[['Queued',3,1],['Dispatched',3,1],['Claimed',5,2],['Building',71,2],['Publishing',14,3]]}] : [
+    {n:1,wave:6,cause:'refresh · snodec 5.0.1 published',state:4,at:'20:05',res:'Published in publication №287 · 4 packages',ph:[['Queued',10,1],['Dispatched',4,1],['Claimed',6,2],['Building',64,2],['Publishing',12,3]]}];
+  const cur = tries.find(t=>t.n===tryOpen) || tries.at(-1);
+  const st = tries.at(-1).state;
+  const colors={1:'var(--queue)',2:'var(--build)',3:'var(--pub)',5:'var(--fail)'};
+  const phase = `<div class="phase">${cur.ph.map(([n,w,c])=>`<i style="width:${w}%;background:${colors[c]}">${n}</i>`).join('')}</div><div class="phl"><span>${cur.at}</span><span>${cur.state===5?'failed after 7 m 40 s':'published after 8 m 05 s'}</span></div>`;
+  const files = ['codexui_0.6.0-2~bookworm_armhf.deb','codexui-dbg_0.6.0-2_armhf.deb','codexui-doc_0.6.0-2_all.deb','codexui-data_0.6.0-2_all.deb'].map(f=>`<div>${f}</div>`).join('');
+  const body = `<div class="tabs" role="tablist">${tries.map(t=>`<button role="tab" data-try="${t.n}" class="${t.n===cur.n?'on':''}" aria-selected="${t.n===cur.n}"><b>Try ${t.n} · <span class="dot d${t.state}"></span> ${ST[t.state]}</b><span>wave №${t.wave} · ${t.cause} · ${t.at}</span></button>`).join('')}</div>`
+    + `<div class="res ${cur.state===5?'bad':''}"><b>${cur.res.split(' · ')[0]}</b> · ${cur.res.split(' · ').slice(1).join(' · ')} · <a href="#">GitHub run 48419783465</a></div>` + phase
+    + `<dl class="kv"><dt>Built with</dt><dd><a href="${buildHref('snodec','5.0.1',ti)}">snodec 5.0.1 · ${tname(T[ti])} · r1</a>, <a href="${buildHref('aisuite','2.0.0',ti)}">aisuite 2.0.0 · ${tname(T[ti])} · r1</a></dd><dt>Source</dt><dd>tag v${v} · 3e1c9a7 · CI tree 77b02f1</dd><dt>Packages</dt><dd>${cur.state===5?'none':'4 files'}</dd></dl>`
+    + (cur.state===5?'':`<div class="files">${files}</div>`);
+  const timings = `<div class="kpi">${[['Waited','1 m 10 s'],['Built','5 m 42 s'],['Published','58 s'],['Total','8 m 05 s'],['Tries',String(tries.length)]].map(([a,b])=>`<span class="tl"><span>${a}</span><b>${b}</b></span>`).join('')}</div>`;
+  return head(st===5?'act':st===4?'ok':'run', `${k} ${v} · ${tname(T[ti])}`, `${ST[st]}${failedFirst?' · try 2 after a retry':''}`, st===5?'<button class="btn pri">Retry</button><button class="btn">Acknowledge</button>':'<button class="btn" disabled title="Retry is offered only for a failed build">Retry</button>')
+   + timings
+   + box('Tries', body, '<span class="hint">each try belongs to the wave that started it</span>')
+   + box('What is wrong','<div class="inner att"><div class="none">No unacknowledged failure'+(failedFirst?' · try 1 failed, try 2 published':'')+'</div></div>')
+   + relations([{href:relHref('snodec','5.0.1'),label:'snodec 5.0.1 · '+tname(T[ti]),why:'r1',c:[0,0,0,0,1,0,0,0]},{href:relHref('aisuite','2.0.0'),label:'aisuite 2.0.0 · '+tname(T[ti]),why:'r1',c:[0,0,0,0,1,0,0,0]}],[])
+   + details([['Item',`${k} ${v} · ${tid(T[ti])}`],['Frozen request','#1871 · 20:47'],['Runner','GitHub ubuntu-24.04-arm · job 1293'],['Report digest','sha256 9f2c…e41a']]);
+};
+
+let tPlay = null;
+P.wave = n => {
+  const w = WAVES.find(x=>x.n===+n) || WAVES[3];
+  const tree = w.n===6 ? [
+    [0,'snodec','5.0.1','tag build','pppppppppppppppp'],
+    [1,'pub','287','publication','',],
+    [2,'aisuite','2.0.0','refresh','pppppppppppppppp'],
+    [2,'snodec-idp','2.0.0','refresh','pppppppppppppppp'],
+    [2,'mqttsuite','1.2.0','refresh','pppppppppppppppp'],
+    [3,'pub','288','publication',''],
+    [4,'codexui','0.6.0','refresh','ppppp5ppfppppppp'],
+    [5,'retry','8','retry wave №8 · vchrist · forky armhf',''],
+    [4,'core-ci','2.2.0','refresh','pppppppppppppppp'],
+    [5,'pub','289','publication','']]
+   : w.n===7 ? [
+    [0,'snodec-idp','2.1.0','tag build','ttbbbbbbfqqqqqqq'],
+    [1,'pub','291','publication · writing',''],
+    [2,'core-ci','2.2.1','refresh · waiting','wwwwwwwwxwwwwwww']]
+   : [[0,w.cause.split(' · ')[1]||'snodec',w.cause.split(' ')[1]?.replace('v','')||'','tag build','pppppppppppppppp']];
+  const rows = tree.map(([lv,k,v,kind,s])=>{
+    const ind = lv? '  '.repeat(lv-1)+'└ ':'';
+    if(k==='pub') return `<div class="node pub"><span class="who"><span class="ind">${ind}</span><a href="#pub-${v}">Publication №${v}</a><span class="k">${kind}</span></span><span class="k" style="color:var(--mute)">feed SNodeC/Packages</span><span></span></div>`;
+    if(k==='retry') return `<div class="node retry"><span class="who"><span class="ind">${ind}</span><a href="#wave-${v}">↻ ${kind}</a></span><span class="cells"><span class="cell c4"></span></span><span class="cnt"><b>1/1</b></span></div>`;
+    const ss=[...s].map(ch=>ch==='5'?4:CODE[ch]); const c=count(ss);
+    return `<div class="node"><span class="who"><span class="ind">${ind}</span><a href="${relHref(k,v)}">${k} ${v}</a><span class="k">${kind}</span></span><span class="cells">${ss.map((x,i)=>cellA(k,v,i,x,(s[i]==='5'?' · try 1 failed, retried in wave №8':''))).join('')}</span>${cnt(c)}</div>`;
+  }).join('');
+  const c = count(tree.filter(t=>t[4]).flatMap(t=>[...t[4]].map(ch=>ch==='5'?4:CODE[ch])));
+  const playing = tPlay!==null;
+  const track = `<div class="scrub"><div class="ctl"><button aria-label="start of wave">⏮</button><button aria-label="previous event">◀</button><button class="tp">${playing?'Pause':'Run'}</button><button aria-label="next event">▶</button><span class="ctlbox ${playing?'':'on'}">${playing?'×100':'Live'}</span></div><div><div class="track" id="track"><svg viewBox="0 0 1000 38" preserveAspectRatio="none" aria-hidden="true"><path d="M0 38 L0 30 L60 22 L120 12 L200 8 L280 14 L360 20 L420 10 L520 16 L600 24 L700 18 L800 26 L880 32 L1000 34 L1000 38Z" fill="var(--wait)" opacity=".45"/>${[150,330,610,840].map(x=>`<line x1="${x}" x2="${x}" y1="0" y2="38" stroke="var(--pub)" stroke-width="2"/>`).join('')}<line x1="${playing?tPlay:1000}" x2="${playing?tPlay:1000}" y1="0" y2="38" stroke="var(--ink)" stroke-width="2"/></svg></div><div class="zbar"><i style="left:0;right:0"></i></div></div><span class="clock">${playing?'19:58:12 CET':(w.run?'now · live':w.end+' · settled')}</span></div><div class="ticks"><span>${w.start} start</span><span>publications ▏</span><span>${w.end||'now'}</span></div>`;
+  return head(w.run?'run':(w.res.includes('failed')?'act':'ok'), `Wave №${w.n} · ${w.cause}`, `${w.run?'running':'settled'} · ${w.builds} builds · ${w.res} · ${w.start}${w.end?' – '+w.end:''} (${w.dur})`, w.kind==='retry'?`<a class="btn" href="${buildHref('codexui','0.6.0',5)}" style="display:inline-flex;align-items:center">Build it repeats</a>`:'')
+   + kpi(c)
+   + box('Cause tree', track + `<div class="tree">${rows}</div>`, '<span class="hint">indented: caused by the line above · drag, pinch or Ctrl+wheel on the track to zoom</span>')
+   + attention(w.n===7?'snodec-idp':w.n===6?'codexui':'__none')
+   + wavesTable(WAVES.filter(x=>w.n===6?x.n===8:false),'Subwaves and retry waves')
+   + (w.run?lanes(w.n===7?'snodec-idp':w.n===5?'mqttsuite':''):'')
+   + details([['Starting event', w.kind==='retry'?'retry by vchrist · 20:47 · repeats try 1 of codexui 0.6.0 · Debian forky · armhf':w.kind==='catalog'?'catalog change · Packages 8ef706b':`admission of ${w.cause.replace('tag ','')} · ${w.start}`],['Settled', w.end||'not yet'],['History piece', w.run?'served live through the stream':'immutable · 509 KB compressed · cached']]);
+};
+
+P.pub = n => {
+  const rows = [['codexui','0.6.0','pppppppppppppppp'.slice(0,15)+'-'],['core-ci','2.2.0','pppppppppppppppp'],['mqttsuite','1.2.0','pppp------------']];
+  const body = rows.map(([k,v,s])=>`<div class="node"><span class="who"><a href="${relHref(k,v)}">${k} ${v}</a><span class="k">${[...s].filter(x=>x==='p').length} builds</span></span><span class="cells">${[...s].map((ch,i)=>ch==='p'?cellA(k,v,i,4):'<span class="cell" style="background:var(--panel)"></span>').join('')}</span><span class="cnt"><b>${[...s].filter(x=>x==='p').length}</b></span></div>`).join('');
+  const pubs = [['291','writing','wave №7','2 builds','21:24'],['290','published','wave №5','6 builds','21:10'],['289','published','wave №6','16 builds','20:52'],['288','published','wave №6, №8','35 builds','20:50'],['287','published','wave №6','48 builds','20:02'],['286','restored to №285','by vchrist','—','10.12. 18:40']];
+  return head('ok', `Publication №${n}`, `published 20:50 · 35 builds · 140 packages · wave №6 and retry wave №8`, '<label class="acts">Restore to <select class="tag" style="width:auto"><option>№287</option><option>№286</option><option>pre-x</option></select></label><button class="btn warn">Restore</button>')
+   + `<div class="kpi">${[['Builds','35'],['Packages','140'],['Feed size','412 MB'],['Writing took','2 m 10 s'],['Signed','20:50:31']].map(([a,b])=>`<span class="tl"><span>${a}</span><b>${b}</b></span>`).join('')}</div>`
+   + box('Published builds', `<div class="tree">${body}</div>`, '<span class="hint">grouped by release</span>')
+   + box('What is wrong','<div class="inner att"><div class="none">No unacknowledged failure</div></div>')
+   + box('Publications and restores', `<div class="inner" style="overflow-x:auto"><table class="list"><thead><tr><th>Publication</th><th>State</th><th>Waves</th><th>Builds</th><th>Time</th></tr></thead><tbody>${pubs.map(p=>`<tr><td><a href="#pub-${p[0]}"><b>№${p[0]}</b></a></td><td>${p[1]==='writing'?'<span class="chip run"><i></i>writing</span>':p[1].startsWith('restored')?'<span class="chip bad">'+p[1]+'</span>':'<span class="chip ok">published</span>'}</td><td class="mut">${p[2]}</td><td class="mut">${p[3]}</td><td class="mut n">${p[4]}</td></tr>`).join('')}</tbody></table></div>`)
+   + relations([{href:'#pub-287',label:'Publication №287',why:'predecessor',c:[0,0,0,0,48,0,0,0]}],[{href:'#pub-289',label:'Publication №289',why:'successor',c:[0,0,0,0,16,0,0,0]}])
+   + details([['Feed','SNodeC/Packages · commit a91f3c2'],['Signature','OpenPGP 7C1E… · 20:50:31'],['Rollback point','№287 reserved'],['Retired','none']]);
+};
+
+/* ---------- routing ---------- */
+const NAV = [['overview','Overview'],['repo-codexui','Repository'],['release-codexui-0-6-0','Release'],['build-codexui-0-6-0-debian-forky-armhf','Build'],['wave-6','Wave'],['pub-288','Publication']];
+function parse(h){
+  h = h.replace(/^#/,'') || 'overview';
+  let m;
+  if(h==='overview') return {page:'overview',crumb:[],html:P.overview()};
+  if((m=h.match(/^repo-(.+)$/)) && repo(m[1])) { const r=repo(m[1]); return {page:'repo',crumb:[[r.name]],html:P.repo(m[1])}; }
+  if(m=h.match(/^release-(.+)-(\d+-\d+-\d+)$/)) { const k=m[1],v=m[2].replace(/-/g,'.'); return {page:'release',crumb:[[repo(k)?.name||k,'#repo-'+k],[`${k} ${v}`]],html:P.release(k,v)}; }
+  if(m=h.match(/^build-(.+?)-(\d+-\d+-\d+)-(.+)$/)) { const k=m[1],v=m[2].replace(/-/g,'.'); const ti=Math.max(0,T.findIndex(t=>tid(t)===m[3])); return {page:'build',crumb:[[repo(k)?.name||k,'#repo-'+k],[`${k} ${v}`,relHref(k,v)],[tname(T[ti])]],html:P.build(k,v,ti)}; }
+  if(m=h.match(/^wave-(\d+)$/)) return {page:'wave',crumb:[['Waves','#overview'],['Wave №'+m[1]]],html:P.wave(m[1])};
+  if(m=h.match(/^pub-(\d+)$/)) return {page:'pub',crumb:[['Publications','#overview'],['№'+m[1]]],html:P.pub(m[1])};
+  return {page:'overview',crumb:[],html:P.overview()};
+}
+let lastHash = null;
+function render(){
+  const h = location.hash || '#overview';
+  const r = parse(h);
+  $('#app').innerHTML = r.html;
+  $('#crumb').innerHTML = ['<a href="#overview">Overview</a>',...r.crumb.map(([t,href])=>href?`<a href="${href}">${t}</a>`:`<b>${t}</b>`)].join(' › ');
+  const play = r.page==='wave' && tPlay!==null;
+  $('#live').className = 'live'+(play?' play':'');
+  $('#liveText').textContent = play ? 'Playback · 19:58:12 CET' : 'Live · 21:24 CET';
+  $('#pages').innerHTML = NAV.map(([id,l])=>`<a href="#${id}" class="${h.replace('#','').startsWith(id.split('-')[0]) && (id.split('-')[0]===r.page || (id==='overview'&&r.page==='overview') || (id.startsWith('repo')&&r.page==='repo') || (id.startsWith('pub')&&r.page==='pub'))?'on':''}">${l}</a>`).join('');
+  document.title = (r.crumb.at(-1)?.[0] || 'Overview') + ' · core-ci';
+  if(h!==lastHash){ scrollTo(0,0); lastHash=h; }
+}
+addEventListener('hashchange', ()=>{ tPlay=null; tryOpen=2; render(); });
+document.addEventListener('click', e=>{
+  const x = e.target.closest('[data-x]'); if(x){ const k=x.dataset.x; expanded.has(k)?expanded.delete(k):expanded.add(k); render(); return; }
+  const t = e.target.closest('[data-try]'); if(t){ tryOpen=+t.dataset.try; render(); return; }
+  const tp = e.target.closest('.tp'); if(tp){ tPlay = tPlay===null?430:null; render(); return; }
+  const tr = e.target.closest('#track'); if(tr){ const b=tr.getBoundingClientRect(); tPlay=Math.round((e.clientX-b.left)/b.width*1000); render(); return; }
+  if(e.target.closest('.ctlbox') && tPlay!==null){ tPlay=null; render(); }
+});
+addEventListener('keydown', e=>{ if(e.key==='End' && tPlay!==null){ tPlay=null; render(); } });
+render();
+}
+</script>
+</body>
+</html>
