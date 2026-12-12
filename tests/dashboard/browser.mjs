@@ -235,6 +235,11 @@ async function operatorChecks(tab) {
     await route(tab,'#/build/f/1.0.0/t1');
     await check('$("hlRest").innerText.includes("Failed") && $("content").innerText.includes("Acknowledged") && $("content").innerText.includes("owner") && $("hl").classList.contains("act")','acknowledged failure remains failed');
     await capture(tab,'acknowledged');
+    const failedWave=await evaluate(tab,'document.querySelector(".try-content a").hash');
+    await route(tab,failedWave);
+    await check('$("hlRest").textContent.includes("Settled") && $("kpi").textContent.includes("Failed") && $("hlRest").textContent.includes("acknowledged") && !$("hl").classList.contains("ok")',"settled failed wave with a subsequent acknowledgement");
+    await click(tab,'#first');
+    await check('Timeline.playback() && !$("hlRest").textContent.includes("acknowledged") && !$("kpi").innerText.includes("Failed") && !$("content").querySelector(".cell.failed") && $("attention").hidden',"failure and acknowledgement are absent before the failure");
     await route(tab,'#/release/z/1.0.0');
     await check('$("hlRest").innerText.includes("No supported targets") && !$("hl").classList.contains("ok") && !$("hl").classList.contains("act") && !$("unsupported").hidden','unsupported only');
     await capture(tab,'unsupported');
@@ -249,6 +254,7 @@ async function operatorChecks(tab) {
     await check('!$("admit-tag").value && document.querySelector("#acts button").disabled && $("legend").offsetTop<$("content").offsetTop','repository-specific tag and legend');
     for (const width of [390,560,768,890,1024,1440]) {
         await resize(width);
+        await check('Math.abs($("admit-tag").getBoundingClientRect().top-document.querySelector("#acts button").getBoundingClientRect().top)<20', 'tag and admission stay together at '+width);
         await check('document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll(".matrix .cell")].every(e=>e.getBoundingClientRect().width>=(innerWidth<=900?32:18))','matrix sizes '+width);
     }
     await route(tab,'#/build/'+buildId+'/try/3');
@@ -287,6 +293,11 @@ async function operatorChecks(tab) {
     await route(tab,'#/publication/'+publicationId);
     await check('$("content-title").innerText==="Planned builds" && $("content").innerText.includes("Planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
     await check(`(()=>{const rows=[...$("history").querySelectorAll("tbody tr")]; const times=rows.map(r=>r.lastChild.firstChild.title); return rows[1].innerText.includes("Restore") && rows[2].innerText.includes("Publication") && times.every((t,i)=>!i||t<=times[i-1]) && !$("history").innerText.includes("Open to view");})()`,'publication and restore interleaving');
+    const available=await evaluate(tab,'$("hlRest").querySelector("a").hash');
+    await route(tab,available);
+    await check('$("hlRest").innerText.includes("Currently available") && $("content-title").textContent==="Publication results" && $("content").querySelector(".published") && !$("content").innerText.includes("Planned")','successfully served contents of the restored publication');
+    await capture(tab,'current-publication');
+    await route(tab,'#/publication/'+publicationId);
     await click(tab,'#restore summary');
     await check('$("restore").open && $("restore-point").querySelector("option:disabled") && !document.querySelector("#restore-actions button").disabled',"rotating point excluded and restore form available");
     await evaluate(tab,'$("restore-point").focus()');
@@ -317,7 +328,7 @@ async function operatorChecks(tab) {
     await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'$("connection").innerText==="Live" && !document.querySelector(".live.stale")');
-    report.operatorChecks=['attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','plan, current feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
+    report.operatorChecks=['attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
 }
 const [pkg,version,target]=buildId.split("/");
 let repository;
@@ -467,6 +478,9 @@ try {
             }
             await evaluate(tab,'$("dd").open=true');
             if (page==='overview') { await waitFor(tab,'modeHistoryLoaded'); }
+            if (width>=768) {
+                assert(await evaluate(tab,'[...document.querySelectorAll("#history .settled,#history .running,#history th")].filter(e=>e.getClientRects().length).every(e=>e.offsetHeight<2*parseFloat(getComputedStyle(e).lineHeight))'),"readable history headings and states at "+width);
+            }
             const fits=await evaluate(tab,'document.documentElement.scrollWidth<=document.documentElement.clientWidth');
             assert(fits,page+' overflows '+width+(fits ? '' : JSON.stringify(await evaluate(tab,'[...document.querySelectorAll("body *")].filter(e=>e.getClientRects().length && e.getBoundingClientRect().right>document.documentElement.clientWidth).map(e=>({tag:e.tagName,id:e.id,cls:e.className,right:e.getBoundingClientRect().right,text:e.textContent.slice(0,100)})).slice(0,12)'))));
             assert(await evaluate(tab,'[...document.querySelectorAll(".box,#content,#attRows,#relRows,#history,#dbody,.versions,.cause-tree")].every(e=>getComputedStyle(e).maxHeight==="none" && !["auto","scroll"].includes(getComputedStyle(e).overflowY))'));

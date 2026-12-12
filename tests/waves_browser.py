@@ -119,6 +119,7 @@ def check(build, screenshots):
         assert fx.plan(failed)['package'] == 'f'
         facts = dict(attempt=int(failed['attempt']), run_id=run, run_attempt=1)
         assert fx.callback(failed, 'claim', **facts).status == 200
+        fx.advance(5)
         assert fx.callback(failed, 'report', **facts, status='finished', outcome='failed', reason='Compiler failed in the package tests').status == 200
         fx.runs[run].update(status='completed', conclusion='failure')
         assert eventually(lambda: sum(i['stage'] == 'blocked' for i in fx.status()['items']) >= 2)

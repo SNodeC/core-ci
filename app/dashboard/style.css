@@ -69,6 +69,7 @@ a:hover { text-decoration: underline; }
 .crumb>span+span::before { content: " › "; }
 #hlRest>span+span::before { content: " · "; color: var(--mute); }
 .sp { flex: 1; }
+.head:has(#admission:not([hidden])) h1 { flex-basis: 270px; }
 .head { padding-block: 16px 4px; gap: 10px 16px; }
 h1 {
     flex: 1 1 420px;
@@ -152,6 +153,8 @@ summary { padding: 9px 12px; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th,td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--rule); }
 th { font-weight: 500; padding-block: 4px; }
+.list th,#history .state,#running .state,.rem { overflow-wrap: normal; }
+.list td[data-label="Duration"],#uptime,#hlRest a { white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 #history td:first-child>span { display: block; }
 #history td:first-child a { white-space: nowrap; }
@@ -234,8 +237,9 @@ footer {
 }
 @media (max-width: 900px), (pointer: coarse) {
     .cell { width: 32px; }
+    #admission input { width: 110px; }
     button,.btn,input,select,summary { min-height: 38px; }
-    .crumb a,.list a,.relation a,.repository-summary>a,.version-summary>a { display: inline-flex; align-items: center; min-height: 32px; }
+    .crumb a,.list a,.relation a,.repository-summary>a,.version-summary>a,.who a,.failure a,.try-result a,.frozen-inputs a { display: inline-flex; align-items: center; min-height: 32px; }
     .failure>input { width: 24px; }
     .scrub { --columns: 1fr; }
     #zoom-bar { height: 24px; }
@@ -263,6 +267,5 @@ footer {
     .list td::before { content: attr(data-label); color: var(--mute); font-size: 12px; }
     .list td>span { justify-self: start; }
     .list td>span:not(:first-child) { grid-column: 2; margin-left: 0; }
-    #admission input { width: 110px; }
-    .lane { --columns: 14px 1fr 54px 58px; gap: 5px; }
+    .lane { --columns: 12px 1fr 54px 58px; gap: 4px; font-size: 12px; }
 }

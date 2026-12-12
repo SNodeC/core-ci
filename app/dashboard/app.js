@@ -285,7 +285,10 @@ function links(parent,builds) {
     },(row,[key,members])=>{
         fields(row.firstChild,[{text:key.replace("/"," "),href:route.page==="build" ? buildURL(key) : url("release",...key.split("/"))}]);
         if (route.page==="build") { fields(row.children[1],[{text:stateName(members[0].stage),state:members[0].stage}]); }
-        else { writeText(row.lastChild,progress(members,row.children[1]).ratio); }
+        else {
+            const release=pageHistory.builds.filter(b=>b.release===key);
+            writeText(row.lastChild,progress(release,row.children[1]).ratio);
+        }
     });
 }
 function cellState(cell,stage,title,ack=false) {
@@ -651,10 +654,13 @@ function waveList(host,waves) {
         table(host,["Wave","Cause","Started","Duration","Build tries","State"],waves,w=>w.id,w=>{
             const tries=w.attempts.map(id=>pageHistory.directory.get(id)).filter(t=>t?.kind==="build");
             const failed=tries.filter(t=>(pageHistory.attempts.get(t.id) || t).outcome==="failed").length;
+            const blocked=w.running && w.items.map(id=>pageHistory.items.get(id))
+                .filter(b=>b.stage==="blocked" && w.state_changes.includes(b.state_change)).length;
             return [
                 {text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),timestamp(w.at),
                 w.at!=null && (w.running || w.last!=null) ? duration((w.running ? currentTime() : w.last)-w.at) : missing,
-                [plural(tries.length,"try","tries"),...failed ? [{text:failed+" failed",state:"failed"}] : []],
+                [plural(tries.length,"try","tries"),...failed ? [{text:failed+" failed",state:"failed"}] : [],
+                    ...blocked ? [{text:blocked+" blocked",state:"blocked"}] : []],
                 {text:w.running ? "Running" : "Settled",state:w.running ? "build_running" : "settled"}];
         });
     }
@@ -763,21 +769,25 @@ function render() {
             $("kpi").title=build || pub || !own.length ? "" : own.length+" configured · "+supported+" supported · "+outstanding+" outstanding";
             attention(build || pub ? [] : own);
             const ownIds=new Set(own.map(b=>b.item_id)), upstream=new Set(), downstream=new Set();
+            const waveReleases=new Set(wave ? own.map(b=>b.release) : []);
             for (const edge of rowStore.tables.edges.values()) {
                 if (ownIds.has(edge.consumer_id) && !ownIds.has(edge.producer_id)) { upstream.add(edge.producer_id); }
                 if (ownIds.has(edge.producer_id) && !ownIds.has(edge.consumer_id)) { downstream.add(edge.consumer_id); }
             }
             writeText($("relations").firstChild,playback ? "Relations · present day" : "Relations");
             writeText($("online").previousSibling,playback ? "Current daemon online since " : "Online since ");
-            $("relations").hidden=pub ? snapshot.publication_ids.length<2 : !upstream.size && !downstream.size;
             for (const [label,ids,before] of [["dependencies",upstream,true],["dependents",downstream,false]]) {
                 const host=section($("relRows"),label,page==="publication" ? before ? "Predecessor" : "Successor" : before ? "↑ Depends on" : "↓ Used by");
-                host.parentNode.hidden=!pub && !ids.size;
                 if (page==="publication") {
                     const id=before ? snapshot.publication_ids.findLast(id=>id<pub?.id) : snapshot.publication_ids.find(id=>id>pub?.id);
                     host.className="relation"; fields(host,id ? [publicationLink(id)] : ["None"]);
-                } else { links(host,pageHistory.builds.filter(b=>ids.has(b.item_id))); }
+                } else {
+                    const related=pageHistory.builds.filter(b=>ids.has(b.item_id) && !waveReleases.has(b.release));
+                    host.parentNode.hidden=!related.length;
+                    links(host,related);
+                }
             }
+            $("relations").hidden=pub ? snapshot.publication_ids.length<2 : !$("relRows").querySelector("section:not([hidden])");
             if (!pub) { writeText($("content-title"),({repository:"Versions × targets",release:"Supported targets",build:"Build result",wave:"Cause tree"})[page] || "Repositories"); }
             if (page==="repository") { matrix($("content"),own); }
             else if (page==="release") {
