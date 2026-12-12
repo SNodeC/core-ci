@@ -516,10 +516,15 @@ try {
             if (!report.failedWriter) {
                 const failed=subscribers.find(t=>t.page==="publication" && t.width===1440);
                 assert(await evaluate(failed,'$("hlRest").textContent.includes("Failed") && !$("attention").hidden && $("attention").offsetTop<$("content-section").offsetTop && $("acts").innerText.includes("Retry publication")'));
-                await capture(failed,'publication-failed');
+                await route(controller,'#/publication/'+publicationId);
+                await waitFor(controller,'$("connection").textContent==="Live" && document.querySelector("#acts .pri:not(:disabled)")');
+                await capture(controller,'publication-failed');
+                await click(controller,'#acts .pri');
+                await waitFor(controller,'$("toast").innerText.includes("Retry publication") && $("toast").innerText.includes("Request accepted")');
+                await click(controller,'#toast button');
                 report.failedWriter=true;
-            }
-            await operate(controller,'retry',{publication:publication.a.request});
+                report.operatorChecks.push('live publication failure, native retry and acceptance');
+            } else { await operate(controller,'retry',{publication:publication.a.request}); }
             await Promise.all(subscribers.map(t=>waitFor(t,`rowStore.tables.publications.get(${id})?.status!=="failed" && !renderFrame`)));
         }
         else if (publication.a?.run_id && !publication.a.outcome && ['dispatched','claimed'].includes(publication.a.run_state)) {

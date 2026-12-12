@@ -22,9 +22,10 @@ from scheduler_http import finish_build, publication_fields, native_inventory
 def check(build, screenshots):
     with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, virtual_clock=True, coreci_options={'github_slots': '8', 'batch-delay': '0',
-                'queue-deadline': '600', 'execution-deadline': '600'}) as fx:
-        # Layout advances the fixture clock through writer backoffs; expiry has
-        # separate checks and must not interrupt this minute of authenticated input.
+                'queue-deadline': '600', 'execution-deadline': '600', 'reconcile-interval': '86400'}) as fx:
+        # Layout advances the fixture clock through writer backoffs. Keep periodic
+        # discovery and token renewal outside the interval for the live Retry click.
+        # Reconciliation, failed discovery and expiry have independent coverage.
         fx.token_lifetime = 86_400
         targets = fx.catalog['targets']
         targets.extend(dict(targets[0], id=f't{index}') for index in range(3, 41))
