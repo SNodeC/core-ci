@@ -1,0 +1,472 @@
+{
+  "dump_sha256": "26e819eda9c17e4493fb04de1e7956caad9aa1a2dd4050a1ee7dea9b1d426930",
+  "schema_upgrade": "25 to 26 in place; epoch preserved",
+  "recorded_retry_roots": 2,
+  "coverage": {
+    "artifact_splits": 24349,
+    "attempts": 1879,
+    "attempt_actions": 51,
+    "attempt_parents": 174,
+    "attempt_timings": 5752,
+    "availability_changes": 222,
+    "control": 1,
+    "dispatch_changes": 2,
+    "documents": 1828,
+    "edges": 3688,
+    "frozen_bindings": 1847,
+    "inventory": 24349,
+    "items": 884,
+    "item_pending_parents": 0,
+    "item_state_changes": 1834,
+    "item_state_change_parents": 1602,
+    "outputs": 1438,
+    "packages": 6,
+    "passes": 1879,
+    "pass_events": 0,
+    "prerequisite_selections": 433,
+    "prerequisite_selection_parents": 0,
+    "publications": 289,
+    "publication_items": 1438,
+    "publication_retirements": 0,
+    "releases": 31,
+    "repositories": 6,
+    "requests": 1539,
+    "restores": 0,
+    "retention_marks": 0,
+    "revision_seeds": 1045,
+    "rollback_members": 4311,
+    "rollback_points": 290,
+    "state_acknowledgements": 49,
+    "targets": 40,
+    "wave_events": 4,
+    "wave_event_registrations": 0,
+    "wave_event_targets": 0,
+    "writer_state_changes": 339
+  },
+  "snapshots": {
+    "current.json": {
+      "raw_bytes": 2264015,
+      "gzip_bytes": 358466,
+      "tables": {
+        "artifact_splits": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "attempt_actions": {
+          "rows": 49,
+          "raw_bytes": 2841,
+          "gzip_bytes": 269
+        },
+        "attempt_parents": {
+          "rows": 172,
+          "raw_bytes": 3016,
+          "gzip_bytes": 672
+        },
+        "attempt_timings": {
+          "rows": 3220,
+          "raw_bytes": 103861,
+          "gzip_bytes": 13026
+        },
+        "attempts": {
+          "rows": 884,
+          "raw_bytes": 525968,
+          "gzip_bytes": 101725
+        },
+        "availability_changes": {
+          "rows": 222,
+          "raw_bytes": 25940,
+          "gzip_bytes": 2098
+        },
+        "control": {
+          "rows": 1,
+          "raw_bytes": 128,
+          "gzip_bytes": 124
+        },
+        "dispatch_changes": {
+          "rows": 1,
+          "raw_bytes": 132,
+          "gzip_bytes": 113
+        },
+        "documents": {
+          "rows": 1517,
+          "raw_bytes": 125970,
+          "gzip_bytes": 8775
+        },
+        "edges": {
+          "rows": 3688,
+          "raw_bytes": 54524,
+          "gzip_bytes": 10927
+        },
+        "frozen_bindings": {
+          "rows": 943,
+          "raw_bytes": 25996,
+          "gzip_bytes": 3905
+        },
+        "inventory": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "item_pending_parents": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "item_state_change_parents": {
+          "rows": 883,
+          "raw_bytes": 13850,
+          "gzip_bytes": 4232
+        },
+        "item_state_changes": {
+          "rows": 884,
+          "raw_bytes": 153627,
+          "gzip_bytes": 9111
+        },
+        "items": {
+          "rows": 884,
+          "raw_bytes": 259107,
+          "gzip_bytes": 49015
+        },
+        "outputs": {
+          "rows": 1438,
+          "raw_bytes": 139564,
+          "gzip_bytes": 14991
+        },
+        "packages": {
+          "rows": 6,
+          "raw_bytes": 312,
+          "gzip_bytes": 152
+        },
+        "pass_events": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "passes": {
+          "rows": 1,
+          "raw_bytes": 95,
+          "gzip_bytes": 100
+        },
+        "prerequisite_selection_parents": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "prerequisite_selections": {
+          "rows": 185,
+          "raw_bytes": 22830,
+          "gzip_bytes": 1776
+        },
+        "publication_items": {
+          "rows": 1,
+          "raw_bytes": 192,
+          "gzip_bytes": 141
+        },
+        "publication_retirements": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "publications": {
+          "rows": 1,
+          "raw_bytes": 309,
+          "gzip_bytes": 235
+        },
+        "releases": {
+          "rows": 31,
+          "raw_bytes": 51381,
+          "gzip_bytes": 3323
+        },
+        "repositories": {
+          "rows": 6,
+          "raw_bytes": 10200,
+          "gzip_bytes": 1610
+        },
+        "requests": {
+          "rows": 1516,
+          "raw_bytes": 311452,
+          "gzip_bytes": 78689
+        },
+        "restores": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "retention_marks": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "revision_seeds": {
+          "rows": 1045,
+          "raw_bytes": 68141,
+          "gzip_bytes": 4043
+        },
+        "rollback_members": {
+          "rows": 4311,
+          "raw_bytes": 65739,
+          "gzip_bytes": 10133
+        },
+        "rollback_points": {
+          "rows": 4,
+          "raw_bytes": 597,
+          "gzip_bytes": 291
+        },
+        "state_acknowledgements": {
+          "rows": 49,
+          "raw_bytes": 2832,
+          "gzip_bytes": 257
+        },
+        "targets": {
+          "rows": 40,
+          "raw_bytes": 35539,
+          "gzip_bytes": 4927
+        },
+        "wave_event_registrations": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "wave_event_targets": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "wave_events": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "writer_state_changes": {
+          "rows": 1,
+          "raw_bytes": 186,
+          "gzip_bytes": 146
+        }
+      }
+    },
+    "largest-running.json": {
+      "raw_bytes": 5664542,
+      "gzip_bytes": 836237,
+      "tables": {
+        "artifact_splits": {
+          "rows": 3660,
+          "raw_bytes": 2468332,
+          "gzip_bytes": 265681
+        },
+        "attempt_actions": {
+          "rows": 49,
+          "raw_bytes": 2841,
+          "gzip_bytes": 269
+        },
+        "attempt_parents": {
+          "rows": 174,
+          "raw_bytes": 3050,
+          "gzip_bytes": 677
+        },
+        "attempt_timings": {
+          "rows": 3220,
+          "raw_bytes": 103861,
+          "gzip_bytes": 13026
+        },
+        "attempts": {
+          "rows": 927,
+          "raw_bytes": 548997,
+          "gzip_bytes": 104911
+        },
+        "availability_changes": {
+          "rows": 222,
+          "raw_bytes": 25940,
+          "gzip_bytes": 2098
+        },
+        "control": {
+          "rows": 1,
+          "raw_bytes": 128,
+          "gzip_bytes": 124
+        },
+        "dispatch_changes": {
+          "rows": 1,
+          "raw_bytes": 132,
+          "gzip_bytes": 113
+        },
+        "documents": {
+          "rows": 1558,
+          "raw_bytes": 129496,
+          "gzip_bytes": 9163
+        },
+        "edges": {
+          "rows": 3688,
+          "raw_bytes": 54524,
+          "gzip_bytes": 10927
+        },
+        "frozen_bindings": {
+          "rows": 943,
+          "raw_bytes": 25996,
+          "gzip_bytes": 3905
+        },
+        "inventory": {
+          "rows": 3660,
+          "raw_bytes": 804023,
+          "gzip_bytes": 197247
+        },
+        "item_pending_parents": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "item_state_change_parents": {
+          "rows": 1232,
+          "raw_bytes": 19783,
+          "gzip_bytes": 5692
+        },
+        "item_state_changes": {
+          "rows": 1233,
+          "raw_bytes": 211086,
+          "gzip_bytes": 12867
+        },
+        "items": {
+          "rows": 884,
+          "raw_bytes": 259107,
+          "gzip_bytes": 49015
+        },
+        "outputs": {
+          "rows": 1438,
+          "raw_bytes": 139564,
+          "gzip_bytes": 14991
+        },
+        "packages": {
+          "rows": 6,
+          "raw_bytes": 312,
+          "gzip_bytes": 152
+        },
+        "pass_events": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "passes": {
+          "rows": 1,
+          "raw_bytes": 95,
+          "gzip_bytes": 100
+        },
+        "prerequisite_selection_parents": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "prerequisite_selections": {
+          "rows": 185,
+          "raw_bytes": 22830,
+          "gzip_bytes": 1776
+        },
+        "publication_items": {
+          "rows": 193,
+          "raw_bytes": 19637,
+          "gzip_bytes": 1296
+        },
+        "publication_retirements": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "publications": {
+          "rows": 42,
+          "raw_bytes": 10600,
+          "gzip_bytes": 2030
+        },
+        "releases": {
+          "rows": 31,
+          "raw_bytes": 51381,
+          "gzip_bytes": 3323
+        },
+        "repositories": {
+          "rows": 6,
+          "raw_bytes": 10200,
+          "gzip_bytes": 1610
+        },
+        "requests": {
+          "rows": 1516,
+          "raw_bytes": 311452,
+          "gzip_bytes": 78689
+        },
+        "restores": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "retention_marks": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "revision_seeds": {
+          "rows": 1045,
+          "raw_bytes": 68141,
+          "gzip_bytes": 4043
+        },
+        "rollback_members": {
+          "rows": 4311,
+          "raw_bytes": 65739,
+          "gzip_bytes": 10133
+        },
+        "rollback_points": {
+          "rows": 44,
+          "raw_bytes": 6317,
+          "gzip_bytes": 1682
+        },
+        "state_acknowledgements": {
+          "rows": 49,
+          "raw_bytes": 2832,
+          "gzip_bytes": 257
+        },
+        "targets": {
+          "rows": 40,
+          "raw_bytes": 35539,
+          "gzip_bytes": 4927
+        },
+        "wave_event_registrations": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "wave_event_targets": {
+          "rows": 0,
+          "raw_bytes": 0,
+          "gzip_bytes": 0
+        },
+        "wave_events": {
+          "rows": 1,
+          "raw_bytes": 240,
+          "gzip_bytes": 167
+        },
+        "writer_state_changes": {
+          "rows": 1,
+          "raw_bytes": 186,
+          "gzip_bytes": 146
+        }
+      }
+    }
+  },
+  "pieces": [
+    {
+      "name": "piece-1.json",
+      "raw_bytes": 3665665,
+      "gzip_bytes": 524338
+    },
+    {
+      "name": "piece-2.json",
+      "raw_bytes": 105993,
+      "gzip_bytes": 15111
+    },
+    {
+      "name": "piece-3.json",
+      "raw_bytes": 36657,
+      "gzip_bytes": 6266
+    },
+    {
+      "name": "piece-4.json",
+      "raw_bytes": 44021,
+      "gzip_bytes": 7080
+    }
+  ]
+}

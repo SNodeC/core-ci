@@ -1,0 +1,12 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-history-installed
+    Start 11: Y_WavesBrowser
+1/1 Test #11: Y_WavesBrowser ...................   Passed   84.00 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+browser        =  84.00 sec*proc (1 test)
+integration    =  84.00 sec*proc (1 test)
+mariadb        =  84.00 sec*proc (1 test)
+
+Total Test time (real) =  84.01 sec

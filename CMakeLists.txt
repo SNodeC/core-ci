@@ -14,6 +14,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set_property(
@@ -35,7 +36,7 @@ enable_testing()
 
 add_library(
     coreci_core core/Model.cpp core/Version.cpp core/Scheduler.cpp
-                core/Retention.cpp core/Badge.cpp core/Timeline.cpp
+                core/Retention.cpp core/Badge.cpp core/Waves.cpp
 )
 target_include_directories(
     coreci_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
@@ -103,6 +104,8 @@ if(CORECI_WITH_SNODEC)
     target_link_libraries(
         coreci_mariadb PUBLIC coreci_persistence snodec::db-mariadb
     )
+    add_executable(wave_payloads EXCLUDE_FROM_ALL tests/wave_payloads.cpp)
+    target_link_libraries(wave_payloads PRIVATE coreci_mariadb)
     add_library(
         coreci_app persistence/StateSession.cpp app/App.cpp app/Config.cpp
                    app/ApiRouter.cpp app/WebhookRouter.cpp app/Dashboard.cpp
@@ -118,8 +121,8 @@ if(CORECI_WITH_SNODEC)
     )
     target_link_libraries(
         coreci_app
-        PUBLIC coreci_github coreci_mariadb snodec::http-server-express-tls-in
-               snodec-auth::auth-client
+        PUBLIC ZLIB::ZLIB coreci_github coreci_mariadb
+               snodec::http-server-express-tls-in snodec-auth::auth-client
     )
     add_executable(
         coreci-test-apply-failure app/main.cpp tests/apply_failure.cpp
@@ -132,10 +135,15 @@ if(CORECI_WITH_SNODEC)
     add_executable(core-ci app/main.cpp)
     target_link_libraries(core-ci PRIVATE coreci_app)
     install(TARGETS core-ci RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(FILES app/dashboard/index.html app/dashboard/style.css
-                  app/dashboard/rows.js app/dashboard/app.js app/dashboard/timeline.js
-                  app/dashboard/geist-latin.woff2 app/dashboard/Geist-OFL.txt
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard
+    install(
+        FILES app/dashboard/index.html
+              app/dashboard/style.css
+              app/dashboard/rows.js
+              app/dashboard/app.js
+              app/dashboard/timeline.js
+              app/dashboard/geist-latin.woff2
+              app/dashboard/Geist-OFL.txt
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci/dashboard
     )
     install(FILES adapters/mariadb/Schema.sql
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci
@@ -159,6 +167,33 @@ if(CORECI_WITH_SNODEC)
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/revision_floor.py --test
     )
+    add_test(
+        NAME Y_WavesHistory
+        COMMAND
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/waves_history.py
+            ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(
+        Y_WavesHistory PROPERTIES LABELS "integration;mariadb" TIMEOUT 150
+                                  ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
+    )
+    find_program(CHROME_BROWSER NAMES google-chrome chromium chromium-browser)
+    if(CHROME_BROWSER)
+        add_test(
+            NAME Y_WavesBrowser
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/waves_browser.py
+                ${CMAKE_BINARY_DIR}
+        )
+        set_tests_properties(
+            Y_WavesBrowser
+            PROPERTIES LABELS "integration;mariadb;browser" TIMEOUT 360
+                       ENVIRONMENT
+                       "PYTHONDONTWRITEBYTECODE=1;CHROME_BIN=${CHROME_BROWSER}"
+        )
+    endif()
     set(http_cases
         Http
         Http_Dashboard

@@ -1,0 +1,50 @@
+{
+  "artifact_splits": {
+    "tries": 1589,
+    "nonempty_tries": 1438,
+    "median": {
+      "rows": 2,
+      "raw_bytes": 2539,
+      "gzip_bytes": 689
+    },
+    "largest": {
+      "rows": 79,
+      "raw_bytes": 118806,
+      "gzip_bytes": 8146
+    }
+  },
+  "inventory": {
+    "tries": 1589,
+    "nonempty_tries": 1438,
+    "median": {
+      "rows": 2,
+      "raw_bytes": 436,
+      "gzip_bytes": 257
+    },
+    "largest": {
+      "rows": 79,
+      "raw_bytes": 19923,
+      "gzip_bytes": 4349
+    }
+  },
+  "example": {
+    "build": "core-ci/2.2.1/debian-trixie-amd64",
+    "attempt_id": 1785,
+    "artifact_splits": {
+      "rows": 1,
+      "raw_bytes": 1215,
+      "gzip_bytes": 437
+    },
+    "inventory": {
+      "rows": 1,
+      "raw_bytes": 272,
+      "gzip_bytes": 214
+    },
+    "artifact_waves": [
+      2
+    ],
+    "inventory_waves": [
+      2
+    ]
+  }
+}

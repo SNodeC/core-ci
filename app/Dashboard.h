@@ -1,4 +1,5 @@
 #pragma once
+#include "Http.h"
 #include "adapters/github/Declarations.h"
 #include "auth/JwtAuthMiddleware.h"
 #include "express/Router.h"
@@ -39,7 +40,8 @@ namespace coreci::app {
             std::optional<snodec::auth::OAuthClient::Authorization> authorization = snodec::auth::OAuthClient::Authorization::Accepted;
             bool snapshot = true;
             bool confirmResume = false;
-            Text window, scope;
+            std::unique_ptr<HttpEncoding> encoding;
+            void send(const Text& frame);
             Id through{};
             bool open() const;
             void close();
@@ -66,7 +68,7 @@ namespace coreci::app {
         const Text run;
         std::deque<Text> history;
         std::size_t historyBytes{};
-        Json actions = Json::object();
+        Json actions = Json::object(), waveDirectory = Json::object();
         bool discoveryReady{};
         Id version{};
     };

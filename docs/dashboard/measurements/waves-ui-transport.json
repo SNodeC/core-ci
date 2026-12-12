@@ -1,0 +1,11 @@
+{
+  "snapshot_sse": {
+    "raw_bytes": 2298509,
+    "gzip_bytes": 363673
+  },
+  "settled_piece": {
+    "wave": 1,
+    "raw_bytes": 3665665,
+    "gzip_bytes": 524338
+  }
+}

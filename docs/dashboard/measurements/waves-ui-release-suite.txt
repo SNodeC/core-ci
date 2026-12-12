@@ -1,0 +1,242 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-history-installed
+      Start  1: SchedulerTests
+      Start  2: Package_Upgrade
+      Start  3: Y_SchemaRows
+ 1/43 Test  #2: Package_Upgrade ..................   Passed    0.00 sec
+      Start  4: A_WebhookHmac
+ 2/43 Test  #4: A_WebhookHmac ....................   Passed    0.01 sec
+      Start  5: A_CallbackHmac
+ 3/43 Test  #5: A_CallbackHmac ...................   Passed    0.00 sec
+      Start  6: A_TagPages
+ 4/43 Test  #6: A_TagPages .......................   Passed    0.01 sec
+      Start  7: A_AppToken
+ 5/43 Test  #3: Y_SchemaRows .....................   Passed    0.04 sec
+      Start  8: A_SlimSource
+ 6/43 Test  #7: A_AppToken .......................   Passed    0.05 sec
+      Start  9: Y_RevisionFloors
+ 7/43 Test  #8: A_SlimSource .....................   Passed    0.09 sec
+      Start 10: Y_WavesHistory
+ 8/43 Test  #1: SchedulerTests ...................   Passed    0.23 sec
+      Start 11: Y_WavesBrowser
+ 9/43 Test  #9: Y_RevisionFloors .................   Passed    4.09 sec
+      Start 12: Y_Http
+10/43 Test #10: Y_WavesHistory ...................   Passed   25.63 sec
+      Start 13: Y_Http_Dashboard
+11/43 Test #12: Y_Http ...........................   Passed   27.67 sec
+      Start 14: Y_Http_Auth
+12/43 Test #13: Y_Http_Dashboard .................   Passed   11.09 sec
+      Start 15: Y_ListenerRecovery
+13/43 Test #14: Y_Http_Auth ......................   Passed    7.06 sec
+      Start 16: Y_ClaimDeadline
+14/43 Test #11: Y_WavesBrowser ...................***Failed   50.08 sec
+SIM_RUN_STARTED 126
+SIM_RUN_COMPLETED 126
+SIM_ADVANCE 241
+SIM_RUN_STARTED 127
+SIM_RUN_COMPLETED 127
+Created TensorFlow Lite XNNPACK delegate for CPU.
+SIM_RUN_STARTED 128
+SIM_RUN_COMPLETED 128
+SIM_ADVANCE 241
+SIM_RUN_STARTED 130
+SIM_RUN_COMPLETED 130
+SIM_RUN_STARTED 129
+SIM_RUN_COMPLETED 129
+SIM_ADVANCE 241
+SIM_RUN_STARTED 131
+SIM_RUN_COMPLETED 131
+SIM_ADVANCE 241
+SIM_RUN_STARTED 132
+SIM_RUN_COMPLETED 132
+SIM_RUN_STARTED 133
+SIM_RUN_COMPLETED 133
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 134
+SIM_RUN_COMPLETED 134
+SIM_RUN_STARTED 135
+SIM_RUN_COMPLETED 135
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 136
+SIM_RUN_COMPLETED 136
+SIM_RUN_STARTED 137
+SIM_RUN_COMPLETED 137
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 138
+SIM_RUN_COMPLETED 138
+SIM_RUN_STARTED 139
+SIM_RUN_COMPLETED 139
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 140
+SIM_RUN_COMPLETED 140
+SIM_RUN_STARTED 141
+SIM_RUN_COMPLETED 141
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 142
+SIM_RUN_COMPLETED 142
+SIM_RUN_STARTED 143
+SIM_RUN_COMPLETED 143
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 144
+SIM_RUN_COMPLETED 144
+SIM_ADVANCE 241
+SIM_RUN_STARTED 145
+SIM_RUN_COMPLETED 145
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 146
+SIM_RUN_COMPLETED 146
+SIM_RUN_STARTED 147
+SIM_RUN_COMPLETED 147
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 148
+SIM_RUN_COMPLETED 148
+SIM_ADVANCE 241
+SIM_RUN_STARTED 148
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: unauthorized
+
+401 !== 200
+
+    at callback (file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:106:12)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:322:13 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: 401,
+  expected: 200,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.24.0
+[115427:115492:1212/192852.497825:ERROR:content/browser/devtools/devtools_pipe_handler.cc:187] Connection terminated while reading from pipe
+[115427:115493:1212/192852.511536:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.511567:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.521232:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.521254:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.527968:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.527979:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.535180:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.535192:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.542070:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.542083:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.550633:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.550642:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.557370:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.557378:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.563689:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.563698:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.570524:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.570533:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.577836:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.577845:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.587697:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.587711:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.594259:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.594275:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.601799:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.601810:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.610282:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.610292:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.618137:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.618153:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.625125:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.625136:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.631623:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.631633:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.640040:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.640053:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.648152:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[115427:115493:1212/192852.648166:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+Traceback (most recent call last):
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 108, in <module>
+    check(sys.argv[1], target)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 102, in check
+    assert process.wait(timeout=10) == 0
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+      Start 17: Y_DispatchTitles
+15/43 Test #15: Y_ListenerRecovery ...............   Passed   17.40 sec
+      Start 18: Y_DashboardGuidance
+16/43 Test #16: Y_ClaimDeadline ..................   Passed   21.67 sec
+      Start 19: Y_Http_StreamResume
+17/43 Test #17: Y_DispatchTitles .................   Passed   14.78 sec
+      Start 20: Y_Http_StreamRows
+18/43 Test #19: Y_Http_StreamResume ..............   Passed    8.58 sec
+      Start 21: Y_Http_SseCoalescing
+19/43 Test #20: Y_Http_StreamRows ................   Passed    6.75 sec
+      Start 22: Y_Http_SseUnchangedRun
+20/43 Test #18: Y_DashboardGuidance ..............   Passed   22.47 sec
+      Start 23: Y_Http_SseExpiry
+21/43 Test #22: Y_Http_SseUnchangedRun ...........   Passed    6.78 sec
+      Start 24: Y_Http_SseRevocation
+22/43 Test #21: Y_Http_SseCoalescing .............   Passed   10.80 sec
+      Start 25: Y_Http_SseKeepalive
+23/43 Test #23: Y_Http_SseExpiry .................   Passed    6.14 sec
+      Start 26: Y_Http_Recovery
+24/43 Test #24: Y_Http_SseRevocation .............   Passed    6.91 sec
+      Start 27: Y_Http_Dispatch_4xx
+25/43 Test #25: Y_Http_SseKeepalive ..............   Passed   12.45 sec
+      Start 28: Y_Http_Dispatch_5xx
+26/43 Test #28: Y_Http_Dispatch_5xx ..............   Passed    7.35 sec
+      Start 29: Y_Http_Dispatch_Connection
+27/43 Test #26: Y_Http_Recovery ..................   Passed   21.46 sec
+      Start 30: Y_Http_Claimed_Cancel
+28/43 Test #27: Y_Http_Dispatch_4xx ..............   Passed   20.89 sec
+      Start 31: Y_Http_Kill_Pending
+29/43 Test #29: Y_Http_Dispatch_Connection .......   Passed    8.42 sec
+      Start 32: Y_Http_Kill_Sent
+30/43 Test #31: Y_Http_Kill_Pending ..............   Passed    8.07 sec
+      Start 33: Y_Http_Kill_Claimed
+31/43 Test #32: Y_Http_Kill_Sent .................   Passed   13.81 sec
+      Start 34: Y_Http_Pagination
+32/43 Test #30: Y_Http_Claimed_Cancel ............   Passed   17.91 sec
+      Start 35: Y_Http_Rerun
+33/43 Test #33: Y_Http_Kill_Claimed ..............   Passed    7.88 sec
+      Start 36: Y_Http_CatalogWaves
+34/43 Test #36: Y_Http_CatalogWaves ..............   Passed    7.78 sec
+      Start 37: Y_Http_WaveUpgrade
+35/43 Test #34: Y_Http_Pagination ................   Passed    8.32 sec
+      Start 38: Y_Http_Report_Size
+36/43 Test #38: Y_Http_Report_Size ...............   Passed    5.63 sec
+      Start 39: Y_Http_Apply_Recovery
+37/43 Test #37: Y_Http_WaveUpgrade ...............   Passed   14.74 sec
+      Start 40: Y_Http_Atomic_Publication
+38/43 Test #39: Y_Http_Apply_Recovery ............   Passed   14.19 sec
+      Start 41: Y_Http_Publish_Pending
+39/43 Test #35: Y_Http_Rerun .....................   Passed   31.85 sec
+      Start 42: Y_Http_Repository_Policy
+40/43 Test #40: Y_Http_Atomic_Publication ........   Passed   14.44 sec
+      Start 43: Y_Http_Restore
+41/43 Test #41: Y_Http_Publish_Pending ...........   Passed   13.91 sec
+42/43 Test #42: Y_Http_Repository_Policy .........   Passed   18.57 sec
+43/43 Test #43: Y_Http_Restore ...................   Passed   22.19 sec
+
+98% tests passed, 1 tests failed out of 43
+
+Label Time Summary:
+adapters       =   0.16 sec*proc (5 tests)
+browser        =  50.08 sec*proc (1 test)
+integration    = 517.77 sec*proc (35 tests)
+mariadb        = 517.77 sec*proc (35 tests)
+
+Total Test time (real) = 181.53 sec
+
+The following tests FAILED:
+	 11 - Y_WavesBrowser (Failed)                           browser integration mariadb
+Errors while running CTest
