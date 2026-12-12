@@ -68,7 +68,6 @@ a:hover {
     align-items: center;
     gap: 14px;
     min-height: 44px;
-    padding-inline: 24px;
     border-bottom: 1px solid var(--rule);
 }
 .logo,.live {
@@ -83,7 +82,7 @@ a:hover {
     color: var(--ink);
     font-weight: 700;
 }
-.crumb {
+.crumb,.lane>span:nth-child(2) {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -395,13 +394,12 @@ footer {
     font-size: 12px;
 }
 #toast {
-    padding-inline: 24px;
     color: var(--fail);
 }
 @media (max-width: 768px) {
     .scrub { grid-template-columns: minmax(0,1fr); }
     .repository-summary,.version-summary { --columns: 18px minmax(0,1fr) 84px; }
-    .repository-summary .pipeline,.phase,.lb { grid-column: 2 / -1; }
+    .repository-summary .pipeline { grid-column: 2 / -1; }
     .version-summary .pipeline { grid-column: 2 / -1; }
     .repository-summary .cnt,.version-summary .cnt { grid-column: 2; justify-content: flex-start; }
     .repository-summary>div:last-child,.version-summary>div:last-child { grid-column: 3; }

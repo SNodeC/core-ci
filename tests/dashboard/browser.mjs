@@ -299,6 +299,7 @@ try {
             const tab=await open(hash,width,true); tab.page=page;
             if (page==='overview') { await click(tab,'.repository-summary button'); }
             if (page==='wave') { await route(tab,'#/wave/'+waveId); }
+            assert(await evaluate(tab,'[...document.querySelectorAll(".lane")].every(row=>[row.children[1],row.lastChild].every(e=>e.getBoundingClientRect().height<=parseFloat(getComputedStyle(e).lineHeight)))'),'runner lane identity or duration wraps at '+width);
             report.appearance.push({page,width,values:await appearance(tab)});
             const {cssContentSize:{height}}=await command('Page.getLayoutMetrics',{},tab.sid);
             const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);

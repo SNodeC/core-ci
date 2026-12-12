@@ -690,7 +690,8 @@ function render() {
                 const node=element("div"); node.append(element("span",undefined,"kind"),element("span"),element("span",undefined,"lb"),element("span",undefined,"rem")); return node;
             },(node,a)=>{
                 node.className="lane"+(a.kind!=="build" ? " writer" : ""); writeText(node.firstChild,a.kind==="build" ? "B" : "W");
-                fields(node.children[1],[a.build ? {text:a.build.id,href:buildURL(a.build.id)} : a.kind," · "+stateAt(a,currentTime())]);
+                const publication=pageHistory.publications.find(p=>p.document_id===a.document_id);
+                fields(node.children[1],[a.build ? {text:a.build.id,href:buildURL(a.build.id)} : publication ? {text:"Publication №"+publication.id,href:url("publication",publication.id)} : a.kind," · "+stateAt(a,currentTime())]);
                 const estimate=a.build && snapshot.last_build_seconds?.[a.build.package+"/"+a.build.target];
                 const bar=node.children[2]; if (!bar.firstChild) { bar.append(element("i")); }
                 bar.firstChild.style.width=estimate ? Math.min(100,(currentTime()-a.since)*100/estimate)+"%" : "0%";
