@@ -50,10 +50,11 @@ const Timeline=(()=>{
             const attempts=[...pageHistory.attempts.values()].filter(a=>current.attempts.includes(a.id));
             const samples=[left,...steps.filter(t=>left<t && t<right),right];
             const intervals=samples.slice(0,-1).map((at,i)=>({at,end:samples[i+1],count:attempts.filter(a=>a.dispatched_at<=at && (a.completed_at==null || a.completed_at>at)).length}));
+            const peak=Math.max(1,...intervals.map(i=>i.count));
             let bars=axis.querySelector("g");
             if (!bars) { bars=svg("g"); axis.append(bars,svg("line",{id:"tcur",y1:0,y2:height,stroke:"var(--ink)","stroke-width":3})); }
             syncRows(bars,intervals,p=>p.at,()=>svg("rect"),(rect,p)=>{
-                const h=Math.min(height,Math.max(1,p.count*height/Math.max(1,snapshot.capacity)));
+                const h=Math.min(height,Math.max(1,p.count*height/peak));
                 for (const [k,v] of Object.entries({x:x(p.at),y:height-h,width:Math.max(0,x(p.end)-x(p.at)),height:h,fill:"var(--build)",opacity:p.count ? .6 : .1})) { rect.setAttribute(k,v); }
             });
             const line=$("tcur"); line.setAttribute("x1",x(cursor)); line.setAttribute("x2",x(cursor));
@@ -181,6 +182,5 @@ const Timeline=(()=>{
             $("speed").value=String(speed); draw();
         }
     }
-    function tick() { if (wave() && live) { render(); } }
-    return {open,draw,tick,time:()=>!wave() ? currentTime() : live ? upper : cursor,playback:()=>Boolean(wave()) && !live};
+    return {open,draw,time:()=>!wave() ? currentTime() : live ? upper : cursor,playback:()=>Boolean(wave()) && !live};
 })();

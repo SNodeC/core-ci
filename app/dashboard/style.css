@@ -94,7 +94,7 @@ h1 {
 .run,.build_running,.processing,.queued_on_github,.running { --state: var(--build); }
 .built,.play,.publishing,.restoring { --state: var(--pub); }
 .queued,.unsupported { --state: var(--queue); }
-.act,.failed,.blocked,.stale { --state: var(--fail); }
+.act,.failed,.blocked,.publication.failed,.stale { --state: var(--fail); }
 .play,.stale,#writer-issue:not(:empty),.consequence .state { color: var(--state,var(--fail)); font-weight: 600; }
 .kpi { gap: 4px 18px; margin: 6px 0 16px; color: var(--mute); }
 .kpi b { color: var(--ink); font-weight: 600; }
@@ -200,7 +200,7 @@ tr:last-child td { border-bottom: 0; }
 .lane>span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lb i { background: var(--build); }
 .writer .lb i { background: var(--pub); }
-.rem { text-align: right; }
+.rem { grid-column: 4; text-align: right; }
 .scrub { --columns: auto 1fr auto; gap: 12px; padding: 4px 12px 10px; }
 .ctl svg { width: 12px; height: 12px; fill: currentColor; }
 .track,#zoom-bar { position: relative; background: var(--panel); border-radius: 5px; touch-action: none; }
