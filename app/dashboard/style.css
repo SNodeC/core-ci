@@ -155,8 +155,10 @@ summary { padding: 9px 12px; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th,td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--rule); }
 th { font-weight: 500; padding-block: 4px; }
-.list th,#history .state,#running .state,.rem { overflow-wrap: normal; }
-.list td[data-label="Duration"],#uptime,#hlRest a,tr:last-child td { border-bottom: 0; }
+.list th,#history .settled,.rem { overflow-wrap: normal; }
+.list td[data-label="Duration"],#uptime,#hlRest a,#history td:first-child a { white-space: nowrap; }
+#history td:first-child>span { display: block; }
+tr:last-child td { border-bottom: 0; }
 td .state:not(:first-child) { margin-left: 6px; }
 .facts td { border: 0; padding-block: 2px; }
 .facts td:first-child { width: clamp(120px,35%,200px); }
@@ -239,10 +241,11 @@ footer {
 }
 @media (max-width: 900px), (pointer: coarse) {
     .cell { width: 44px; font-size: 14px; }
-    #admission input { width: 110px; }
-    button,.btn,input,select,summary,.legend label { min-height: 44px; }
-    button { min-width: 44px; }
-    .cells .cell,.crumb a,.list a,.relation a,.repository-summary>a,.version-summary>a,.who a,.failure a,.try-result a,.frozen-inputs a { display: inline-flex; align-items: center; min-height: 44px; }
+    #admission input { width: 96px; }
+    #admission:not([hidden])+#acts { max-width: clamp(104px,32vw,150px); }
+    button,.btn,input:not([type="checkbox"]),select,summary,.legend label,.logo,.failure-group label { min-height: 44px; }
+    button,.failure-group label { min-width: 44px; }
+    .matrix td:first-child a,.cells .cell,.crumb a,.list a,.relation a,.repository-summary>a,.version-summary>a,.who a,.failure a,.try-result a,.frozen-inputs a { display: inline-flex; align-items: center; min-height: 44px; }
     .scrub { --columns: 1fr; }
     #zoom-bar { height: 24px; }
     #zoom-thumb span { width: 18px; }
@@ -260,13 +263,18 @@ footer {
     .cause-tree ul ul ul ul ul:not(:empty) { padding-left: 0; border: 0; }
     .failure { --columns: 1fr auto; gap: 2px; padding-block: 4px; }
     .failure .acts { grid-column: 1; }
-    .failure input { grid-column: 2; grid-row: 1 / 3; }
+    .failure label { grid-column: 2; grid-row: 1 / 3; justify-content: center; }
     footer { margin-inline: 14px; }
 }
 @media (max-width: 600px) {
     .list thead { display: none; }
     .list tr { display: grid; padding-block: 7px; border-bottom: 1px solid var(--rule); }
     .list td { display: grid; grid-template-columns: 76px 1fr; align-items: center; border: 0; padding: 0; }
+    #running tr { align-items: center; grid-template-columns: 1fr 1fr; gap: 2px 6px; }
+    #running td { display: block; }
+    #running td::before { content: none; }
+    #running td:nth-child(5)::before { content: "Started "; }
+    #running td:last-child::before { content: "Elapsed "; }
     .list td::before { content: attr(data-label); color: var(--mute); font-size: 12px; }
     .list td>span { justify-self: start; }
     .list td>span:not(:first-child) { grid-column: 2; margin-left: 0; }
