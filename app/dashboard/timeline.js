@@ -61,7 +61,7 @@ const Timeline=(()=>{
             const thumb=$("zoom-thumb"); thumb.style.left=(left-lower)*100/(upper-lower)+"%"; thumb.style.width=(right-left)*100/(upper-lower)+"%";
             writeText($("play"),playing ? "Pause" : "Run");
             $("play").title=playing ? "Pause playback (Space)" : "Run playback (Space)";
-            $("liveTag").hidden=!live; $("speed").hidden=live;
+            $("liveTag").hidden=!live || staleAt!=null; $("speed").hidden=live;
             if (document.activeElement!==$("tl-time")) { $("tl-time").value=localDate(cursor); }
             writeText($("clock").firstElementChild,localStamp(cursor)); $("clock").title=fullClock(cursor);
         }
