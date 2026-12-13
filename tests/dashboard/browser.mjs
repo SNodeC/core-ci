@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn,execFileSync} from "node:child_process";
 import {constants,gzipSync} from "node:zlib";
 import {createHmac} from "node:crypto";
 import {request} from "node:https";
@@ -14,6 +14,7 @@ const chrome=spawn(process.env.CHROME_BIN || "google-chrome",[
     "--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows",
     "--remote-debugging-pipe","--user-data-dir="+profile
 ],{stdio:["ignore","ignore","inherit","pipe","pipe"]});
+const benchmark=process.env.CORECI_DASHBOARD_BENCH;
 let number=0,buffered="";
 const pending=new Map(),tabs=new Map(),report={navigation:[],cache:[],layout:[],appearance:[],errors:[]};
 chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
@@ -42,6 +43,11 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
             if (tab && message.method==="Network.dataReceived") { const r=tab.requests.get(p.requestId); if (r) { r.decodedBytes+=p.dataLength; if (r.url.endsWith("/events")) { r.bytes+=p.encodedDataLength; } } }
             if (tab && message.method==="Network.eventSourceMessageReceived" && p.eventName==="snapshot") { tab.snapshotBytes=Buffer.byteLength(p.data); tab.snapshotJSON=p.data; }
             if (tab && message.method==="Fetch.requestPaused") {
+                if (tab.assets && p.responseStatusCode!==200) { command("Fetch.continueRequest",{requestId:p.requestId},tab.sid); }
+                else if (tab.assets) {
+                    const {body,type}=tab.assets.get(new URL(p.request.url).pathname);
+                    command("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:type+"; charset=utf-8"}],body},tab.sid);
+                }
                 tab.paused=p.requestId;
                 if (p.request.url.endsWith('/api/restore')) { tab.submitted=JSON.parse(p.request.postData).target; }
             }
@@ -74,6 +80,15 @@ async function open(hash,width,isolated=false) {
     for (const method of ["Page.enable","Runtime.enable","Network.enable"]) { await command(method,{},sid); }
     await command("Emulation.setDeviceMetricsOverride",{width,height:700,deviceScaleFactor:1,mobile:false},sid);
     await command("Emulation.setFocusEmulationEnabled",{enabled:true},sid);
+    if (benchmark && benchmark!=="working") {
+        assert(["260e7bc","bbc8aa8","129e942"].includes(benchmark));
+        tab.assets=new Map(["index.html","style.css","app.js","rows.js","timeline.js"].map(name=>{
+            const type=name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : "text/html";
+            const body=execFileSync("git",["show",benchmark+":app/dashboard/"+name]).toString("base64");
+            return [name==="index.html" ? "/" : "/"+name,{body,type}];
+        }));
+        await command("Fetch.enable",{patterns:[...tab.assets.keys()].map(path=>({urlPattern:origin+path,requestStage:"Response"}))},sid);
+    }
     await command("Page.navigate",{url:origin+"/"+hash},sid);
     await waitFor(tab,mode==='reference' ? 'document.querySelector("main .box")' : 'typeof snapshot!=="undefined" && snapshot?.discovery_ready && !loading && document.querySelector("#content-section")');
     await evaluate(tab,"document.fonts.ready",true);
@@ -821,7 +836,13 @@ let routes;
 const makeRoutes=()=>[['overview','#/'],['repository','#/repository/'+encodeURIComponent(repository)],['release','#/release/'+pkg+'/'+version],['build','#/build/'+buildId],['wave','#/wave/'+waveId],['publication','#/publication/'+publicationId]];
 try {
     await mkdir(screenshots,{recursive:true});
-    if (mode==='reference') {
+    if (benchmark) {
+        const tab=await open("#/",390,true);
+        repository=await evaluate(tab,'pageHistory.builds.find(b=>b.package==="core-ci").repo');
+        const {compare}=await import("./compare.mjs");
+        await compare({tab,command,evaluate,route,capture,click,routes:makeRoutes(),screenshots,benchmark});
+        assert.deepEqual(report.errors,[]);
+    } else if (mode==='reference') {
         report.appearance=[];
         for (const width of [390,768,1440]) {
             for (const [page,hash] of [['overview','#overview'],['repository','#repo-codexui'],['release','#release-codexui-0-6-0'],['build','#build-codexui-0-6-0-debian-forky-armhf'],['wave','#wave-6'],['publication','#pub-288']]) {
