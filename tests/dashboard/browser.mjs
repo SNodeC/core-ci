@@ -609,6 +609,56 @@ async function operatorChecks(tab) {
     await waitFor(tab,'$("connection").innerText==="Live" && !document.querySelector(".live.stale")');
     report.operatorChecks=['restore confirmed target across re-render and unknown outcome','wave dispatch, claim, execution, writer completion, settlement and retry boundaries','attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
 }
+// The reviewed schema-25 dump has four waves. Check the exact handoffs and current classifications.
+async function retainedChecks(tab) {
+    tab.width=768;
+    await command('Emulation.setDeviceMetricsOverride',{width:768,height:840,deviceScaleFactor:1,mobile:false},tab.sid);
+    const check=async expression=>assert(await evaluate(tab,expression),expression+"\n"+await evaluate(tab,'document.querySelector("main").innerText.slice(0,720)'));
+    await route(tab,'#/');
+    await check('$("hlText").textContent==="78 failed · 1 blocked" && $("hlRest").innerText.includes("79 superseded · including 49 acknowledged") && $("hlRest").innerText.includes("No intervention needed") && $("attention").hidden');
+    await check('[...document.querySelectorAll(".repository-summary")].some(row=>row.innerText.includes("superseded") && row.innerText.includes("blocked"))');
+    await route(tab,'#/repository/SNodeC%2FAISuite');
+    await check('$("hlRest").innerText.includes("superseded") && $("attention").hidden');
+    await route(tab,'#/release/aisuite/1.1.0');
+    await check('$("content").innerText.includes("Blocked") && $("content").innerText.includes("Superseded by aisuite/2.0.0/debian-sid-riscv64")');
+    await capture(tab,'blocked-replacement',true);
+    await route(tab,'#/build/aisuite/1.0.0/debian-sid-amd64');
+    await check('$("content").innerText.includes("Acknowledged") && $("hlRest").innerText.includes("Failed") && $("acts").innerText.includes("Retry") && !$("acts").innerText.includes("Acknowledge")');
+    await check(`document.querySelector('.try-result a[href^="#/build/aisuite/2.0.0/debian-sid-amd64"]')!==null`);
+    await check('$("content").innerText.includes("Acknowledged · date and operator not recorded before 2.1.0")');
+    await capture(tab,'acknowledged-replacement',true);
+    await route(tab,'#/wave/1');
+    await check('$("hlRest").innerText.includes("Settled · final target states") && $("hlRest").innerText.includes("170 of 173 published") && $("hlRest").innerText.includes("3 failed tries")');
+    report.retained.failedCells=await evaluate(tab,'[...document.querySelectorAll(".cause-tree .cell.failed")].map(c=>+c.dataset.attempt)');
+    assert.equal(report.retained.failedCells.filter(id=>id===1783).length,2,"both references to the shared failed try");
+    await check('[...new Set([...document.querySelectorAll(".cause-tree .cell.failed")].map(c=>+c.dataset.attempt))].sort().join(",")==="1755,1783,1817" && !document.querySelector("#lanes .lane")');
+    const handoff=`({
+        playback:Timeline.playback(),instant:Timeline.time(),links:[...$("hlRest").querySelectorAll('a')].filter(a=>a.innerText.includes("Retry wave")).map(a=>a.hash).sort(),
+        counts:Object.fromEntries([...$("kpi").children].map(n=>[n.dataset.measure,+n.lastChild.innerText]))
+    })`;
+    const steps=[];
+    for (const [control,t,n] of [["back",1797003558,2],["back",1797003556,1],["back",null,0],["fwd",1797003556,1],["fwd",1797003558,2]]) {
+        await click(tab,"#"+control);
+        const point=await evaluate(tab,handoff);
+        assert(point.playback && (t ? point.instant===t : point.instant<1797003556),JSON.stringify(point));
+        assert.deepEqual(point.links,["#/wave/3","#/wave/4"].slice(0,n));
+        assert.equal(point.counts["Queued for retry"] || 0,n);
+        assert.equal(point.counts.Failed,3-n);
+        assert.equal(point.counts.Published,170);
+        steps.push(point);
+        if (control==="back" && n===1) {
+            await evaluate(tab,'window.scrollTo(0,0)');
+            await capture(tab,"first-handoff",true);
+        }
+    }
+    await click(tab,'#fwd');
+    await check('!Timeline.playback() && $("hlRest").innerText.includes("Now · 1 superseded")');
+    for (const id of [3,4]) {
+        await route(tab,"#/wave/"+id);
+        await check('$("hlRest").innerText.includes("1 of 1 published") && $("hlRest").innerText.includes("Settled")');
+    }
+    report.retained.handoffs=steps;
+}
 const [pkg,version,target]=buildId.split("/");
 let repository;
 let routes;
@@ -717,6 +767,7 @@ try {
                 await capture(controller,'retained-'+page+'-'+width,true);
             }
         }
+        await retainedChecks(controller);
         const retirement=await evaluate(controller,'pageHistory.publications.find(p=>p.status==="active" && !p.plan.length)?.id');
         if (retirement) {
             await route(controller,'#/publication/'+retirement);
