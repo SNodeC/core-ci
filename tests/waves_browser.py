@@ -21,9 +21,10 @@ from scheduler_http import finish_build, publication_fields, native_inventory
 
 def check(build, screenshots):
     with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
-            fixture(build, small=True, virtual_clock=True, coreci_options={'github_slots': '8', 'batch-delay': '0',
+            fixture(build, small=True, virtual_clock="wall", coreci_options={'github_slots': '8', 'batch-delay': '0',
                 'queue-deadline': '600', 'execution-deadline': '600', 'reconcile-interval': '86400'}) as fx:
-        # Layout advances the fixture clock through writer backoffs. Keep periodic
+        # Only the writer's wall deadlines need advancing. Keep the stream revalidation
+        # interval on real monotonic time across the browser minute. Keep periodic
         # discovery and token renewal outside the interval for the live Retry click.
         # Reconciliation, failed discovery and expiry have independent coverage.
         fx.token_lifetime = 86_400

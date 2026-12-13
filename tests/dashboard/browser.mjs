@@ -824,7 +824,7 @@ try {
             console.log('SIM_RUN_COMPLETED '+publication.a.run_id);
             // Advance once to this attempt's reconciliation deadline, after the report is observable.
             const id=publication.a.id;
-            await Promise.all([...tabs.values()].filter(t=>t.anchor).map(t=>waitFor(t,`pageHistory.attempts.get(${id})?.outcome==="failed" && !renderFrame`)));
+            await Promise.all([...tabs.values()].filter(t=>t.anchor).map(t=>waitFor(t,`pageHistory.attempts.get(${id})?.outcome==="failed" && !renderFrame && !loading && !detailsLoading`)));
             console.log("SIM_ADVANCE "+Math.min(900,60*publication.a.number));
         }
         await delay(700);

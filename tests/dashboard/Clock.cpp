@@ -10,14 +10,15 @@
 namespace {
     timespec adjusted(clockid_t id, timespec value) {
         const auto* path = std::getenv("CORECI_TEST_CLOCK_FILE");
-        if (path) {
+        const bool wall = id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE;
+        if (path && (wall || !std::getenv("CORECI_TEST_WALL_ONLY"))) {
             const int file = open(path, O_RDONLY);
             if (file >= 0) {
                 char input[64]{};
                 if (read(file, input, sizeof(input) - 1) > 0) {
                     long long realtime = 0, monotonic = 0;
                     if (std::sscanf(input, "freeze %lld %lld", &realtime, &monotonic) == 2) {
-                        const auto ns = id == CLOCK_REALTIME || id == CLOCK_REALTIME_COARSE ? realtime : monotonic;
+                        const auto ns = wall ? realtime : monotonic;
                         value.tv_sec = ns / 1000000000;
                         value.tv_nsec = ns % 1000000000;
                     } else {
