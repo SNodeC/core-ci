@@ -1,0 +1,43 @@
+{
+  "compiler": "c++ (Debian 16.2.0-8) 16.2.0",
+  "browser": "Google Chrome 159.0.8154.58",
+  "configurations": {
+    "rel": {
+      "path": "/home/voc/projects/snodec/build/codex/core-ci/waves-history-installed",
+      "cmake": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+        "CMAKE_CXX_FLAGS": "",
+        "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+        "snodec_DIR": "/usr/local/lib/cmake/snodec",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_HOME_DIRECTORY": "/home/voc/projects/snodec/core-ci"
+      },
+      "binary_sha256": "5b78ad22ab7c74cc081b2374e22239d49a0e3e9e369e028ffe6394f8d188b140",
+      "test_clock_sha256": "3d9c807d957e9dcbc0660a4f98600e3c3e488578c08ce1601d03c9a883f7aa25"
+    },
+    "san": {
+      "path": "/home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized",
+      "cmake": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+        "snodec_DIR": "/usr/local/lib/cmake/snodec",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_HOME_DIRECTORY": "/home/voc/projects/snodec/core-ci"
+      },
+      "binary_sha256": "f195a6b3ea6e585207adb9b28e13d4c23613939a60d5b7995747a1a737f6da46",
+      "test_clock_sha256": "b74295f6c0a19f95f242875dd2518bf60610692c62ad7d8ee4f2fc65868976cf"
+    }
+  },
+  "assets": {
+    "app/dashboard/Geist-OFL.txt": "fb64c1011862d97fe49c633ad9180ffd80a61aab6ff220a2935704e8a0c3a7c4",
+    "app/dashboard/app.js": "d34bae68107f9d9f79b927e5e64ef21c1f9849d182a2d7529d220d96c8e82087",
+    "app/dashboard/geist-latin.woff2": "e9a2eb9def9d16a5606ba6770dbecea55746cb01d53f480bee4fb4dfac25ff7f",
+    "app/dashboard/index.html": "7b82bab5d83156655a62397dbc75d2912dd706decfa33773ae4e4b4138de3764",
+    "app/dashboard/rows.js": "f0f39179892a32cf7343da973b92dd98707c2159a7257c85c428a6c6d7a4359e",
+    "app/dashboard/style.css": "50afd0c63788af424a09b51fbf1952a4978066223923a99a9feeff561299d53d",
+    "app/dashboard/timeline.js": "25c331043b16e15d5ecf6241296367e98e7285bcb8bd52937c1414531ca11576"
+  }
+}

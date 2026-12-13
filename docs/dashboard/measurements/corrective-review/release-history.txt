@@ -1,0 +1,6 @@
+Wave across two repositories, subwaves, retry and overlap; 60 settled-piece rows match MariaDB; REST and flushed SSE gzip/deflate verified
+"Y_WavesBrowser" start time: Dec 13 01:08 CET
+Accepted writer retries 22
+{"pages":6,"widths":[390,768,1440],"liveSeconds":60,"cycles":20,"maxShift":0,"cacheBytes":0}
+Fixture before shutdown {'daemon': None, 'simulator': True, 'offset': 17437, 'timeouts': 182, 'epoll': 333, 'status': 0, 'wall': 1797120620.8719263}
+"Y_WavesBrowser" end time: Dec 13 01:10 CET
