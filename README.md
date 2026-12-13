@@ -10,6 +10,8 @@ applications that need the new arm64 output without waiting for riscv64.
 You can trace the failed run, see what it blocked and check which
 packages the feed still serves.
 
+![Debian example. Publishing the library changes the inputs for Editor and Viewer on arm64. The failed riscv64 Try supplies no new output.](docs/figures/target-refresh.svg)
+
 GitHub Actions runs the jobs. A workflow log tells you what happened
 during a run. core-ci shows why that run started and what happened next,
 even across repositories and restarts. One release can lead to many runs,
@@ -41,6 +43,10 @@ Its [workflows](https://github.com/SNodeC/Packages#package-workflows)
 run the builds and publish signed packages to the
 [feed branch](https://github.com/SNodeC/Packages/tree/feed).
 You can use those packages without operating core-ci.
+
+![SNode.C supplies core-ci directly and through the IDP client. Each project provides its tag and recipe. Packages workflows build, sign and publish.](docs/figures/ecosystem.svg)
+
+*A change in SNode.C can reach core-ci along both paths. The selected IDP client must agree on the SNode.C input.*
 
 To join an existing service, agree on targets with its maintainer.
 Put the [declaration and build hooks](https://github.com/SNodeC/Packages#declarations-and-hooks)
@@ -81,6 +87,8 @@ To check current feed membership, open its Build and look for **Available
 now**. This describes the selected Try’s output today. When selecting inputs
 for new work, core-ci also excludes outputs marked for retirement.
 
+![One output over time. Its Try succeeds before it reaches the feed. Retirement ends availability but preserves both the Try and its publication.](docs/figures/availability.svg)
+
 **Help** asks your browser to open a separate window at the chapter for
 your current page. Your browser may use a tab instead. The same guide
 keeps your place as you change pages or play a Wave. Choose Help again
@@ -93,6 +101,10 @@ See [how the labs work](docs/dashboard/measurements/guide-labs/README.md#what-th
 and [which window behaviors were verified](docs/dashboard/measurements/guide-window/README.md).
 
 ## From a tag to a package
+
+![core-ci pins the release and freezes the request. A runner uploads the artifact. The publisher signs and updates the feed. core-ci validates the report.](docs/figures/package-journey.svg)
+
+*If a Try succeeded and the package is missing, check the publication result for that output.*
 
 1. **Admit a release.** core-ci discovers stable `vMAJOR.MINOR.PATCH` tags
    in registered repositories. First discovery takes the highest stable tag.
@@ -117,26 +129,20 @@ and [which window behaviors were verified](docs/dashboard/measurements/guide-win
 ### Follow the cause
 
 A **Wave** follows one starting event. Each Build can start a branch, or
-subwave, when its output causes more work. This example follows one target.
+subwave, when its output causes more work. Suppose Editor’s first Try on
+one target reached the feed. Its two libraries, Ink and Paper, now have
+new versions. Both publish before Editor runs again.
 
-```mermaid
-flowchart TD
-    T[Library tag admitted] --> L[Library Build]
-    L --> P[Publication makes the output available]
-    P --> E[Editor refresh]
-    P --> V[Viewer refresh]
-    E --> F[Try 1 failed]
-    F -. operator retries .-> R[New retry Wave]
-    R --> S[Editor Try 2 succeeds]
-    S --> Q[Awaiting publication]
-```
+![Waves 4 and 5 share one Editor refresh. Try 2 fails. The operator’s retry starts Wave 6 with Editor Try 3.](docs/figures/shared-wave.svg)
+
+*Both publications lead to Try 2. The dashed arrow marks the operator’s decision to retry.*
 
 The tree shows the publication that made a refresh possible. Follow the
 producer Try to see which output caused it. Waves can overlap and share an
 execution. Seeing that Try along two paths still means one run. A Wave
 settles when its attempts are final and no refresh it caused is pending.
 It can settle with failures. A retry has its own Wave and leaves the first
-outcome intact.
+outcome intact. Even if Try 3 succeeds, its artifact still needs publication.
 
 On **Wave**, step between recorded events or play through the run. The
 runner lanes, tree and counts refer to the selected instant. The recorded
@@ -168,17 +174,9 @@ through their Builds.
 
 ## How the parts fit together
 
-```mermaid
-flowchart LR
-    R[Registered repositories and target catalog] -->|tags and declarations| C[core-ci daemon]
-    C -->|commit decisions| D[(MariaDB)]
-    D -->|recover state and history| C
-    C -->|dispatch| A[GitHub Actions in Packages]
-    A -->|signed claims and reports| C
-    A -->|publish or restore| F[Package feed]
-    C -->|snapshot, live changes and Wave history| U[Dashboard]
-    U -->|operator actions| C
-```
+![Repositories and dashboard actions inform the daemon. It commits decisions in MariaDB and dispatches GitHub Actions. Writer jobs change the feed and report back.](docs/figures/architecture.svg)
+
+*Several builds can run together. Only one publication or restore can write the feed at a time.*
 
 The C++20 daemon runs one SNode.C event loop for networking, database
 access and timers. It uses snodec-auth for dashboard sign-in. MariaDB

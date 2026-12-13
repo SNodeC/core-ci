@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="544" height="403.75" viewBox="0 0 512 380" role="img" aria-labelledby="title description">
   <title id="title">Two causal branches meet at one Try</title>
-  <desc id="description">Example. Two library tags start separate Waves. Each library publishes separately. Both outputs trigger one Editor refresh. The failed Try remains in history when an operator starts a retry Wave.</desc>
+  <desc id="description">Example. Editor Try 1 was published. Two library tags start separate Waves. Their outputs trigger one Editor refresh. Try 2 fails and remains in history when the operator starts Try 3 in a new Wave.</desc>
   <style>
     :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --wash:#e7edf4; --blue:#105da9; --sky:#deedff; --green:#146944 }
     @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --wash:#253445; --blue:#82beff; --sky:#17385b; --green:#78dcaa } }
@@ -51,7 +51,7 @@
     <path class="line" d="M381 164V177Q381 187 371 187H282Q272 187 272 197V205" marker-end="url(#arrow)"/>
     <rect x="82" y="210" width="348" height="70" rx="8" class="wash"/>
     <use href="#cross" transform="translate(112 246)" class="soft"/>
-    <text x="138" y="240" class="b">Editor refresh · Try 1 failed</text>
+    <text x="138" y="240" class="b">Editor refresh · Try 2 failed</text>
     <text x="138" y="264" class="soft">One execution in both Waves</text>
   </g>
   <!-- The operator starts a distinct Wave -->
@@ -60,6 +60,6 @@
     <text x="274" y="307" class="soft">Operator retries</text>
     <rect x="82" y="324" width="348" height="40" rx="8" class="sky"/>
     <use href="#refresh" transform="translate(111 344)" class="blue"/>
-    <text x="139" y="350" class="b blue">Wave №6 · Editor Try 2</text>
+    <text x="139" y="350" class="b blue">Wave №6 · Editor Try 3</text>
   </g>
 </svg>
