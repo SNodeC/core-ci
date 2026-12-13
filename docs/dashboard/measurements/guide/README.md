@@ -1,5 +1,10 @@
 # Reading the guide while the dashboard runs
 
+> **Historical review of the embedded reader at `129e942`.** The navigation
+> and download behavior below belongs to that revision. For the independent
+> guide, see the [illustrated labs](../guide-labs/README.md) and
+> [window qualification](../guide-window/README.md).
+
 If a Build says Published and the Try below it says Failed, which one do you believe? Both. The headline describes the current target. The Try tells you what happened on that run. Open Help on Build to see how to get back to the current Try, compare its inputs and check whether consumers can still install the output.
 
 This is the kind of question the guide starts with. Each dashboard page has one Help button in the header. All six buttons open the same reader. There are 25 chapters in four parts and 104 cross-links, including links to specific sections and glossary entries. The chapter text lives in [the dashboard HTML](../../../../app/dashboard/index.html).

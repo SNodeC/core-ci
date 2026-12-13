@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="386.75" viewBox="0 0 512 364" role="img" aria-labelledby="title description">
+  <title id="title">What runs on the test host?</title>
+  <desc id="description">The browser driver controls real Chrome. The daemon talks to a GitHub and OAuth simulation on loopback and uses a private MariaDB socket. The real browser receives events and requests history from the real daemon.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --blue:#105da9; --sky:#deedff }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --blue:#82beff; --sky:#17385b } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="db" d="M-11-8C-11-14 11-14 11-8S-11-2-11-8V8C-11 14 11 14 11 8V-8M-11 0C-11 6 11 6 11 0"/>
+    <path id="screen" d="M-12-10H12V6H-12ZM-12-4H12M0 6V11M-6 11H6"/>
+    <path id="hub" d="M-9-9 6 0-9 9M-9 0H6M7-5a5 5 0 1 1-.1 0M-11-9h2M-11 0h2M-11 9h2"/>
+    <path id="cmd" d="M-12-10H12V10H-12ZM-7-4-3 0-7 4M0 4H6"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="364" rx="12" class="paper"/>
+  <!-- Native input and snapshots -->
+  <g>
+    <use href="#cmd" transform="translate(33 35)" class="blue"/>
+    <text x="56" y="41" class="b">Node driver</text>
+    <path class="line" d="M169 35H289" marker-end="url(#arrow)"/>
+    <text x="229" y="25" text-anchor="middle" class="soft">Input</text>
+    <rect x="295" y="11" width="199" height="46" rx="8" class="white"/>
+    <use href="#screen" transform="translate(347 35)" class="blue"/>
+    <text x="374" y="41" class="b">Chrome</text>
+  </g>
+  <!-- HTTP over loopback -->
+  <g>
+    <path class="rule" d="M19 62H218"/>
+    <text x="20" y="91" class="big">Loopback</text>
+    <text x="320" y="93" text-anchor="middle" class="soft">Requests</text>
+    <text x="432" y="93" text-anchor="middle" class="soft">Events</text>
+    <path class="line" d="M320 60V72"/>
+    <path class="line" d="M320 103V126" marker-end="url(#arrow)"/>
+    <path class="line" d="M432 129V104"/>
+    <path class="line" d="M432 72V60" marker-end="url(#arrow)"/>
+    <rect x="18" y="133" width="476" height="67" rx="8" class="sky"/>
+    <use href="#hub" transform="translate(50 166)" class="blue"/>
+    <text x="78" y="162" class="big blue">core-ci daemon</text>
+    <text x="78" y="186" class="blue">Real scheduling, reports and persistence</text>
+  </g>
+  <!-- Simulated peers and private storage -->
+  <g>
+    <path class="line" d="M104 203V237" marker-end="url(#arrow)"/>
+    <path class="line" d="M152 237V203" marker-end="url(#arrow)"/>
+    <path class="line" d="M354 203V237" marker-end="url(#arrow)"/>
+    <path class="line" d="M402 237V203" marker-end="url(#arrow)"/>
+    <rect x="18" y="241" width="222" height="70" rx="8" class="white"/>
+    <text x="129" y="270" text-anchor="middle" class="b">GitHubSim + OAuth</text>
+    <text x="129" y="296" text-anchor="middle" class="soft">Temporary identities</text>
+    <rect x="272" y="241" width="222" height="70" rx="8" class="white"/>
+    <use href="#db" transform="translate(325 265) scale(0.75)" class="soft"/>
+    <text x="401" y="271" text-anchor="middle" class="b">MariaDB</text>
+    <text x="383" y="296" text-anchor="middle" class="soft">Private socket</text>
+    <text x="256" y="343" text-anchor="middle" class="b">No production accounts or hosted jobs.</text>
+  </g>
+</svg>

@@ -7,15 +7,26 @@ quickly? Each needs a different check.
 
 | Question | Use | Evidence |
 | --- | --- | --- |
-| Did the scheduling rules change? | [Standalone tests](../../README.md#get-started) | Scheduler assertions, package upgrade policy with stubbed commands and SQL row generation |
+| Did the scheduling rules change? | [Standalone tests](../../README.md#try-the-scheduler-locally) | Scheduler assertions, package upgrade policy with stubbed commands and SQL row generation |
 | Do callbacks, history and live updates agree? | Full daemon tests with GitHubSim | CTest logs, database comparisons and signed HTTP exchanges |
 | Can an operator work through a live update? | `Y_WavesBrowser` | Native input, screenshots, transfers and a minute of anchor measurements |
 | Can a retained history be reconstructed and inspected? | [Private restore](#reconstruct-a-retained-history) | Column coverage, payload sizes, browser walk and guide checks |
 | Did grouping change what a user sees or waits for? | [Revision comparison](#compare-dashboard-revisions) | Matched screenshots, geometry, visibility and rendering times |
 
-The [review record](../../docs/dashboard/measurements/operator-first/README.md)
-shows how to interpret a completed run. It preserves the conditions and
-limitations of that revision. Keep new output separate.
+**First checkout?** Run the [standalone build](../../README.md#try-the-scheduler-locally)
+first. Expect `SchedulerTests`, `Package_Upgrade` and `Y_SchemaRows`. You can
+work on the scheduler without preparing a database, IDP, browser or GitHub
+App. Continue below for the daemon and browser checks.
+
+![The three standalone tests are part of the eight run by the package hook. Full builds with Chrome add 35 integration tests. Run Release twice and Debug with ASan and UBSan once.](../../docs/figures/test-scope.svg)
+
+*The counts overlap. A passing package build covers eight of the 43 checks at this revision.*
+
+For a completed example, start with the [final window qualification](../../docs/dashboard/measurements/guide-window/README.md).
+The [illustrated labs](../../docs/dashboard/measurements/guide-labs/README.md)
+show what the interactions should teach. The [operator review](../../docs/dashboard/measurements/operator-first/README.md)
+explains the before-and-after measurements. Keep your results separate
+from those historical runs.
 
 ## Prepare a Linux test host
 
@@ -29,12 +40,22 @@ for each qualification so earlier evidence stays intact.
   for the revision-floor check, which uses `hashlib.file_digest`.
 - For `CORECI_WITH_SNODEC=ON` provide pkg-config, `libmariadb` and
   [the SNode.C and snodec-auth components](../../ci/README.md#three-dependency-checks)
-  with their development dependencies. The qualified configuration also
-  discovered SQLite3 through those packages. For nonstandard prefixes set
-  `CMAKE_PREFIX_PATH` before configuring. Use a compiler with the address
-  and undefined behavior sanitizer runtimes for the Debug build.
-- The integration fixtures run `mariadb-install-db`, `mariadbd` and
-  `mariadb`. Allow local sockets and loopback ports. The database helper
+  with their development dependencies. For source builds, start with
+  [SNode.C on Linux](https://github.com/SNodeC/snode.c/blob/master/docs/guides/build-from-source.md#native-linux-build),
+  then build the [IDP client library](https://github.com/SNodeC/snode.c-idp#quick-start).
+  The qualified configuration also discovered SQLite3 through those
+  packages. For nonstandard prefixes set
+  `CMAKE_PREFIX_PATH` before configuring. If more than one auth build is
+  installed, check `snodec_DIR` and `snodec-auth_DIR` in both CMake caches.
+  Select an auth library built against the same framework. Pass
+  `-Dsnodec-auth_DIR=/absolute/path/to/the/config-directory` to both
+  configure commands if needed. That directory contains the package’s
+  CMake config file. See the [link failure during lab qualification](../../docs/dashboard/measurements/guide-labs/README.md#qualification)
+  for an example. Use a compiler with the address and undefined behavior
+  sanitizer runtimes for the Debug build.
+- The integration fixtures use `mariadb-install-db`, `mariadbd`,
+  `mariadb` and, for `Y_RevisionFloors`, `mariadb-dump`. Allow local
+  sockets and loopback ports. The database helper
   creates private subdirectories in `/tmp/codex/build/core-ci/tests`.
   The HTTP fixture uses the build’s `tmp` directory. Both must be writable.
 - Provide the OpenSSL command, Python `cryptography`, `nm`, `ldd` and a
@@ -67,7 +88,11 @@ ctest --test-dir "$release" -N
 ctest --test-dir "$san" -N
 ```
 
-At this revision expect **43 tests in each build**, including
+For a quick prerequisite check, inspect the reported compiler, Python
+interpreter and package locations, then run `ctest --test-dir "$release" -N -LE mariadb`.
+Expect eight checks. This lists tests without running them.
+
+At this revision expect **43 tests in each full build**, including
 `Y_WavesHistory` and `Y_WavesBrowser`. If the browser test is absent,
 correct discovery and configure again. A green run with 42 registered
 checks can miss the entire live browser test. The native packaging hook
@@ -96,7 +121,12 @@ Check each exit status and log. Keep failed runs and any
 response leaves the operation’s outcome unknown. Check the recorded
 attempt before considering another action. A passing rerun cannot
 establish what happened to an earlier request. The [connection investigation](../../docs/dashboard/measurements/corrective-review/README.md)
-remains qualified on that point.
+couldn’t establish the original POST outcome. The [matrix click and
+last-second playback findings](../../docs/dashboard/measurements/operator-first/README.md#three-earlier-intermittent-observations)
+and [retained browser timeout](../../docs/dashboard/measurements/guide-labs/README.md#what-failed-during-qualification)
+also lack conclusive original traces. Preserve logs as bytes. The
+[fixture](fixture.py) uses UTF-8 with surrogate escape so a malformed
+request in a log can’t hide subsequent diagnostic lines.
 
 [The source gate](../slim_source.py) checks the source tree and unstripped
 daemon symbols. `--gate-1` enforces the ceiling. Count C++, headers, JS,
@@ -116,13 +146,19 @@ translation units listed in [CMakeLists.txt](../../CMakeLists.txt).
 
 ## Watch the live system locally
 
+![Node drives Chrome against the real daemon. GitHub and OAuth run on loopback as simulations. A private MariaDB instance stores the scheduler state.](../../docs/figures/test-network.svg)
+
+*The browser receives events from the daemon. A simulated provider supplies the external responses.*
+
 ```sh
 ctest --test-dir "$release" -R '^Y_WavesHistory$' --output-on-failure
 python3 tests/waves_browser.py "$release" "$out/live"
 python3 tests/dashboard/reference.py "$out/design"
 ```
 
-**History.** [GitHubSim and the OAuth fixture](fixture.py) run on loopback
+**History.** The [in-process GitHub and OAuth simulation](fixture.py)
+provides the GitHubSim scenarios here. No separate simulator installation,
+real App credentials or hosted runners are needed. The fixture runs on loopback
 with temporary credentials, a real daemon and a private socket-only
 [MariaDB instance](../database.py). [Y_WavesHistory](../waves_history.py)
 joins mid-Wave, compares reconstructed rows with committed data and checks
@@ -158,8 +194,10 @@ earlier design work.
 ## Reconstruct a retained history
 
 The [checked-in production fixtures](../data/production/README.md) are
-captured declarations. The following commands need a **separate, approved
-schema-25 SQL dump**. Use only a trusted, database-local dump suitable for
+historical declarations. The live test fixture uses its own [dashboard
+data](../data/dashboard/) and synthetic cases. The following commands
+need a **separate, approved schema-25 SQL dump**. Use only a trusted,
+database-local dump suitable for
 import into the disposable `probe` database. The retained walkthrough
 expects the recorded core-ci 2.2.1 release, settled Waves and specific
 historical identities. An arbitrary recent database won’t reproduce it.
@@ -167,6 +205,10 @@ historical identities. An arbitrary recent database won’t reproduce it.
 Set `DUMP` to the absolute path of that existing file. Run in a private
 directory. Keep the dump, raw snapshots, browser profiles and any sensitive
 output out of Git. Review screenshots and reports before sharing.
+
+![Two disposable databases start with the same private dump. waves_dump.py checks projected rows and retry roots. waves_transport.py measures HTTP and browser behavior with discovery held back.](../../docs/figures/retained-history.svg)
+
+*The dashed arrow carries an optional JSON projection. The second check imports the original dump again.*
 
 ```sh
 cmake --build "$release" --target wave_payloads
@@ -188,6 +230,13 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   and settled piece from the largest Wave **modeled** as running using the
   optional fourth argument. Budgets are 1,000,000 compressed bytes per
   snapshot and 5,000,000 per settled piece.
+
+![Recorded gzip sizes. The resting snapshot used 36.9% of its budget. Modeling the largest Wave as running used 84.4%. The settled piece used 10.5% of its larger budget.](../../docs/figures/transport-budget.svg)
+
+*In the [window qualification](../../docs/dashboard/measurements/guide-window/transport-measurements.json), the settled piece was larger than the resting snapshot in bytes. Its bar is shorter because its limit is five times as high.*
+
+### Check the retained browser run
+
 - In `browser-measurements.json`, check zero additional data bytes when
   navigating among already loaded current entities. Opening an uncached
   settled Wave can fetch a piece. The cached load must transfer zero bytes.

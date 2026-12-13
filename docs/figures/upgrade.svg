@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="335.75" viewBox="0 0 512 316" role="img" aria-labelledby="title description">
+  <title id="title">Prepare before the package transaction</title>
+  <desc id="description">Pause and drain work, check restores and the writer, verify a backup and permissions, then upgrade. Debian may restart an active daemon while RPM requires a separate restart. Verify the state before resuming.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --blue:#105da9; --amber:#8e5300; --sand:#ffedcd }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --blue:#82beff; --amber:#ffd17a; --sand:#49361c } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .amber { fill:var(--amber); color:var(--amber) }
+    .sand { fill:var(--sand); color:var(--sand) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="package" d="M0-12 11-6 0 0-11-6ZM-11-6V6L0 12 11 6V-6M0 0V12M-5-9 5-3V1"/>
+    <path id="stop" d="M-5-8V8M5-8V8"/>
+    <path id="shield" d="M0-12 10-8V-1Q10 7 0 12Q-10 7-10-1V-8ZM-5-1-1 3 5-4"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="316" rx="12" class="paper"/>
+  <!-- A safe common starting point -->
+  <g>
+    <use href="#stop" transform="translate(37 33)" class="amber"/>
+    <text x="65" y="39" class="big">Pause and let work settle</text>
+    <text x="490" y="39" text-anchor="end" class="soft">Before upgrade</text>
+    <path class="line" d="M37 53V72"/>
+    <use href="#shield" transform="translate(37 86)" class="blue"/>
+    <text x="65" y="81">Check restores and the writer.</text>
+    <text x="65" y="109">Test the backup. Verify migration grants.</text>
+  </g>
+  <!-- Package transaction is a restart boundary -->
+  <g>
+    <rect x="18" y="140" width="476" height="48" rx="8" class="sand"/>
+    <use href="#package" transform="translate(44 164)" class="amber"/>
+    <text x="70" y="170" class="b amber">Upgrade</text>
+    <text x="167" y="170" class="amber">Migration can begin at startup.</text>
+    <path class="line" d="M132 190V213" marker-end="url(#arrow)"/>
+    <path class="line" d="M380 190V213" marker-end="url(#arrow)"/>
+    <text x="132" y="238" text-anchor="middle" class="b">Debian · active unit</text>
+    <text x="132" y="262" text-anchor="middle" class="soft">Restart requested</text>
+    <text x="380" y="238" text-anchor="middle" class="b">RPM · active unit</text>
+    <text x="380" y="262" text-anchor="middle" class="soft">Plan a restart</text>
+  </g>
+  <!-- Verification before resuming -->
+  <g>
+    <path class="rule" d="M18 277H494"/>
+    <text x="256" y="301" text-anchor="middle" class="b">Verify schema, epoch, feed and dispatch state.</text>
+  </g>
+</svg>

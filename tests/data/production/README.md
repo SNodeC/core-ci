@@ -1,9 +1,17 @@
 # Production contract fixtures
 
-Byte-for-byte copies of default-branch HEAD files captured on 2026-11-15.
-Packages supplies ci/registry.json and ci/targets.json; each source supplies
-ci/packages.json. The test resolves these captured HEADs as release commits
-and also exercises the no-release default-branch bootstrap path.
+This directory preserves the package graph captured on **2026-11-15**
+for discovery tests. The eight input files are byte-for-byte copies from
+the default-branch HEADs below. Packages supplied `ci/registry.json` and `ci/targets.json`.
+Each source repository supplied its schema-1 `ci/packages.json`. The
+[origin map](origins.json) identifies the captured commits.
+
+The historical [S17_ProductionContract test](https://github.com/SNodeC/core-ci/blob/3dda0d6a1524878c19aaf00c812a1743758a8db6/tests/S17_ProductionContract.cpp)
+simulated both release discovery at those commits and bootstrap without
+tags. That revision adapted the declarations to schema 2 in memory.
+The current suite no longer runs S17. For live browser tests see the
+[dashboard fixture](../../dashboard/fixture.py). For a database replay
+see [retained history](../../dashboard/README.md#reconstruct-a-retained-history).
 
 | Repository | Branch | HEAD |
 | --- | --- | --- |
@@ -17,3 +25,9 @@ and also exercises the no-release default-branch bootstrap path.
 
 Expected package×target units: snodec 40, mqttsuite 40, snodec-idp 26,
 core-ci 25, aisuite 26, codexui 16; total 173 across 40 catalog targets.
+
+Keep these files and counts together. Refreshing one declaration from
+today’s default branch would mix different points in time. For a new
+capture, record the source commits, compare the bytes at each path and
+verify the complete target set and per-package counts separately. Use the
+[current declaration](../../../ci/packages.json) for core-ci packaging decisions.

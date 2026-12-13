@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="350.625" viewBox="0 0 512 330" role="img" aria-labelledby="title description">
+  <title id="title">Restoring the feed keeps the history</title>
+  <desc id="description">Example. Point 12 held A and B. Publication 13 retired A and added C. Restoring to 12 restores A and removes C from the effective feed. Both publications and the restore remain recorded. Dispatch remains paused.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --wash:#e7edf4; --green:#146944; --mint:#dbf2e7; --amber:#8e5300 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --wash:#253445; --green:#78dcaa; --mint:#163e32; --amber:#ffd17a } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .wash { fill:var(--wash); color:var(--wash) }
+    .green { fill:var(--green); color:var(--green) }
+    .mint { fill:var(--mint); color:var(--mint) }
+    .amber { fill:var(--amber); color:var(--amber) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="package" d="M0-12 11-6 0 0-11-6ZM-11-6V6L0 12 11 6V-6M0 0V12M-5-9 5-3V1"/>
+    <path id="stop" d="M-5-8V8M5-8V8"/>
+    <path id="clock" d="M9-7A11 11 0 1 0 10 5M9-12V-5H2M0-5V1L-4 4"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="330" rx="12" class="paper"/>
+  <!-- One feed, three observations -->
+  <g>
+    <text x="20" y="33" class="big">Feed membership</text>
+    <text x="492" y="33" text-anchor="end" class="soft">Illustrative outputs</text>
+    <text x="90" y="77" text-anchor="middle" class="b">Point 12</text>
+    <rect x="20" y="92" width="140" height="119" rx="8" class="white"/>
+    <text x="256" y="77" text-anchor="middle" class="b">Point 13</text>
+    <rect x="186" y="92" width="140" height="119" rx="8" class="white"/>
+    <text x="422" y="77" text-anchor="middle" class="b">Restore to 12</text>
+    <rect x="352" y="92" width="140" height="119" rx="8" class="white"/>
+    <path class="line" d="M163 151H183" marker-end="url(#arrow)"/>
+    <path class="line" d="M329 151H349" marker-end="url(#arrow)"/>
+    <rect x="38" y="105" width="104" height="42" rx="8" class="mint"/>
+    <use href="#package" transform="translate(64 126) scale(0.83)" class="green"/>
+    <text x="105" y="133" text-anchor="middle" class="big">A</text>
+    <rect x="38" y="156" width="104" height="42" rx="8" class="wash"/>
+    <use href="#package" transform="translate(64 177) scale(0.83)" class="soft"/>
+    <text x="105" y="184" text-anchor="middle" class="big">B</text>
+    <rect x="204" y="105" width="104" height="42" rx="8" class="mint"/>
+    <use href="#package" transform="translate(230 126) scale(0.83)" class="green"/>
+    <text x="271" y="133" text-anchor="middle" class="big">C</text>
+    <rect x="204" y="156" width="104" height="42" rx="8" class="wash"/>
+    <use href="#package" transform="translate(230 177) scale(0.83)" class="soft"/>
+    <text x="271" y="184" text-anchor="middle" class="big">B</text>
+    <rect x="370" y="105" width="104" height="42" rx="8" class="mint"/>
+    <use href="#package" transform="translate(396 126) scale(0.83)" class="green"/>
+    <text x="437" y="133" text-anchor="middle" class="big">A</text>
+    <rect x="370" y="156" width="104" height="42" rx="8" class="wash"/>
+    <use href="#package" transform="translate(396 177) scale(0.83)" class="soft"/>
+    <text x="437" y="184" text-anchor="middle" class="big">B</text>
+  </g>
+  <!-- The feed returns to a point while the record grows -->
+  <g>
+    <path class="rule" d="M18 235H494"/>
+    <use href="#clock" transform="translate(39 264)" class="soft"/>
+    <text x="68" y="270" class="b">History retains 12, 13 and the restore.</text>
+    <use href="#stop" transform="translate(39 301) scale(0.9)" class="amber"/>
+    <text x="68" y="307" class="amber b">Dispatch stays paused after success.</text>
+  </g>
+</svg>

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="291.125" viewBox="0 0 512 274" role="img" aria-labelledby="title description">
+  <title id="title">Which pause setting wins?</title>
+  <desc id="description">On first startup dispatch-paused=true seeds an empty database. After that, Pause and Resume persist. Check the recorded pause state and discovery before allowing work.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --line:#546e88; --white:#ffffff; --wash:#e7edf4; --blue:#105da9; --sky:#deedff; --amber:#8e5300 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --line:#a3bad2; --white:#1e2937; --wash:#253445; --blue:#82beff; --sky:#17385b; --amber:#ffd17a } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .white { fill:var(--white); color:var(--white) }
+    .wash { fill:var(--wash); color:var(--wash) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    .amber { fill:var(--amber); color:var(--amber) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="stop" d="M-5-8V8M5-8V8"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="274" rx="12" class="paper"/>
+  <!-- Two startup paths -->
+  <g>
+    <text x="130" y="35" text-anchor="middle" class="big">Empty database</text>
+    <text x="382" y="35" text-anchor="middle" class="big">Existing database</text>
+    <rect x="18" y="51" width="224" height="70" rx="8" class="sky"/>
+    <text x="130" y="79" text-anchor="middle" class="b blue">Use configuration</text>
+    <text x="130" y="105" text-anchor="middle" class="blue">dispatch-paused=true</text>
+    <rect x="270" y="51" width="224" height="70" rx="8" class="wash"/>
+    <text x="382" y="79" text-anchor="middle" class="b">Use dispatch history</text>
+    <text x="382" y="105" text-anchor="middle">Last change wins</text>
+    <path class="line" d="M130 125V161" marker-end="url(#arrow)"/>
+    <path class="line" d="M382 125V161" marker-end="url(#arrow)"/>
+  </g>
+  <!-- Observe the state at the public status route -->
+  <g>
+    <rect x="18" y="166" width="476" height="90" rx="8" class="white"/>
+    <use href="#stop" transform="translate(45 192) scale(0.9)" class="amber"/>
+    <text x="70" y="199" class="big">Check /api/v1/status.json</text>
+    <text x="38" y="235">Verify</text>
+    <text x="91" y="235" class="b amber">paused</text>
+    <text x="164" y="235">and</text>
+    <text x="201" y="235" class="b">discovery_ready</text>
+    <text x="350" y="235">before Resume.</text>
+  </g>
+</svg>

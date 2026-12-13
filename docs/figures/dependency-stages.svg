@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="408" viewBox="0 0 512 384" role="img" aria-labelledby="title description">
+  <title id="title">From one range to one exact native requirement</title>
+  <desc id="description">Illustrative Debian trixie amd64 build. Planning freezes snodec 5.0.1 revision 3. CMake discovers installed components. CPack encodes the exact dependency shown for snodec-http-client.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --wash:#e7edf4; --blue:#105da9; --sky:#deedff; --green:#146944; --mint:#dbf2e7 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --wash:#253445; --blue:#82beff; --sky:#17385b; --green:#78dcaa; --mint:#163e32 } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .mono { font:18px ui-monospace,monospace }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .wash { fill:var(--wash); color:var(--wash) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    .green { fill:var(--green); color:var(--green) }
+    .mint { fill:var(--mint); color:var(--mint) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="package" d="M0-12 11-6 0 0-11-6ZM-11-6V6L0 12 11 6V-6M0 0V12M-5-9 5-3V1"/>
+    <path id="lock" d="M-9-2H9V11H-9ZM-6-2V-6a6 6 0 1 1 12 0V-2M0 3V6"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="384" rx="12" class="paper"/>
+  <!-- An example dependency selected on one target -->
+  <g>
+    <use href="#package" transform="translate(34 32)" class="blue"/>
+    <text x="60" y="39" class="big">snodec</text>
+    <text x="492" y="38" text-anchor="end" class="soft">Example · trixie amd64</text>
+    <path class="rule" d="M18 57H494"/>
+    <text x="20" y="87" class="b">1   Scheduler</text>
+    <text x="491" y="87" text-anchor="end" class="mono">&gt;=5.0.0,&lt;6.0.0</text>
+    <rect x="32" y="110" width="448" height="9" rx="4" class="wash"/>
+    <rect x="54" y="112" width="300" height="5" rx="2" class="blue"/>
+    <circle cx="54" cy="114" r="7" class="blue"/>
+    <circle cx="354" cy="114" r="8" class="blue"/>
+    <circle cx="354" cy="114" r="5" class="paper"/>
+    <circle cx="140" cy="114" r="11" class="paper"/>
+    <circle cx="140" cy="114" r="7" class="blue"/>
+    <text x="54" y="151" text-anchor="middle" class="b blue">5.0.0</text>
+    <text x="354" y="151" text-anchor="middle" class="soft">6.0.0 excluded</text>
+    <path class="line" d="M140 126V163" marker-end="url(#arrow)"/>
+    <rect x="69" y="168" width="374" height="39" rx="8" class="sky"/>
+    <use href="#lock" transform="translate(97 187) scale(0.8)" class="blue"/>
+    <text x="271" y="194" text-anchor="middle" class="b blue">Freeze 5.0.1 · revision 3</text>
+  </g>
+  <!-- Build-time discovery -->
+  <g>
+    <text x="20" y="243" class="b">2   CMake</text>
+    <text x="147" y="243">Find installed components.</text>
+    <text x="147" y="270" class="soft">No version in the snodec lookup.</text>
+  </g>
+  <!-- One of the generated native constraints -->
+  <g>
+    <text x="20" y="306" class="b">3   CPack</text>
+    <text x="147" y="306">Write the exact DEB dependency.</text>
+    <rect x="18" y="322" width="476" height="44" rx="8" class="mint"/>
+    <text x="256" y="350" text-anchor="middle" class="mono green">snodec-http-client (= 5.0.1-3~trixie)</text>
+  </g>
+</svg>

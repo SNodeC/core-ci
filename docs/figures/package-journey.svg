@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="342.125" viewBox="0 0 512 322" role="img" aria-labelledby="title description">
+  <title id="title">When does a package reach the feed?</title>
+  <desc id="description">A tag becomes a frozen request for one target. A successful Try supplies an artifact. Publication verifies it and updates the signed feed. A validated report records the result.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --blue:#105da9; --sky:#deedff; --green:#146944; --mint:#dbf2e7; --amber:#8e5300; --sand:#ffedcd }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --blue:#82beff; --sky:#17385b; --green:#78dcaa; --mint:#163e32; --amber:#ffd17a; --sand:#49361c } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    .green { fill:var(--green); color:var(--green) }
+    .mint { fill:var(--mint); color:var(--mint) }
+    .amber { fill:var(--amber); color:var(--amber) }
+    .sand { fill:var(--sand); color:var(--sand) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+  </style>
+  <defs>
+    <path id="package" d="M0-12 11-6 0 0-11-6ZM-11-6V6L0 12 11 6V-6M0 0V12M-5-9 5-3V1"/>
+    <path id="db" d="M-11-8C-11-14 11-14 11-8S-11-2-11-8V8C-11 14 11 14 11 8V-8M-11 0C-11 6 11 6 11 0"/>
+    <path id="tag" d="M-11-11H0L12 1 1 12-11 0ZM-4-6a2 2 0 1 0 0 .1"/>
+    <path id="lock" d="M-9-2H9V11H-9ZM-6-2V-6a6 6 0 1 1 12 0V-2M0 3V6"/>
+    <path id="shield" d="M0-12 10-8V-1Q10 7 0 12Q-10 7-10-1V-8ZM-5-1-1 3 5-4"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="322" rx="12" class="paper"/>
+  <!-- Milestones and the party responsible -->
+  <g>
+    <path class="rule" d="M43 40V274"/>
+    <circle cx="43" cy="38" r="22" class="sky"/>
+    <use href="#tag" transform="translate(43 38)" class="blue"/>
+    <text x="82" y="35" class="big blue">Admit the tag</text>
+    <text x="490" y="35" text-anchor="end" class="soft">core-ci</text>
+    <text x="82" y="58">Pin source and recipe.</text>
+    <circle cx="43" cy="99" r="22" class="sky"/>
+    <use href="#lock" transform="translate(43 99)" class="blue"/>
+    <text x="82" y="96" class="big blue">Freeze the request</text>
+    <text x="490" y="96" text-anchor="end" class="soft">core-ci</text>
+    <text x="82" y="119">Select exact inputs per target.</text>
+    <circle cx="43" cy="160" r="22" class="sand"/>
+    <use href="#package" transform="translate(43 160)" class="amber"/>
+    <text x="82" y="157" class="big amber">Build and upload</text>
+    <text x="490" y="157" text-anchor="end" class="soft">Runner</text>
+    <text x="82" y="180">Artifact ready. Feed unchanged.</text>
+    <circle cx="43" cy="221" r="22" class="mint"/>
+    <use href="#shield" transform="translate(43 221)" class="green"/>
+    <text x="82" y="218" class="big green">Publish the output</text>
+    <text x="490" y="218" text-anchor="end" class="soft">Publisher</text>
+    <text x="82" y="241">Verify, sign and update the feed.</text>
+    <circle cx="43" cy="282" r="22" class="sky"/>
+    <use href="#db" transform="translate(43 282)" class="blue"/>
+    <text x="82" y="279" class="big blue">Record the result</text>
+    <text x="490" y="279" text-anchor="end" class="soft">core-ci</text>
+    <text x="82" y="302">Validate the report and update history.</text>
+  </g>
+</svg>

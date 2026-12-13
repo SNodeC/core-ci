@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="363.375" viewBox="0 0 512 342" role="img" aria-labelledby="title description">
+  <title id="title">How to read compressed transfer sizes</title>
+  <desc id="description">Recorded window qualification. The measured resting snapshot was 368,633 bytes. The modeled running snapshot was 844,194. Each has a 1,000,000 byte limit. The measured settled piece was 524,338 of 5,000,000 bytes. Each bar uses its own limit.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --wash:#e7edf4; --blue:#105da9; --amber:#8e5300 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --wash:#253445; --blue:#82beff; --amber:#ffd17a } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .wash { fill:var(--wash); color:var(--wash) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .amber { fill:var(--amber); color:var(--amber) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+  </style>
+  <rect x="0" y="0" width="512" height="342" rx="12" class="paper"/>
+  <!-- Each track spans the corresponding byte limit -->
+  <g>
+    <text x="20" y="34" class="big">Share of gzip budget</text>
+    <text x="492" y="34" text-anchor="end" class="soft">Recorded example</text>
+    <path class="rule" d="M20 50H492"/>
+    <text x="20" y="80" class="b">Snapshots</text>
+    <text x="492" y="80" text-anchor="end" class="soft">Limit 1,000,000 bytes</text>
+  </g>
+  <!-- Live transfer versus offline model -->
+  <g>
+    <text x="20" y="111">At rest · measured</text>
+    <text x="406" y="111" text-anchor="end" class="b blue">368,633</text>
+    <text x="492" y="111" text-anchor="end" class="b blue">36.9%</text>
+    <rect x="20" y="124" width="472" height="12" rx="6" class="wash"/>
+    <rect x="20" y="124" width="173.99" height="12" rx="6" class="blue"/>
+    <text x="20" y="174">Wave running · modeled</text>
+    <text x="406" y="174" text-anchor="end" class="b amber">844,194</text>
+    <text x="492" y="174" text-anchor="end" class="b amber">84.4%</text>
+    <rect x="20" y="187" width="472" height="12" rx="6" class="wash"/>
+    <rect x="20" y="187" width="398.46" height="12" rx="6" class="amber"/>
+    <text x="20" y="279">Wave 1 · measured</text>
+    <text x="406" y="279" text-anchor="end" class="b blue">524,338</text>
+    <text x="492" y="279" text-anchor="end" class="b blue">10.5%</text>
+    <rect x="20" y="292" width="472" height="12" rx="6" class="wash"/>
+    <rect x="20" y="292" width="49.5" height="12" rx="6" class="blue"/>
+  </g>
+  <!-- Different limit for a settled Wave -->
+  <g>
+    <path class="rule" d="M20 219H492"/>
+    <text x="20" y="248" class="b">Settled piece</text>
+    <text x="492" y="248" text-anchor="end" class="soft">Limit 5,000,000 bytes</text>
+    <text x="256" y="328" text-anchor="middle" class="soft">Each full track represents its own byte limit.</text>
+  </g>
+</svg>

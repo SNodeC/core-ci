@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="450.5" viewBox="0 0 512 424" role="img" aria-labelledby="title description">
+  <title id="title">What changes a package revision?</title>
+  <desc id="description">The source commit, pinned CI tree, target environment, contract version and bound outputs determine the product identity. The CI commit locates the recipe. A different runner alone leaves the identity unchanged.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --blue:#105da9; --sky:#deedff }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --blue:#82beff; --sky:#17385b } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="package" d="M0-12 11-6 0 0-11-6ZM-11-6V6L0 12 11 6V-6M0 0V12M-5-9 5-3V1"/>
+    <path id="tag" d="M-11-11H0L12 1 1 12-11 0ZM-4-6a2 2 0 1 0 0 .1"/>
+    <path id="git" d="M-8-6v12M-8 3C-8-4 8 4 8-6M-8-6a3 3 0 1 0-.1 0M-8 12a3 3 0 1 0-.1 0M8-6a3 3 0 1 0-.1 0"/>
+    <path id="file" d="M-9-12H3L9-6V12H-9ZM3-12V-6H9M-4-1H4M-4 4H4"/>
+    <path id="lock" d="M-9-2H9V11H-9ZM-6-2V-6a6 6 0 1 1 12 0V-2M0 3V6"/>
+    <path id="cmd" d="M-12-10H12V10H-12ZM-7-4-3 0-7 4M0 4H6"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="424" rx="12" class="paper"/>
+  <!-- Two checkouts of the participating repository -->
+  <g>
+    <rect x="18" y="18" width="229" height="97" rx="8" class="sky"/>
+    <rect x="265" y="18" width="229" height="97" rx="8" class="sky"/>
+    <use href="#tag" transform="translate(44 43)" class="blue"/>
+    <text x="67" y="50" class="b blue">Product tag</text>
+    <text x="132" y="79" text-anchor="middle" class="b">Source commit</text>
+    <text x="132" y="101" text-anchor="middle" class="soft">SOURCE_DIR</text>
+    <use href="#git" transform="translate(295 43)" class="blue"/>
+    <text x="319" y="50" class="b blue">Default branch</text>
+    <text x="380" y="79" text-anchor="middle" class="b">CI commit → ci/ tree</text>
+    <text x="380" y="101" text-anchor="middle" class="soft">CI_DIR</text>
+    <path class="line" d="M132 118V147" marker-end="url(#arrow)"/>
+    <path class="line" d="M380 118V147" marker-end="url(#arrow)"/>
+  </g>
+  <!-- Identity inputs, independent of placement -->
+  <g>
+    <rect x="18" y="151" width="476" height="163" rx="8" class="white"/>
+    <text x="256" y="181" text-anchor="middle" class="big">Inputs to the identity hash</text>
+    <path class="rule" d="M40 195H472M247 207V296"/>
+    <use href="#git" transform="translate(49 220) scale(0.78)" class="soft"/>
+    <text x="72" y="226">Source commit</text>
+    <use href="#file" transform="translate(49 254) scale(0.78)" class="soft"/>
+    <text x="72" y="260">CI tree hash</text>
+    <use href="#lock" transform="translate(49 288) scale(0.78)" class="soft"/>
+    <text x="72" y="294">Contract version</text>
+    <use href="#cmd" transform="translate(272 220) scale(0.78)" class="soft"/>
+    <text x="295" y="226">Target environment</text>
+    <use href="#package" transform="translate(272 254) scale(0.78)" class="soft"/>
+    <text x="295" y="260">Bound outputs</text>
+    <text x="295" y="287" class="soft">with served digests</text>
+  </g>
+  <!-- Identity change and execution placement -->
+  <g>
+    <path class="line" d="M256 317V338" marker-end="url(#arrow)"/>
+    <rect x="18" y="342" width="476" height="42" rx="8" class="sky"/>
+    <text x="256" y="369" text-anchor="middle" class="big blue">Changed identity → next revision</text>
+    <text x="256" y="408" text-anchor="middle" class="soft">Runner placement stays outside the hash.</text>
+  </g>
+</svg>
