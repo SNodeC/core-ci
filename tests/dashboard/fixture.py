@@ -225,6 +225,17 @@ class Provider(BaseHTTPRequestHandler):
             self.respond(404)
 
 
+def daemon_log(path):
+    # Request diagnostics can contain bytes from the wire. Preserve those bytes
+    # and incomplete final characters while matching ordinary log text.
+    return path.read_bytes().decode("utf-8", errors="surrogateescape")
+
+
+def sanitizer_findings(log):
+    markers = ("AddressSanitizer", "LeakSanitizer", "UndefinedBehaviorSanitizer", "runtime error:")
+    return [line for line in log.splitlines() if any(marker in line for marker in markers)]
+
+
 class Fixture:
     ci_commit = 'a' * 40
     ci_tree = 'd' * 40
@@ -465,8 +476,8 @@ class Fixture:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
-        log = (self.work / 'daemon.log').read_text(errors='replace')
-        diagnostics = [line for line in log.splitlines() if any(marker in line for marker in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:'))]
+        log = daemon_log(self.work / 'daemon.log')
+        diagnostics = sanitizer_findings(log)
         assert not diagnostics, diagnostics[:3]
         assert not any(token in log for token in self.tokens), 'credential appeared in fixture log'
         assert not any(cookie.value in log for cookie in getattr(self, 'jar', ()) if cookie.value), 'browser credential appeared in fixture log'
