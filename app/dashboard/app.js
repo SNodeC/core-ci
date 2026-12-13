@@ -172,14 +172,12 @@ async function navigate(reset=true) {
     const refocus=document.activeElement?.closest(".try-tabs") && route.page==="build" && previous.parts.slice(0,3).join("/")===route.parts.slice(0,3).join("/");
     const address=new URL(location.href);
     const changed=previous.page!==route.page || previous.parts.join("/")!==route.parts.join("/");
-    if (changed && $("guide").matches(":popover-open")) { $("guide").hidePopover(); }
     if (reset && changed && (route.page!=="wave" || !address.searchParams.has("t"))) { document.body.style.translate=""; window.scrollTo(0,0); }
     if (route.page!=="wave") { address.search=""; history.replaceState(null,"",address); }
     Timeline.open(route.page==="wave" ? Number(route.parts[0]) : null);
     loadError=null;
     if (reset) {
         pointerRow=null;
-        document.activeElement?.blur();
         for (const panel of document.querySelectorAll("main details")) { panel.open=false; }
         $("supported").checked=true; $("unsupported").lastChild.replaceChildren();
         $("admit-tag").value=""; writeText($("dsum"),"");
@@ -199,7 +197,7 @@ async function navigate(reset=true) {
             rowStore.apply(await loadRows("publications/"+id),true);
         }
         if (serial===viewSerial) { pageHistory=rowStore.history(snapshot); loading=false; render(); if ($("dd").open) { loadDetails(); } }
-        if (serial===viewSerial && refocus) { document.querySelector('.try-tabs select')?.focus({preventScroll:true}); }
+        if (serial===viewSerial && refocus && document.activeElement===document.body) { document.querySelector('.try-tabs select')?.focus({preventScroll:true}); }
     } catch (error) { if (serial===viewSerial) { loading=false; loadError=error.message; render(); } }
 }
 function feedback(message) {
@@ -965,10 +963,10 @@ document.addEventListener("click",event=>{
         window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
 });
-window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } else { $("guide").hidePopover(); } });
+window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } });
 window.addEventListener("resize",()=>{ if (snapshot) { render(); } });
 setInterval(render,1000);
-window.onpagehide=()=>{ $("guide").hidePopover(); events?.close(); };
+window.onpagehide=()=>events?.close();
 window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"+snapshot.version);
 
 // Guide links and visits are local to the reader. Only the Help button reads the dashboard route.
@@ -995,7 +993,8 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
     function visit(id,position=index+1) {
         contents(false);
         if (index>=0) { visits[index].scroll=reading.scrollTop; }
-        if (id) { visits.splice(position,visits.length,{id}); }
+        if (id && visits[index]?.id===id && !reading.scrollTop) { position=index; }
+        else if (id) { visits.splice(position,visits.length,{id}); }
         index=position;
         const item=visits[index], target=$(item.id), chapter=target.closest("article"), n=chapters.indexOf(chapter);
         chapters.forEach((c,i)=>{
@@ -1018,11 +1017,8 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         topics.querySelector("p").hidden=entries.some(e=>!e.hidden);
     };
     $("help").onclick=()=>{
-        if (!panel.matches(":popover-open")) {
-            panel.showPopover();
-            index=-1;
-            visit("g-"+(parseRoute().page || "overview"));
-        } else { $("contents").focus({preventScroll:true}); }
+        if (!panel.matches(":popover-open")) { panel.showPopover(); index=-1; }
+        visit("g-"+(parseRoute().page || "overview"));
     };
     $("contents").onclick=()=>contents(topics.hidden);
     $("back-guide").onclick=()=>visit(null,index-1);

@@ -18,7 +18,11 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
         await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:dark?"dark":"light"}]},tab.sid);
         for (const [page,hash] of routes) {
             await route(tab,hash);
-            assert(!(await read(shown)),page+" retained help after route change");
+            if (report.entries.some(e=>e.width===width)) {
+                assert(await read(shown+" && "+current+'==="g-intro"'));
+                await activate("#close-guide");
+            }
+            assert(!(await read(shown)));
             assert.equal(await read('document.querySelectorAll(".top #help").length'),1);
             const before=await read("[location.href,history.length,scrollY]");
             const start=tab.requests.size;
@@ -44,7 +48,7 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
         const original=await read('[location.href,history.length,scrollY]');
         const count=tab.requests.size;
         const topics=await read('[...document.querySelectorAll("#topics [data-to]")].map(b=>b.dataset.to)');
-        assert(topics.length>=18 && new Set(topics).size===topics.length);
+        assert(topics.length===25 && new Set(topics).size===topics.length);
         for (const id of topics) {
             await activate("#contents");
             await activate('#topics [data-to="'+id+'"]');
@@ -114,7 +118,7 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
                 return {errors,count:links.length};
             })()`);
             assert.deepEqual(audit.errors,[]);
-            assert(audit.count>topics.length);
+            assert(audit.count>=104);
             report.links=audit.count;
         }
         assert.deepEqual(await read('[location.href,history.length,scrollY]'),original);
@@ -142,24 +146,53 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await waitFor(tab,'$("guide").offsetWidth<'+w+' && $("guide").offsetHeight<'+h);
             assert.equal(await read(current),"g-publication");
             report.window={moved:[left-x,top-y],resized:(await rect()).slice(-2)};
+            await topic("symbols");
+            if (!await read('$("example-grid").checkVisibility()')) { await activate("#g-symbols summary"); }
+            await activate("#example-grid .acknowledged");
+            const state=()=>read('[$("guide").matches(":popover-open"),$("reading").ariaLabel,$("reading").scrollTop,$("example-state").value,$("example-grid").checkVisibility(),$("back-guide").disabled,$("forward-guide").disabled]');
+            await read('$("reading").scrollTop=72');
+            const place=await state(), geometry=await rect();
+            assert(place[2]>0 && place[4]);
+            const unchanged=async ()=>{
+                assert.deepEqual(await rect(),geometry);
+                assert.deepEqual(await state(),place);
+                assert.equal(await read('document.querySelectorAll("#guide").length'),1);
+            };
             await route(tab,"#/");
-            await activate("#help");
+            await unchanged();
+            assert(await read('document.activeElement.matches("#guide *")'));
             await activate(".repository-summary button");
             assert(await read(shown+' && document.querySelector(".version-summary")'));
             await activate(".repository-summary a");
-            await waitFor(tab,'route.page==="repository" && !loading && !'+shown);
-            await activate("#help");
+            await waitFor(tab,'route.page==="repository" && !loading');
+            await unchanged();
+            await activate(".distribution>summary");
+            await waitFor(tab,'document.querySelector("#content .cell")?.checkVisibility()');
             await activate("#content .cell");
-            await waitFor(tab,'route.page==="build" && !loading && !'+shown);
+            await waitFor(tab,'route.page==="build" && !loading');
+            await unchanged();
+            const address=await read("location.href");
             await activate("#help");
+            await activate("#help");
+            assert.equal(await read(current),"g-build");
+            await activate("#back-guide");
+            assert.deepEqual((await state()).slice(0,6),place.slice(0,6));
+            assert.equal(await read("location.href"),address);
+            await activate("#forward-guide");
+            assert.equal(await read(current),"g-build");
+            await activate("#back-guide");
+            place[6]=false;
             await activate("#crumb a");
-            await waitFor(tab,'!route.page && !loading && !'+shown);
+            await waitFor(tab,'!route.page && !loading');
+            await unchanged();
             for (const [direction,page] of [["back","build"],["forward",""]]) {
-                await activate("#help");
                 await read('history.'+direction+'()');
-                await waitFor(tab,'route.page==="'+page+'" && !loading && !'+shown);
+                await waitFor(tab,'route.page==="'+page+'" && !loading');
+                await unchanged();
             }
             await route(tab,routes.find(([p])=>p==="wave")[1]);
+            await unchanged();
+            report.independent={geometry,scroll:place[2],movement:0,backForward:true};
             await activate("#first");
             await activate("#help");
             const start=await read("Timeline.time()");

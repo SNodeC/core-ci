@@ -748,6 +748,10 @@ async function operatorChecks(tab) {
     await waitFor(tab,'$("toast").innerText.includes("Outcome unknown")');
     await capture(tab,'restore-unknown',true);
     await click(tab,'#toast button');
+    await click(tab,"#help");
+    await click(tab,"#g-publication [data-to=g-availability]");
+    const reader='[$("guide").matches(":popover-open"),$("reading").ariaLabel,$("reading").scrollTop,document.activeElement.id]';
+    const place=await evaluate(tab,reader);
     await command('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'document.querySelector(".live.stale") && $("connection").innerText.includes("Stale")');
@@ -759,6 +763,8 @@ async function operatorChecks(tab) {
     await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'$("connection").innerText==="Live" && !document.querySelector(".live.stale")');
+    assert.deepEqual(await evaluate(tab,reader),place);
+    await click(tab,"#close-guide");
     report.operatorChecks=['restore confirmed target across re-render and unknown outcome','wave dispatch, claim, execution, writer completion, settlement and retry boundaries','attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
 }
 // The reviewed schema-25 dump has four waves. Check the exact handoffs and current classifications.
@@ -924,11 +930,13 @@ try {
         await evaluate(controller,'document.querySelector(".try-tabs select").focus()');
         for (const type of ["keyDown","keyUp"]) { await command("Input.dispatchKeyEvent",{type,key:"Home",windowsVirtualKeyCode:36},controller.sid); }
         await waitFor(controller,'route.parts[4]==="1" && !loading');
-        assert(!(await evaluate(controller,'$("guide").matches(":popover-open")')),"changing only the Try must close the reader");
+        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'),"changing only the Try must leave the reader alone");
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await waitFor(controller,'route.parts[4]==="2" && !loading');
         assert(await evaluate(controller,`document.querySelector('.try-tabs select').selectedOptions[0].textContent.startsWith("Try 2")`));
+        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'));
+        await click(controller,"#close-guide");
         report.tryTabs='Native Home and ArrowRight name and select the corresponding try';
     }
     if (mode!=="measure") { await trackCheck(controller); await eventNavigation(); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
