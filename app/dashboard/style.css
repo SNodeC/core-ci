@@ -132,7 +132,7 @@ summary { padding: 9px 12px; }
 .results .outcome:first-child { display: inline-block; min-width: 104px; }
 .version-summary .name a { margin-left: 12px; }
 .repository-summary .name,.who a { font-weight: 600; }
-.pipeline,.phase,.lb {
+.pipeline,.phase,.lb,#example-bar {
     display: flex;
     gap: 1px;
     height: 12px;
@@ -140,7 +140,7 @@ summary { padding: 9px 12px; }
     overflow: hidden;
     background: var(--rule);
 }
-.pipeline i,.phase i { background: var(--state,var(--wait)); flex-basis: 0; }
+.pipeline i,.phase i,#example-bar i { background: var(--state,var(--wait)); flex-basis: 0; }
 .version-summary .pipeline,.lb { height: 8px; }
 .state,.wave-link {
     line-height: 18px;
@@ -264,4 +264,48 @@ footer { justify-content: space-between; border-top: 1px solid var(--rule); padd
     .list td::before { content: attr(data-label); color: var(--mute); font-size: 12px; }
     td:is([data-label=Try],[data-label=Wave]):has(a)::before { display: none; }
     .lane { --columns: 12px 1fr 54px 58px; gap: 4px; font-size: 12px; }
+}
+#guide {
+    position: fixed; inset: var(--y,min(56px,8dvh)) 12px auto var(--x,auto); margin: 0; padding: 0;
+    width: min(510px,64vw); height: min(680px,85dvh); resize: both; overflow: hidden;
+    min-width: 342px; min-height: min(260px,80dvh); max-width: calc(100% - var(--x,12px)); max-height: calc(100dvh - var(--y,min(56px,8dvh)));
+    background: var(--bg); color: var(--ink); border: 1px solid var(--rule);
+    border-radius: 9px; box-shadow: 0 6px 26px #0002; font-size: 14px; line-height: 1.55;
+}
+#guide:popover-open { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+#guide.opposite { left: var(--x,12px); right: auto; }
+#guide header,#chapter-nav { display: flex; align-items: center; gap: 5px; background: var(--panel); padding: 7px 12px; font-size: 13px; }
+#guide header { border-bottom: 1px solid var(--rule); }
+#guide-title { flex: 1; cursor: move; touch-action: none; user-select: none; }
+#chapter-nav { border-top: 1px solid var(--rule); }
+#chapter-nav span { flex: 1; text-align: center; color: var(--mute); }
+#topics,#reading { position: relative; overflow: auto; overscroll-behavior: contain; padding: 16px 21px; }
+#reading:focus-visible { outline-offset: -2px; }
+#guide h2 { font-size: 21px; letter-spacing: -.02em; line-height: 1.25; color: var(--ink); padding: 2px 0; }
+#guide h3 { margin-top: 18px; font-size: 14px; color: var(--ink); padding: 0; }
+#guide p { margin: 10px 0; }
+#guide ol { padding-left: 21px; }
+#guide li { margin-block: 8px; padding-left: 3px; }
+#guide a { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb,var(--build) 45%,transparent); }
+#guide details { border-top: 1px solid var(--rule); margin-top: 8px; }
+#guide details details { border-left: 2px solid var(--rule); padding-left: 12px; }
+#guide summary { color: var(--build); padding: 9px 0; font-size: 14px; }
+#topics>* { width: 100%; }
+#topics button { text-align: left; padding-block: 7px; border: 0; border-radius: 0; border-bottom: 1px solid var(--rule); }
+#topics [aria-current],#topics button:hover { color: var(--build); background: var(--panel); font-weight: 600; }
+#guide output { display: block; padding: 10px; background: var(--panel); margin-top: 10px; }
+#example-grid :is(th,td) { text-align: center; padding: 3px; }
+#example-grid button { width: 44px; height: 44px; border: 1px solid var(--state,var(--wait)); color: var(--ink); background: color-mix(in srgb,var(--state,var(--wait)) 16%,var(--bg)); }
+#example-grid [aria-pressed=true] { box-shadow: 0 0 0 2px var(--build); }
+#example-grid .unsupported { border-style: dashed; }
+#example-bar { margin: 6px 0; height: 12px; }
+#example-bar i { flex: 1; }
+#example-bar .picked { border: 2px solid var(--ink); box-shadow: inset 0 0 0 1px var(--bg); }
+@media (max-width: 600px) {
+    #guide,#guide.opposite { inset: auto 0 0; width: 100% !important; min-width: 0; max-width: 100%; height: 60dvh !important; resize: none; }
+    #guide.opposite { top: 0; bottom: auto; }
+    #guide header,#chapter-nav { padding: 4px; gap: 3px; font-size: 12px; }
+    #guide-title { cursor: default; text-align: center; }
+    #topics,#reading { padding: 12px 14px; }
+    .top { column-gap: 6px; }
 }

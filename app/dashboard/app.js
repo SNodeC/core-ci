@@ -101,7 +101,7 @@ function section(parent,name,label,fold=false) {
 }
 // Keep the remainder after viewport scrolling, including clamping at the document edge.
 function anchored(work) {
-    const focus=document.activeElement, chosen=focus && ![document.body,document.documentElement].includes(focus) ? focus : pointerRow;
+    const focus=document.activeElement, chosen=focus && !focus.matches("body,html,#guide *") ? focus : pointerRow;
     const prior=chosen?.getClientRects().length ? chosen.getBoundingClientRect().top : null;
     work();
     if (prior!=null && chosen.getClientRects().length) {
@@ -162,7 +162,7 @@ async function loadAttempt(meta,packages=false) {
 function parseRoute() {
     const [page,...parts]=location.hash.slice(2).split("/").map(decodeURIComponent);
     const parsed=["repository","release","build","wave","publication"].includes(page) ? {page,parts} : {page:"",parts:[]};
-    if (parsed.page==="publication" && !parts[0]) { parsed.parts=[String(snapshot.current_publication ?? snapshot.publication_ids.at(-1) ?? "")]; }
+    if (parsed.page==="publication" && !parts[0]) { parsed.parts=[String(snapshot?.current_publication ?? snapshot?.publication_ids.at(-1) ?? "")]; }
     if (parsed.page==="build" && parts[3]!=="try") { parsed.parts=parts.slice(0,3); }
     return parsed;
 }
@@ -171,14 +171,16 @@ async function navigate(reset=true) {
     route=parseRoute();
     const refocus=document.activeElement?.closest(".try-tabs") && route.page==="build" && previous.parts.slice(0,3).join("/")===route.parts.slice(0,3).join("/");
     const address=new URL(location.href);
-    if (reset && (previous.page!==route.page || previous.parts.join("/")!==route.parts.join("/")) && (route.page!=="wave" || !address.searchParams.has("t"))) { document.body.style.translate=""; window.scrollTo(0,0); }
+    const changed=previous.page!==route.page || previous.parts.join("/")!==route.parts.join("/");
+    if (changed && $("guide").matches(":popover-open")) { $("guide").hidePopover(); }
+    if (reset && changed && (route.page!=="wave" || !address.searchParams.has("t"))) { document.body.style.translate=""; window.scrollTo(0,0); }
     if (route.page!=="wave") { address.search=""; history.replaceState(null,"",address); }
     Timeline.open(route.page==="wave" ? Number(route.parts[0]) : null);
     loadError=null;
     if (reset) {
         pointerRow=null;
         document.activeElement?.blur();
-        for (const panel of document.querySelectorAll("details")) { panel.open=false; }
+        for (const panel of document.querySelectorAll("main details")) { panel.open=false; }
         $("supported").checked=true; $("unsupported").lastChild.replaceChildren();
         $("admit-tag").value=""; writeText($("dsum"),"");
         $("content-section")[route.page==="wave" ? "after" : "before"]($("lanes-section"));
@@ -963,8 +965,112 @@ document.addEventListener("click",event=>{
         window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
 });
-window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } });
+window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } else { $("guide").hidePopover(); } });
 window.addEventListener("resize",()=>{ if (snapshot) { render(); } });
 setInterval(render,1000);
-window.onpagehide=()=>events?.close();
+window.onpagehide=()=>{ $("guide").hidePopover(); events?.close(); };
 window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"+snapshot.version);
+
+// Guide links and visits are local to the reader. Only the Help button reads the dashboard route.
+{
+    const panel=$("guide"), reading=$("reading"), topics=$("topics"), find=$("find-topic");
+    const chapters=[...reading.querySelectorAll("article")], visits=[];
+    let index=-1;
+    const entries=chapters.map(chapter=>{
+        if (chapter.dataset.part) { topics.append(element("h3",chapter.dataset.part)); }
+        const entry=element("button",chapter.firstElementChild.textContent);
+        entry.dataset.to=chapter.id;
+        topics.append(entry);
+        return entry;
+    });
+    for (const link of reading.querySelectorAll("a")) {
+        link.role="link"; link.tabIndex=0;
+    }
+    function contents(open) {
+        topics.hidden=!open; reading.hidden=open;
+        $("contents").ariaExpanded=String(open);
+        $("contents").textContent=open ? "Reading" : "Contents";
+        if (open) { find.value=""; find.oninput(); find.focus({preventScroll:true}); topics.scrollTop=0; }
+    }
+    function visit(id,position=index+1) {
+        contents(false);
+        if (index>=0) { visits[index].scroll=reading.scrollTop; }
+        if (id) { visits.splice(position,visits.length,{id}); }
+        index=position;
+        const item=visits[index], target=$(item.id), chapter=target.closest("article"), n=chapters.indexOf(chapter);
+        chapters.forEach((c,i)=>{
+            c.hidden=i!==n;
+            entries[i].ariaCurrent=i===n ? "page" : null;
+        });
+        $("back-guide").disabled=index===0;
+        $("forward-guide").disabled=index===visits.length-1;
+        $("previous").disabled=n===0;
+        $("following").disabled=n===chapters.length-1;
+        $("previous").nextElementSibling.textContent=(n+1)+" / "+chapters.length;
+        if (target.matches("details")) { target.open=true; }
+        reading.ariaLabel=chapter.firstElementChild.textContent;
+        reading.focus({preventScroll:true});
+        reading.scrollTop=item.scroll ?? (chapter===target ? 0 : target.offsetTop-12);
+    }
+    find.oninput=()=>{
+        entries.forEach((e,i)=>{ e.hidden=!chapters[i].textContent.toLowerCase().includes(find.value.toLowerCase().trim()); });
+        for (const h of topics.querySelectorAll("h3")) { h.hidden=!!find.value; }
+        topics.querySelector("p").hidden=entries.some(e=>!e.hidden);
+    };
+    $("help").onclick=()=>{
+        if (!panel.matches(":popover-open")) {
+            panel.showPopover();
+            index=-1;
+            visit("g-"+(parseRoute().page || "overview"));
+        } else { $("contents").focus({preventScroll:true}); }
+    };
+    $("contents").onclick=()=>contents(topics.hidden);
+    $("back-guide").onclick=()=>visit(null,index-1);
+    $("forward-guide").onclick=()=>visit(null,index+1);
+    $("previous").onclick=()=>visit(reading.querySelector("article:not([hidden])").previousElementSibling.id);
+    $("following").onclick=()=>visit(reading.querySelector("article:not([hidden])").nextElementSibling.id);
+    $("close-guide").onclick=()=>{ panel.hidePopover(); $("help").focus({preventScroll:true}); };
+    panel.onclick=e=>{ if (e.target.dataset.to) { visit(e.target.dataset.to); } };
+    panel.onkeydown=e=>{
+        e.stopPropagation();
+        if (e.key==="Escape") { $("close-guide").click(); }
+        if (e.key==="Enter" && e.target.matches("a")) { e.target.click(); }
+    };
+    const title=$("guide-title");
+    title.onpointerdown=e=>{
+        if (e.button===0 && innerWidth>600) {
+            title.setPointerCapture(e.pointerId);
+            const x=e.clientX-panel.offsetLeft, y=e.clientY-panel.offsetTop;
+            title.onpointermove=p=>{
+                panel.style.right="auto";
+                panel.style.setProperty("--x",Math.max(0,Math.min(p.clientX-x,document.documentElement.clientWidth-panel.offsetWidth))+"px");
+                panel.style.setProperty("--y",Math.max(0,Math.min(p.clientY-y,innerHeight-panel.offsetHeight))+"px");
+            };
+        }
+    };
+    title.onlostpointercapture=()=>{ title.onpointermove=null; };
+    const dock=()=>{
+        panel.style.right="";
+        panel.style.removeProperty("--x");
+        panel.style.removeProperty("--y");
+    };
+    window.addEventListener("resize",dock);
+    $("move-guide").onclick=()=>{ dock(); panel.classList.toggle("opposite"); };
+    const grid=$("example-grid"), sample=$("example-time");
+    for (const b of grid.querySelectorAll("button")) {
+        const [stage,review]=b.classList, cell=b.parentElement;
+        b.textContent=glyph[stage];
+        b.title=[cell.parentElement.cells[0].textContent,grid.rows[0].cells[cell.cellIndex].textContent,stateName(stage),review,b.title].filter(Boolean).join(" · ");
+        b.ariaLabel=b.title;
+        const segment=stage==="unsupported" ? null : element("i",[],b.className);
+        if (segment) { $("example-bar").append(segment); }
+        b.onclick=()=>{
+            for (const other of grid.querySelectorAll("button")) { other.ariaPressed=String(other===b); }
+            for (const part of $("example-bar").children) { part.classList.toggle("picked",part===segment); }
+            $("example-state").value=b.title;
+        };
+    }
+    grid.querySelector("button").click();
+    sample.onchange=()=>{ $("example-event").value=sample.value; };
+    sample.onchange();
+}
