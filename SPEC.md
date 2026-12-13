@@ -883,7 +883,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 9,798 (including the integrated guide, 13 December 2026)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,398 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,
