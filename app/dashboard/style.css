@@ -211,6 +211,7 @@ th { font-weight: 500; }
 .cells .cell { font-size: 12px; font-weight: 500; padding-inline: 8px; color: var(--ink); border: 0; border-left: 3px solid var(--state,var(--wait)); }
 .cells>div { background: var(--panel); line-height: 26px; }
 caption { color: var(--mute); text-align: left; padding-block: 4px; }
+.selection a { display: inline-block; padding: 8px; }
 .lane { --columns: 44px 1fr minmax(80px,30%) 62px; }
 .lane:has(.lb[hidden])>div { grid-column: 2 / 4; }
 .lb i { background: var(--build); }

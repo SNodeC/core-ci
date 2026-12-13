@@ -103,6 +103,7 @@ async function route(tab,hash) {
 }
 async function click(tab,selector) {
     const point=await evaluate(tab,`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"}); const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    assert(await evaluate(tab,`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${point.x},${point.y}))`),selector+" "+JSON.stringify(point)+" "+await evaluate(tab,`document.elementFromPoint(${point.x},${point.y})?.outerHTML.slice(0,300)`));
     await command("Input.dispatchMouseEvent",{type:"mouseMoved",...point},tab.sid);
     await command("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...point},tab.sid);
     await command("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...point},tab.sid);
@@ -506,7 +507,11 @@ async function operatorChecks(tab) {
     await route(tab,'#/');
     await check('$("hlText").textContent==="Needs attention" && $("hlRest").textContent.includes("running") && $("hlRest").querySelector("a")', 'simultaneous live activity, failure and current feed');
     await check('document.querySelectorAll(".failure-group").length===1 && document.querySelectorAll(".consequence").length===2 && document.querySelectorAll("#attRows .pri").length===1 && !document.querySelector(".consequence .pri")','only the root of two blocked builds can be retried');
+    await check('!document.querySelector(".consequence").checkVisibility() && document.querySelector(".failure-group summary").innerText.includes("2 blocked")',"consequence summary first");
+    await click(tab,'.failure-group summary');
+    await check('document.querySelector(".consequence a").checkVisibility()',"inspect an individual blocked target");
     await check('$("attRows").compareDocumentPosition($("selection-tools")) & Node.DOCUMENT_POSITION_FOLLOWING && document.querySelector(".failure .pri").offsetTop<document.querySelector(".consequence").offsetTop', 'root retry precedes consequences and bulk acknowledgement');
+    await click(tab,'.failure-group summary');
     await check('$("attention").getBoundingClientRect().top<innerHeight && $("attention").offsetTop<$("activity").offsetTop && $("activity").offsetTop<$("lanes-section").offsetTop && $("lanes-section").offsetTop<$("content-section").offsetTop && $("content-section").offsetTop<$("history-section").offsetTop','operational order');
     await checkRows(tab,"actionable");
     await intercept("retry");
@@ -519,6 +524,9 @@ async function operatorChecks(tab) {
     await waitFor(tab,'$("toast").innerText.includes("fixture rejection") && document.querySelector(".failure .pri:enabled")');
     await click(tab,'#toast button');
     await check('!document.querySelector(".pipeline .unsupported") && $("capacity").textContent.includes("available") && $("hlRest").textContent.includes("5 of 9 published")','supported counts and available capacity');
+    await check('!$("history-section").open',"settled history is secondary even on desktop");
+    await click(tab,'#history-title');
+    await click(tab,'#history summary');
     await check('[...$("history").querySelectorAll("tbody tr")].some(row=>row.innerText.includes("1 failed") && row.innerText.includes("Settled")) && !$("history").innerText.includes("40 tries")',"settlement does not imply success and unsupported configurations are not build tries");
     await intercept('dispatch-paused');
     await click(tab,'#acts button');
@@ -535,12 +543,14 @@ async function operatorChecks(tab) {
     await resize(390);
     await capture(tab,'paused-failure-mobile');
     await checkRows(tab,"paused");
-    await check('$("running").innerText.includes("blocked") && $("running").innerText.includes("Awaiting runner") && !$("running").innerText.includes("executing")', 'blocked waves and writer wait are not executing');
+    await check('$("running").innerText.includes("blocked") && $("running").innerText.includes("Awaiting runner · publication") && !$("running").innerText.includes("executing")', 'blocked waves and writer wait are not executing');
     await check('document.querySelector("#attRows .pri").getBoundingClientRect().top<innerHeight','root intervention visible on mobile');
     await click(tab,'#acts button');
     await waitFor(tab,'!snapshot.paused && $("toast").innerText.includes("accepted")');
     await click(tab,'#toast button');
     await click(tab,'.failure-group>label input');
+    await click(tab,'.selection summary');
+    await check('!document.querySelector(".consequence").checkVisibility() && document.querySelectorAll(".selection a").length===3 && [...document.querySelectorAll(".selection a")].every(a=>a.checkVisibility() && a.innerText.includes("state №"))',"review selected states even when blocked targets are collapsed");
     await click(tab,'#selection-tools [data-key="acknowledge"] button');
     await waitFor(tab,'$("attention").hidden && $("toast").innerText.includes("3 acknowledged")');
     await click(tab,'#toast button');
@@ -649,7 +659,10 @@ async function operatorChecks(tab) {
     report.boundaries={instants:instants.length,minuteAndNextSecond:instants.includes(minute) && instants.includes(minute+1),tries:bounds.phases.length,retries:bounds.retries.length};
     assert(report.boundaries.minuteAndNextSecond);
     await route(tab,'#/publication/'+publicationId);
-    await check('$("content-title").innerText==="Planned builds" && $("content").innerText.includes("Planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
+    await check('!$("history-section").open',"publication history starts closed");
+    await click(tab,'#history-title');
+    await click(tab,'#history summary');
+    await check('$("content-title").innerText==="Planned builds" && $("content").innerText.toLowerCase().includes("planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
     await check(`(()=>{
         const rows=[...$("history").querySelectorAll("tbody tr")];
         const times=rows.map(r=>r.lastChild.querySelector("[title]").title);
@@ -956,10 +969,12 @@ try {
             const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
             await writeFile(join(screenshots,`${page}-${width}.png`),Buffer.from(data,'base64'));
             if (page==='wave') { await route(tab,hash); }
-            if (width===390 && await evaluate(tab,'!$("history-section").hidden')) {
+            if (await evaluate(tab,'!$("history-section").hidden')) {
                 assert(await evaluate(tab,'!$("history-section").open'));
                 await click(tab,'#history-title');
-                assert(await evaluate(tab,'$("history-section").open'));
+                assert(await evaluate(tab,'$("history-section").open && !$("history").querySelector("tbody tr").checkVisibility()'));
+                await click(tab,'#history summary');
+                assert(await evaluate(tab,'$("history").querySelector("tbody tr").checkVisibility()'));
             }
             if (page==="build") { await click(tab,'.frozen-inputs summary'); }
             await evaluate(tab,'$("dd").open=true');

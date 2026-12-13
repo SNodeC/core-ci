@@ -178,8 +178,8 @@ async function navigate(reset=true) {
     if (reset) {
         pointerRow=null;
         document.activeElement?.blur();
-        for (const panel of document.querySelectorAll("details")) { panel.open=panel.id==="history-section" && innerWidth>600; }
-        $("supported").checked=innerWidth<=900;
+        for (const panel of document.querySelectorAll("details")) { panel.open=false; }
+        $("supported").checked=true; $("unsupported").lastChild.replaceChildren();
         $("admit-tag").value=""; writeText($("dsum"),"");
         $("content-section")[route.page==="wave" ? "after" : "before"]($("lanes-section"));
         $("history-section")[route.page==="wave" ? "after" : "before"]($("relations"));
@@ -491,7 +491,7 @@ function publication(pub,active) {
         entries.push({key:"restore/"+w.id,link:{text:"Restore №"+w.id,href:url("wave",w.id)},at:w.at,status:w.restore_status,waves:waveLabel(w)});
     }
     entries.sort((a,b)=>(b.at ?? -Infinity)-(a.at ?? -Infinity));
-    table($("history"),["Operation","State","Waves or restore point","Plan","Started"],entries,r=>r.key,r=>[
+    chronology($("history"),["Operation","State","Waves or restore point","Plan","Started"],entries,r=>r.key,r=>[
         r.link,{text:r.status==="active" && !r.id ? "Restoring" : stateName(r.status),state:r.status},r.waves,
         r.id ? r.count==null ? "Not loaded" : plural(r.count,"build") : "—",timestamp(r.at)]);
     const dated=entries.filter(e=>e.id && e.at!=null), index=dated.findIndex(e=>e.id===pub.id);
@@ -563,10 +563,7 @@ function attention(builds) {
     }
     const entries=[...groups.values()], ordered=entries.flatMap(g=>g.members);
     const select=(members,on=true)=>{
-        for (const b of members) {
-            if (on) { selectedFailures.set(b.item_id,b.changes.at(-1).id); }
-            else { selectedFailures.delete(b.item_id); }
-        }
+        members.forEach(b=>on ? selectedFailures.set(b.item_id,b.changes.at(-1).id) : selectedFailures.delete(b.item_id));
         render();
     };
     const choose=(b,event)=>{
@@ -577,7 +574,7 @@ function attention(builds) {
         else { selectionAnchor=b.item_id; select([b],!toggle || !had); }
     };
     const check=()=>Object.assign(element("input"),{type:"checkbox",title:"Select group"});
-    syncRows($("attRows"),entries,g=>g.key,()=>element("section",[element("div"),element("div"),element("label",["Select group ",check()])],"failure-group"),(group,g)=>{
+    syncRows($("attRows"),entries,g=>g.key,()=>element("section",[element("div"),element("div"),groupBox(),element("label",["Select group ",check()])],"failure-group"),(group,g)=>{
         const input=group.lastChild.lastChild, selected=g.members.filter(b=>selectedFailures.has(b.item_id)).length;
         group.lastChild.hidden=g.members.length<2 || Timeline.playback();
         input.checked=selected===g.members.length; input.indeterminate=selected>0 && selected<g.members.length;
@@ -585,7 +582,10 @@ function attention(builds) {
         const external=!g.members.includes(g.root);
         fields(group.firstChild,external ? [{text:"Blocked by "+g.root.id,href:url("build",...g.root.id.split("/"))},g.root.reason] : []);
         const reasons=new Set(external ? [g.root.reason] : []);
-        syncRows(group.children[1],g.members,b=>b.item_id,()=>element("div",[line(),element("div",undefined,"acts"),element("label",check())],"failure"),(row,b)=>{
+        const affected=group.children[2], blocked=g.members.filter(b=>b!==g.root);
+        affected.hidden=!blocked.length;
+        fields(affected.firstChild.firstChild,[plural(blocked.length,"blocked target"),plural(new Set(blocked.map(b=>b.release)).size,"release"),selected+" selected in group"]);
+        const show=(host,rows)=>syncRows(host,rows,b=>b.item_id,()=>element("div",[line(),element("div",undefined,"acts"),element("label",check())],"failure"),(row,b)=>{
             const box=row.lastChild.firstChild, reason=b.reason && !reasons.has(b.reason) ? b.reason : "";
             reasons.add(reason);
             box.checked=selectedFailures.has(b.item_id); box.parentNode.hidden=Timeline.playback() || !b.actions.includes("acknowledge");
@@ -596,15 +596,21 @@ function attention(builds) {
             fields(row.firstChild,[{text:stateName(b.stage),state:b.stage},{text:b.id,href:b.displayTry ? buildURL(b.id,b.displayTry.number) : url("build",...b.id.split("/"))},reason]);
             actions(row.children[1],buildActions(b,b.displayTry || currentTry(b)).filter(a=>a.key==="acknowledge" || a.key==="retry" && b.stage==="failed"));
         });
+        show(group.children[1],external ? [] : [g.root]);
+        show(affected.lastChild,blocked);
     });
     $("selection-tools").hidden=failures.length<2 || Timeline.playback();
     writeText($("attention").firstElementChild,Timeline.playback() ? "Recorded problems" : "Needs attention");
     $("attention").hidden=!entries.length && !$("writer-issue").textContent;
+    const items=[...selectedFailures].map(([id,state_change])=>({item:pageHistory.items.get(id).id,state_change}));
+    const review=section($("attention").lastChild,"selection","Review selection · "+plural(items.length,"state"),true);
+    review.parentNode.hidden=!items.length;
+    fields(review,items.map(r=>({text:r.item+" · state №"+r.state_change,href:buildURL(r.item)})));
     actions($("selection-tools"),entries.length ? [
         {key:"select",text:"Select all",run:()=>select(failures)},
         {key:"none",text:"None",run:()=>select(failures,false)},
         {key:"acknowledge",text:"Acknowledge selected ("+selectedFailures.size+")",reason:selectedFailures.size ? "" : "No failure selected",
-            body:{items:[...selectedFailures].map(([id,state_change])=>({item:pageHistory.items.get(id).id,state_change}))}}
+            body:{items}}
     ] : []);
 }
 function nextStep(build,attempt) {
@@ -635,14 +641,17 @@ function targets(parent,builds) {
 const publicationLink=(id,label="Publication")=>({text:label+" №"+id,href:url("publication",id)});
 function activity(slots,blocked) {
     const active=slots.filter(a=>a.claimed_at!=null && a.claimed_at<=Timeline.time()).length;
-    return active ? active+" executing" : slots.length ? "Awaiting runner" : blocked ? blocked+" blocked" : "No active job";
+    const writer=slots.find(a=>a.kind!=="build");
+    const state=active ? active+" executing" : slots.length ? "Awaiting runner" : blocked ? blocked+" blocked" : "No active job";
+    return writer ? state+(writer.kind==="publish" ? " · publication" : " · restore") : state;
 }
 const failedTries=tries=>tries.filter(t=>(pageHistory.attempts.get(t.id) || t).outcome==="failed").length;
 function waveList(host,waves) {
+    const list=host===$("history") ? chronology : table;
     if (Timeline.playback()) {
-        table(host,["Wave","Cause","Started"],waves,w=>w.id,w=>[{text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),timestamp(w.at)]);
+        list(host,["Wave","Cause","Started"],waves,w=>w.id,w=>[{text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),timestamp(w.at)]);
     } else {
-        table(host,["Wave","Cause","State","Build tries","Started","Duration"],waves,w=>w.id,w=>{
+        list(host,["Wave","Cause","State","Build tries","Started","Duration"],waves,w=>w.id,w=>{
             const tries=w.attempts.map(id=>pageHistory.directory.get(id)).filter(t=>t?.kind==="build");
             const failed=failedTries(tries);
             const blocks=w.running ? w.items.map(id=>pageHistory.items.get(id)).filter(b=>b.stage==="blocked" && w.state_changes.includes(b.state_change)) : [];
@@ -819,7 +828,7 @@ function render() {
             $("activity").hidden=Boolean(page || !running.length);
             if (!page) { waveList($("running"),running); }
             const historyRows=page ? relevantWaves : relevantWaves.filter(w=>!w.running);
-            const historyCount=pub ? $("history").querySelector("tbody").rows.length : historyRows.length;
+            const historyCount=pub ? $("history").querySelectorAll("tbody tr").length : historyRows.length;
             $("history-section").hidden=page==="build" || (!pub && !historyRows.length);
             writeText($("history-title"),(({repository:"Waves that touched this repository",release:"Waves that touched this version",wave:"Subwaves and retry waves",publication:"Publications and restores"})[page] || "Settled waves")+" ("+historyCount+")");
             if (!pub) { waveList($("history"),historyRows); }
@@ -835,7 +844,7 @@ function render() {
             if ($("kpi").title) { facts.push(["Target coverage",$("kpi").title]); }
             record(section($("dbody"),"entity-record","Recorded facts"),facts);
             if (!page && modeHistoryLoaded) {
-                table(section($("dbody"),"dispatch-history","Dispatch history"),["Changed","Operator","State"],
+                chronology(section($("dbody"),"dispatch-history","Dispatch history"),["Changed","Operator","State"],
                     [...rowStore.tables.dispatch_changes.values()].sort((a,b)=>b.id-a.id),r=>r.id,r=>[timeText(r.changed_at),r.changed_by ?? missing,r.paused ? "Paused" : "Enabled"]);
             }
             if (page==="build" && build && $("dd").open) {
