@@ -14,6 +14,10 @@ The schema-2 declaration names the package `core-ci` and covers releases
 the product source. A recipe change on the default branch applies to future
 admissions. It doesn’t silently change a retry of an existing release.
 
+![The source commit, CI tree hash, target environment, contract version and bound outputs determine identity. A changed identity needs the next revision.](../docs/figures/build-identity.svg)
+
+*The catalog supplies the target environment. Moving the job to a different runner with the same environment leaves the identity unchanged.*
+
 ### Where to make a change
 
 | If you need to… | Change or inspect |
@@ -23,7 +27,6 @@ admissions. It doesn’t silently change a retry of an existing release.
 | Add a platform or change runner placement | Start with the shared [target catalog](https://github.com/SNodeC/Packages/blob/main/ci/targets.json) and [runner routing instructions](https://github.com/SNodeC/Packages#new-repository). The [build workflow](https://github.com/SNodeC/Packages/blob/main/tools/build.py) prepares the environment and runs the [repository hooks](https://github.com/SNodeC/Packages#declarations-and-hooks). |
 | Explain a selected producer or revision | Inspect the Try’s frozen inputs and [scheduler rules](../SPEC.md#7-scheduling-execution-and-publication-authoritative), Y4–Y5. |
 | Diagnose a missing feed entry after a successful build | Inspect the publication plan in core-ci and its per-build results. The [publisher](https://github.com/SNodeC/Packages#package-workflows) changes the feed. |
-
 
 ### Three dependency checks
 
@@ -42,6 +45,10 @@ admissions. It doesn’t silently change a retry of an existing release.
 3. **Packaging** translates the frozen version and revision of each
    dependency into exact native requirements. A downstream installer
    must resolve those exact versions or reject the transaction.
+
+![Illustrative trixie amd64 build. The snodec range admits 5.0.1. The scheduler freezes revision 3. CMake finds the installed components and CPack requires snodec-http-client version 5.0.1-3~trixie.](../docs/figures/dependency-stages.svg)
+
+*Follow one component of the selected output. The range allows several versions, but this DEB requires exactly one.*
 
 ## Where core-ci builds
 
@@ -62,6 +69,10 @@ Bookworm is absent. An empty `openwrt` build-dependency list doesn’t add
 an OpenWrt target or hook.
 
 ## Follow one build
+
+![The workflow verifies and installs inputs. The pinned hook builds Release, runs tests outside the mariadb label and generates DEB Depends or RPM Requires. Signing happens during publication.](../docs/figures/native-package.svg)
+
+*Each target takes one branch. The suffix on a dependency comes from that target’s codename or distribution tag.*
 
 1. **Prepare the environment.** The catalog supplies the base toolchain
    environment. See `build_dependencies` in the declaration for the exact

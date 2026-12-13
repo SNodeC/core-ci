@@ -18,6 +18,10 @@ first. Expect `SchedulerTests`, `Package_Upgrade` and `Y_SchemaRows`. You can
 work on the scheduler without preparing a database, IDP, browser or GitHub
 App. Continue below for the daemon and browser checks.
 
+![The three standalone tests are part of the eight run by the package hook. Full builds with Chrome add 35 integration tests. Run Release twice and Debug with ASan and UBSan once.](../../docs/figures/test-scope.svg)
+
+*The counts overlap. A passing package build covers eight of the 43 checks at this revision.*
+
 For a completed example, start with the [final window qualification](../../docs/dashboard/measurements/guide-window/README.md).
 The [illustrated labs](../../docs/dashboard/measurements/guide-labs/README.md)
 show what the interactions should teach. The [operator review](../../docs/dashboard/measurements/operator-first/README.md)
@@ -142,6 +146,10 @@ translation units listed in [CMakeLists.txt](../../CMakeLists.txt).
 
 ## Watch the live system locally
 
+![Node drives Chrome against the real daemon. GitHub and OAuth run on loopback as simulations. A private MariaDB instance stores the scheduler state.](../../docs/figures/test-network.svg)
+
+*The browser receives events from the daemon. A simulated provider supplies the external responses.*
+
 ```sh
 ctest --test-dir "$release" -R '^Y_WavesHistory$' --output-on-failure
 python3 tests/waves_browser.py "$release" "$out/live"
@@ -198,6 +206,10 @@ Set `DUMP` to the absolute path of that existing file. Run in a private
 directory. Keep the dump, raw snapshots, browser profiles and any sensitive
 output out of Git. Review screenshots and reports before sharing.
 
+![Two disposable databases start with the same private dump. waves_dump.py checks projected rows and retry roots. waves_transport.py measures HTTP and browser behavior with discovery held back.](../../docs/figures/retained-history.svg)
+
+*The dashed arrow carries an optional JSON projection. The second check imports the original dump again.*
+
 ```sh
 cmake --build "$release" --target wave_payloads
 python3 tests/waves_dump.py "$release" "$DUMP" "$out/dump"
@@ -218,6 +230,13 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   and settled piece from the largest Wave **modeled** as running using the
   optional fourth argument. Budgets are 1,000,000 compressed bytes per
   snapshot and 5,000,000 per settled piece.
+
+![Recorded gzip sizes. The resting snapshot used 36.9% of its budget. Modeling the largest Wave as running used 84.4%. The settled piece used 10.5% of its larger budget.](../../docs/figures/transport-budget.svg)
+
+*In the [window qualification](../../docs/dashboard/measurements/guide-window/transport-measurements.json), the settled piece was larger than the resting snapshot in bytes. Its bar is shorter because its limit is five times as high.*
+
+### Check the retained browser run
+
 - In `browser-measurements.json`, check zero additional data bytes when
   navigating among already loaded current entities. Opening an uncached
   settled Wave can fetch a piece. The cached load must transfer zero bytes.

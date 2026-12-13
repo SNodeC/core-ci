@@ -10,6 +10,9 @@ migrating immediately.
 [Verify startup](#start-and-verify) · [Operate](#normal-operation) ·
 [Upgrade](#upgrade-safely) · [Recover](#recover-without-losing-history)
 
+The installed guide includes every step in text. Its diagrams load from
+GitHub when your Markdown reader allows remote images.
+
 ## Before you install
 
 If you only want to use packages built by core-ci, follow the
@@ -38,6 +41,10 @@ following with the people who operate each service.
 The daemon must reach MariaDB, the GitHub API and the IDP. Browsers must
 also reach the IDP. Keep clocks synchronized for signed requests. Allow
 time to coordinate both sides of each connection before enabling dispatch.
+
+![GitHub webhooks, runners and browsers connect to one HTTPS origin. The daemon reaches the GitHub API, MariaDB and the IDP. Browsers also reach the IDP.][connections]
+
+*Arrows show who opens each connection. Check that runners can reach the service even if you can already sign in.*
 
 ## Install the native package
 
@@ -123,6 +130,8 @@ database. After that, **Pause** and **Resume** persist across restarts.
 Editing the file cannot pause an existing scheduler. A pause prevents
 new Builds and publications from starting. Discovery and admission can
 still populate the queue, and an authorized restore can run while paused.
+
+![An empty database takes its initial pause setting from configuration. On restart the saved dispatch history wins. Check paused and discovery_ready on the status endpoint.][pause-state]
 
 ### HTTPS and dashboard sign-in
 
@@ -210,6 +219,10 @@ signed `/api/v1/{requests,publications,restores}/{id}/claim` and
 An accepted final report releases the execution slot. For missing reports,
 core-ci checks the Actions API. A completed run alone cannot prove a feed
 change. See section 7, Y7–Y11 of `SPEC.md` for the workflow contract.
+
+![The App requests a run. The job claims its attempt, receives the signed document and reports the outcome using the workflow callback secret.][workflow-exchange]
+
+*If dispatch works but the claim fails, check the workflow’s origin and callback secret separately from the App webhook.*
 
 ### Scheduling settings
 
@@ -304,6 +317,10 @@ For a release rollout, check the owner’s approval and the release gates in
 `SPEC.md` section 8 separately. A successful package transaction doesn’t
 authorize dispatch, a feed change or a new release.
 
+![Pause and drain work, verify the backup and migration grants, then upgrade. Debian requests a restart for an active service. RPM leaves the restart to the operator.][upgrade]
+
+*Have the backup and grants ready before the package manager can start the new daemon.*
+
 1. Check the package transaction and service state. Pause dispatch, let
    existing work report and confirm the writer has settled. Record the
    current feed point, database epoch, schema version and installed package
@@ -356,6 +373,10 @@ A successful restore changes effective membership and keeps later history
 and revision high-water marks. Check the resulting feed and any pending
 republication before the owner resumes dispatch.
 
+![Restoring point 12 brings A back and removes C. B stays in the feed. Both publications and the restore stay in history. Dispatch remains paused.][feed-restore]
+
+*After the restore, the feed no longer serves C. You can still inspect publication 13.*
+
 **The database itself needs recovery.** Keep dispatch isolated. A feed
 restore cannot reconstruct scheduler history. Recover the verified backup
 with a compatible daemon in isolation and account for any later runs and
@@ -380,3 +401,9 @@ Only the approved cutover applies that transaction. Floors stay in
 `revision_seeds` until enrollment transfers them to the item. Consult
 `SPEC.md` section 8 for the original cutover and rollback gates. Never seed
 a routine upgrade from that backup.
+
+[connections]: https://raw.githubusercontent.com/SNodeC/core-ci/bbcedf7c68073cf522d728c7bac51a5db768e7d3/docs/figures/connections.svg
+[pause-state]: https://raw.githubusercontent.com/SNodeC/core-ci/bbcedf7c68073cf522d728c7bac51a5db768e7d3/docs/figures/pause-state.svg
+[workflow-exchange]: https://raw.githubusercontent.com/SNodeC/core-ci/bbcedf7c68073cf522d728c7bac51a5db768e7d3/docs/figures/workflow-exchange.svg
+[upgrade]: https://raw.githubusercontent.com/SNodeC/core-ci/bbcedf7c68073cf522d728c7bac51a5db768e7d3/docs/figures/upgrade.svg
+[feed-restore]: https://raw.githubusercontent.com/SNodeC/core-ci/bbcedf7c68073cf522d728c7bac51a5db768e7d3/docs/figures/feed-restore.svg
