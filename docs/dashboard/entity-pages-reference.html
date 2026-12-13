@@ -70,7 +70,37 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .c7{border:1px dashed var(--mute)}
 @media(max-width:760px){.crumb{order:3;flex-basis:100%}.cl{min-height:44px}.btn{min-height:44px}}
 </style>
-<header class="top"><a class="logo" href="#overview" aria-label="core-ci overview"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 14L37.28 27.1M14 32H36M14 50L37.28 36.9" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="14" cy="14" r="7" fill="currentColor"/><circle cx="14" cy="32" r="7" fill="currentColor"/><circle cx="14" cy="50" r="7" fill="currentColor"/><path d="M56.93 18.98A17 17 0 1 0 56.93 45.02" stroke="#257de0" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="46" cy="32" r="10" fill="#2f8f5b"/></svg>core-ci</a><span class="crumb" id="crumb"></span><span class="sp"></span><span class="live" id="live"><i></i><span id="liveText"></span></span></header>
+<header class="top"><a class="logo" href="#overview" aria-label="core-ci overview"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 14L37.28 27.1M14 32H36M14 50L37.28 36.9" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="14" cy="14" r="7" fill="currentColor"/><circle cx="14" cy="32" r="7" fill="currentColor"/><circle cx="14" cy="50" r="7" fill="currentColor"/><path d="M56.93 18.98A17 17 0 1 0 56.93 45.02" stroke="#257de0" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="46" cy="32" r="10" fill="#2f8f5b"/></svg>core-ci</a><span class="crumb" id="crumb"></span><span class="sp"></span><span class="live" id="live"><i></i><span id="liveText"></span></span>
+<button class="btn" id="help" popovertarget="reader" popovertargetaction="show">Help</button></header>
+
+<!-- Design study only. The shipped dashboard owns the single guide text.
+     Keep the operational surface free of teaching copy, tours and extra help links.
+     Show one modeless reader. Its contents, search, section links, scroll position,
+     previous/next chapters and Back/Forward are local to the reader. A change of
+     entity or Try closes it. Live updates, playback and resizing leave it open.
+     Examples use local illustrations only, with no operational requests. -->
+<style>
+#reader{position:fixed;inset:auto 12px 12px auto;margin:0;padding:0;width:min(540px,95vw);max-height:80dvh;
+  background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px #0002}
+#reader header{display:flex;align-items:center;gap:8px;background:var(--panel);padding:8px 14px;border-bottom:1px solid var(--rule)}
+#reader header b{flex:1}
+#reader article{padding:16px 20px;font-size:14px;line-height:1.55}
+#reader h2{margin:4px 0;font-size:20px}
+#reader small{color:var(--mute)}
+#reader summary{color:var(--build);cursor:pointer}
+@media(max-width:600px){#reader{inset:auto 0 0;width:100%;max-height:58dvh}}
+</style>
+<aside id="reader" popover="manual" aria-label="User guide design preview">
+  <header><b>core-ci · User guide</b><button class="btn" popovertarget="reader" popovertargetaction="hide">Close</button></header>
+  <article>
+    <small>Using the dashboard</small>
+    <h2 id="chapter"></h2>
+    <p id="decision"></p>
+    <details><summary>Contents · design preview</summary>
+      <ol><li>Understanding core-ci</li><li>Using the dashboard</li><li>Operating the system</li><li>Reference and glossary</li></ol>
+    </details>
+  </article>
+</aside>
 
 <style>
 .box{border:1px solid var(--rule);border-radius:8px;margin-bottom:14px}
@@ -501,6 +531,16 @@ let lastHash = null;
 function render(){
   const h = location.hash || '#overview';
   const r = parse(h);
+  const chapters = {
+    overview: ['Overview', 'Which problems need intervention, and which work is already moving?'],
+    repo: ['Repository', 'Which versions work on each target?'],
+    release: ['Release', 'What still has to happen before consumers can install this version?'],
+    build: ['Build', 'Which Try produced this result, and which inputs did it use?'],
+    wave: ['Wave', 'What started this work, and how did it reach another repository?'],
+    pub: ['Publication', 'Which outputs changed, and what is available now?']
+  };
+  if (h!==lastHash) { $('#reader').hidePopover(); }
+  [$('#chapter').textContent,$('#decision').textContent]=chapters[r.page];
   $('#app').innerHTML = r.html;
   $('#crumb').innerHTML = ['<a href="#overview">Overview</a>',...r.crumb.map(([t,href])=>href?`<a href="${href}">${t}</a>`:`<b>${t}</b>`)].join(' › ');
   for(const table of document.querySelectorAll('table.list')){
@@ -517,12 +557,12 @@ function render(){
 addEventListener('hashchange', ()=>{ tPlay=null; tryOpen=2; render(); });
 document.addEventListener('change', e=>{
   if(e.target.id==='supported'){ supportedOnly=e.target.checked; render(); }
-  if(e.target.id==='try-picker'){ tryOpen=Number(e.target.value); render(); }
+  if(e.target.id==='try-picker'){ $('#reader').hidePopover(); tryOpen=Number(e.target.value); render(); }
 });
 document.addEventListener('click', e=>{
   if(e.target.closest('[data-restore]')) { confirm('Restore publication №287 from 09.12. 20:02 with 112 outputs? This replaces the entire package feed for all consumers. Dispatch stays paused until you resume it.'); }
   const x = e.target.closest('[data-x]'); if(x){ const k=x.dataset.x; expanded.has(k)?expanded.delete(k):expanded.add(k); render(); return; }
-  const t = e.target.closest('[data-try]'); if(t){ tryOpen=+t.dataset.try; render(); return; }
+  const t = e.target.closest('[data-try]'); if(t){ $('#reader').hidePopover(); tryOpen=+t.dataset.try; render(); return; }
   const tp = e.target.closest('.tp'); if(tp){ tPlay = tPlay===null?430:null; render(); return; }
   const tr = e.target.closest('#track'); if(tr){ const b=tr.getBoundingClientRect(); tPlay=Math.round((e.clientX-b.left)/b.width*1000); render(); return; }
   if(e.target.closest('.ctlbox') && tPlay!==null){ tPlay=null; render(); }

@@ -824,6 +824,12 @@ try {
         for (const width of [390,768,1440]) {
             for (const [page,hash] of [['overview','#overview'],['repository','#repo-codexui'],['release','#release-codexui-0-6-0'],['build','#build-codexui-0-6-0-debian-forky-armhf'],['wave','#wave-6'],['publication','#pub-288']]) {
                 const tab=await open(hash,width); report.appearance.push({page,width,values:await appearance(tab)});
+                await click(tab,"#help");
+                assert.equal(await evaluate(tab,'document.querySelector("#reader:popover-open #chapter").innerText.toLowerCase()'),page);
+                assert.deepEqual(await evaluate(tab,'[location.hash,scrollY,document.querySelectorAll(".top button").length]'),[hash,0,1]);
+                await capture(tab,"preview-"+page+"-"+width,true);
+                await click(tab,"#reader button");
+                assert(!(await evaluate(tab,'document.querySelector("#reader").checkVisibility()')));
                 const {cssContentSize:{height}}=await command('Page.getLayoutMetrics',{},tab.sid);
                 await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false},tab.sid);
                 const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
