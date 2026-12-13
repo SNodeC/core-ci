@@ -996,17 +996,24 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         if (chapter.dataset.part) { topics.append(element("h3",chapter.dataset.part)); }
         const entry=element("button",chapter.firstElementChild.textContent);
         entry.dataset.to=chapter.id;
+        if (chapter.querySelector("figure[id],#example-grid")) { entry.append(element("small","Lab")); }
         topics.append(entry);
         return entry;
     });
     for (const link of reading.querySelectorAll("a")) { Object.assign(link,{role:"link",tabIndex:0}); }
     function contents(open) {
-        topics.hidden=!open; reading.hidden=open;
-        $("contents").ariaExpanded=String(open);
+        panel.classList.toggle("browsing",open);
         $("contents").textContent=open ? "Reading" : "Contents";
-        if (open) { find.value=""; find.oninput(); find.focus({preventScroll:true}); topics.scrollTop=0; }
+        if (open) {
+            stopClock();
+            find.value="";
+            find.oninput();
+            find.focus({preventScroll:true});
+            topics.scrollTop=0;
+        }
     }
     function visit(id,position=index+1) {
+        stopClock();
         contents(false);
         if (index>=0) { visits[index].scroll=reading.scrollTop; }
         if (id && visits[index]?.id===id && !reading.scrollTop) { position=index; }
@@ -1023,12 +1030,15 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         $("following").disabled=n===chapters.length-1;
         $("previous").nextElementSibling.textContent=(n+1)+" / "+chapters.length;
         if (target.matches("details")) { target.open=true; }
+        if (entries[n].hidden) { find.value=""; find.oninput(); }
+        if (topics.clientWidth) { entries[n].scrollIntoView({block:"nearest"}); }
         reading.ariaLabel=chapter.firstElementChild.textContent;
         reading.focus({preventScroll:true});
         reading.scrollTop=item.scroll ?? (chapter===target ? 0 : target.offsetTop-12);
     }
     find.oninput=()=>{
-        entries.forEach((e,i)=>{ e.hidden=!chapters[i].textContent.toLowerCase().includes(find.value.toLowerCase().trim()); });
+        const phrase=find.value.toLowerCase().trim();
+        entries.forEach((e,i)=>{ e.hidden=phrase==="lab" ? !e.querySelector("small") : !chapters[i].textContent.toLowerCase().includes(phrase); });
         for (const h of topics.querySelectorAll("h3")) { h.hidden=!!find.value; }
         topics.querySelector("p").hidden=entries.some(e=>!e.hidden);
     };
@@ -1036,13 +1046,16 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         if (!panel.matches(":popover-open")) { panel.showPopover(); index=-1; }
         visit("g-"+(parseRoute().page || "overview"));
     };
-    $("contents").onclick=()=>contents(topics.hidden);
+    $("contents").onclick=()=>contents(!panel.classList.contains("browsing"));
     $("back-guide").onclick=()=>visit(null,index-1);
     $("forward-guide").onclick=()=>visit(null,index+1);
     $("previous").onclick=()=>visit(reading.querySelector("article:not([hidden])").previousElementSibling.id);
     $("following").onclick=()=>visit(reading.querySelector("article:not([hidden])").nextElementSibling.id);
-    $("close-guide").onclick=()=>{ panel.hidePopover(); $("help").focus({preventScroll:true}); };
-    panel.onclick=e=>{ if (e.target.dataset.to) { visit(e.target.dataset.to); } };
+    $("close-guide").onclick=()=>{ stopClock(); panel.hidePopover(); $("help").focus({preventScroll:true}); };
+    panel.onclick=e=>{
+        const link=e.target.closest("[data-to]");
+        if (link) { visit(link.dataset.to); }
+    };
     panel.onkeydown=e=>{
         e.stopPropagation();
         if (e.key==="Escape") { $("close-guide").click(); }
@@ -1067,10 +1080,12 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
     const grid=$("example-grid"), sample=$("example-time");
     for (const b of grid.querySelectorAll("button")) {
         const [stage,review]=b.classList, cell=b.parentElement;
-        b.textContent=glyph[stage];
-        b.title=[cell.parentElement.cells[0].textContent,grid.rows[0].cells[cell.cellIndex].textContent,stateName(stage),review,b.title].filter(Boolean).join(" · ");
+        const absent=stage==="absent";
+        b.textContent=absent ? "·" : glyph[stage];
+        b.title=[cell.parentElement.cells[0].textContent,grid.rows[0].cells[cell.cellIndex].textContent,
+            absent ? "Missing" : stateName(stage),review,b.title].filter(Boolean).join(" · ");
         b.ariaLabel=b.title;
-        const segment=stage==="unsupported" ? null : element("i",[],b.className);
+        const segment=absent || stage==="unsupported" ? null : element("i",[],b.className);
         if (segment) { $("example-bar").append(segment); }
         b.onclick=()=>{
             for (const other of grid.querySelectorAll("button")) { other.ariaPressed=String(other===b); }
@@ -1079,6 +1094,300 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         };
     }
     grid.querySelector("button").click();
-    sample.onchange=()=>{ $("example-event").value=sample.value; };
-    sample.onchange();
+    // Each experiment owns only its figure. No routes, dashboard rows or operational actions.
+    for (const [state,n] of [["published",20],["built",4],["build_running",1]]) {
+        for (let i=0;i<n;i++) { $("coverage-example").append(element("i",[],state)); }
+    }
+    function unavailable(control,reason) {
+        control.disabled=Boolean(reason);
+        control.title=reason || "";
+        control.ariaDescription=reason || null;
+    }
+    const marker=(stage,label=stateName(stage))=>element("strong",[(glyph[stage] || "")+" ",label],stage);
+    function ledger(figure,rows) {
+        figure.querySelector(".ledger").replaceChildren(...rows.map(([name,detail,value])=>
+            element("div",[element("b",name),element("span",detail),element("span",value)])));
+    }
+    function choose(buttons,selected) {
+        buttons.forEach((button,i)=>{ button.ariaPressed=String(i===selected); });
+    }
+    {
+        const lab=$("try-lab"), buttons=lab.querySelectorAll("button"), path=lab.querySelector(".trail");
+        buttons.forEach((button,i)=>{
+            button.onclick=()=>{
+                choose(buttons,i);
+                path.firstChild.textContent=i ? "Wave №8" : "Wave №7";
+                path.lastChild.replaceChildren(i ? marker("built","Built") : element("strong","× Failed","past"));
+                lab.querySelector("output").value=i
+                    ? "The retry reused the same inputs and revision. Try 2 built the artifact. A later publication put it in the feed."
+                    : "Try 1 failed. The retry didn’t erase that result or turn Wave №7 into a success.";
+            };
+        });
+        buttons[1].click();
+    }
+    {
+        const lab=$("binding-lab"), nodes=lab.querySelectorAll(".trail button"), advance=lab.querySelector(".advance");
+        let step=0, selected=0;
+        function trace() {
+            choose(nodes,selected);
+            lab.querySelector(".bypass").classList.toggle("linked",selected===0);
+            nodes.forEach((node,i)=>{ node.classList.toggle("downstream",i>selected); });
+            const revision=step>=2 ? "2" : "1";
+            ledger(lab,[
+                ["Feed","Ink r"+(step ? 2 : 1),"Library r"+revision],
+                ["Editor r1","Ink r1","Library r1"],
+                [step===3 ? "Editor r2" : "Next Try",step===1 ? "Conflict" : "Ink r"+revision,step===1 ? "Wait" : "Library r"+revision]
+            ]);
+            unavailable(advance,step===3 && "Editor r2 is frozen. Reset to compare the inputs again.");
+            advance.textContent=["Publish Ink r2","Refresh Library","Freeze Editor r2","Inputs frozen"][step];
+            const reach=["Ink reaches Editor through Library.","Only Editor consumes Library here.","Editor has no consumers here."];
+            lab.querySelector("output").value=reach[selected]+" "+[
+                "Editor r1 captured both inputs. What happens when Ink changes?",
+                "Library r1 still needs Ink r1. The two paths disagree, so Editor waits for the pending refresh.",
+                "Library r2 now uses Ink r2. Both paths agree, so Editor can prepare a new revision.",
+                "Compare the rows. The new Try captured r2 of both inputs. Editor r1 still records the original pair."
+            ][step];
+        }
+        nodes.forEach((node,i)=>{ node.onclick=()=>{ selected=i; trace(); }; });
+        advance.onclick=()=>{ step++; trace(); };
+        lab.querySelector(".reset").onclick=()=>{ step=selected=0; trace(); };
+        trace();
+    }
+    {
+        const lab=$("feed-lab"), [add,retire]=lab.querySelectorAll("input"), advance=lab.querySelector(".advance");
+        let step=0;
+        function feed() {
+            const restored=step===2, changed=step===1;
+            for (const change of [add,retire]) { unavailable(change,step>0 && "The batch has already been published. Reset to change the plan."); }
+            unavailable(advance,restored ? "The feed is back at №12." : !(add.checked || retire.checked) && "Choose a change to publish.");
+            advance.textContent=["Publish №13","Restore №12","Restored"][step];
+            const served=yes=>yes ? marker("published","Served") : "—";
+            ledger(lab,[
+                ["Output",step ? "Batch №13" : "Plan №13",changed ? "Live №13" : "Live №12"],
+                ["Library","Unchanged",served(true)],
+                ["Tools",retire.checked ? "− Retire" : "Unchanged",served(!changed || !retire.checked)],
+                ["Editor",add.checked ? "+ Add" : "—",served(changed && add.checked)]
+            ]);
+            lab.querySelector("output").value=[
+                advance.disabled ? "Choose at least one change." : "A plan can include a built artifact while the old feed stays live.",
+                "№13 serves "+(2+Number(add.checked)-Number(retire.checked))+" outputs. Library stayed in the feed without appearing in the batch.",
+                "The restore Wave put the whole feed back at №12. №13 remains in history. Dispatch stays paused until you resume."
+            ][step];
+        }
+        add.onchange=retire.onchange=feed;
+        advance.onclick=()=>{ step++; feed(); };
+        lab.querySelector(".reset").onclick=()=>{ step=0; add.checked=retire.checked=true; feed(); };
+        feed();
+    }
+    {
+        const lab=$("overlap-lab"), uses=lab.querySelector("input"), run=lab.querySelector(".advance");
+        const [a,b]=lab.querySelectorAll(".pair button"), paths=lab.querySelectorAll("path");
+        let built=false;
+        function merge() {
+            const ready=a.disabled && (!uses.checked || b.disabled);
+            unavailable(uses,(a.disabled || b.disabled) && "Publication has started. Reset to change the binding.");
+            for (const [i,button] of [a,b].entries()) {
+                const name=i ? "B" : "A";
+                button.textContent=button.disabled ? name+" published" : "Publish "+name;
+                paths[i].classList.toggle("linked",button.disabled && (!i || uses.checked));
+            }
+            paths[1].style.visibility=uses.checked ? "visible" : "hidden";
+            paths[2].classList.toggle("linked",ready);
+            run.textContent=built ? "Editor built" : "Run Editor";
+            unavailable(run,built ? "This Try has already run." : !ready && "Publish the required inputs first.");
+            const label=built ? "Try 1" : ready ? "Ready" : "Waiting";
+            lab.querySelector(".result").replaceChildren(marker(built ? "built" : ready ? "queued" : "waiting","Editor · "+label));
+            lab.querySelector("output").value=!ready ? "Editor still needs "+[!a.disabled && "A",uses.checked && !b.disabled && "B"].filter(Boolean).join(" and ")+"."
+                : (built ? "One execution recorded" : "One refresh ready")+
+                    (uses.checked ? " in both Waves. Count it once across them." : " in Wave №4. B cannot cause work for this Editor.");
+        }
+        a.onclick=b.onclick=e=>{ unavailable(e.currentTarget,"This output is already published."); merge(); };
+        uses.onchange=merge;
+        run.onclick=()=>{ built=true; merge(); };
+        lab.querySelector(".reset").onclick=()=>{
+            for (const control of [a,b]) { unavailable(control); }
+            uses.checked=true;
+            built=false;
+            for (const branch of lab.querySelectorAll("details")) { branch.open=false; }
+            merge();
+        };
+        merge();
+    }
+    {
+        const lab=$("failure-lab"), [advance,review,newer,reset]=lab.querySelectorAll("button");
+        // Each choice changes the producer. Consumer eligibility follows the available version.
+        const outcomes={
+            initial:["build_running","Fail Library","failed","Wave №7 · Try 1. Both consumers need a published Library."],
+            failed:["failed","Retry","retry","Three alerts share one cause. Fix Library before working on either consumer."],
+            retry:["build_running","Finish build","built","Retry Wave №8 · Try 2 reuses revision 1. Try 1 still failed."],
+            built:["built","Publish","published","Try 2 built an artifact. Both consumers still need publication."],
+            published:["published","Rebuild","rebuild","Revision 1 is in the feed. What changes if you rebuild?"],
+            rebuild:["build_running","Finish rebuild","rebuilt","Wave №9 · Try 3 builds revision 2. Revision 1 remains available in this example."],
+            rebuilt:["built","Publish r2","done","The rebuild succeeded. Revision 2 is still waiting for the writer."],
+            done:["published","Published",null,"Revision 2 is published. The failed Try and successful retry remain in history."],
+            newer:["failed","Superseded",null,"Editor accepts 2.4.1. Viewer still needs exactly 2.4.0, so one alert remains."]
+        };
+        let stage="initial", acknowledged=false;
+        function consequences() {
+            const [state,action,next,reason]=outcomes[stage], superseded=stage==="newer";
+            unavailable(advance,!next && "This path ends here. Reset to compare another outcome.");
+            advance.textContent=action;
+            const needFailure=stage!=="failed" && "Fail Library first. Reset to start the scenario again.";
+            unavailable(review,needFailure || (acknowledged && "This failure was already acknowledged."));
+            unavailable(newer,needFailure);
+            const result=marker(state), failed=state==="failed";
+            if (failed && (acknowledged || superseded)) { result.classList.add("past"); }
+            const origin=[element("span",["Library 2.4.0 · ",result])];
+            if (failed && (acknowledged || superseded)) {
+                origin.push(element("small",[acknowledged && "Acknowledged",superseded && "Superseded"].filter(Boolean).join(" · ")));
+            }
+            lab.querySelector(".original").replaceChildren(...origin);
+            lab.querySelector(".sources .published").hidden=!superseded;
+            const available=state==="published" || stage==="rebuild" || stage==="rebuilt";
+            const consumer=(name,ready)=>element("div",[element("b",name),marker(ready ? "queued" : failed ? "blocked" : "waiting")]);
+            lab.querySelector(".pair").replaceChildren(consumer("Editor · 2.x",available || superseded),consumer("Viewer · 2.4.0",available));
+            lab.querySelector("output").value=stage==="failed" && acknowledged
+                ? "Two alerts remain. You reviewed the failure, but neither consumer has a usable package." : reason;
+        }
+        advance.onclick=()=>{ stage=outcomes[stage][2]; consequences(); };
+        review.onclick=()=>{ acknowledged=true; consequences(); };
+        newer.onclick=()=>{ stage="newer"; consequences(); };
+        reset.onclick=()=>{ stage="initial"; acknowledged=false; consequences(); };
+        consequences();
+    }
+    // Time advances only on a reader's command. Leaving a lesson pauses its clock.
+    let stopClock=()=>{};
+    function transport(lab,move,draw,back=false) {
+        const previous=element("button","Back 1"), next=element("button","Step");
+        previous.ariaLabel="Back 1 recorded event";
+        const play=element("button","Play"), reset=element("button","Reset");
+        let timer;
+        function stop() {
+            clearInterval(timer);
+            timer=null;
+            play.textContent="Play";
+        }
+        function refresh() {
+            const {start,end}=draw();
+            unavailable(previous,!back ? "This experiment runs forward." : start && "Already at the first event.");
+            const reason=end && (back ? "At the last event. Step back or reset." : lab.querySelector("output").value);
+            unavailable(play,reason);
+            unavailable(next,reason);
+            if (end) { stop(); }
+        }
+        function manual(delta) {
+            stop();
+            move(delta);
+            refresh();
+        }
+        previous.hidden=!back;
+        previous.onclick=()=>manual(-1);
+        next.onclick=()=>manual(1);
+        reset.onclick=()=>manual(0);
+        play.onclick=()=>{
+            if (timer) { stop(); }
+            else {
+                stopClock=stop;
+                play.textContent="Pause";
+                timer=setInterval(()=>{ move(1); refresh(); },2000);
+            }
+        };
+        lab.querySelector(".transport").append(previous,next,play,reset);
+        refresh();
+        return refresh;
+    }
+    {
+        const lab=$("capacity-lab"), runners=lab.querySelector("select"), hold=lab.querySelector(".hold");
+        const names=["Library","Icons","Editor","Writer"];
+        const lanes=names.map(()=>element("span",[],"occupancy"));
+        let jobs, batch, paused;
+        function start() {
+            for (const lane of lanes) { lane.replaceChildren(); }
+            jobs=["queued","queued","waiting","idle"];
+            batch=[];
+            paused=false;
+            runners.selectedIndex=0;
+        }
+        function step(delta) {
+            if (!delta) { start(); }
+            else {
+                if (jobs[3]==="publishing") {
+                    for (const i of batch) { jobs[i]="published"; }
+                    jobs[3]="idle";
+                }
+                jobs=jobs.map(job=>job==="build_running" ? "built" : job);
+                if (jobs[2]==="waiting" && jobs[0]==="published" && jobs[1]==="published") { jobs[2]="queued"; }
+                if (!paused) {
+                    if (jobs[3]==="idle" && jobs.includes("built")) {
+                        batch=[0,1,2].filter(i=>jobs[i]==="built");
+                        jobs[3]="queued_on_github";
+                    }
+                    jobs=jobs.map(job=>job==="queued" ? "queued_on_github" : job);
+                }
+                let free=Number(runners.value);
+                jobs.forEach((state,i)=>{
+                    if (free && state==="queued_on_github") {
+                        jobs[i]=i===3 ? "publishing" : "build_running";
+                        free--;
+                    }
+                    const active=jobs[i]==="publishing" || jobs[i]==="build_running";
+                    const tile=element("i",active ? "▶" : "·",active ? jobs[i] : "");
+                    tile.title="Step "+(lanes[i].childElementCount+1)+" · "+(active ? stateName(jobs[i]) : "No runner used");
+                    tile.role="img";
+                    tile.ariaLabel=tile.title;
+                    lanes[i].append(tile);
+                });
+            }
+        }
+        start();
+        const refresh=transport(lab,step,()=>{
+            const slots=[];
+            let running=0;
+            jobs.forEach((state,i)=>{
+                const waiting=state==="queued_on_github";
+                if (waiting || state==="publishing" || state==="build_running") {
+                    if (!waiting) { running++; }
+                    slots.push(element("b",(waiting ? "… " : "▶ ")+names[i],state));
+                }
+            });
+            const occupied=slots.length;
+            while (slots.length<3) { slots.push(element("b","Free")); }
+            lab.querySelector(".slots").replaceChildren(...slots);
+            const finished=jobs[2]==="published", waiting=paused && !occupied;
+            hold.ariaPressed=String(paused);
+            hold.textContent=paused ? "Resume dispatch" : "Pause dispatch";
+            const tick=lanes[0].childElementCount;
+            const rows=jobs.map((j,i)=>[names[i],j==="idle" ? "Idle" : marker(j,j==="queued_on_github" ? "Runner wait" : stateName(j)),lanes[i]]);
+            ledger(lab,[["Step "+tick,occupied+"/3 slots",running+" busy"],...rows]);
+            const reason=finished ? "Editor reached the feed. Only Library and Icons can run together here. A third runner can’t remove the wait for publication."
+                : waiting ? "No dispatched jobs remain. Resume to send more work."
+                : occupied>running ? "A job has a slot but no runner. More runners can claim waiting jobs at the next step."
+                : jobs[3]==="publishing" ? "The writer is publishing "+plural(batch.length,"output")+" ("+batch.map(i=>names[i]).join(" and ")+")."
+                : jobs[2]==="waiting" ? "Library and Icons can build independently. Editor needs both outputs."
+                : jobs[2]==="built" ? "Editor has an artifact. Its output still needs publication."
+                : "Both inputs are available. Editor can build, then wait for its own publication.";
+            lab.querySelector("output").value=(paused && occupied ? "Already dispatched jobs continue. " : "")+reason;
+            return {end:finished || waiting};
+        });
+        hold.onclick=()=>{ paused=!paused; refresh(); };
+        runners.onchange=refresh;
+    }
+    {
+        const lab=$("time-lab"), cursor=lab.querySelector(".timeplot i");
+        const minutes=[0,2,5,6,8], states=["queued_on_github","build_running","built","publishing","published"];
+        for (const [i,start] of minutes.slice(0,-1).entries()) {
+            const span=element("i",[],i ? states[i] : "queued");
+            span.style.flexGrow=minutes[i+1]-start;
+            span.title=sample.options[i].text;
+            lab.querySelector(".phase").append(span);
+        }
+        const refresh=transport(lab,d=>{ sample.selectedIndex=d ? sample.selectedIndex+d : 0; },()=>{
+            const i=sample.selectedIndex;
+            cursor.style.left=minutes[i]*100/8+"%";
+            ledger(lab,[["+"+minutes[i]+" min",marker(states[i],i ? stateName(states[i]) : "Runner wait"),i===4 ? "Served" : "No output"]]);
+            $("example-event").value=sample.value;
+            return {start:i===0,end:i===4};
+        },true);
+        sample.onchange=()=>{ stopClock(); refresh(); };
+    }
 }

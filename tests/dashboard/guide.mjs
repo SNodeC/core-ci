@@ -53,6 +53,18 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await activate("#contents");
             await activate('#topics [data-to="'+id+'"]');
             assert.equal(await read(current),id);
+            const layout=await read(`(()=>{
+                const article=$("${id}"), rows=[...article.querySelectorAll(".ledger>div")];
+                const deviation=values=>values.length ? Math.max(...values)-Math.min(...values) : 0;
+                const coordinates=rows.map(row=>[row.offsetHeight,...[...row.children].map(c=>c.offsetLeft)]);
+                const tracks=[...article.querySelectorAll(".ledger .phase")].map(p=>p.getBoundingClientRect());
+                const errors=[...article.querySelectorAll("figure :is(button,b,strong,.ledger>div,span)")].filter(n=>n.clientWidth && n.scrollWidth>n.clientWidth+1);
+                return {errors:errors.map(e=>e.outerHTML),delta:Math.max(...(coordinates[0]||[]).map((_,i)=>deviation(coordinates.map(r=>r[i]))),
+                    ...["left","width","right"].map(k=>deviation(tracks.map(r=>r[k]))))};
+            })()`);
+            assert.deepEqual(layout.errors,[],id+" overflow "+width+" "+layout.errors);
+            assert(layout.delta<=1,id+" alignment "+width+" "+layout.delta);
+            report.maxDeviation=Math.max(report.maxDeviation || 0,layout.delta);
             assert(await read('$("reading").scrollWidth<=$("reading").clientWidth && $("guide").scrollWidth<=$("guide").clientWidth'),id+" overflow "+width);
         }
         report.chapters=topics.length;
@@ -61,6 +73,11 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await activate('#topics [data-to="g-'+id+'"]');
             assert.equal(await read(current),"g-"+id);
         };
+        await activate("#contents");
+        await command("Input.insertText",{text:"lab"},tab.sid);
+        assert.equal(await read('document.querySelectorAll("#topics button:not([hidden])").length'),8);
+        await activate("#topics [data-to=g-failure] small");
+        assert.equal(await read(current),"g-failure");
         await activate("#contents");
         await command("Input.insertText",{text:"frozen inputs"},tab.sid);
         assert(await read('!document.querySelector("#topics [data-to=g-inputs]").hidden && document.querySelector("#topics [data-to=g-pause]").hidden'));
@@ -72,7 +89,7 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
         for (const id of ["symbols","failure","causes","tries","availability","restore","playback"]) {
             await topic(id);
             if (id==="symbols") {
-                for (const stage of ["published","build_running","built","waiting","failed","acknowledged","superseded","unsupported"]) {
+                for (const stage of ["published","build_running","built","waiting","failed","acknowledged","superseded","unsupported","absent"]) {
                     await activate("#example-grid button."+stage);
                     assert(await read('$("example-state").value===document.querySelector("#example-grid [aria-pressed=true]").title'));
                 }
@@ -92,10 +109,144 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await capture(tab,"guide-example-"+id+"-"+width,true);
             report.examples.push({id,width});
         }
+        // Exercise the labs in the live guide. Use the same input paths as a reader.
+        const labText=id=>read('$("'+id+'-lab").innerText');
+        const labShot=async id=>{
+            await read('$("'+id+'-lab").querySelector("output").scrollIntoView({block:"end"})');
+            const unexplained=await read('[...$("'+id+'-lab").querySelectorAll(":disabled")].filter(b=>!b.title || b.ariaDescription!==b.title).map(b=>b.outerHTML)');
+            assert.deepEqual(unexplained,[],id+" disabled control");
+            await capture(tab,"lab-"+id+"-"+width,true);
+        };
+        const advance=id=>activate("#"+id+"-lab .advance");
+        const reset=id=>activate("#"+id+"-lab .reset");
+        const step=id=>activate("#"+id+"-lab .transport button:nth-child(2)");
+        const play=id=>activate("#"+id+"-lab .transport button:nth-child(3)");
+        await topic("tries");
+        await activate("#try-lab button");
+        assert.match(await labText("try"),/Wave №7[\s\S]*Revision 1[\s\S]*× Failed/);
+        await activate("#try-lab button:last-child");
+        assert.match(await labText("try"),/Wave №8[\s\S]*Revision 1[\s\S]*↑ Built/);
+        await topic("inputs");
+        await activate("#binding-lab .trail button:nth-child(2)");
+        assert.equal(await read('document.querySelector("#binding-lab .downstream").innerText'),"Editor");
+        await advance("binding");
+        assert.match(await labText("binding"),/Conflict/);
+        await labShot("binding");
+        await advance("binding");
+        await advance("binding");
+        const bindings=await read('[...$("binding-lab").querySelectorAll(".ledger>div")].map(r=>[...r.children].map(c=>c.textContent))');
+        assert.deepEqual(bindings.slice(1),[["Editor r1","Ink r1","Library r1"],["Editor r2","Ink r2","Library r2"]]);
+        await reset("binding");
+        assert.match(await labText("binding"),/Publish Ink r2/);
+        await topic("causes");
+        await activate("#overlap-lab summary");
+        await activate("#overlap-lab .pair button:last-child");
+        assert(await read('$("overlap-lab").querySelector(".advance").disabled'));
+        await activate("#overlap-lab .pair button:first-child");
+        await advance("overlap");
+        assert.match(await labText("overlap"),/One execution recorded in both Waves/);
+        await labShot("overlap");
+        await reset("overlap");
+        await activate("#overlap-lab input");
+        await activate("#overlap-lab .pair button:first-child");
+        await advance("overlap");
+        assert.match(await labText("overlap"),/One execution recorded in Wave №4/);
+        await topic("availability");
+        const served=()=>read('[...$("feed-lab").querySelectorAll(".ledger>div:has(.published) b")].map(n=>n.innerText)');
+        assert.deepEqual(await served(),["Library","Tools"]);
+        await advance("feed");
+        assert.deepEqual(await served(),["Library","Editor"]);
+        await advance("feed");
+        assert.deepEqual(await served(),["Library","Tools"]);
+        assert.match(await labText("feed"),/Dispatch stays paused/);
+        await labShot("feed");
+        await reset("feed");
+        await activate("#feed-lab label:last-child input");
+        await advance("feed");
+        assert.deepEqual(await served(),["Library","Tools","Editor"]);
+        await topic("failure");
+        const consumers=()=>read('[...$("failure-lab").querySelectorAll(".pair strong")].map(n=>n.className)');
+        await advance("failure");
+        assert.deepEqual(await consumers(),["blocked","blocked"]);
+        await activate("#failure-lab .review");
+        assert.deepEqual(await consumers(),["blocked","blocked"]);
+        assert.match(await labText("failure"),/Two alerts/);
+        await activate("#failure-lab .newer");
+        assert.deepEqual(await consumers(),["queued","blocked"]);
+        assert.match(await labText("failure"),/Failed[\s\S]*Acknowledged[\s\S]*Superseded/);
+        assert(await read('$("failure-lab").querySelector(".sources .published").checkVisibility() && $("failure-lab").querySelector("path:last-child").getBoundingClientRect().width>0'));
+        await labShot("failure");
+        await reset("failure");
+        for (const [result,consumer] of [["failed","blocked"],["build_running","waiting"],["built","waiting"],["published","queued"],
+            ["build_running","queued"],["built","queued"],["published","queued"]]) {
+            await advance("failure");
+            assert.equal(await read('$("failure-lab").querySelector(".original strong").className'),result);
+            assert.deepEqual(await consumers(),[consumer,consumer]);
+        }
+        assert.match(await labText("failure"),/Revision 2 is published/);
+        await topic("runners");
+        await step("capacity");
+        assert.match(await labText("capacity"),/Runner wait/);
+        await activate("#capacity-lab .hold");
+        await step("capacity");
+        assert.match(await labText("capacity"),/Already dispatched/);
+        await step("capacity");
+        assert.match(await labText("capacity"),/No dispatched jobs/);
+        await activate("#capacity-lab .hold");
+        await step("capacity");
+        assert.match(await labText("capacity"),/2 outputs/);
+        const lengths=[];
+        for (const runners of [1,2,3]) {
+            await activate("#capacity-lab .transport button:last-child");
+            await read('$("capacity-lab").querySelector("select").focus()');
+            for (let i=1;i<runners;i++) { await press("ArrowDown",40); }
+            let ticks=0;
+            while (ticks<9 && !await read('$("capacity-lab").querySelector(".transport button:nth-child(2)").disabled')) {
+                await step("capacity");
+                ticks++;
+                if (runners===2 && ticks===1) { await capture(tab,"lab-parallel-"+width,true); }
+            }
+            assert.match(await labText("capacity"),/Editor reached the feed/);
+            lengths.push(ticks);
+        }
+        // First step dispatches. A single runner needs six work intervals and two
+        // or more need four. In either case the last step reports the final writer.
+        assert.deepEqual(lengths,[7,5,5]);
+        const chart=await read('[...$("capacity-lab").querySelectorAll(".occupancy")].map(r=>r.textContent)');
+        assert.deepEqual(chart,["▶····","▶····","··▶··","·▶·▶·"]);
+        await labShot("capacity");
+        await topic("playback");
+        if (width===768) {
+            await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:"dark"},{name:"prefers-reduced-motion",value:"reduce"}]},tab.sid);
+            assert.equal(await read('getComputedStyle(document.querySelector(".timeplot>i")).transitionDuration'),"0s");
+        }
+        await activate("#time-lab .transport button:last-child");
+        await step("time");
+        assert.equal(await read('$("example-time").selectedIndex'),1);
+        await activate("#time-lab .transport button:first-child");
+        assert.equal(await read('$("example-time").selectedIndex'),0);
+        if (width===1440) {
+            await play("time");
+            await waitFor(tab,'$("example-time").selectedIndex===1');
+            await play("time");
+            assert.equal(await read('$("time-lab").querySelector(".transport button:nth-child(3)").innerText'),"Play");
+            await play("time");
+            await activate("#following");
+            assert.equal(await read('$("time-lab").querySelector(".transport button:nth-child(3)").textContent'),"Play");
+            await activate("#previous");
+        }
+        await read('$("example-time").focus()');
+        await press("End",35);
+        assert.match(await labText("time"),/Served/);
+        // The text updates immediately. Capture only when the cursor has reached the same instant.
+        await waitFor(tab,'Math.abs(document.querySelector(".timeplot>i").getBoundingClientRect().left-document.querySelector(".timeplot").getBoundingClientRect().right)<=1');
+        await labShot("time");
+        report.labs??=[];
+        report.labs.push({width,lengths,sharedExecution:true,restored:true,rebuild:true});
         const unchanged=await read(`(()=>{
             const data=()=>JSON.stringify([snapshot,Object.values(rowStore.tables).map(t=>[...t]),[...selectedFailures],[...pending],location.href]);
             const before=data();
-            for (const b of document.querySelectorAll("#example-grid button,#reading summary")) { b.click(); }
+            for (const b of document.querySelectorAll("#example-grid button,#reading summary,#reading figure button,#reading figure input")) { b.click(); }
             for (const option of $("example-time").options) {
                 $("example-time").value=option.value;
                 $("example-time").dispatchEvent(new Event("change",{bubbles:true}));
@@ -221,7 +372,7 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await tap("#help");
             await waitFor(tab,shown);
             await tap("#contents");
-            await waitFor(tab,'!$("topics").hidden');
+            await waitFor(tab,'$("topics").checkVisibility()');
             await tap("#topics [data-to=g-symbols]");
             await waitFor(tab,current+'==="g-symbols"');
             if (!await read('$("example-grid").checkVisibility()')) {
@@ -237,6 +388,14 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await tap("#back-guide");
             await waitFor(tab,current+'==="g-symbols"');
             assert.equal(await read('$("reading").scrollTop'),scroll);
+            await tap("#contents");
+            await tap("#topics [data-to=g-failure]");
+            await tap("#failure-lab .reset");
+            await tap("#failure-lab .advance");
+            await tap("#failure-lab .review");
+            await waitFor(tab,'$("failure-lab").querySelector("output").value.includes("Two alerts")');
+            await tap("#contents");
+            await tap("#topics [data-to=g-symbols]");
             await tap("#move-guide");
             await waitFor(tab,'$("guide").getBoundingClientRect().top===0');
             for (const size of [320,375,600,601,760,901]) {
