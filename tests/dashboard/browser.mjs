@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn,execFileSync} from "node:child_process";
 import {constants,gzipSync} from "node:zlib";
 import {createHmac} from "node:crypto";
 import {request} from "node:https";
@@ -14,6 +14,7 @@ const chrome=spawn(process.env.CHROME_BIN || "google-chrome",[
     "--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows",
     "--remote-debugging-pipe","--user-data-dir="+profile
 ],{stdio:["ignore","ignore","inherit","pipe","pipe"]});
+const benchmark=mode==='measure' && process.env.CORECI_DASHBOARD_BENCH;
 let number=0,buffered="";
 const pending=new Map(),tabs=new Map(),report={navigation:[],cache:[],layout:[],appearance:[],errors:[]};
 chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
@@ -42,6 +43,11 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
             if (tab && message.method==="Network.dataReceived") { const r=tab.requests.get(p.requestId); if (r) { r.decodedBytes+=p.dataLength; if (r.url.endsWith("/events")) { r.bytes+=p.encodedDataLength; } } }
             if (tab && message.method==="Network.eventSourceMessageReceived" && p.eventName==="snapshot") { tab.snapshotBytes=Buffer.byteLength(p.data); tab.snapshotJSON=p.data; }
             if (tab && message.method==="Fetch.requestPaused") {
+                if (tab.assets && p.responseStatusCode!==200) { command("Fetch.continueRequest",{requestId:p.requestId},tab.sid); }
+                else if (tab.assets) {
+                    const {body,type}=tab.assets.get(new URL(p.request.url).pathname);
+                    command("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:type+"; charset=utf-8"}],body},tab.sid);
+                }
                 tab.paused=p.requestId;
                 if (p.request.url.endsWith('/api/restore')) { tab.submitted=JSON.parse(p.request.postData).target; }
             }
@@ -74,6 +80,15 @@ async function open(hash,width,isolated=false) {
     for (const method of ["Page.enable","Runtime.enable","Network.enable"]) { await command(method,{},sid); }
     await command("Emulation.setDeviceMetricsOverride",{width,height:700,deviceScaleFactor:1,mobile:false},sid);
     await command("Emulation.setFocusEmulationEnabled",{enabled:true},sid);
+    if (benchmark && benchmark!=="working") {
+        assert(["260e7bc","bbc8aa8","129e942"].includes(benchmark));
+        tab.assets=new Map(["index.html","style.css","app.js","rows.js","timeline.js"].map(name=>{
+            const type=name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : "text/html";
+            const body=execFileSync("git",["show",benchmark+":app/dashboard/"+name]).toString("base64");
+            return [name==="index.html" ? "/" : "/"+name,{body,type}];
+        }));
+        await command("Fetch.enable",{patterns:[...tab.assets.keys()].map(path=>({urlPattern:origin+path,requestStage:"Response"}))},sid);
+    }
     await command("Page.navigate",{url:origin+"/"+hash},sid);
     await waitFor(tab,mode==='reference' ? 'document.querySelector("main .box")' : 'typeof snapshot!=="undefined" && snapshot?.discovery_ready && !loading && document.querySelector("#content-section")');
     await evaluate(tab,"document.fonts.ready",true);
@@ -91,7 +106,7 @@ async function snapshotTransferred(tab,after=0) {
     await delay(200);
 }
 async function appearance(tab) {
-    return evaluate(tab,`Object.fromEntries(Object.entries({header:'.top',headline:'.hl',measures:'.kpi',panel:'.box',sectionTitle:'.box>h2',action:'.head .btn:not(.pri):not(.warn)',primaryAction:'.head .btn.pri',restoreAction:'.head .btn.warn',tryTab:'[role=tab]',track:'.track'}).flatMap(([name,selector])=>{
+    return evaluate(tab,`Object.fromEntries(Object.entries({header:'.top',headline:'.hl',measures:'.kpi',panel:'.box',sectionTitle:'.box>h2',action:'.head .btn:not(.pri):not(.warn)',primaryAction:'.head .btn.pri',restoreAction:'.head .btn.warn',tryPicker:'.try-tabs select',track:'.track'}).flatMap(([name,selector])=>{
         const e=document.querySelector(selector); if (!e || !e.getClientRects().length) { return []; }
         const s=getComputedStyle(e),r=e.getBoundingClientRect();return [[name,{font:s.fontFamily,size:s.fontSize,weight:s.fontWeight,line:s.lineHeight,color:s.color,padding:s.padding,border:s.border,borderRadius:s.borderRadius,height:r.height,x:r.x}]];
     }))`);
@@ -102,7 +117,8 @@ async function route(tab,hash) {
     await delay(60);
 }
 async function click(tab,selector) {
-    const point=await evaluate(tab,`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"}); const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    const point=await evaluate(tab,`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"}); const r=e.getBoundingClientRect();return {x:r.x+(e.matches("summary")?9:r.width/2),y:r.y+(e.matches("summary")?Math.min(22,r.height/2):r.height/2)};})()`);
+    assert(await evaluate(tab,`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${point.x},${point.y}))`),selector+" "+JSON.stringify(point)+" "+await evaluate(tab,`document.elementFromPoint(${point.x},${point.y})?.outerHTML.slice(0,300)`));
     await command("Input.dispatchMouseEvent",{type:"mouseMoved",...point},tab.sid);
     await command("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,...point},tab.sid);
     await command("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,...point},tab.sid);
@@ -272,11 +288,13 @@ async function eventNavigation() {
     await key("ArrowRight",39); await verify(marks.find(t=>t>start+5));
     await key("ArrowLeft",37); await verify(start+4);
     // When the newest running event is in the current second, Back still moves.
-    await evaluate(tab,`snapshot.waves[route.parts[0]].running=true; staleAt=${marks.at(-1)}; render()`);
+    // Freeze only this synthetic clock. A real SSE patch calls setConnection and clears staleAt.
+    await evaluate(tab,`events.close(); snapshot.waves[route.parts[0]].running=true; staleAt=${marks.at(-1)}; render()`);
     await key("End",35);
     await key("ArrowLeft",37); await verify(marks.at(-2));
     await key("ArrowRight",39);
     assert(await evaluate(tab,'!Timeline.playback() && Timeline.time()===staleAt'));
+    assert.equal(await evaluate(tab,'staleAt'),marks.at(-1));
     await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
     report.eventSteps={liveBoundary:true,distinct:marks.length,buttonAndKeyVisits:marks.length*4,betweenClaimAndCompletion:[1,2,3,4],scope:"one wave"};
 }
@@ -296,12 +314,56 @@ async function checkRows(tab,page) {
             if (nodes.length) { rows[name]={count:nodes.length,heights}; }
             if (heights.length>1) { problems.push(name+" heights "+heights); }
         };
-        for (const selector of [".repository-summary",".version-summary",".failure",".node",".cells>div",".relation",
-            ".matrix tbody tr",".lane",".frozen-inputs>div>div",'[role="tab"]']) { check(selector,visible(selector)); }
+        for (const selector of [".repository-summary",".version-summary",".failure",".node",".grouped>summary",
+            ".matrix tbody tr",".lane"]) { check(selector,visible(selector)); }
         for (const table of visible("table.list,table.facts")) {
             check(table.parentNode.id || table.parentNode.parentNode.className,[...table.tBodies[0].rows]);
         }
-        const summaries=visible(".repository-summary,.version-summary");
+        const summaries=visible(".coverage-row");
+        check("coverage",summaries);
+        const metrics={};
+        const spread=(key,values)=>{
+            if (values.length) {
+                const px=Math.max(...values)-Math.min(...values);
+                metrics[key]=Math.max(metrics[key] || 0,px);
+                if (px>1) { problems.push(key+" deviation "+px); }
+            }
+        };
+        function aligned(kind,rows,label,bar,counter) {
+            const rect=n=>n.getBoundingClientRect();
+            const center=n=>rect(n).y+rect(n).height/2;
+            const cells=selector=>rows.map(r=>r.querySelector(selector)).filter(n=>n?.checkVisibility());
+            const labels=cells(label),numbers=cells(counter),tracks=bar ? cells(bar) : [];
+            spread(kind+" disclosure",rows.map(r=>rect(r).x));
+            spread(kind+" label",labels.map(n=>rect(n).left));
+            spread(kind+" counter",numbers.map(n=>rect(n).right));
+            for (const k of ["left","right","width"]) { spread(kind+" "+k,tracks.map(n=>rect(n)[k])); }
+            for (const n of numbers) {
+                if (getComputedStyle(n).textAlign!=="right" || !getComputedStyle(n).fontVariantNumeric.includes("tabular-nums")) { problems.push(kind+" numeric alignment"); }
+            }
+            for (const row of rows) {
+                const peers=[label,bar,counter].filter(Boolean).map(s=>row.querySelector(s)).filter(n=>n?.checkVisibility());
+                spread(kind+" centers",peers.map(center));
+            }
+        }
+        aligned("coverage",summaries,".name",".pipeline",".cnt");
+        aligned("runner",visible(".lane"),":scope>div",".lb",".rem");
+        for (const host of visible(".cause-tree,.cause-tree ul")) {
+            const siblings=[...host.querySelectorAll(":scope>li>details>.node")].filter(n=>n.checkVisibility());
+            aligned("cause",siblings,".who",null,".cnt");
+            aligned("branches",siblings,".who",null,".branches");
+        }
+        for (const parent of new Set(visible(".grouped").map(n=>n.parentNode))) {
+            aligned("section",[...parent.querySelectorAll(":scope>.grouped>summary")].filter(n=>n.checkVisibility()),":scope>div",null,".cnt");
+        }
+        for (const table of visible("table")) {
+            const rows=[...table.tBodies[0].rows];
+            for (let i=0;i<rows[0]?.cells.length;i++) {
+                const rects=rows.map(r=>r.cells[i].getBoundingClientRect());
+                spread("table left",rects.map(r=>r.x));
+                spread("table right",rects.map(r=>r.right));
+            }
+        }
         for (const selector of [".name",".pipeline",".cnt",".results"]) {
             const x=summaries.map(row=>row.querySelector(selector)).filter(n=>n.getClientRects().length).map(n=>n.getBoundingClientRect().x);
             if (new Set(x).size>1) { problems.push(selector+" unaligned "+x); }
@@ -319,10 +381,26 @@ async function checkRows(tab,page) {
             }
         }
         if (document.documentElement.scrollWidth>innerWidth) { problems.push("page overflow"); }
-        return {width:innerWidth,rows,problems:problems.slice(0,4)};
+        return {width:innerWidth,rows,metrics,problems:problems.slice(0,4)};
     })()`);
     assert.deepEqual(result.problems,[],page+" at "+result.width+" "+JSON.stringify(result.problems));
-    (report.rowMeasurements??=[]).push({page,width:result.width,rows:result.rows});
+    (report.rowMeasurements??=[]).push({page,width:result.width,rows:result.rows,metrics:result.metrics});
+}
+// A closed group owns a summary only. Exercise the real disclosure before inspecting its records.
+async function reveal(tab,selector) {
+    await evaluate(tab,`(()=>{
+        for (const box of document.querySelectorAll(${JSON.stringify(selector)})) {
+            if (!box.open && !box.hidden) { box.firstChild.click(); }
+        }
+        render();
+    })()`);
+}
+async function matrixClick(tab) {
+    await click(tab,".comparison .distribution:not([hidden])>summary");
+    await waitFor(tab,'document.querySelector("#content .cell")?.checkVisibility()');
+    const href=await evaluate(tab,'document.querySelector("#content .cell").hash');
+    await click(tab,"#content .cell");
+    await waitFor(tab,'route.page==="build" && !loading && location.hash==='+JSON.stringify(href));
 }
 async function touchChecks() {
     const tab=await open('#/repository/owner%2Fa',390,true);
@@ -339,8 +417,10 @@ async function touchChecks() {
         await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]},tab.sid);
         await delay(110);
     };
+    await tap(".comparison .distribution:not([hidden])>summary");
     await waitFor(tab,'$("supported").checked && document.querySelectorAll(".matrix .cell").length===2');
     await tap('#legend label');
+    await reveal(tab,'.distribution');
     await waitFor(tab,'!$("supported").checked && document.querySelectorAll(".matrix .unsupported").length===78');
     assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth && document.querySelector(".matrix tbody a").innerText==="2.0.0"'));
     await capture(tab,'expanded-matrix',true);
@@ -350,19 +430,20 @@ async function touchChecks() {
     await waitFor(tab,'route.page==="repository" && !loading');
     await tap('.logo');
     await waitFor(tab,'route.page==="" && !loading');
-    await tap('.repository-summary button');
+    await tap('.repository-summary');
     await waitFor(tab,'document.querySelector(".version-summary a")');
     await command('Emulation.setEmulatedMedia',{features:[{name:"prefers-color-scheme",value:"dark"}]},tab.sid);
     for (const [page,hash] of makeRoutes()) {
         await route(tab,page==='build' ? hash+'/try/3' : hash);
         assert(await evaluate(tab,'matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.scrollWidth<=innerWidth'));
         if (page==='build') {
-            assert.equal(await evaluate(tab,'getComputedStyle(document.querySelector(".try-result .failed")).color'),'rgb(255, 132, 137)');
+            assert.equal(await evaluate(tab,'getComputedStyle(document.querySelector(".try-result .failed")).color'),'rgb(154, 163, 171)');
         }
         await evaluate(tab,'window.scrollTo(0,0)');
         await capture(tab,'dark-'+page,true);
     }
     await route(tab,'#/wave/'+waveId);
+    await evaluate(tab,'document.querySelectorAll(".cause-tree summary").forEach(s=>{ if (!s.parentNode.open) { s.click(); } }); render()');
     assert(await evaluate(tab,'document.querySelectorAll(".cause-tree ul ul ul ul ul .node").length && $("content").innerText.includes("Same shared work") && $("content").innerText.includes("Refresh via")'));
     await tap('#first');
     await waitFor(tab,'Timeline.playback()');
@@ -399,6 +480,12 @@ async function scaleChecks() {
         }
         render();
     })()`);
+    assert(await evaluate(tab,'document.querySelectorAll(".repository-summary").length<10 && !$("finder").hidden && !$("history").querySelector("tbody tr")'));
+    await click(tab,'#locate');
+    await command("Input.insertText",{text:"tools-60"},tab.sid);
+    assert(await evaluate(tab,'$("content").innerText.includes("Distribution integration 60") && !$("attention").hidden'));
+    await click(tab,'#all-repos');
+    await reveal(tab,"#history details");
     assert(await evaluate(tab,'$("history").querySelectorAll("tbody tr").length>300 && document.querySelectorAll(".repository-summary").length>60 && $("attRows").querySelectorAll(".failure-group").length>=2 && $("attention").offsetTop<$("content-section").offsetTop'));
     const counts=await evaluate(tab,`(()=>{
         const first=pageHistory.builds.find(b=>b.package==="e" && b.target==="t1");
@@ -426,8 +513,8 @@ async function scaleChecks() {
     const dependency=await evaluate(tab,`(()=>{
         const host=document.createElement("section");
         $("content").append(host);
-        links(host,pageHistory.builds.filter(b=>["a","z"].includes(b.package)));
-        const rows=[...host.querySelectorAll(".relation")];
+        targets(host,pageHistory.builds.filter(b=>["a","z"].includes(b.package)),"links");
+        const rows=[...host.querySelectorAll(":scope>.distribution>summary")];
         const result={count:rows.length,unsupported:host.innerText.includes("No supported targets"),
             heights:[...new Set(rows.map(n=>n.getBoundingClientRect().height))]};
         host.remove();
@@ -447,6 +534,25 @@ async function scaleChecks() {
     await route(tab,'#/build/'+buildId+'/try/303');
     assert(await evaluate(tab,'$("hlRest").textContent.includes("Published") && document.querySelector(".try-result .failed") && document.querySelector(".try-tabs select").selectedIndex===302 && document.querySelector(".try-result").getBoundingClientRect().bottom<innerHeight'));
     await capture(tab,'hundreds-of-tries',true);
+    await route(tab,'#/build/'+buildId);
+    await click(tab,'.package-files button');
+    await waitFor(tab,'$("dd").open && !detailsLoading && document.querySelector(".artifacts summary")');
+    await evaluate(tab,`(()=>{
+        const tables=rowStore.tables, attempt_id=selectedTry(pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)})).id;
+        for (let i=0;i<240;i++) {
+            const id=80000+i;
+            tables.artifact_splits.set(id,{id,attempt_id,version:"2.4.0",arch:i%2?"amd64":"armhf",name:"library-"+i,file:i+".deb",sha256:"a".repeat(64)});
+            tables.inventory.set(id,{id,split_id:id,path:"pool/library/"+i+".deb",served_sha256:"b".repeat(64)});
+        }
+        render();
+    })()`);
+    assert(await evaluate(tab,'!document.querySelector(".artifacts tbody tr")'));
+    await reveal(tab,".artifacts details");
+    assert(await evaluate(tab,'document.querySelectorAll(".artifacts tbody tr").length>=240'));
+    await evaluate(tab,'document.querySelectorAll(".artifacts details").forEach(d=>d.open=false);render()');
+    await click(tab,'.artifacts details[data-key="2.4.0 · amd64"] summary');
+    await waitFor(tab,'document.querySelector(".artifacts details[open] tr")');
+    assert(await evaluate(tab,'document.querySelectorAll(".artifacts details[open] tr").length===121 && document.querySelector(".artifacts").innerText.includes("pool/library/239.deb")'));
     await evaluate(tab,`(()=>{
         const repo=rowStore.tables.repositories.values().find(r=>r.name==="owner/e");
         repo.name="distribution-engineering/continuous-integration-for-embedded-platforms";
@@ -459,18 +565,45 @@ async function scaleChecks() {
     })()`);
     await route(tab,'#/repository/distribution-engineering%2Fcontinuous-integration-for-embedded-platforms');
     await click(tab,'#legend label');
+    await reveal(tab,'.comparison .distribution');
     for (const width of [320,390,600,601,760,761,768,900,901,1100,1440]) {
         await command('Emulation.setDeviceMetricsOverride',{width,height:760,deviceScaleFactor:1,mobile:false},tab.sid);
         await delay(80);
-        assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth && document.querySelectorAll(".matrix .cell").length===40 && document.querySelectorAll(".matrix th.group").length>=3'),'long target matrix at '+width);
+        assert(await evaluate(tab,'document.documentElement.scrollWidth<=innerWidth && document.querySelectorAll(".matrix .cell").length===40 && document.querySelectorAll(".comparison .distribution>summary").length>=2 && document.querySelectorAll(".matrix thead").length>=2'),'long target matrix at '+width);
     }
     await command('Emulation.setDeviceMetricsOverride',{width:390,height:820,deviceScaleFactor:1,mobile:false},tab.sid);
     await evaluate(tab,'window.scrollTo(0,0)');
     tab.width=390;
     await delay(80);
     await capture(tab,'long-matrix',true);
+    await evaluate(tab,`(()=>{
+        const p=pageHistory.publications.find(p=>p.plan.length), b=pageHistory.builds.find(b=>b.current);
+        p.status="active";
+        p.plan=Array.from({length:200},(_,i)=>{
+            const id=60000+i, group=Math.floor(i/40), version="1.0."+group, release=b.package+"/"+version;
+            const target="target-"+i, item_id=id, build={...b,item_id,target,release,version,id:release+"/"+target,
+                distribution:i%2 ? "Stable" : "Testing",platform:String(Math.floor(i/4)),architecture:"arch-"+i%4};
+            pageHistory.directory.set(id,{id,item_id,number:1,waves:[]});
+            pageHistory.items.set(item_id,build);
+            rowStore.tables.outputs.set(id,{id,artifact_attempt_id:id});
+            rowStore.tables.publication_retirements.set(id,{output_id:id,publication_id:p.id});
+            return {position:i,build,attempt_id:id};
+        });
+        route={page:"publication",parts:[String(p.id)]};
+        for (const id of ["content","relRows","history","dbody"]) { $(id).replaceChildren(); }
+        render();
+    })()`);
+    assert(await evaluate(tab,'document.querySelectorAll(".operation details").length===5 && !document.querySelector(".operation .cell")'));
+    await reveal(tab,'.operation details,.retired details');
+    assert(await evaluate(tab,'document.querySelectorAll(".operation .cell.planned").length===200'));
+    assert(await evaluate(tab,'document.querySelector(".retired summary").innerText.includes("200 planned retirements") && document.querySelectorAll(".retired details").length===5 && document.querySelectorAll(".retired tbody tr").length===200'));
+    await evaluate(tab,'document.querySelectorAll(".retired details").forEach(d=>d.open=false);render()');
+    await click(tab,'.retired>summary');
+    await click(tab,'.retired details summary');
+    await waitFor(tab,'document.querySelector(".retired tbody a")');
+    assert(await evaluate(tab,'document.querySelector(".retired tbody a").checkVisibility() && document.documentElement.scrollWidth<=innerWidth'));
     await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
-    report.syntheticScale={extraWaves:300,extraRepositories:60,tries:305,distributions:2,targets:40};
+    report.syntheticScale={artifacts:240,retirements:200,plannedBuilds:200,extraWaves:300,extraRepositories:60,tries:305,distributions:2,targets:40};
 }
 async function operatorChecks(tab) {
     const check=async(expression,message)=>assert(await evaluate(tab,expression),message+'\n'+await evaluate(tab,'document.querySelector("main").innerText.slice(0,900)'));
@@ -490,8 +623,13 @@ async function operatorChecks(tab) {
     };
     await route(tab,'#/');
     await check('$("hlText").textContent==="Needs attention" && $("hlRest").textContent.includes("running") && $("hlRest").querySelector("a")', 'simultaneous live activity, failure and current feed');
-    await check('document.querySelectorAll(".failure-group").length===1 && document.querySelectorAll(".consequence").length===2 && document.querySelectorAll("#attRows .pri").length===1 && !document.querySelector(".consequence .pri")','only the root of two blocked builds can be retried');
+    await check('!document.querySelector(".consequence") && document.querySelector(".failure-group summary").innerText.includes("2 blocked")',"consequence summary first");
+    await click(tab,'.failure-group summary');
+    await waitFor(tab,'document.querySelector(".consequence a")?.checkVisibility()');
+    await check('document.querySelectorAll(".failure-group").length===1 && document.querySelectorAll(".consequence").length===2 && document.querySelectorAll("#attRows .pri").length===1 && !document.querySelector(".consequence .pri") && !selectedFailures.size','only the root of two blocked builds can be retried, expansion selects nothing');
+    await check('document.querySelector(".consequence a").checkVisibility()',"inspect an individual blocked target");
     await check('$("attRows").compareDocumentPosition($("selection-tools")) & Node.DOCUMENT_POSITION_FOLLOWING && document.querySelector(".failure .pri").offsetTop<document.querySelector(".consequence").offsetTop', 'root retry precedes consequences and bulk acknowledgement');
+    await click(tab,'.failure-group summary');
     await check('$("attention").getBoundingClientRect().top<innerHeight && $("attention").offsetTop<$("activity").offsetTop && $("activity").offsetTop<$("lanes-section").offsetTop && $("lanes-section").offsetTop<$("content-section").offsetTop && $("content-section").offsetTop<$("history-section").offsetTop','operational order');
     await checkRows(tab,"actionable");
     await intercept("retry");
@@ -504,6 +642,10 @@ async function operatorChecks(tab) {
     await waitFor(tab,'$("toast").innerText.includes("fixture rejection") && document.querySelector(".failure .pri:enabled")');
     await click(tab,'#toast button');
     await check('!document.querySelector(".pipeline .unsupported") && $("capacity").textContent.includes("available") && $("hlRest").textContent.includes("5 of 9 published")','supported counts and available capacity');
+    await check('!$("history-section").open',"settled history is secondary even on desktop");
+    await click(tab,'#history-title');
+    await click(tab,'#history summary');
+    await waitFor(tab,'$("history").querySelector("tbody tr")?.checkVisibility()');
     await check('[...$("history").querySelectorAll("tbody tr")].some(row=>row.innerText.includes("1 failed") && row.innerText.includes("Settled")) && !$("history").innerText.includes("40 tries")',"settlement does not imply success and unsupported configurations are not build tries");
     await intercept('dispatch-paused');
     await click(tab,'#acts button');
@@ -520,12 +662,14 @@ async function operatorChecks(tab) {
     await resize(390);
     await capture(tab,'paused-failure-mobile');
     await checkRows(tab,"paused");
-    await check('$("running").innerText.includes("blocked") && $("running").innerText.includes("Awaiting runner") && !$("running").innerText.includes("executing")', 'blocked waves and writer wait are not executing');
+    await check('$("running").innerText.includes("blocked") && $("running").innerText.includes("Awaiting runner · publication") && !$("running").innerText.includes("executing")', 'blocked waves and writer wait are not executing');
     await check('document.querySelector("#attRows .pri").getBoundingClientRect().top<innerHeight','root intervention visible on mobile');
     await click(tab,'#acts button');
     await waitFor(tab,'!snapshot.paused && $("toast").innerText.includes("accepted")');
     await click(tab,'#toast button');
     await click(tab,'.failure-group>label input');
+    await click(tab,'.selection summary');
+    await check('!document.querySelector(".consequence") && document.querySelectorAll(".selection a").length===3 && [...document.querySelectorAll(".selection a")].every(a=>a.checkVisibility() && a.innerText.includes("state №"))',"review selected states even when blocked targets are collapsed");
     await click(tab,'#selection-tools [data-key="acknowledge"] button');
     await waitFor(tab,'$("attention").hidden && $("toast").innerText.includes("3 acknowledged")');
     await click(tab,'#toast button');
@@ -545,13 +689,15 @@ async function operatorChecks(tab) {
     await check('$("hlRest").innerText.includes("No supported targets") && !$("hl").classList.contains("ok") && !$("hl").classList.contains("act") && !$("unsupported").hidden','unsupported only');
     await capture(tab,'unsupported');
     await route(tab,'#/release/e/1.0.0');
-    await check('$("hlRest").innerText.includes("1 of 1 published") && !document.querySelector("#content .unsupported") && $("unsupported").querySelectorAll("tbody tr").length===39 && !$("unsupported").open','unsupported disclosure');
+    await check('$("hlRest").innerText.includes("1 of 1 published") && !document.querySelector("#content .unsupported") && !$("unsupported").querySelector(".cell") && !$("unsupported").open','unsupported disclosure');
     await check('!$("history-section").open && $("history-title").innerText.includes("(")','compact mobile history with a count');
     await click(tab,'#unsupported summary');
-    await check('document.querySelector("#unsupported td").dataset.label==="Target" && getComputedStyle(document.querySelector("#unsupported td"),"::before").content.includes("Target")','mobile row labels');
+    await waitFor(tab,'$("unsupported").querySelectorAll(".cell.unsupported").length===39');
+    await check('document.querySelector("#unsupported th").checkVisibility() && [...$("unsupported").querySelectorAll(".cell")].every(a=>a.ariaLabel.includes("Unsupported") && a.hash.startsWith("#/build/"))','mobile row labels');
     await route(tab,'#/repository/owner%2Fa');
     await evaluate(tab,'$("admit-tag").value="v6.2.1"; $("admit-tag").dispatchEvent(new Event("input"))');
     await route(tab,'#/repository/owner%2Fe');
+    await reveal(tab,'.comparison .distribution');
     await check('!$("admit-tag").value && document.querySelector("#acts button").disabled && $("legend").offsetTop<$("content").offsetTop','repository-specific tag and legend');
     for (const width of [320,360,390,560,600,601,760,761,768,890,900,901,1024,1440]) {
         await resize(width);
@@ -560,11 +706,11 @@ async function operatorChecks(tab) {
     }
     await route(tab,'#/build/'+buildId+'/try/3');
     await check('$("hlRest").innerText.includes("Current build · Published") && $("content").innerText.includes("Historical try 3") && document.querySelector(".try-result .failed").innerText==="Failed" && !document.querySelector("#acts button")','selected failure separate from current success');
-    await check('getComputedStyle(document.querySelector(".try-result .failed")).color==="rgb(189, 38, 49)"','failed try color');
+    await check('getComputedStyle(document.querySelector(".try-result .failed")).color==="rgb(93, 102, 112)"','historical failure uses neutral ink');
     await check(`(()=>{
         const attempt=pageHistory.attempts.get(selectedTry(pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)})).id);
         const seconds=[attempt.claimed_at-attempt.dispatched_at,attempt.completed_at-attempt.claimed_at];
-        return JSON.stringify(seconds.filter(s=>s>0))===JSON.stringify([...document.querySelectorAll(".phase i")].map(e=>Number(e.style.flexGrow))) &&
+        return JSON.stringify(seconds.filter(s=>s>0))===JSON.stringify([...document.querySelectorAll(".try-phase .phase i")].map(e=>Number(e.style.flexGrow))) &&
             document.querySelector(".try-phase").hidden===seconds.every(s=>s===0);
     })()`,"only positive recorded intervals have proportional width");
     await capture(tab,'historical-try');
@@ -574,7 +720,10 @@ async function operatorChecks(tab) {
     await waitFor(tab,'route.parts[4]==="5" && !loading');
     await check('document.querySelector(".try-result .built") && document.querySelector(".try-result").innerText.includes("Available now") && document.querySelector(".try-result").offsetTop<document.querySelector(".try-phase").offsetTop', 'execution, publication and current availability before timing');
     await click(tab,'.package-files button');
-    await waitFor(tab,'$("dd").open && document.querySelector(".artifacts tbody tr")');
+    await waitFor(tab,'$("dd").open && document.querySelector(".artifacts summary")');
+    await click(tab,'.artifacts summary');
+    await waitFor(tab,'document.querySelector(".artifacts tbody tr")?.checkVisibility()');
+    await reveal(tab,'.frozen-inputs details');
     await check('$("dd").getBoundingClientRect().top<innerHeight && document.querySelector(".frozen-inputs a").hash.includes("/try/")','packages and frozen producer links');
     await resize(1440);
     await route(tab,'#/wave/'+waveId);
@@ -634,7 +783,11 @@ async function operatorChecks(tab) {
     report.boundaries={instants:instants.length,minuteAndNextSecond:instants.includes(minute) && instants.includes(minute+1),tries:bounds.phases.length,retries:bounds.retries.length};
     assert(report.boundaries.minuteAndNextSecond);
     await route(tab,'#/publication/'+publicationId);
-    await check('$("content-title").innerText==="Planned builds" && $("content").innerText.includes("Planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
+    await check('!$("history-section").open',"publication history starts closed");
+    await click(tab,'#history-title');
+    await click(tab,'#history summary');
+    await waitFor(tab,'$("history").querySelector("tbody tr")?.checkVisibility()');
+    await check('$("content-title").innerText==="Planned builds" && $("content").innerText.toLowerCase().includes("planned") && $("hlRest").innerText.includes("Current publication")','publication plan separate from availability');
     await check(`(()=>{
         const rows=[...$("history").querySelectorAll("tbody tr")];
         const times=rows.map(r=>r.lastChild.querySelector("[title]").title);
@@ -643,8 +796,9 @@ async function operatorChecks(tab) {
     })()`,'publication and restore interleaving');
     const available=await evaluate(tab,'$("hlRest").querySelector("a").hash');
     await route(tab,available);
-    await check('$("hlRest").innerText.includes("Currently available") && $("content-title").textContent==="Publication results" && $("content").querySelector(".published") && !$("content").innerText.includes("Planned")','successfully served contents of the restored publication');
-    await check('$("content").querySelector("caption").textContent.includes("Current feed") && $("hlRest").textContent.includes("restored by wave")', 'operation and restored whole feed have different scope');
+    await reveal(tab,'.operation details');
+    await check('$("hlRest").innerText.includes("Currently available") && $("content-title").textContent==="Publication results" && $("content").querySelector(".published") && !$("content").innerText.toLowerCase().includes("planned")','successfully served contents of the restored publication');
+    await check('$("content").querySelector(".operation h3").textContent.includes("Current feed") && $("hlRest").textContent.includes("restored by wave")', 'operation and restored whole feed have different scope');
     await capture(tab,'current-publication');
     await route(tab,'#/publication/'+publicationId);
     await click(tab,'#restore summary');
@@ -680,6 +834,10 @@ async function operatorChecks(tab) {
     await waitFor(tab,'$("toast").innerText.includes("Outcome unknown")');
     await capture(tab,'restore-unknown',true);
     await click(tab,'#toast button');
+    await click(tab,"#help");
+    await click(tab,"#g-publication [data-to=g-availability]");
+    const reader='[$("guide").matches(":popover-open"),$("reading").ariaLabel,$("reading").scrollTop,document.activeElement.id]';
+    const place=await evaluate(tab,reader);
     await command('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'document.querySelector(".live.stale") && $("connection").innerText.includes("Stale")');
@@ -691,6 +849,8 @@ async function operatorChecks(tab) {
     await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'$("connection").innerText==="Live" && !document.querySelector(".live.stale")');
+    assert.deepEqual(await evaluate(tab,reader),place);
+    await click(tab,"#close-guide");
     report.operatorChecks=['restore confirmed target across re-render and unknown outcome','wave dispatch, claim, execution, writer completion, settlement and retry boundaries','attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
 }
 // The reviewed schema-25 dump has four waves. Check the exact handoffs and current classifications.
@@ -712,12 +872,15 @@ async function retainedChecks(tab) {
     })`);
     await check('[...document.querySelectorAll(".repository-summary")].some(row=>row.innerText.includes("superseded") && row.innerText.includes("blocked"))');
     await route(tab,'#/repository/SNodeC%2FAISuite');
+    await reveal(tab,'.comparison .distribution');
     await check('$("hlRest").innerText.includes("superseded") && $("attention").hidden && $("hl").matches(".ok") && document.querySelectorAll(".matrix .superseded").length===3 && document.querySelectorAll(\'.matrix .superseded[aria-label*="acknowledged"]\').length===2');
     await route(tab,'#/release/aisuite/1.1.0');
-    await check('$("content").innerText.includes("Blocked") && $("content").innerText.includes("Superseded by aisuite/2.0.0/debian-sid-riscv64")');
+    await check('!document.querySelector("#content .cell.blocked") && $("content").innerText.includes("superseded")');
+    await click(tab,'#content details[data-key=Debian] summary');
+    await waitFor(tab,'document.querySelector("#content .cell.blocked")?.checkVisibility()');
+    await check('document.querySelector("#content .blocked").ariaLabel.includes("Blocked") && $("content").innerText.includes("Superseded by aisuite/2.0.0/debian-sid-riscv64")');
     await checkRows(tab,"blocked release");
-    await click(tab,'td:has(.blocked) .more');
-    await check('document.querySelector("td:has(.blocked) .line").scrollWidth<=document.querySelector("td:has(.blocked) .line").clientWidth');
+    await check('document.querySelector(".replaced a").checkVisibility() && document.querySelector(".replaced a").getBoundingClientRect().right<=innerWidth');
     await capture(tab,'blocked-replacement',true);
     await route(tab,'#/build/aisuite/1.0.0/debian-sid-amd64');
     await check('$("content").innerText.includes("Acknowledged") && $("hlRest").innerText.includes("Failed") && $("acts").innerText.includes("Retry") && !$("acts").innerText.includes("Acknowledge")');
@@ -726,6 +889,11 @@ async function retainedChecks(tab) {
     await capture(tab,'acknowledged-replacement',true);
     await route(tab,'#/wave/1');
     await check('$("hlRest").innerText.includes("Settled · final target states") && $("hlRest").innerText.includes("170 of 173 published") && $("hlRest").innerText.includes("3 failed tries")');
+    await reveal(tab,'.cause-tree details');
+    await check('[...document.querySelectorAll(".cell.failed")].every(c=>c.innerText==="×" && getComputedStyle(c).backgroundColor==="rgb(93, 102, 112)" && c.matches(".past,.superseded"))');
+    await check('document.querySelectorAll(".cell.failed.past").length===2 && document.querySelectorAll(".cell.failed.superseded").length===2');
+    await evaluate(tab,'document.querySelector(".cell.failed.past").scrollIntoView({block:"center"})');
+    await capture(tab,"past-failures",true);
     report.retained.failedCells=await evaluate(tab,'[...document.querySelectorAll(".cause-tree .cell.failed")].map(c=>+c.dataset.attempt)');
     assert.equal(report.retained.failedCells.filter(id=>id===1783).length,2,"both references to the shared failed try");
     await check('[...new Set([...document.querySelectorAll(".cause-tree .cell.failed")].map(c=>+c.dataset.attempt))].sort().join(",")==="1755,1783,1817" && !document.querySelector("#lanes .lane")');
@@ -734,9 +902,14 @@ async function retainedChecks(tab) {
         counts:Object.fromEntries([...$("kpi").children].map(n=>[n.dataset.measure,+n.lastChild.innerText]))
     })`;
     const steps=[];
+    await click(tab,".cause-tree>li>details>summary");
+    await check('![...document.querySelectorAll(".cause-tree ul .node,.cause-tree .cell")].some(n=>n.checkVisibility())');
+    await click(tab,".cause-tree>li>details>summary");
+    await waitFor(tab,'document.querySelector(".cause-tree>li>details .cell")?.checkVisibility()');
     for (const [control,t,n] of [["back",1797003558,2],["back",1797003556,1],["back",null,0],["fwd",1797003556,1],["fwd",1797003558,2]]) {
         await click(tab,"#"+control);
         const point=await evaluate(tab,handoff);
+        await check('document.querySelector(".cause-tree>li>details").open && document.querySelector(".cause-tree .published.cell").checkVisibility()');
         await checkRows(tab,"recorded transition");
         await check('!document.querySelector(".cells .superseded") && !$("hlRest").textContent.includes("superseded")');
         assert(point.playback && (t ? point.instant===t : point.instant<1797003556),JSON.stringify(point));
@@ -764,11 +937,24 @@ let routes;
 const makeRoutes=()=>[['overview','#/'],['repository','#/repository/'+encodeURIComponent(repository)],['release','#/release/'+pkg+'/'+version],['build','#/build/'+buildId],['wave','#/wave/'+waveId],['publication','#/publication/'+publicationId]];
 try {
     await mkdir(screenshots,{recursive:true});
-    if (mode==='reference') {
+    if (benchmark) {
+        const tab=await open("#/",390,true);
+        repository=await evaluate(tab,'pageHistory.builds.find(b=>b.package==="core-ci").repo');
+        const {compare}=await import("./compare.mjs");
+        await compare({tab,command,evaluate,route,capture,click,checkRows,routes:makeRoutes(),screenshots,benchmark});
+        if (report.rowMeasurements) { await writeFile(join(screenshots,"geometry.json"),JSON.stringify(report.rowMeasurements,null,2)+"\n"); }
+        assert.deepEqual(report.errors,[]);
+    } else if (mode==='reference') {
         report.appearance=[];
         for (const width of [390,768,1440]) {
             for (const [page,hash] of [['overview','#overview'],['repository','#repo-codexui'],['release','#release-codexui-0-6-0'],['build','#build-codexui-0-6-0-debian-forky-armhf'],['wave','#wave-6'],['publication','#pub-288']]) {
                 const tab=await open(hash,width); report.appearance.push({page,width,values:await appearance(tab)});
+                await click(tab,"#help");
+                assert.equal(await evaluate(tab,'document.querySelector("#reader:popover-open #chapter").innerText.toLowerCase()'),page);
+                assert.deepEqual(await evaluate(tab,'[location.hash,scrollY,document.querySelectorAll(".top button").length]'),[hash,0,1]);
+                await capture(tab,"preview-"+page+"-"+width,true);
+                await click(tab,"#reader button");
+                assert(!(await evaluate(tab,'document.querySelector("#reader").checkVisibility()')));
                 const {cssContentSize:{height}}=await command('Page.getLayoutMetrics',{},tab.sid);
                 await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false},tab.sid);
                 const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
@@ -816,6 +1002,7 @@ try {
         assert.deepEqual(await evaluate(controller,'[...document.querySelector("main").children].map(n=>n.id || n.className)'),order);
         assert(await evaluate(controller,'$("content-section").contains($("timeline")) && !$("dd").open'),'playback outside content or Details expanded on navigation');
         if (page==='wave' && mode!=="measure") {
+            await reveal(controller,".cause-tree details");
             assert(await evaluate(controller,`(()=>{
                 let checked=0, valid=true;
                 for (const t of snapshot.tries.filter(t=>t.waves.includes(${JSON.stringify(Number(waveId))}) && t.kind==="build")) {
@@ -833,15 +1020,22 @@ try {
     }
     if (mode!=="measure") {
         await route(controller,'#/build/'+buildId+'/try/4');
+        await reveal(controller,'.frozen-inputs details');
         assert.equal(await evaluate(controller,'document.querySelectorAll(".frozen-inputs a").length'),4,'historical retry lost frozen inputs from its originating piece');
         report.historicalRetry={try:4,frozenInputs:4};
-        await click(controller,'[role="tab"]');
+        await click(controller,"#help");
+        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'));
+        await evaluate(controller,'document.querySelector(".try-tabs select").focus()');
+        for (const type of ["keyDown","keyUp"]) { await command("Input.dispatchKeyEvent",{type,key:"Home",windowsVirtualKeyCode:36},controller.sid); }
         await waitFor(controller,'route.parts[4]==="1" && !loading');
+        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'),"changing only the Try must leave the reader alone");
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await waitFor(controller,'route.parts[4]==="2" && !loading');
-        assert(await evaluate(controller,`document.querySelector('[role="tab"][aria-selected="true"]').textContent.startsWith("Try 2")`));
-        report.tryTabs='Native click and ArrowRight name and select the corresponding try';
+        assert(await evaluate(controller,`document.querySelector('.try-tabs select').selectedOptions[0].textContent.startsWith("Try 2")`));
+        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'));
+        await click(controller,"#close-guide");
+        report.tryTabs='Native Home and ArrowRight name and select the corresponding try';
     }
     if (mode!=="measure") { await trackCheck(controller); await eventNavigation(); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
     const cached=await open('#/wave/'+waveId,1440);
@@ -854,8 +1048,20 @@ try {
     const beforeInspection=await evaluate(cached,view), versionAtStart=await evaluate(cached,'snapshot.version');
     assert(beforeInspection[2]);
     if (mode==="measure") {
+        const {guideChecks}=await import("./guide.mjs");
+        const {collections}=await import("./collections.mjs");
+        const close=async tab=>{
+            await command("Target.closeTarget",{targetId:tab.targetId}); tabs.delete(tab.sid);
+        };
+        await reveal(controller,'#history details');
         assert(await evaluate(controller,'snapshot.publication_ids.length>200 && $("history").querySelectorAll("tr").length>=snapshot.publication_ids.length && !$("history").textContent.includes("Open to view")'));
         report.retained=await evaluate(controller,'({repositories:pageHistory.repositories.length,versions:pageHistory.releases.length,targets:pageHistory.targets.length,items:pageHistory.items.size,attempts:snapshot.tries.length,waves:pageHistory.waves.length,publications:snapshot.publication_ids.length})');
+        // Read live classifications before the deliberately held registry request expires.
+        await retainedChecks(controller);
+        [report.guide]=await Promise.all([
+            guideChecks({open,command,click,evaluate,route,waitFor,capture,routes,close}),
+            collections({open,route,evaluate,command,capture,screenshots,routes,close})
+        ]);
         for (const width of [390,768,1440]) {
             controller.width=width;
             await command('Emulation.setDeviceMetricsOverride',{width,height:840,deviceScaleFactor:1,mobile:false},controller.sid);
@@ -868,29 +1074,28 @@ try {
                 if (page==="overview") {
                     const boxes='[...document.querySelectorAll(".repository-summary")].map(r=>[r.offsetHeight,...[...r.children].map(c=>c.offsetLeft)])';
                     const before=await evaluate(controller,boxes);
-                    await click(controller,'.repository-summary button');
+                    await click(controller,'.repository-summary');
                     await checkRows(controller,"expanded");
                     assert.deepEqual(await evaluate(controller,boxes),before);
                     await capture(controller,"expanded-"+width,true);
-                    await click(controller,'.repository-summary button');
+                    await click(controller,'.repository-summary');
                     assert.deepEqual(await evaluate(controller,boxes),before);
                     if (width===1440) {
-                        await evaluate(controller,'document.querySelectorAll(".repository-summary>button").forEach(b=>b.click())');
+                        await evaluate(controller,'document.querySelectorAll(".repository-summary").forEach(b=>b.click())');
                         for (const w of [320,375,600,601,760,761,768,900,901,1100,1440]) {
                             await command('Emulation.setDeviceMetricsOverride',{width:w,height:840,deviceScaleFactor:1,mobile:false},controller.sid);
                             await delay(80);
                             await checkRows(controller,"all versions");
                         }
-                        await evaluate(controller,'document.querySelectorAll(".repository-summary>button").forEach(b=>b.click())');
+                        await evaluate(controller,'document.querySelectorAll(".repository-summary").forEach(b=>b.click())');
                     }
                 }
             }
         }
-        await retainedChecks(controller);
         const retirement=await evaluate(controller,'pageHistory.publications.find(p=>p.status==="active" && !p.plan.length)?.id');
         if (retirement) {
             await route(controller,'#/publication/'+retirement);
-            assert(await evaluate(controller,'document.querySelector("#content caption").innerText.includes("planned retirement")'));
+            assert(await evaluate(controller,'document.querySelector("#content .retired summary").innerText.includes("planned retirement")'));
             report.localRetirementPlan=retirement;
         }
         report.matrixClicks=[];
@@ -898,14 +1103,15 @@ try {
             await command('Emulation.setDeviceMetricsOverride',{width,height:700,deviceScaleFactor:1,mobile:false},controller.sid);
             await route(controller,'#/repository/'+encodeURIComponent(repository));
             assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'),'production repository matrix overflows '+width);
-            await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+            await matrixClick(controller);
             await route(controller,'#/');
-            if (await evaluate(controller,'document.querySelector(".repository-summary button").getAttribute("aria-expanded")==="true"')) { await click(controller,'.repository-summary button'); }
-            await click(controller,'.repository-summary button');
+            if (await evaluate(controller,'document.querySelector(".repository").open')) { await click(controller,'.repository-summary'); }
+            await click(controller,'.repository-summary');
+            await waitFor(controller,'document.querySelector(".version-summary")');
             assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>0 && !document.querySelector("#content .cell")'));
             await click(controller,'.repository-summary a'); await waitFor(controller,'route.page==="repository" && !loading');
             assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'),'expanded production repository matrix overflows '+width);
-            await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+            await matrixClick(controller);
             assert(await evaluate(controller,'document.documentElement.scrollWidth<=document.documentElement.clientWidth'));
             report.matrixClicks.push({width,afterLoad:true,afterExpansion:true});
         }
@@ -922,17 +1128,18 @@ try {
     } else {
     routes=makeRoutes().map(([page,hash])=>[page,page==='wave' ? '#/wave/'+(liveWaveId || waveId) : hash]);
     await route(controller,'#/repository/owner%2Fa');
-    await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
-    await route(controller,'#/'); await click(controller,'.repository-summary button');
+    await matrixClick(controller);
+    await route(controller,'#/'); await click(controller,'.repository-summary');
+    await waitFor(controller,'document.querySelector(".version-summary")');
     assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>=2'));
     assert.equal(await evaluate(controller,'document.querySelectorAll("#content .cell").length'),0);
     assert((await evaluate(controller,'document.querySelector(".version-summary .pipeline").title')).includes('39 unsupported'));
     await click(controller,'.repository-summary a'); await waitFor(controller,'route.page==="repository" && !loading');
-    await click(controller,'#content .cell'); await waitFor(controller,'route.page==="build" && !loading');
+    await matrixClick(controller);
     for (const width of [390,768,1440]) {
         for (const [page,hash] of routes) {
             const tab=await open(hash,width,true); tab.page=page;
-            if (page==='overview') { await click(tab,'.repository-summary button'); }
+            if (page==='overview') { await click(tab,'.repository-summary'); }
             if (page==='wave') { await route(tab,'#/wave/'+waveId); }
             assert(await evaluate(tab,'[...document.querySelectorAll(".lane")].every(row=>[row.children[1],row.lastChild].every(e=>e.getBoundingClientRect().height<=parseFloat(getComputedStyle(e).lineHeight)))'),'runner lane identity or duration wraps at '+width);
             report.appearance.push({page,width,values:await appearance(tab)});
@@ -940,10 +1147,16 @@ try {
             const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
             await writeFile(join(screenshots,`${page}-${width}.png`),Buffer.from(data,'base64'));
             if (page==='wave') { await route(tab,hash); }
-            if (width===390 && await evaluate(tab,'!$("history-section").hidden')) {
+            if (await evaluate(tab,'!$("history-section").hidden')) {
                 assert(await evaluate(tab,'!$("history-section").open'));
                 await click(tab,'#history-title');
-                assert(await evaluate(tab,'$("history-section").open'));
+                assert(await evaluate(tab,'$("history-section").open && !$("history").querySelector("tbody tr")'));
+                await click(tab,'#history summary');
+                await waitFor(tab,'$("history").querySelector("tbody tr")?.checkVisibility()');
+            }
+            if (page==="build") {
+                await click(tab,'.frozen-inputs summary');
+                await waitFor(tab,'document.querySelector(".frozen-inputs a")?.checkVisibility()');
             }
             await evaluate(tab,'$("dd").open=true');
             if (page==='overview') { await waitFor(tab,'modeHistoryLoaded'); }
@@ -959,11 +1172,16 @@ try {
             await evaluate(tab,'window.__anchor=[...document.querySelectorAll("#history a,.frozen-inputs a,#dd summary")].find(a=>a.getClientRects().length); __anchor.scrollIntoView({block:"center"}); __anchor.focus();');
             const point=await evaluate(tab,'(()=>{const r=__anchor.getClientRects()[0]; window.__pointerRow=__anchor.closest("[data-key]") || __anchor; return {x:r.x+r.width/2,y:r.y+r.height/2,top:__anchor.getBoundingClientRect().top,rowTop:__pointerRow.getBoundingClientRect().top};})()');
             await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y},tab.sid);
-            assert(await evaluate(tab,`__pointerRow.contains(document.elementFromPoint(${point.x},${point.y}))`),'initial pointer must hit the chosen row');
+            assert(await evaluate(tab,`__pointerRow.contains(document.elementFromPoint(${point.x},${point.y}))`),page+" "+width+" initial pointer "+JSON.stringify(point)+" "+await evaluate(tab,'__anchor.outerHTML.slice(0,200)'));
             tab.anchor=point; tab.maxShift=0; tab.samples=0; tab.focusKept=true; tab.pointerKept=true; tab.grew=0; tab.shrank=0;
             tab.flow=await evaluate(tab,'__anchor.getBoundingClientRect().top+scrollY-(parseFloat(document.body.style.translate.split(" ")[1]) || 0)');
         }
     }
+    await click(cached,"#help");
+    await click(cached,"#g-wave [data-to=g-causes]");
+    const readerState='[$("guide").matches(":popover-open"),$("g-causes").checkVisibility(),$("reading").scrollTop,document.activeElement.id,scrollY]';
+    const atStart=await evaluate(cached,readerState);
+    assert(atStart[0] && atStart[1] && atStart[3]==="reading");
     // Real GitHubSim reports and authenticated owner actions make the sections grow and shrink.
     const end=Date.now()+60000;
     let cycle=0, writerRetries=0;
@@ -1025,6 +1243,8 @@ try {
     report.historyDuringLive={from:versionAtStart,to:await evaluate(cached,'snapshot.version')};
     assert(report.historyDuringLive.to>versionAtStart);
     assert.deepEqual(await evaluate(cached,view),beforeInspection);
+    assert.deepEqual(await evaluate(cached,readerState),atStart);
+    report.guideDuringLive={sameChapter:true,sameFocus:true,sameScroll:true};
     report.cycles=cycle;
     report.writerRetries=writerRetries;
     console.log("Accepted writer retries",writerRetries);

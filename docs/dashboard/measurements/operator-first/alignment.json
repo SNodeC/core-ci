@@ -1,0 +1,33 @@
+{
+  "measurements": 143,
+  "maxDeviationPx": {
+    "coverage disclosure": 0,
+    "coverage label": 0,
+    "coverage counter": 0,
+    "coverage left": 0,
+    "coverage right": 0,
+    "coverage width": 0,
+    "coverage centers": 0.0078125,
+    "runner disclosure": 0,
+    "runner label": 0,
+    "runner counter": 0,
+    "runner centers": 0,
+    "table left": 0,
+    "table right": 0,
+    "section disclosure": 0,
+    "section label": 0,
+    "section counter": 0,
+    "section centers": 0.0078125,
+    "cause disclosure": 0,
+    "cause label": 0,
+    "cause counter": 0,
+    "cause centers": 0.0078125,
+    "branches disclosure": 0,
+    "branches label": 0,
+    "branches counter": 0,
+    "branches centers": 0.0078125,
+    "runner left": 0,
+    "runner right": 0,
+    "runner width": 0
+  }
+}

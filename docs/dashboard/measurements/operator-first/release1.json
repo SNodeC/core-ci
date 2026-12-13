@@ -1,0 +1,1773 @@
+{
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 4404
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "cache": [
+    {
+      "bytes": 0,
+      "decodedBytes": 33796,
+      "cached": true,
+      "encoding": "gzip",
+      "finished": true
+    }
+  ],
+  "layout": [
+    {
+      "page": "overview",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 19
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 19
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 20
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 25,
+      "shrank": 36
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 22,
+      "shrank": 22
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 19
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 19
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 25,
+      "shrank": 24
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 32,
+      "shrank": 29
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 22,
+      "shrank": 22
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 19
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 19
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 18,
+      "shrank": 12
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 25,
+      "shrank": 36
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 22,
+      "shrank": 22
+    }
+  ],
+  "errors": [],
+  "scrollPrecision": {
+    "requested": 100.25,
+    "scrollTo": 100,
+    "scrollBy": 100,
+    "element": 100
+  },
+  "firstLoad": {
+    "rawFrameBytes": 187524,
+    "gzipFrameBytes": 13997,
+    "rawSnapshotBytes": 187459,
+    "gzipSnapshotBytes": 13965,
+    "compressedSnapshotBytes": 0,
+    "encoding": "gzip",
+    "allResources": {
+      "decodedBodyBytes": 383925,
+      "transferredBytes": 197509
+    }
+  },
+  "historicalRetry": {
+    "try": 4,
+    "frozenInputs": 4
+  },
+  "tryTabs": "Native Home and ArrowRight name and select the corresponding try",
+  "playback": "Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds",
+  "eventSteps": {
+    "liveBoundary": true,
+    "distinct": 25,
+    "buttonAndKeyVisits": 100,
+    "betweenClaimAndCompletion": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "scope": "one wave"
+  },
+  "rowMeasurements": [
+    {
+      "page": "actionable",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        },
+        ".failure": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0.0078125,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "submitting retry",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        },
+        ".failure": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0.0078125,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "paused",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        },
+        ".failure": {
+          "count": 1,
+          "heights": [
+            92
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "acknowledged",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "Waiting for a GitHub runner",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "cause disclosure": 0,
+        "cause label": 0,
+        "cause counter": 0,
+        "cause centers": 0,
+        "branches disclosure": 0,
+        "branches label": 0,
+        "branches counter": 0,
+        "branches centers": 0.0078125,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "Building",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "cause disclosure": 0,
+        "cause label": 0,
+        "cause counter": 0,
+        "cause centers": 0,
+        "branches disclosure": 0,
+        "branches label": 0,
+        "branches counter": 0,
+        "branches centers": 0.0078125,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "scale",
+      "width": 320,
+      "rows": {
+        ".repository-summary": {
+          "count": 69,
+          "heights": [
+            88
+          ]
+        },
+        ".failure": {
+          "count": 1,
+          "heights": [
+            92
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 313,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 69,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "overview",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 2,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 11,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0.0078125,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "rows": {
+        ".version-summary": {
+          "count": 1,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 7,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 3,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0.0078125,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 6,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0.0078125,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "try-content": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            101
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 1,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0.0078125,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "rows": {
+        ".node": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 5,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0.0078125,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "cause disclosure": 0,
+        "cause label": 0,
+        "cause counter": 0,
+        "cause centers": 0,
+        "branches disclosure": 0,
+        "branches label": 0,
+        "branches counter": 0,
+        "branches centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 14,
+          "heights": [
+            153.171875
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 1,
+          "heights": [
+            88
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0.0078125,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            44
+          ]
+        },
+        ".version-summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 11,
+          "heights": [
+            44
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "rows": {
+        ".version-summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "try-content": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "rows": {
+        ".node": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 5,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "cause disclosure": 0,
+        "cause label": 0,
+        "cause counter": 0,
+        "cause centers": 0,
+        "branches disclosure": 0,
+        "branches label": 0,
+        "branches counter": 0,
+        "branches centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 14,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        "coverage": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        },
+        ".version-summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 11,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "rows": {
+        ".version-summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 7,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "try-content": {
+          "count": 7,
+          "heights": [
+            22.84375
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 5,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "runner disclosure": 0,
+        "runner label": 0,
+        "runner counter": 0,
+        "runner centers": 0,
+        "cause disclosure": 0,
+        "cause label": 0,
+        "cause counter": 0,
+        "cause centers": 0.0078125,
+        "branches disclosure": 0,
+        "branches label": 0,
+        "branches counter": 0,
+        "branches centers": 0.0078125,
+        "table left": 0,
+        "table right": 0
+      }
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 14,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            22.84375
+          ]
+        },
+        "coverage": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        }
+      },
+      "metrics": {
+        "coverage disclosure": 0,
+        "coverage label": 0,
+        "coverage counter": 0,
+        "coverage left": 0,
+        "coverage right": 0,
+        "coverage width": 0,
+        "coverage centers": 0,
+        "section disclosure": 0,
+        "section label": 0,
+        "section counter": 0,
+        "section centers": 0,
+        "table left": 0,
+        "table right": 0
+      }
+    }
+  ],
+  "boundaries": {
+    "instants": 42,
+    "minuteAndNextSecond": true,
+    "tries": 10,
+    "retries": 2
+  },
+  "operatorChecks": [
+    "restore confirmed target across re-render and unknown outcome",
+    "wave dispatch, claim, execution, writer completion, settlement and retry boundaries",
+    "attention and two blocked consequences",
+    "independent pause and active waves",
+    "supported denominators and zero supported",
+    "action accepted once during double click",
+    "acknowledgement retained failure",
+    "tag isolation",
+    "matrix and parent touch navigation",
+    "try outcome, color, frozen links and package focus",
+    "runner wait, claim, execution, completion and hidden future nodes",
+    "failure and acknowledgement excluded from earlier playback",
+    "plan, restored feed and interleaved restores",
+    "confirmation, cancellation and simulated 409",
+    "offline freeze and stream recovery",
+    "live publication failure, native retry and acceptance"
+  ],
+  "emulatedTouch": [
+    "matrix filter",
+    "version order",
+    "cell",
+    "parent",
+    "overview",
+    "expansion",
+    "wave controls"
+  ],
+  "syntheticScale": {
+    "artifacts": 240,
+    "retirements": 200,
+    "plannedBuilds": 200,
+    "extraWaves": 300,
+    "extraRepositories": 60,
+    "tries": 305,
+    "distributions": 2,
+    "targets": 40
+  },
+  "liveNetworkFailures": [],
+  "failedWriter": true,
+  "historyDuringLive": {
+    "from": 272,
+    "to": 685
+  },
+  "guideDuringLive": {
+    "sameChapter": true,
+    "sameFocus": true,
+    "sameScroll": true
+  },
+  "cycles": 20,
+  "writerRetries": 22,
+  "liveStreams": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ]
+}

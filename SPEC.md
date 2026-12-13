@@ -292,6 +292,62 @@ attempts that produced its triggering outputs, never to the publication that mad
 them available. A publication attempt belongs to the waves of its cause: the builds
 it publishes for the first time, or the restore that made it republish. Republishing
 a build never adds rows to that build's settled wave.
+Owner amendment (13 December 2026, grouped dashboard collections): Complete access
+supersedes complete default rendering wherever earlier amendments required every row
+to be shown. At every level show the summary, operational exceptions and meaningful
+groups first. Disclose individual records on demand without limits. Use flat rows
+for independent active jobs or direct comparison only. Keep shared context only
+where it applies to the whole group. Keep comparable summary rows equally compact
+and aligned. Sections grow and shrink freely. Live changes and playback preserve
+explicit disclosure choices, viewport, pointer and focus. A new actionable problem
+remains visible and directly reachable even when its group is closed.
+Overview keeps expandable repository summaries, active waves and occupied lanes.
+Repository compares versions by grouped target columns. Release leads with
+outstanding work and distribution matrices of releases by architecture. Distinguish
+absent combinations from unsupported targets. Build leads with the selected try,
+then grouped timing, frozen producers and package details. Wave retains the actual
+causal paths, shared work and publication intermediates at the selected instant,
+summarizing completed branches and target groups. Publication groups its own plans,
+results and retirements separately from feed availability. Group relations by
+identity and blocked consequences under their causes. Show the exact selection
+before bulk acknowledgement. Keep settled history closed initially at every width.
+All target, try, wave, publication and recorded detail identities remain accessible.
+Owner amendment (13 December 2026, integrated guide): One discreet Help control
+in the shared header opens one modeless, locally bundled guide at the current
+page's chapter. The complete guide is internally hyperlinked and includes
+interactive explanations of core-ci concepts and operations. Keep teaching
+material inside the guide. Its navigation and scroll are independent of the
+dashboard. It never blocks dashboard interaction, live updates or playback.
+A change of dashboard page, entity or Try closes it. Moving within the same
+Wave's timeline does not. Illustrations never act on or change real data.
+Owner amendment (dashboard-wide, operator perspective first)
+Start with the user's purpose, questions and next decision. Show the facts needed
+to act or investigate first, at the level of detail the user expects. Group by
+meaning and keep individual records accessible. Judge compactness, consistency
+and interaction by how well they help new and experienced operators monitor,
+learn, troubleshoot and reconstruct events. Measurements support that judgement.
+Preserve correctness, security, architecture and the approved source ceiling.
+
+This replaces the rule that dashboard navigation closes Help.
+One discreet application-wide Help control in the shared header opens the integrated
+modeless User Guide at the chapter corresponding to the current dashboard page.
+Once opened, the guide remains open and retains its content, reading position,
+internal history and window geometry independently of dashboard navigation.
+Activating Help again explicitly navigates the guide to the chapter corresponding
+to the current dashboard page. Guide navigation never changes dashboard navigation.
+The guide does not obstruct operational interaction, interrupt live updates or
+interrupt playback. All teaching material remains inside the guide, and all
+illustrative interactions remain isolated from production state.
+Only explicit Close dismisses the reader. A contextual jump keeps the prior
+reading position reachable through guide Back. Avoid duplicate destinations.
+
+Across the dashboard and guide, comparable rows share columns. Progress tracks
+start and end at the same positions and have equal widths. Only the fill varies.
+Right-align tabular numbers in dedicated columns. Vertically centre labels,
+values, indicators, tracks and controls. Keep disclosure positions and compact
+default row heights consistent. Live changes in digit counts never shift tracks
+or neighbouring columns. Adapt the collection as a whole on small screens.
+Expanded details grow freely. Preserve all other accepted invariants.
 
 ---
 
@@ -827,7 +883,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 9,382
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 9,798 (including the integrated guide, 13 December 2026)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,

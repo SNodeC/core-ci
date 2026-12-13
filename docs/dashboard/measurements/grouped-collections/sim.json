@@ -1,0 +1,1294 @@
+{
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 4396
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "cache": [
+    {
+      "url": "waves/7",
+      "bytes": 0,
+      "decodedBytes": 33796,
+      "cached": true,
+      "headers": {
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "Content-Encoding": "gzip",
+        "ETag": "\"a2d78148590006763c92af512af2af4545a43c02b7c081188c5da568ee7e8808\"",
+        "Content-Length": "4065",
+        "Date": "Sun, 13 Dec 2026 12:52:23 GMT",
+        "Content-Type": "application/json",
+        "Vary": "Accept-Encoding",
+        "X-Powered-By": "SNode.C"
+      },
+      "encoding": "gzip",
+      "finished": true
+    }
+  ],
+  "layout": [
+    {
+      "page": "overview",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 21
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 32,
+      "shrank": 30
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 21,
+      "shrank": 20
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 25,
+      "shrank": 25
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 32,
+      "shrank": 30
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 21,
+      "shrank": 20
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 42,
+      "shrank": 20
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 23,
+      "shrank": 16
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 32,
+      "shrank": 30
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 82,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 21,
+      "shrank": 20
+    }
+  ],
+  "errors": [],
+  "scrollPrecision": {
+    "requested": 100.25,
+    "scrollTo": 100,
+    "scrollBy": 100,
+    "element": 100
+  },
+  "firstLoad": {
+    "rawFrameBytes": 187524,
+    "gzipFrameBytes": 13961,
+    "rawSnapshotBytes": 187459,
+    "gzipSnapshotBytes": 13929,
+    "compressedSnapshotBytes": 0,
+    "encoding": "gzip",
+    "allResources": {
+      "decodedBodyBytes": 342732,
+      "transferredBytes": 156315
+    }
+  },
+  "historicalRetry": {
+    "try": 4,
+    "frozenInputs": 4
+  },
+  "tryTabs": "Native Home and ArrowRight name and select the corresponding try",
+  "playback": "Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds",
+  "eventSteps": {
+    "liveBoundary": true,
+    "distinct": 25,
+    "buttonAndKeyVisits": 100,
+    "betweenClaimAndCompletion": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "scope": "one wave"
+  },
+  "rowMeasurements": [
+    {
+      "page": "actionable",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        },
+        ".failure": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "submitting retry",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        },
+        ".failure": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "paused",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        },
+        ".failure": {
+          "count": 3,
+          "heights": [
+            92
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "acknowledged",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 13,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "Waiting for a GitHub runner",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 40,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "Building",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 40,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "scale",
+      "width": 320,
+      "rows": {
+        ".repository-summary": {
+          "count": 69,
+          "heights": [
+            88
+          ]
+        },
+        ".failure": {
+          "count": 1,
+          "heights": [
+            92
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 313,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 2,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            145
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            101
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 7,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 11,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 6,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        "try-content": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            57
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "rows": {
+        ".node": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 5,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            57
+          ]
+        },
+        "entity-record": {
+          "count": 5,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 14,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            44
+          ]
+        },
+        ".version-summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 5,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        "try-content": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "rows": {
+        ".node": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 5,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 5,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 14,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 9,
+          "heights": [
+            30
+          ]
+        },
+        ".version-summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "running": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        "grouped": {
+          "count": 7,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 4,
+          "heights": [
+            24.84375
+          ]
+        },
+        "grouped": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        "try-content": {
+          "count": 7,
+          "heights": [
+            22.84375
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 5,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 5,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 1,
+          "heights": [
+            24.84375
+          ]
+        },
+        "grouped": {
+          "count": 14,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    }
+  ],
+  "boundaries": {
+    "instants": 41,
+    "minuteAndNextSecond": true,
+    "tries": 10,
+    "retries": 2
+  },
+  "operatorChecks": [
+    "restore confirmed target across re-render and unknown outcome",
+    "wave dispatch, claim, execution, writer completion, settlement and retry boundaries",
+    "attention and two blocked consequences",
+    "independent pause and active waves",
+    "supported denominators and zero supported",
+    "action accepted once during double click",
+    "acknowledgement retained failure",
+    "tag isolation",
+    "matrix and parent touch navigation",
+    "try outcome, color, frozen links and package focus",
+    "runner wait, claim, execution, completion and hidden future nodes",
+    "failure and acknowledgement excluded from earlier playback",
+    "plan, restored feed and interleaved restores",
+    "confirmation, cancellation and simulated 409",
+    "offline freeze and stream recovery",
+    "live publication failure, native retry and acceptance"
+  ],
+  "emulatedTouch": [
+    "matrix filter",
+    "version order",
+    "cell",
+    "parent",
+    "overview",
+    "expansion",
+    "wave controls"
+  ],
+  "syntheticScale": {
+    "artifacts": 240,
+    "retirements": 200,
+    "plannedBuilds": 200,
+    "extraWaves": 300,
+    "extraRepositories": 60,
+    "tries": 305,
+    "distributions": 2,
+    "targets": 40
+  },
+  "liveNetworkFailures": [],
+  "failedWriter": true,
+  "historyDuringLive": {
+    "from": 269,
+    "to": 661
+  },
+  "cycles": 21,
+  "writerRetries": 20,
+  "liveStreams": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ]
+}

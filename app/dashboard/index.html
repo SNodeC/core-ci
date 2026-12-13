@@ -11,6 +11,7 @@
     <circle cx="46" cy="32" r="10" fill="#2f8f5b"/>
   </svg><span>core-ci</span></a><span class="crumb" id="crumb"></span><span class="sp"></span>
   <span class="live"><i></i><span><span id="connection" role="status">Connecting</span><span class="num" id="hclock"></span></span></span>
+  <button class="btn" id="help" aria-controls="guide" aria-haspopup="dialog">Help</button>
 </header>
 
 <main class="wrap">
@@ -20,6 +21,7 @@
 <section class="box" id="activity" hidden><h2>Running waves</h2><div class="inner" id="running"></div></section>
 <section class="box" id="lanes-section" hidden><h2 id="capacity">Runner lanes</h2><div class="inner" id="lanes"></div></section>
 <section class="box" id="content-section"><h2 id="content-title">Content</h2>
+<div class="inner acts" id="finder" hidden><label><input id="all-repos" type="checkbox"> <span id="settled-count"></span></label><input type="search" id="locate" aria-label="Find a settled repository" placeholder="Find a settled repository"></div>
 <section id="timeline" aria-label="Wave playback" hidden>
   <div class="scrub">
     <div class="ctl" role="group" aria-label="Playback">
@@ -42,6 +44,267 @@
 <details class="box" id="unsupported" hidden><summary></summary><div class="inner"></div></details>
 <details id="dd" class="box"><summary>Details <span id="dsum"></span></summary><div id="dbody"></div></details>
 </main>
+<aside id="guide" popover="manual" role="dialog" aria-labelledby="guide-title">
+  <header>
+    <strong id="guide-title" title="Drag to move">User guide</strong>
+    <button id="contents" aria-controls="topics" aria-expanded="false">Contents</button>
+    <button id="back-guide" title="Back in guide" aria-label="Back in guide">←</button>
+    <button id="forward-guide" title="Forward in guide" aria-label="Forward in guide">→</button>
+    <button id="close-guide">Close</button>
+  </header>
+  <nav id="topics" hidden aria-label="Guide chapters">
+    <input id="find-topic" type="search" placeholder="Find a topic or phrase" aria-label="Find a topic or phrase">
+    <p hidden>No matching chapters. Try a shorter phrase.</p>
+  </nav>
+  <div id="reading" tabindex="0" aria-label="Chapter">
+    <article id="g-intro" data-part="Understanding core-ci">
+      <h2>From tag to package</h2>
+      <p>core-ci turns tagged source into installable packages. It decides which inputs belong together, asks GitHub Actions to build them and tracks which outputs reach the package feed.</p>
+      <h3>Follow one change</h3>
+      <ol>
+        <li>A library maintainer tags v2.4.0. Open the <a data-to="g-release">Release</a> to see which systems it supports.</li>
+        <li>One system is still blue. Inspect its <a data-to="g-build">Build</a> to see whether it has a runner.</li>
+        <li>The build succeeds. Check <a data-to="g-publication">Publication</a> before telling users they can install it.</li>
+        <li>An application starts building too. Follow the <a data-to="g-wave">Wave</a> to see which library output changed its inputs.</li>
+      </ol>
+      <p>Taking over a shift? Start with <a data-to="g-overview">Overview</a>. Use Contents to find a phrase, the arrows to retrace your reading and Next to read in order. You can also <a data-to="g-glossary">look up a term</a>. Examples change only this guide.</p>
+    </article>
+    <article id="g-targets">
+      <h2>What counts as one target?</h2>
+      <p>Each repository declares what to build and which versions it supports. A <a data-to="g-admission">stable tag</a> identifies a release at a specific commit. Each configured target describes a build environment, often a distribution, its release and an architecture.</p>
+      <p>Imagine the same release builds on Debian sid for amd64 but stalls on arm64. A dependency can be available on one and missing on the other.</p>
+      <h3>Read the denominator</h3>
+      <p>Published / supported counts each supported target once per version. A failed target stays in the denominator even after <a data-to="g-review">review</a>. Unsupported targets contribute no bar width. Zero supported targets means there is no coverage to measure.</p>
+      <p>Explore the <a data-to="g-symbols">sample matrix</a> or compare versions in <a data-to="g-repository">Repository</a>.</p>
+    </article>
+    <article id="g-tries">
+      <h2>One Build, several Tries</h2>
+      <p>A Build follows one version on one <a data-to="g-targets">target</a>. A Try is one execution. The revision number helps distinguish packages built from the same tag with different inputs. Try numbers count attempts, so they can increase without a revision change.</p>
+      <details><summary>Example · Try 1 failed, Try 2 is available</summary>
+        <p>Try 1 failed during a network interruption. The operator requested a <a data-to="g-retry">retry</a>. Try 2 used the same revision and produced an artifact that was subsequently published.</p>
+        <p>Opening Try 1 still shows its failure and original Wave. The <a data-to="g-build">Build</a> headline describes the current target. Both results are correct.</p>
+      </details>
+      <p>Wondering why the revision changed? The build environment or a dependency may have changed even if the tag stayed the same. Compare <a data-to="g-inputs">frozen inputs</a> before attributing different results to the runner.</p>
+    </article>
+    <article id="g-inputs">
+      <h2>Dependencies and frozen inputs</h2>
+      <p>If Editor uses Library, Library is the producer and Editor is the consumer. Open Relations for current links by package and version. Expand to verify the affected targets. A link on one architecture says nothing about another.</p>
+      <p>Suppose Editor needs Library 2.x. Publishing Library 3.0 won’t help. core-ci needs a version that fits the range and works with the other inputs in the <a data-to="g-binding">dependency closure</a>. A missing version or conflicting requirements can <a data-to="g-failure">block the consumer</a>.</p>
+      <h3>Reconstruct a past decision</h3>
+      <p>When core-ci prepares a build, it records exactly which outputs the build will use. On the selected <a data-to="g-build">Try</a>, open Frozen inputs and follow the producer Try. Compare output numbers and revisions. A newer release appearing later cannot change this record.</p>
+      <p>A newly published producer may trigger a <a data-to="g-causes">refresh</a> when the consumer would select different inputs.</p>
+    </article>
+    <article id="g-availability">
+      <h2>Built, published, available</h2>
+      <p><span class="state built">Built</span> means the workflow produced an artifact. <b>To publish</b> means feed work remains. Before telling someone they can install it, check what the feed serves now.</p>
+      <p><span class="state published">Published</span> records a publication. Check the exact output on <a data-to="g-build">Build</a> for <b>Available now</b> or <b>No longer served</b>. A retirement or <a data-to="g-restore">restore</a> can take a package out of the feed. Its publication still appears in history.</p>
+      <details><summary>Example · Three builds, 120 outputs</summary>
+        <p>The feed had 119 outputs. One operation added three new ones and retired two. It now contains 120. The three builds on <a data-to="g-publication">Publication</a> describe that operation alone.</p>
+      </details>
+    </article>
+    <article id="g-causes">
+      <h2>How work spreads</h2>
+      <p>A Wave begins with a tag admission, catalog or registration change, publication repair, operator retry, rebuild or restore. It follows the attempts caused by that event across repositories. Each Build can start a branch called a subwave.</p>
+      <p>When a new library reaches the feed, core-ci checks whether a consumer would use a different <a data-to="g-binding">binding</a>. That change can trigger a refresh. Two unrelated builds can ship together and still belong to separate Waves.</p>
+      <h3>Example · Follow the two paths</h3>
+      <details open><summary>Library A · ✓ Published</summary>
+        <details><summary>Publication №12 → refresh</summary>
+          <p>Editor · Try 3 · <b>Shared</b> with Library B. Editor picked up both new libraries in a single run.</p>
+        </details>
+      </details>
+      <details><summary>Library B · ✓ Published</summary>
+        <details><summary>Publication №13 → same shared work</summary>
+          <p>Editor · Try 3 again. Count one execution. Its tests failed. Open the <a data-to="g-handoff">retry handoff</a> to follow the next Try.</p>
+        </details>
+      </details>
+      <p>Use the <a data-to="g-wave">cause tree</a> to distinguish this shared work from two independent runs.</p>
+    </article>
+    <article id="g-overview" data-part="Using the dashboard">
+      <h2>Overview</h2>
+      <p>Taking over a shift? Look for <b>Live</b> beside the clock. If you see <a data-to="g-connection">Stale</a>, you’re looking at the last update the browser received.</p>
+      <ol>
+        <li>Start at <a data-to="g-failure">Needs attention</a>. One broken library can hold up several applications. Start with the library.</li>
+        <li>Jobs that have already started can finish during a <a data-to="g-pause">pause</a>. Check <a data-to="g-runners">runner lanes</a> for actual work.</li>
+        <li>Open <a data-to="g-publication">Current publication</a> to check what’s available. A pending publication tells you what may change next.</li>
+      </ol>
+      <h3>Find a version</h3>
+      <p>Work in progress and problems stay in view. For a long list, search settled repositories by name or show them all. Expand a repository with its triangle. Compare the <a data-to="g-targets">coverage bars</a>, then choose a version for its <a data-to="g-release">Release</a> or the name for its <a data-to="g-repository">Repository</a>. Open Settled waves by date for past work.</p>
+      <p>New to core-ci? <a data-to="g-intro">Follow a tag to the feed</a>.</p>
+    </article>
+    <article id="g-repository">
+      <h2>Repository</h2>
+      <p>Start with the highest version number. An older version can arrive later. Open Previous versions to compare coverage, or expand a distribution to follow one architecture down the column. The bars line up so you can compare coverage at a glance.</p>
+      <p>Clear <b>Supported columns only</b> when offered to see configurations with no supported version. A dash and an empty combination have <a data-to="g-symbols">different meanings</a>.</p>
+      <h3>Where should I look next?</h3>
+      <p>Select a version for its <a data-to="g-release">Release</a>, or a cell to inspect the <a data-to="g-build">Build</a>. Compare current <a data-to="g-inputs">dependencies</a> with the Waves that touched the repository.</p>
+      <p>Missing a historical version? Check the repository name before using <a data-to="g-admission">Admit tag</a>.</p>
+    </article>
+    <article id="g-release">
+      <h2>Release</h2>
+      <p>How far did this release get? Compare the targets marked Published with the <a data-to="g-targets">supported total</a>. A package can leave the feed after publication. Follow the target to its Build to <a data-to="g-availability">check what’s available now</a>.</p>
+      <h3>Example · 20 of 25 published</h3>
+      <p>One target is building and four are <a data-to="g-availability">waiting for publication</a>. Those four builds have already succeeded. If those four stay put, check <a data-to="g-writer">what’s holding up publication</a>.</p>
+      <p>Expand a distribution. Each <a data-to="g-symbols">cell</a> opens a <a data-to="g-build">Build</a> with its <a data-to="g-tries">Try</a> and timing where recorded. Shared Try numbers and <a data-to="g-wave">Wave</a> links can appear above the groups.</p>
+      <p>If work is <a data-to="g-failure">blocked</a>, start with Needs attention. Open Unsupported targets to see what’s outside the total, or Details to check the source commit.</p>
+    </article>
+    <article id="g-build">
+      <h2>Build</h2>
+      <p>Why does the headline say Published when you’re looking at a failure? <b>Current build</b> tells you where the target stands today. The selected <a data-to="g-tries">Try</a> tells you what happened on that run. Use <b>Return to current try</b> before choosing an action.</p>
+      <p>For a failure, read its reason and open the recorded run if available. Follow <b>Blocked by</b> to the cause. Check <a data-to="g-retry">Retry versus Rebuild</a> before submitting.</p>
+      <h3>What took so long?</h3>
+      <p>Choose a Try from the picker. Open Recorded timing and cause to separate <a data-to="g-runners">runner wait</a> from execution. Follow its <a data-to="g-wave">Wave</a> and inspect <a data-to="g-inputs">frozen inputs</a>.</p>
+      <p>For a built artifact, <b>View recorded package details</b> opens files by version and architecture. Compare the artifact checksum with the published path and served checksum where recorded. Verify <a data-to="g-availability">availability</a> separately.</p>
+    </article>
+    <article id="g-wave">
+      <h2>Wave</h2>
+      <p>Wondering why a tag in one repository started work in another? Start with the event in the headline. Expand the <a data-to="g-causes">cause tree</a> to follow a Build through publication to a refresh. The triangle opens the node’s targets and its direct branches. ↳ counts those branches. A dot marks the end of a path. A shared node can appear on several paths.</p>
+      <p><b>Running</b> can include waiting. <b>Settled</b> means all attempts are final and no refresh caused by this Wave remains pending. It can still contain failures.</p>
+      <h3>Where did the work go?</h3>
+      <p>“Last seen queued” tells you where the Wave’s record ends for that target. Check the <a data-to="g-build">current Build</a> and any <a data-to="g-handoff">retry Wave</a> before assuming work is still queued. A failed Try count can include earlier attempts.</p>
+      <p>Use <a data-to="g-playback">playback</a> to see what was happening at the time. Look for <b>Now</b> when checking which problems still need attention today. A settled Wave keeps its original facts.</p>
+    </article>
+    <article id="g-publication">
+      <h2>Publication</h2>
+      <p>Which packages are people getting right now? Look for <b>Currently available</b> or follow <b>Current publication</b>. A <a data-to="g-restore">restore</a> can make an earlier feed current again.</p>
+      <p>Check whether the operation finished. A plan tells you what the writer intends to add or remove. Open the results for a version to see whether it rejected any targets. Unknown means the individual outcome is unavailable.</p>
+      <h3>Check the scope</h3>
+      <p>The <a data-to="g-availability">feed count</a> covers all current outputs. The matrix covers only this operation. Follow a Build to verify its output or a <a data-to="g-wave">Wave</a> to trace what caused it.</p>
+      <p>Use Earlier and Later to compare neighbouring publications. Open Publications and restores to see where a restore fits in. For a failed writer, check <a data-to="g-writer">publication recovery</a>.</p>
+    </article>
+    <article id="g-admission" data-part="Operating the system">
+      <h2>Admit a release</h2>
+      <p>When core-ci first finds a repository, it takes the highest stable tag. New tags normally arrive through webhooks or <a data-to="g-pause">Reconcile</a>. Use manual admission for a historical tag.</p>
+      <ol>
+        <li>Open the intended <a data-to="g-repository">Repository</a>. Confirm the name and enter an existing stable tag such as <b>v2.4.0</b>.</li>
+        <li>Choose <b>Admit tag</b> once. Check the <a data-to="g-response">response</a>, then locate the version and its Wave.</li>
+        <li>Verify the source commit in Release details. Admission can start real work. Check whether the declaration covers this version on each target.</li>
+      </ol>
+      <p>Moving an admitted tag to a different commit conflicts with its recorded identity. The first admission pins the declaration. Later edits apply to future admissions.</p>
+    </article>
+    <article id="g-runners">
+      <h2>Scheduling and runner capacity</h2>
+      <p>When a slot opens, core-ci looks across repositories for the oldest ready work. If a slot is free and nothing starts, check for a <a data-to="g-pause">pause</a> or a missing <a data-to="g-inputs">dependency</a>. Work that arrived during a scheduling pass waits for the next one.</p>
+      <p><b>B</b> marks a build. <b>W</b> marks a writer, the job that publishes or restores the feed. A job takes a slot when core-ci sends it to GitHub. The clock measures the wait until a runner claims it, then switches to execution time.</p>
+      <p>A lane estimate uses the last recorded build for that package and target. A full bar cannot confirm completion. Check the reported <a data-to="g-build">Try result</a>. Only one publication or restore can write at a time.</p>
+    </article>
+    <article id="g-failure">
+      <h2>Investigate a failure</h2>
+      <p>When several targets turn red at once, start with the first failure in each group. Open the group to see what’s waiting on that fix. If there is no failed producer to retry, check for a missing target, incompatible version range, cycle or conflicting <a data-to="g-inputs">inputs</a>.</p>
+      <h3>Example · One failure, two blocked consumers</h3>
+      <details open><summary>Library failed · 2 blocked</summary>
+        <p>Editor and Viewer need Library. Retrying them independently cannot supply its missing output.</p>
+        <details><summary>What if I acknowledge Library?</summary><p>The failure remains. You’ve reviewed Library alone. Editor and Viewer still need it, and each keeps its own alert.</p></details>
+        <details><summary>What if I retry Library?</summary><p>A new <a data-to="g-handoff">Wave</a> begins. Watch Library reach the feed, then check whether Editor and Viewer start.</p></details>
+        <details><summary>What if a newer version reaches the feed?</summary><p>The older failure is <a data-to="g-supersession">superseded</a> on that target. Check each consumer’s allowed versions before expecting it to proceed.</p></details>
+      </details>
+      <p>Choose <a data-to="g-retry">Retry</a> for a recoverable failure or <a data-to="g-review">acknowledge</a> a reviewed problem. For feed errors, inspect the <a data-to="g-writer">writer</a>.</p>
+    </article>
+    <article id="g-retry">
+      <h2>Retry or rebuild?</h2>
+      <p><b>Retry</b> asks core-ci to try the current failed Build again. First check whether the cause has changed. If the runner lost its connection, trying again may be enough. To reuse a revision, core-ci checks that the build identity still matches and the <a data-to="g-inputs">frozen inputs</a> are still available byte for byte. Otherwise it selects inputs again.</p>
+      <p><b>Rebuild</b> requests new work for an eligible published Build. A previously published revision cannot be rebuilt in place. Republishing its original artifact is a different operation.</p>
+      <h3 id="g-handoff">Follow the handoff</h3>
+      <p>Both operator actions start a separate retry Wave naming the operator and repeated attempt. Follow ↻ from the original <a data-to="g-wave">Wave</a>, or open the new Try on <a data-to="g-build">Build</a>. The earlier failure remains recorded.</p>
+      <p>Submit once. If the result is uncertain, <a data-to="g-response">verify it first</a>.</p>
+    </article>
+    <article id="g-review">
+      <h2>When does an alert go away?</h2>
+      <p>Choose <b>Acknowledge</b> once you’ve reviewed a failure or block. Your name and the time stay with that state. It leaves Needs attention, but the job still failed or remains blocked. If the state changes, the acknowledgement no longer applies.</p>
+      <h3>Review a group safely</h3>
+      <p>Use individual checkboxes or Select group. A row click selects one, Ctrl or Cmd toggles, and Shift selects a range. Select all includes collapsed consequences. None clears the selection.</p>
+      <p>Open <b>Review selection</b> and check every target and state number before <b>Acknowledge selected</b>. A state that changed meanwhile can be skipped. Read the response and recheck the remaining <a data-to="g-failure">problems</a>.</p>
+      <h3 id="g-supersession">Superseded failures</h3>
+      <p>Once a newer version of the same package reaches that target’s feed, the older problem leaves Needs attention. Just building the newer version won’t clear the alert. If you see “3 superseded including 2 acknowledged”, two of those three were reviewed. You can still inspect the <a data-to="g-tries">original outcomes</a>.</p>
+    </article>
+    <article id="g-pause">
+      <h2>Pause, resume and reconcile</h2>
+      <p>On <a data-to="g-overview">Overview</a>, use <b>Pause</b> to hold new dispatches. Running jobs can finish and report. The live stream continues. Check Details for who changed dispatch and when.</p>
+      <p><b>Resume</b> allows eligible work to proceed. Check outstanding work and the current feed first. A pending <a data-to="g-restore">restore</a> prevents resumption.</p>
+      <p><b>Reconcile</b> requests a fresh check of the configured sources. It can discover changes and lead to real work. For a missed older tag, see <a data-to="g-admission">manual admission</a>.</p>
+    </article>
+    <article id="g-writer">
+      <h2>What’s holding up publication?</h2>
+      <p>If several targets say To publish, they may all be waiting for one job. Is dispatch paused? Is another <a data-to="g-runners">writer</a> busy? Is a retry already pending? Use <a data-to="g-publication">Publication</a> to inspect the plan, status and affected Builds.</p>
+      <p>For a failed operation, read the reported cause. If offered, <b>Retry publication</b> asks the writer to retry the frozen plan. The builds themselves won’t run again. Verify the <a data-to="g-response">request outcome</a> and then the resulting feed.</p>
+      <p>An expired artifact or a changed served checksum can require repair with a new revision. Look for a publication repair <a data-to="g-wave">Wave</a>. Reserve <a data-to="g-restore">Restore</a> for a feed-wide decision.</p>
+    </article>
+    <article id="g-restore">
+      <h2>Restore a retained feed</h2>
+      <p>Restore replaces the entire feed for all consumers. Compare the current publication with the intended point and confirm the impact with affected users first.</p>
+      <ol>
+        <li>Open <b>Restore a retained publication</b> on <a data-to="g-publication">Publication</a>. Check the selected point, date and output count. If another publication is replacing that point, wait for it to finish.</li>
+        <li>Choose <b>Restore…</b>. Read the confirmation again. Cancel if the scope or point is wrong. Confirm once only.</li>
+        <li>Follow the restore Wave. New dispatch pauses. A publication already in progress can finish before the restore starts. Verify the resulting feed before the owner <a data-to="g-pause">resumes</a>.</li>
+      </ol>
+      <details><summary>Example · Returning from №13 to №12</summary>
+        <p>An output added in №13 leaves the feed and one retired in №13 returns. Both operations remain in history. Follow the restore Wave to see which packages core-ci publishes again. Check <a data-to="g-availability">availability</a> again.</p>
+      </details>
+    </article>
+    <article id="g-playback">
+      <h2>How did this Wave unfold?</h2>
+      <p>On <a data-to="g-wave">Wave</a>, select a local time or step through distinct recorded instants. Events in the same second share one position. Compare the tree, measures and lanes at that cursor. Operational actions are disabled during playback.</p>
+      <h3>Example · One target through time</h3>
+      <label>Recorded event <select id="example-time">
+        <option value="The job has a slot and is waiting for a runner.">09:00 · Dispatched</option>
+        <option value="The runner is executing the build. We don’t know yet whether it will succeed.">09:02 · Claimed</option>
+        <option value="The artifact exists. Consumers still need publication.">09:05 · Built</option>
+        <option value="The writer has the artifact in its plan. The feed has not changed yet.">09:06 · Publishing</option>
+        <option value="Publication succeeded. This target was available at this instant.">09:08 · Published</option>
+      </select></label>
+      <output for="example-time" id="example-event"></output>
+      <p><b>Wave end</b> is the recorded end. Return to Live with End or the speed menu for present-day review and later <a data-to="g-handoff">retries</a>. A settled Wave stays settled. See <a data-to="g-controls">track controls</a>.</p>
+    </article>
+    <article id="g-symbols" data-part="Reference">
+      <h2>Target symbols and progress</h2>
+      <p>A grey × still records a failure. You might be looking at an earlier Try, an acknowledgement or a superseded result. During playback, read the colors at the time shown on the clock. Green marks published work, blue shows runner activity, amber flags publication work and red draws attention to problems. The bar counts seven supported targets. Pick a square to find its segment. The dash sits outside the total.</p>
+      <details open><summary>Example · Debian · 1 of 7 published</summary>
+        <div id="example-bar" class="phase" aria-hidden="true"></div>
+        <table class="availability" id="example-grid" aria-label="Example targets">
+          <thead><tr><th>Release</th><th>amd64</th><th>arm64</th><th>armhf</th></tr></thead>
+          <tbody>
+            <tr><th>trixie</th><td><button class="published" title="Packages reached the feed."></button></td>
+              <td><button class="build_running" title="A runner is executing this Try."></button></td><td><button class="built" title="A successful build awaits publication."></button></td></tr>
+            <tr><th>sid</th><td><button class="waiting" title="Check the required producer outputs."></button></td>
+              <td><button class="failed" title="Read the reason under Needs attention."></button></td><td><button class="failed acknowledged" title="An operator reviewed this failure."></button></td></tr>
+            <tr><th>forky</th><td><button class="failed superseded" title="A newer version was published here."></button></td>
+              <td><button class="unsupported" title="Excluded from the supported total."></button></td><td>·</td></tr>
+          </tbody>
+        </table>
+        <output id="example-state"></output>
+      </details>
+      <p><b>·</b> means no configured combination here, or no entry in an operation or Wave group. <b>–</b> means explicitly unsupported. <b>…</b> can mean queued or awaiting a runner. <b>!</b> means blocked. <b>◇</b> is planned. <b>×</b> also marks rejection. Check the cell label for the exact state.</p>
+      <p>See <a data-to="g-targets">coverage</a> and <a data-to="g-review">review status</a>.</p>
+    </article>
+    <article id="g-controls">
+      <h2>Keyboard, mouse and touch</h2>
+      <p>Tab moves between controls. Activate links with Enter and buttons with Enter or Space. Tap a matrix cell to open its Build. Use the disclosure arrows for groups and long text. Breadcrumbs lead to parent pages.</p>
+      <p>To share what you’re investigating, copy the dashboard address. A Build link can name a specific Try. A Wave address can also carry a playback position and zoom range. Reading this guide leaves that address alone.</p>
+      <h3>Wave shortcuts outside the guide</h3>
+      <p>Home goes to the start, ← and → step, Space runs or pauses, End returns to Live. Choose ×1 through ×10000 during <a data-to="g-playback">playback</a>. The browser remembers speed per Wave for the session.</p>
+      <p>Click or tap to seek, drag the cursor to scrub, drag the track or its lower thumb to pan. Drag the thumb ends to zoom. Use horizontal scroll or Shift+wheel to pan, Ctrl or Cmd+wheel to zoom, + or − to zoom around the cursor, double-click or Shift+Z to fit.</p>
+      <p>Use Move to switch sides, or drag the title on a larger screen. Resize from the lower corner on desktop. Escape closes it while it has focus. Keep reading while you move between pages. Choose Help again to jump to the page you’re on. The guide’s Back arrow brings you back to your place.</p>
+    </article>
+    <article id="g-questions">
+      <h2>Common questions</h2>
+      <h3 id="g-connection">Can I trust this view?</h3>
+      <p>Wait for Live after loading, recovery or reconnection. Stale data describes the last sync. Check the header clock and local zone. During <a data-to="g-playback">playback</a> the clock follows the cursor.</p>
+      <details><summary>Why can’t I use a control?</summary><p>Read the reason beside it. You may be in playback, waiting for live data, or still waiting for a response. If an action is absent, check that you’re on the current Try and signed in with the right permissions. The server checks eligibility again when you submit.</p></details>
+      <details id="g-response"><summary>Did my action finish?</summary><p>“Request accepted” means core-ci received your request. Follow the Build, Wave or Publication to see how it ended. If the request was rejected, read the reason. If you see “Outcome unknown”, check current state and history before trying again.</p></details>
+      <details><summary>Where can I find older results?</summary><p>Open the relevant date in history, then choose the entry. “Not loaded” means the browser hasn’t fetched the details yet. If loading fails, check your connection. Older facts marked “not recorded before 2.1.0” cannot be recovered by reloading. Tries predating Waves remain accessible through <a data-to="g-build">Build</a>.</p></details>
+      <details><summary>Why do I see failures with no alert?</summary><p>Check for <a data-to="g-review">acknowledgement or supersession</a>. A historical Try may also have been followed by a successful retry.</p></details>
+    </article>
+    <article id="g-glossary">
+      <h2>Glossary</h2>
+      <details><summary>Artifact, output and feed</summary><p>An artifact contains built files. An output identifies a published result. The feed serves the current set of outputs. See <a data-to="g-availability">availability</a>.</p></details>
+      <details id="g-binding"><summary>Binding and closure</summary><p>A binding identifies a particular producer output. Follow each input back through its own inputs. The whole set is called the closure. See <a data-to="g-inputs">frozen inputs</a>.</p></details>
+      <details><summary>Build, revision and Try</summary><p>The Build tracks a version on one target. You can have several Tries of the same revision. See <a data-to="g-tries">the two-Try example</a>.</p></details>
+      <details><summary>Dispatch and claim</summary><p>core-ci sends a job. A runner claims it when it’s ready to start. See <a data-to="g-runners">capacity</a>.</p></details>
+      <details><summary>Release and target</summary><p>A tagged version and an environment for building it. See <a data-to="g-targets">coverage</a>.</p></details>
+      <details><summary>Wave and subwave</summary><p>Work caused by a starting event and the branch caused by a particular Build. See <a data-to="g-causes">shared work</a>.</p></details>
+    </article>
+  </div>
+  <div id="chapter-nav"><button id="previous" title="Previous chapter">Previous</button><span></span><button id="following" title="Next chapter">Next</button><button id="move-guide">Move</button></div>
+</aside>
 <dialog id="confirm" aria-labelledby="question"><form method="dialog">
   <h2 id="question">Restore the package feed?</h2><p id="scope"></p>
   <div class="acts"><button autofocus value="cancel">Cancel</button><button class="btn warn" value="restore">Confirm restore</button></div>
