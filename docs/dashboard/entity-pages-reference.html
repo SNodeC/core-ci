@@ -76,7 +76,8 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 <!-- Design study only. The shipped dashboard owns the single guide text.
      Start with the question the operator came here to answer. Keep decisions and exceptions
      visible. Offer the exact records when the reader wants to investigate.
-     One Help control opens a separate browser window or tab. Only Help changes its chapter from the dashboard.
+     Help requests one reusable window. The browser may choose a tab.
+     Only Help changes its chapter from the dashboard.
      A new entity, Try, browser navigation, live update or playback leaves reading, geometry,
      examples and local history alone. Guide Back restores the place before a contextual jump.
      Keep teaching inside the reader. Use the same aligned columns for comparable examples.
@@ -101,7 +102,7 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 #reader h2{margin:4px 0;font-size:20px}
 #reader small{color:var(--mute)}
 #reader summary{color:var(--build);cursor:pointer}
-@media(max-width:1075px){#reader:not([hidden]){grid-template-columns:1fr}#reader nav{display:none}}
+@media(max-width:685px){#reader:not([hidden]){grid-template-columns:1fr}#reader nav{display:none}}
 
 </style>
 <aside id="reader" hidden aria-label="User guide design preview">
@@ -612,7 +613,7 @@ function render(){
     pub: ['Publication', 'Which outputs changed, and what is available now?']
   };
   $('#help').onclick=()=>{
-    const preview=window.open("", "guide-design-preview");
+    const preview=window.open("", "guide-design-preview", "popup,width=1100,height=800");
     if (preview) {
       const doc=preview.document;
       if (!doc.querySelector("#reader")) {

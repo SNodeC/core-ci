@@ -193,7 +193,9 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   settled Wave can fetch a piece. The cached load must transfer zero bytes.
   Compare full frames when measuring a stream that stays open.
 - [guide.mjs](guide.mjs) opens Help from all six pages. The driver attaches
-  to the new top-level browser target and checks all 25 chapters, internal
+  to the new top-level browser target. In `guideWindows`, compare the requested
+  1100 × 800 size with the browser’s choice of window or tab. Repeated Help
+  activation must reuse the same document. The test checks all 25 chapters, internal
   links, search, lab outcomes, reduced motion and local history. Dashboard routes,
   Try changes and browser Back/Forward must leave the open reader in place.
   Help explicitly jumps to the new context. Guide Back restores the

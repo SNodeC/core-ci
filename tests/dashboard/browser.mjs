@@ -38,6 +38,7 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
                     }
                 }
             }
+            if (tab && message.method==="Page.windowOpen") { tab.windowRequest=p; }
             if (tab && message.method==="Network.requestWillBeSent") { tab.requests.set(p.requestId,{url:p.request.url,bytes:0,decodedBytes:0}); }
             if (tab && message.method==="Network.loadingFailed") {
                 const r=tab.requests.get(p.requestId);
@@ -102,7 +103,17 @@ async function openGuide(dashboard,page,activate=click) {
     }
     assert.equal(targets.length,1,"Help must open exactly one independent page");
     const id=targets[0].targetId;
-    const reader=[...tabs.values()].find(t=>t.targetId===id) || await attach(id,dashboard.width);
+    const existing=[...tabs.values()].find(t=>t.targetId===id);
+    const reader=existing || await attach(id,dashboard.width);
+    if (!existing) {
+        const {windowFeatures,windowName,userGesture}=dashboard.windowRequest;
+        assert(userGesture && windowName===(mode==="reference" ? "guide-design-preview" : "core-ci-user-guide"));
+        const parent=await command("Browser.getWindowForTarget",{targetId:dashboard.targetId});
+        const child=await command("Browser.getWindowForTarget",{targetId:id});
+        report.guideWindows??=[];
+        report.guideWindows.push({page,windowFeatures,separateWindow:child.windowId!==parent.windowId});
+        assert(windowFeatures.includes("width=1100") && windowFeatures.includes("height=800"),JSON.stringify(windowFeatures));
+    }
     await waitFor(reader,mode==="reference" ? 'document.querySelector("#reader #chapter")?.innerText.toLowerCase()==="'+page+'"' :
         'document.querySelector("#g-'+page+'")?.checkVisibility() && !location.hash');
     assert(await evaluate(reader,'window===top && !document.querySelector("#help")'));

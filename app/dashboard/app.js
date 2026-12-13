@@ -974,7 +974,7 @@ async function loadDetails() {
 if (!new URLSearchParams(location.search).has("guide")) {
     Timeline.bind();
     $("help").onclick=()=>{
-        const reader=window.open("/?guide#topic="+(parseRoute().page || "overview"),"core-ci-user-guide");
+        const reader=window.open("/?guide#topic="+(parseRoute().page || "overview"),"core-ci-user-guide","popup,width=1100,height=800");
         if (reader) { reader.focus(); }
         else { feedback("The browser blocked Help. Allow a new window or tab for this site."); }
     };
