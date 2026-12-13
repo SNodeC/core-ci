@@ -74,10 +74,12 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 <button class="btn" id="help" popovertarget="reader" popovertargetaction="show">Help</button></header>
 
 <!-- Design study only. The shipped dashboard owns the single guide text.
-     Keep the operational surface free of teaching copy, tours and extra help links.
-     Show one modeless reader. Its contents, search, section links, scroll position,
-     previous/next chapters and Back/Forward are local to the reader. A change of
-     entity or Try closes it. Live updates, playback and resizing leave it open.
+     Start with the question the operator came here to answer. Keep decisions and exceptions
+     visible. Offer the exact records when the reader wants to investigate.
+     One Help control opens the modeless guide. Only Help changes its chapter from the dashboard.
+     A new entity, Try, browser navigation, live update or playback leaves reading, geometry,
+     examples and local history alone. Guide Back restores the place before a contextual jump.
+     Keep teaching inside the reader. Use the same aligned columns for comparable examples.
      Examples use local illustrations only, with no operational requests. -->
 <style>
 #reader{position:fixed;inset:auto 12px 12px auto;margin:0;padding:0;width:min(540px,95vw);max-height:80dvh;
@@ -109,15 +111,22 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .inner{padding:0 12px 10px}
 .rowl{display:grid;align-items:center;gap:12px;min-height:30px;border-top:1px solid var(--rule)}
 .rowl:first-child{border-top:0}
-.repo{grid-template-columns:18px minmax(120px,190px) 84px minmax(0,1fr) 150px 92px}
+.rowl,summary.cover{display:grid;grid-template-columns:18px minmax(0,2fr) 84px minmax(0,2fr) 10ch minmax(0,3fr) 92px;
+  min-height:30px;align-items:center;gap:6px;padding:0;font:inherit;font-variant-numeric:tabular-nums}
+.cover .nm{grid-column:2/4}
+.cover .outcome{grid-column:6/-1}
+.cover::before{content:"▸";text-align:center}
+[open]>.cover::before{content:"▾"}
+.cover .nm,.rowl .nm{overflow-wrap:anywhere}
+.outcome{font-size:12px;color:var(--mute)}
+.cnt{text-align:right;font-variant-numeric:tabular-nums}
 .repo .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .repo .sub{color:var(--mute)}
-.ver{grid-template-columns:18px minmax(120px,190px) 84px minmax(0,1fr) 150px 92px;min-height:26px;border-top:1px dashed var(--rule)}
-.ver .nm{padding-left:12px;white-space:nowrap}
+.ver{border-top:1px dashed var(--rule)}
 .caret{border:0;background:none;cursor:pointer;color:var(--mute);width:18px;height:22px;padding:0;font-size:11px}
 .pipe{display:flex;height:12px;border-radius:3px;overflow:hidden;background:var(--rule);gap:1px}
 .pipe i{display:block;height:100%}
-.ver .pipe{height:8px}
+
 .cnt{display:flex;gap:6px;justify-content:flex-end;color:var(--mute);white-space:nowrap}.cnt b{color:var(--ink);font-weight:600}
 .flag{color:var(--fail);font-weight:600}.flag.bl{color:var(--fail);font-weight:500}
 .chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:10px;background:var(--panel);color:var(--mute);font-size:12px;white-space:nowrap}
@@ -129,7 +138,13 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .s-0{background:var(--wait)}.s-1{background:var(--queue)}.s-2{background:var(--build)}.s-3{background:var(--pub)}.s-4{background:var(--done)}.s-5{background:var(--fail)}
 .s-6{background:repeating-linear-gradient(135deg,var(--fail) 0 2px,transparent 2px 5px)}
 .s-0w{background:repeating-linear-gradient(135deg,var(--wait) 0 2px,transparent 2px 5px)}
-@media(max-width:760px){.repo,.ver{grid-template-columns:18px minmax(0,1fr) 84px;row-gap:4px;padding:4px 0}.repo .pipe,.ver .pipe{grid-column:2/-1}.repo .cnt,.ver .cnt{grid-column:2/3;justify-content:flex-start}.repo .w,.ver .w{grid-column:3}}
+@media(max-width:900px){.rowl,summary.cover{min-height:44px}}
+@media(max-width:760px){
+  .rowl,summary.cover{grid-template-columns:18px minmax(0,1fr) 62px 14% 10ch;grid-auto-rows:minmax(44px,auto);gap:0 4px;font-size:12px}
+  .rowl .w{grid-column:4/-1;grid-row:2}
+  .rowl .outcome,.cover .outcome{grid-column:1/4;grid-row:2}
+  .cover .outcome{grid-column-end:-1}
+}
 </style>
 
 <style>
@@ -145,7 +160,9 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 .mx tr.cur td{background:color-mix(in srgb,var(--build) 5%,transparent)}
 .cell{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:middle}
 .cell.c0{border:2px solid var(--wait)}.cell.c1{background:var(--queue)}.cell.c2{background:var(--build)}.cell.c3{background:var(--pub)}.cell.c4{background:var(--done)}.cell.c5{background:var(--fail)}.cell.c6{border:2px solid var(--fail);background:repeating-linear-gradient(135deg,var(--fail) 0 1.5px,transparent 1.5px 4px)}
-.cell.ack{opacity:.55}
+.cell.past,.cell.ack{background:var(--mute)}
+.cl .cell{color:white;text-align:center;font-size:12px;line-height:14px}
+.cl :is(.c0,.c6,.c7){color:var(--ink)}
 a.cl:hover .cell{outline:2px solid var(--ink);outline-offset:1px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mute);font-size:12px;padding:6px 12px 10px;border-top:1px solid var(--rule)}
 .legend span{display:flex;align-items:center;gap:5px}
@@ -214,17 +231,16 @@ details>summary{cursor:pointer;padding:9px 12px;font-size:12px;font-weight:600;c
 
 <style>
 .tree{padding:0 12px 10px}
-.node{display:grid;grid-template-columns:minmax(220px,34%) minmax(0,1fr) 92px;gap:12px;align-items:center;min-height:28px;border-top:1px solid var(--rule)}
-.node:first-child{border-top:0}
-.node .who{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.node .who .ind{flex:none;color:var(--wait);font-family:ui-monospace,Menlo,monospace;white-space:pre}
+.tree .node{display:grid;grid-template-columns:12px minmax(0,1fr) 9ch 5ch;align-items:center;gap:5px;padding:0;
+  min-height:30px;font:inherit;border-top:1px solid var(--rule)}
+.tree .branch{border-left:1px solid var(--rule);padding-left:min(1vw,14px)}
+.tree .node::before{content:"·"}
+.tree summary.node::before{content:"▸"}
+.tree [open]>summary.node::before{content:"▾"}
+.tree .cells{display:flex;flex-wrap:wrap;gap:2px}
+.node .who{overflow-wrap:anywhere}
 .node .who a{font-weight:600}
-.node .who .k{color:var(--mute);font-size:12px}
-.node .cells{display:flex;flex-wrap:wrap;gap:2px}
-.node .cells .cell{width:12px;height:12px}
-.node.pub .who a{color:var(--pub)}
-.node.retry{background:color-mix(in srgb,var(--build) 5%,transparent)}
-.node.retry .who a{color:var(--build)}
+@media(max-width:900px){.tree .node{min-height:44px}}
 .scrub{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 12px 0}
 .ctl{display:flex;gap:4px;align-items:center}
 .ctl button{height:26px;min-width:30px;padding:0 6px;border:1px solid var(--rule);background:var(--bg);border-radius:5px;cursor:pointer;font-size:12px}
@@ -238,7 +254,7 @@ details>summary{cursor:pointer;padding:9px 12px;font-size:12px;font-weight:600;c
 .zbar i::before{left:1px}.zbar i::after{right:1px}
 .clock{font-size:14px;font-weight:600;min-width:15ch;text-align:right;font-variant-numeric:tabular-nums}
 .ticks{display:flex;justify-content:space-between;color:var(--mute);font-size:11px;padding:2px 12px 10px}
-@media(max-width:760px){.node{grid-template-columns:minmax(0,1fr) 80px}.node .cells{grid-column:1/-1;padding-bottom:4px}.scrub{grid-template-columns:1fr}.clock{text-align:left}}
+@media(max-width:760px){.scrub{grid-template-columns:1fr}.clock{text-align:left}}
 </style>
 
 <style>
@@ -305,12 +321,19 @@ const completion = c => {
   const supported=supportedCount(c);
   return supported ? c[4]+' of '+supported+' published' : 'No supported targets';
 };
-const cnt = c => { const tot=supportedCount(c); return `<span class="cnt"><b class="num">${tot?c[4]+'/'+tot:'No supported targets'}</b>${c[5]?`<span class="flag">✕${c[5]}</span>`:''}${c[6]?`<span class="flag bl">⊘${c[6]}</span>`:''}</span>`; };
+const cnt = c => {
+  const total=supportedCount(c);
+  const review=[5,6,2,3,1,0].filter(i=>c[i]).map(i=>c[i]+" "+ST[i].toLowerCase()).join(" · ");
+  return `<b class="cnt">${total?c[4]+"/"+total:"—"}</b><span class="outcome">${review || (total?"All published":"No supported targets")}</span>`;
+};
+const cover=(label,c,body,open=false)=>`<details ${open?"open":""}>
+  <summary class="cover"><span class="nm">${label}</span>${pipe(c)}${cnt(c)}</summary>${body}</details>`;
 const waveChip = n => { const w=WAVES.find(x=>x.n===n); return w? `<a class="chip ${w.run?'run':''}" href="#wave-${n}">${w.run?'<i></i>':''}wave №${n}</a>`:'<span class="chip">before waves</span>'; };
 const vid = v => v.replace(/\./g,'-');
 const relHref = (k,v) => `#release-${k}-${vid(v)}`;
 const buildHref = (k,v,t) => `#build-${k}-${vid(v)}-${tid(T[t])}`;
-const cellA = (k,v,t,s,extra='') => `<a class="cl" aria-label="${tname(T[t])} · ${ST[s]}" href="${buildHref(k,v,t)}" title="${k} ${v} · ${tname(T[t])} · ${ST[s]}${extra}"><span class="cell c${s}"></span></a>`;
+const symbols=["○","…","▶","↑","✓","×","!","–"];
+const cellA = (k,v,t,s,past=false) => `<a class="cl" aria-label="${tname(T[t])} · ${ST[s]}${past?" · historical try":""}" href="${buildHref(k,v,t)}" title="${k} ${v} · ${tname(T[t])} · ${ST[s]}${past?" · historical try":""}"><span class="cell c${s}${past?" past":""}">${symbols[s]}</span></a>`;
 const kpi = c => `<div class="kpi">${[4,3,2,1,0,6,5,7].map(i=>`<span class="k ${c[i]?'':'z'}"><span class="dot d${i}"></span>${ST[i]} <b>${c[i]}</b></span>`).join('')}</div>`;
 const head = (cls,title,rest,acts='') => `<div class="head"><h1 class="hl ${cls}"><span class="mark"></span><span>${title}</span><span class="rest">${rest}</span></h1><div class="acts">${acts}</div></div>`;
 const box = (title,body,extra='') => `<section class="box"><h2>${title}<span class="sp"></span>${extra}</h2>${body}</section>`;
@@ -326,7 +349,7 @@ function attention(filterRepo){
 }
 function wavesTable(list,title='Waves'){
   if(!list.length) return '';
-  const rows = list.map(w=>`<tr><td><a href="#wave-${w.n}"><b>Wave №${w.n}</b></a></td><td>${w.cause}${w.kind==='retry'?` <span class="chip">by ${w.by}</span>`:''}</td><td class="mut n">${w.start}${w.end?' – '+w.end:''}</td><td class="mut n">${w.dur}</td><td class="mut">${w.builds} build${w.builds===1?'':'s'} · ${w.res}</td><td>${w.run?'<span class="chip run"><i></i>Running</span>':(w.res.includes('failed')?'<span class="chip bad">Settled · failures</span>':'<span class="chip">Settled</span>')}</td></tr>`).join('');
+  const rows = list.map(w=>`<tr><td><a href="#wave-${w.n}"><b>Wave №${w.n}</b></a></td><td>${w.cause}${w.kind==='retry'?` <span class="chip">by ${w.by}</span>`:''}</td><td class="mut n">${w.start}${w.end?' – '+w.end:''}</td><td class="mut n">${w.dur}</td><td class="mut">${w.builds} build${w.builds===1?'':'s'} · ${w.res}</td><td>${w.run?'<span class="chip run"><i></i>Running</span>':(w.res.includes('failed')?'<span class="chip">Settled · failures</span>':'<span class="chip">Settled</span>')}</td></tr>`).join('');
   const wrap=title==='Running waves' ? box : (name,body)=>historyBox(name+' ('+list.length+')',body);
   return wrap(title, `<div class="inner"><table class="list"><thead><tr><th>Wave</th><th>Cause</th><th>Time</th><th>Duration</th><th>Builds</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div>`, '<span class="hint">running first · open a wave to follow or play it back</span>');
 }
@@ -340,7 +363,7 @@ function lanes(only){
 }
 const details = (rows) => `<details class="box"><summary>Details</summary><dl class="kv">${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details>`;
 function relations(up,down){
-  const r = x => historyBox(x.label+" · "+completion(x.c),`<a href="${x.href}">${x.label}</a> ${x.why||""}`);
+  const r = x => cover(x.label,x.c,`<a href="${x.href}">${x.label}</a> ${x.why||""}`);
   return box('Relations', `<div class="inner rel"><div><h3>↑ Depends on</h3>${up.length?up.map(r).join(''):'<div class="r"><span class="why">nothing</span></div>'}</div><div><h3>↓ Used by</h3>${down.length?down.map(r).join(''):'<div class="r"><span class="why">nothing</span></div>'}</div></div>`);
 }
 const latest = r => r.vers[0];
@@ -352,10 +375,12 @@ let expanded = new Set();
 
 P.overview = () => {
   const c = count(REPOS.flatMap(allCells));
+  // In larger installations, keep active work and interventions in place.
+  // Show the settled count with name search and Show all above these same rows.
   const repoRows = REPOS.toSorted((a,b)=>a.name.localeCompare(b.name)).map(r=>{
     const rc=count(allCells(r)); const runs=[...new Set(r.vers.map(v=>v[2]).filter(n=>n && WAVES.find(w=>w.n===n).run))];
     const open=expanded.has(r.k);
-    const vers = open? r.vers.map(v=>{const vc=count(states(v[1]));return `<div class="rowl ver"><span></span><a class="nm" href="${relHref(r.k,v[0])}"><b>${v[0]}</b></a><span class="sub"></span>${pipe(vc)}${cnt(vc)}<span class="w">${v[2]?waveChip(v[2]):''}</span></div>`}).join(''):'';
+    const vers = open? r.vers.map(v=>{const vc=count(states(v[1]));return `<div class="rowl ver"><span></span><a class="nm" href="${relHref(r.k,v[0])}"><b>${v[0]}</b></a><span class="sub">${supportedCount(vc)} targets</span>${pipe(vc)}${cnt(vc)}<span class="w">${v[2]?waveChip(v[2]):''}</span></div>`}).join(''):'';
     return `<div class="rowl repo"><button class="caret" data-x="${r.k}" aria-expanded="${open}" aria-label="${open?'collapse':'expand'} ${r.name}">${open?'▼':'▶'}</button><a class="nm" href="#repo-${r.k}">${r.name}</a><span class="sub">${r.vers.length} versions</span>${pipe(rc)}${cnt(rc)}<span class="w">${runs.map(waveChip).join(' ')}</span></div>${vers}`;
   }).join('');
   return head('act','Needs attention',`<span>${completion(c)}</span><span>3 need attention</span><span>2 waves running</span><strong>Dispatch paused</strong><a href="#pub-290">Current publication №290</a><a href="#pub-291">Publishing №291</a>`,'<button class="btn">Resume</button><button class="btn">Reconcile</button>')
@@ -374,7 +399,15 @@ P.repo = k => {
   const targets=T.filter((t,i)=>!supportedOnly || r.vers.some(v=>states(v[1])[i]!==7));
   const size=innerWidth<=820 ? Math.max(1,Math.floor((innerWidth-140)/46)) : T.length;
   const compact=c[7]?`<label class="inner"><input type="checkbox" id="supported" ${supportedOnly?'checked':''}> Supported columns only</label>`:'';
-  const mx = compact+legend()+[...Map.groupBy(targets,t=>t[0])].map(([d,items],index)=>{
+  const version=([v,s,w])=>{
+    const counts=count(states(s));
+    return `<div class="rowl ver"><span></span><a class="nm" href="${relHref(k,v)}">${v}</a>
+      <span class="sub">${supportedCount(counts)} targets</span>${pipe(counts)}${cnt(counts)}<span class="w">${w?waveChip(w):""}</span></div>`;
+  };
+  const [highest,...previous]=r.vers.toSorted((a,b)=>b[0].localeCompare(a[0],undefined,{numeric:true}));
+  const mx = compact+legend()+"<h3>Highest version</h3>"+version(highest)
+    + historyBox("Previous versions ("+previous.length+")",previous.map(version).join(""))
+    + "<h3>Compare versions by distribution</h3>"+[...Map.groupBy(targets,t=>t[0])].map(([d,items])=>{
     const coverage=count(r.vers.flatMap(v=>items.map(t=>CODE[v[1][T.indexOf(t)]])));
     const blocks=[];
     for (let i=0;i<items.length;i+=size) { blocks.push(items.slice(i,i+size)); }
@@ -385,7 +418,7 @@ P.repo = k => {
       });
       return `<div class="mx"><table><thead><tr><th>Version</th>${block.map(t=>`<th class="t">${t[1]} ${t[2]}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
     });
-    return `<details ${!index || coverage[4]!==supportedCount(coverage)?"open":""}><summary>${d} · ${completion(coverage)}</summary>${matrices.join("")}</details>`;
+    return cover(d,coverage,matrices.join(""));
   }).join('');
   const up = r.deps.map(d=>({...relOf(d),why:r.range[d]}));
   const down = REPOS.filter(x=>x.deps.includes(k)).map(x=>relOf(x.k));
@@ -416,8 +449,8 @@ P.release = (k,v) => {
       });
       return `<tr><th>${p}</th>${columns.join("")}</tr>`;
     });
-    return `<details ${outstanding.length?"open":""}><summary>${d} · ${completion(count(active.map(t=>t.x)))}</summary>
-      ${work}<table><thead><tr><th>Release</th>${arches.map(a=>"<th>"+a+"</th>").join("")}</tr></thead><tbody>${matrix.join("")}</tbody></table></details>`;
+    return cover(d,count(active.map(t=>t.x)),`${work}<table><thead><tr><th>Release</th>
+      ${arches.map(a=>"<th>"+a+"</th>").join("")}</tr></thead><tbody>${matrix.join("")}</tbody></table>`,outstanding.length>0);
   });
   const up = r.deps.map(d=>({...relOf(d),why:'selected producer '+latest(repo(d))[0]}));
   const down = REPOS.filter(x=>x.deps.includes(k)).map(x=>relOf(x.k));
@@ -441,12 +474,12 @@ P.build = (k,v,ti) => {
     {n:1,wave:6,cause:'refresh · snodec 5.0.1 published',state:4,at:'20:05',res:'Published in publication №287 · 4 packages',ph:[['Queued',10,1],['Dispatched',4,1],['Claimed',6,2],['Building',64,2],['Publishing',12,3]]}];
   const cur = tries.find(t=>t.n===tryOpen) || tries.at(-1);
   const st = tries.at(-1).state;
-  const colors={1:'var(--queue)',2:'var(--build)',3:'var(--pub)',5:'var(--fail)'};
+  const colors={1:'var(--queue)',2:'var(--build)',3:'var(--pub)',5:'var(--mute)'};
   const phase = `<div class="phase">${cur.ph.filter(([,seconds])=>seconds>0).map(([n,w,c])=>`<i style="width:${w}%;background:${colors[c]}">${n}</i>`).join('')}</div><div class="phl"><span>${cur.at}</span><span>${cur.state===5?'failed after 7 m 40 s':'published after 8 m 05 s'}</span></div>`;
   const files = ['codexui_0.6.0-2~bookworm_armhf.deb','codexui-dbg_0.6.0-2_armhf.deb','codexui-doc_0.6.0-2_all.deb','codexui-data_0.6.0-2_all.deb'].map(f=>`<div>${f}</div>`).join('');
   const tabs=tries.length<2?"":`<div class="tabs"><select aria-label="Select a try" style="max-width:100%;min-height:44px" id="try-picker">
     ${tries.map(t=>`<option value="${t.n}" ${cur===t?'selected':''}>Try ${t.n} · wave №${t.wave} · ${ST[t.state]} · ${t.cause}</option>`).join("")}</select></div>`;
-  const body = `<div class="res ${cur.state===5?'bad':''}"><b>${cur.state===4?'Built · Available now':cur.res.split(' · ')[0]}</b> · ${cur.res.split(' · ').slice(1).join(' · ')} · <a href="#">GitHub run 48419783465</a></div>` + tabs + phase
+  const body = `<div class="res ${cur.state===5 && cur===tries.at(-1)?'bad':''}"><b>${cur.state===4?'Built · Available now':cur.res.split(' · ')[0]}</b> · ${cur.res.split(' · ').slice(1).join(' · ')} · <a href="#">GitHub run 48419783465</a></div>` + tabs + phase
     + `<dl class="kv"><dt>Frozen inputs for this try</dt><dd><a href="${buildHref('snodec','5.0.1',ti)}">snodec 5.0.1 · ${tname(T[ti])} · r1</a>, <a href="${buildHref('aisuite','2.0.0',ti)}">aisuite 2.0.0 · ${tname(T[ti])} · r1</a></dd><dt>Source</dt><dd>tag v${v} · 3e1c9a7 · CI tree 77b02f1</dd><dt>Packages</dt><dd>${cur.state===5?'none':'4 files'}</dd></dl>`
     + (cur.state===5?'':historyBox("Packages (4)",`<div class="files">${files}</div>`));
   return head(st===5?'act':st===4?'ok':'run', `${k} ${v} · ${tname(T[ti])}`, `Current build · ${ST[st]}${failedFirst?' · try 2 after a retry':''}`, cur!==tries.at(-1)?'<button class="btn" data-try="'+tries.at(-1).n+'">Current try</button>':st===5?'<button class="btn pri">Retry</button><button class="btn">Acknowledge</button>':'<button class="btn">Rebuild</button>')
@@ -475,22 +508,34 @@ P.wave = n => {
     [2,'core-ci','2.2.1','refresh · waiting','wwwwwwwwxwwwwwww']]
    : [[0,w.cause.split(' · ')[1]||'snodec',w.cause.split(' ')[1]?.replace('v','')||'','tag build','pppppppppppppppp']];
   const shown = tPlay!==null ? [tree[0].map((x,i)=>i===4?'bbbbqqqqwwwwwwww':x)] : tree;
-  const rows = shown.map(([lv,k,v,kind,s])=>{
-    const ind = lv? '  '.repeat(lv-1)+'└ ':'';
-    if(k==='pub') return `<div class="node pub"><span class="who"><span class="ind">${ind}</span><a href="#pub-${v}">Publication №${v}</a><span class="k">${kind}</span></span><span class="k" style="color:var(--mute)">feed SNodeC/Packages</span><span></span></div>`;
-    if(k==='retry') return `<div class="node retry"><span class="who"><span class="ind">${ind}</span><a href="#wave-${v}">↻ ${kind}</a></span><span class="cells"><span class="cell c4"></span></span><span class="cnt"><b>1/1</b></span></div>`;
-    const ss=[...s].map(ch=>ch==='5'?5:CODE[ch]); const c=count(ss);
-    return `<details ${c[4]===supportedCount(c)?"":"open"}>
-      <summary>${ind}<a href="${relHref(k,v)}">${k} ${v}</a> · ${kind} · ${completion(c)}</summary>
-      <span class="cells">${ss.map((x,i)=>cellA(k,v,i,x)).join("")}</span></details>`;
-  }).join('');
+  const roots=[], path=[roots];
+  for (const [level,k,v,kind,s] of shown) {
+    const children=[];
+    path[level].push({k,v,kind,s,children});
+    path[level+1]=children;
+  }
+  const branch=({k,v,kind,s,children})=>{
+    const values=[...s].map(ch=>ch==="5"?5:CODE[ch]), c=count(values);
+    const link=k==="pub"?`<a href="#pub-${v}">Publication №${v}</a>`:k==="retry"?
+      `<a href="#wave-${v}">↻ ${kind}</a>`:`<a href="${relHref(k,v)}">${k} ${v}</a> · ${kind}`;
+    const label=`<span class="who">${link}</span><span class="cnt">${s?c[4]+"/"+supportedCount(c):""}</span>
+      <span class="cnt">${children.length?"↳ "+children.length:""}</span>`;
+    const targets=values.map((x,i)=>cellA(k,v,i,x,s[i]==="5")).join("");
+    const next=children.map(branch);
+    const active=values.some(x=>x!==4 && x!==7) || next.some(x=>x.active);
+    const html=s || next.length ? `<details ${active?"open":""}><summary class="node">${label}</summary>
+      <div class="cells">${targets}</div><div class="branch">${next.map(x=>x.html).join("")}</div></details>`
+      : `<div class="node">${label}</div>`;
+    return {html,active};
+  };
+  const rows=roots.map(r=>branch(r).html).join("");
   const c = count(shown.filter(t=>t[4]).flatMap(t=>[...t[4]].map(ch=>ch==='5'?5:CODE[ch])));
   const playing = tPlay!==null;
   const track = `<div class="scrub"><div class="ctl"><button aria-label="start of wave">⏮</button><button aria-label="previous event" title="Previous recorded change · from Live, inspect the settled end first">◀</button><button class="tp">${playing?'Pause':'Run'}</button><button aria-label="next event" title="Next recorded change · after the end, return to Live">▶</button><span class="ctlbox ${playing?'':'on'}">${playing?'×100':'Live'}</span></div><div><div class="track" id="track"><svg viewBox="0 0 1000 38" preserveAspectRatio="none" aria-hidden="true"><path d="M0 38 L0 30 L60 22 L120 12 L200 8 L280 14 L360 20 L420 10 L520 16 L600 24 L700 18 L800 26 L880 32 L1000 34 L1000 38Z" fill="var(--wait)" opacity=".45"/>${[150,330,610,840].map(x=>`<line x1="${x}" x2="${x}" y1="0" y2="38" stroke="var(--pub)" stroke-width="2"/>`).join('')}<line x1="${playing?tPlay:1000}" x2="${playing?tPlay:1000}" y1="0" y2="38" stroke="var(--ink)" stroke-width="2"/></svg></div><div class="zbar"><i style="left:0;right:0"></i></div></div><span class="clock">${playing?'19:58:12 CET':(w.run?'now · live':'Wave end · '+w.end)}</span></div><div class="ticks"><span>${w.start} start</span><span>publications ▏</span><span>${w.end||'now'}</span></div>`;
   return head(playing || w.run?'run':(w.res.includes('failed')?'act':'wait'), `Wave №${w.n} · ${w.cause}`, playing ? 'Playback · 19:58:12 CET · 4 executing · '+completion(c) : `${w.run?'Running':'Settled · final target states'} · ${w.builds} builds · ${w.res} · ${w.start}${w.end?' – '+w.end:''} (${w.dur})`, w.kind==='retry'?`<a class="btn" href="${buildHref('codexui','0.6.0',5)}" style="display:inline-flex;align-items:center">Build it repeats</a>`:'')
    + kpi(c)
    + (playing?'':attention(w.n===7?'snodec-idp':w.n===6?'codexui':'__none'))
-   + box('Cause tree', track + `<div class="tree">${rows}</div>`, '<span class="hint">indented: caused by the line above · drag, pinch or Ctrl+wheel on the track to zoom</span>')
+   + box('Cause tree', track + `<div class="tree">${rows}</div>`, '<span class="hint">↳ direct branches · drag, pinch or Ctrl+wheel on the track to zoom</span>')
    + (w.run && !playing?lanes(w.n===7?'snodec-idp':w.n===5?'mqttsuite':''):'')
    + wavesTable(WAVES.filter(x=>!playing && w.n===6?x.n===8:false),'Subwaves and retry waves')
    + details([['Cause', w.kind==='retry'?'retry by vchrist · 20:47 · repeats try 1 of codexui 0.6.0 · Debian forky · armhf':w.kind==='catalog'?'catalog change · Packages 8ef706b':`admission of ${w.cause.replace('tag ','')} · ${w.start}`],['Settled', playing?'not yet':w.end||'not yet']]);
@@ -500,7 +545,7 @@ P.pub = n => {
   const rows = [['codexui','0.6.0','pppppppppppppppp'.slice(0,15)+'-'],['core-ci','2.2.0','pppppppppppppppp'],['mqttsuite','1.2.0','pppp------------']];
   const body=rows.map(([k,v,s])=>{
     const cells=[...s].map((ch,i)=>ch==="p" ? cellA(k,v,i,4) : "").filter(Boolean);
-    return historyBox(`${k} ${v} · ${cells.length} published`,cells.join(""));
+    return cover(`${k} ${v}`,count(cells.map(()=>4)),cells.join(""));
   }).join("");
   const pubs = [['291','writing','wave №7','2 builds','21:24'],['290','published','wave №5','6 builds','21:10'],['289','published','wave №6','16 builds','20:52'],['288','published','wave №6, №8','35 builds','20:50'],['287','published','wave №6','48 builds','20:02'],['restore','restored to №285','by vchrist','—','10.12. 18:40'],['286','published','wave №4','2 builds','10.12. 18:10']];
   const active=Number(n)===291;
@@ -510,7 +555,7 @@ P.pub = n => {
    + box(active?'Planned builds':'Publication results', '<div class="inner">This operation only · Current feed contains 124 outputs</div>'+(active?'Two builds awaiting publication':Number(n)===288?`<div class="tree">${body}</div>`:'Recorded contents'))
    + `<details class="box"><summary>Restore a retained publication</summary><label>Restore to <select class="tag"><option>№287 · 09.12. 20:02 · 112 outputs</option></select></label><button class="btn warn" data-restore>Restore…</button></details>`
    + relations([{href:'#pub-287',label:'Publication №287',why:'predecessor',c:[0,0,0,0,48,0,0,0]}],[{href:'#pub-289',label:'Publication №289',why:'successor',c:[0,0,0,0,16,0,0,0]}])
-   + historyBox('Publications and restores ('+pubs.length+')', `<div class="inner"><table class="list"><thead><tr><th>Publication</th><th>State</th><th>Waves</th><th>Builds</th><th>Time</th></tr></thead><tbody>${pubs.map(p=>`<tr><td>${p[0]==='restore'?'Restore':'<a href="#pub-'+p[0]+'">№'+p[0]+'</a>'}</td><td>${p[1]==='writing'?'<span class="chip run"><i></i>writing</span>':p[1].startsWith('restored')?'<span class="chip bad">'+p[1]+'</span>':'<span class="chip ok">published</span>'}</td><td class="mut">${p[2]}</td><td class="mut">${p[3]}</td><td class="mut n">${p[4]}</td></tr>`).join('')}</tbody></table></div>`)
+   + historyBox('Publications and restores ('+pubs.length+')', `<div class="inner"><table class="list"><thead><tr><th>Publication</th><th>State</th><th>Waves</th><th>Builds</th><th>Time</th></tr></thead><tbody>${pubs.map(p=>`<tr><td>${p[0]==='restore'?'Restore':'<a href="#pub-'+p[0]+'">№'+p[0]+'</a>'}</td><td>${p[1]==='writing'?'<span class="chip run"><i></i>writing</span>':p[1].startsWith('restored')?'<span class="chip">'+p[1]+'</span>':'<span class="chip ok">published</span>'}</td><td class="mut">${p[2]}</td><td class="mut">${p[3]}</td><td class="mut n">${p[4]}</td></tr>`).join('')}</tbody></table></div>`)
    + details([['Feed','SNodeC/Packages · commit a91f3c2'],['Signature','OpenPGP 7C1E… · 20:50:31'],['Rollback point','№287 reserved'],['Retired','none']]);
 };
 
@@ -534,13 +579,15 @@ function render(){
   const chapters = {
     overview: ['Overview', 'Which problems need intervention, and which work is already moving?'],
     repo: ['Repository', 'Which versions work on each target?'],
-    release: ['Release', 'What still has to happen before consumers can install this version?'],
+    release: ['Release', 'Which targets reached publication? Check the Build for availability now.'],
     build: ['Build', 'Which Try produced this result, and which inputs did it use?'],
     wave: ['Wave', 'What started this work, and how did it reach another repository?'],
     pub: ['Publication', 'Which outputs changed, and what is available now?']
   };
-  if (h!==lastHash) { $('#reader').hidePopover(); }
-  [$('#chapter').textContent,$('#decision').textContent]=chapters[r.page];
+  $('#help').onclick=()=>{
+    [$('#chapter').textContent,$('#decision').textContent]=chapters[r.page];
+    $('#reader').scrollTop=0;
+  };
   $('#app').innerHTML = r.html;
   $('#crumb').innerHTML = ['<a href="#overview">Overview</a>',...r.crumb.map(([t,href])=>href?`<a href="${href}">${t}</a>`:`<b>${t}</b>`)].join(' › ');
   for(const table of document.querySelectorAll('table.list')){
@@ -557,12 +604,12 @@ function render(){
 addEventListener('hashchange', ()=>{ tPlay=null; tryOpen=2; render(); });
 document.addEventListener('change', e=>{
   if(e.target.id==='supported'){ supportedOnly=e.target.checked; render(); }
-  if(e.target.id==='try-picker'){ $('#reader').hidePopover(); tryOpen=Number(e.target.value); render(); }
+  if(e.target.id==='try-picker'){ tryOpen=Number(e.target.value); render(); }
 });
 document.addEventListener('click', e=>{
   if(e.target.closest('[data-restore]')) { confirm('Restore publication №287 from 09.12. 20:02 with 112 outputs? This replaces the entire package feed for all consumers. Dispatch stays paused until you resume it.'); }
   const x = e.target.closest('[data-x]'); if(x){ const k=x.dataset.x; expanded.has(k)?expanded.delete(k):expanded.add(k); render(); return; }
-  const t = e.target.closest('[data-try]'); if(t){ $('#reader').hidePopover(); tryOpen=+t.dataset.try; render(); return; }
+  const t = e.target.closest('[data-try]'); if(t){ tryOpen=+t.dataset.try; render(); return; }
   const tp = e.target.closest('.tp'); if(tp){ tPlay = tPlay===null?430:null; render(); return; }
   const tr = e.target.closest('#track'); if(tr){ const b=tr.getBoundingClientRect(); tPlay=Math.round((e.clientX-b.left)/b.width*1000); render(); return; }
   if(e.target.closest('.ctlbox') && tPlay!==null){ tPlay=null; render(); }
