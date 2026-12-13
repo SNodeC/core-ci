@@ -349,6 +349,26 @@ default row heights consistent. Live changes in digit counts never shift tracks
 or neighbouring columns. Adapt the collection as a whole on small screens.
 Expanded details grow freely. Preserve all other accepted invariants.
 
+Owner amendment (independent User Guide and target matrices)
+This supersedes any earlier requirement to embed Help in the dashboard.
+The single Help control requests a separate top-level browser window for
+the User Guide. The browser may open a tab instead. Reuse that same window
+or tab on subsequent activations. Only explicit Help activation takes the
+reader to the current dashboard chapter. Preserve the independent reading
+history, position, examples and window geometry across dashboard navigation,
+live updates and playback. The reader remains usable if the dashboard closes.
+
+Show navigation and reading side by side where space permits. On narrow
+screens let the reader switch between them without losing their place.
+Explain relationships and consequences with graphics and interactive
+educational simulations. Keep examples local and isolated from real state.
+The guide makes no scheduler API requests and opens no event stream.
+
+Across comparable target matrices, align corresponding columns and centre
+each heading over its status squares. Use consistent square dimensions,
+row heights and spacing. Keep this geometry stable during live updates.
+Preserve exact architecture and target identities and their navigation.
+
 ---
 
 ## 7. Scheduling, execution and publication (authoritative)
@@ -883,7 +903,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 9,798 (including the integrated guide, 13 December 2026)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,398 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,

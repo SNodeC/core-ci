@@ -3,7 +3,7 @@ import {writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
 // Render each revision's own assets against the same restored database. No production writes.
-export async function compare({tab,command,evaluate,route,capture,click,checkRows,routes,screenshots,benchmark}) {
+export async function compare({tab,openGuide,closeGuide,command,evaluate,route,capture,click,checkRows,routes,screenshots,benchmark}) {
     const samples=[];
     const read=fn=>evaluate(tab,"("+fn.toString()+")()");
     const sample=async (page,width)=>{
@@ -62,9 +62,10 @@ export async function compare({tab,command,evaluate,route,capture,click,checkRow
                 await route(tab,page==="publication" ? "#/publication/202" : hash);
                 await checkRows(tab,page+" dark");
                 await capture(tab,"dark-"+page+"-"+width,true);
-                await click(tab,"#help");
-                await capture(tab,"reader-"+page+"-"+width,true);
-                await click(tab,"#close-guide");
+                const reader=await openGuide(tab,page);
+                await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:"dark"}]},reader.sid);
+                await capture(reader,"reader-"+page+"-"+width,true);
+                await closeGuide(reader);
             }
         }
         await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:"light"}]},tab.sid);

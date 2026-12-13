@@ -142,6 +142,9 @@ The default package directory is `/usr/share/core-ci/dashboard`. Startup
 checks **all five** regular, readable files there — `index.html`, `style.css`,
 `rows.js`, `app.js` and `timeline.js`. Keep the matching `geist-latin.woff2`
 and `Geist-OFL.txt` alongside them. The User Guide ships in the page.
+Help requests a reusable 1100 × 800 window at `/?guide`. The browser may
+choose a tab instead. If you use a reverse proxy, preserve the query
+string. The guide loads static assets and needs no scheduler connection.
 
 Use `dashboard-assets` to select a complete alternate directory, such as
 the absolute path to `app/dashboard` for development. The daemon opens

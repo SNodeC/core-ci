@@ -102,8 +102,9 @@ remains qualified on that point.
 daemon symbols. `--gate-1` enforces the ceiling. Count C++, headers, JS,
 HTML including Help, CSS and Python including the row generator under
 `core/`, `persistence/`, `adapters/` and `app/`, then add the DDL once.
-The accepted tree has 9,506 source lines plus 292 DDL lines, **9,798 of
-9,798**. Report the 786 generated binding lines and test changes separately.
+The approved ceiling is **10,398**. Every guide illustration and lab is
+part of those files. Only the font and its licence are exempt in the dashboard
+directory. Report the 786 generated binding lines and test changes separately.
 The gate here covers core-ci. Cross-repository checks in the specification
 require their own evidence. This revision has no local workflow files.
 
@@ -191,14 +192,22 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   navigating among already loaded current entities. Opening an uncached
   settled Wave can fetch a piece. The cached load must transfer zero bytes.
   Compare full frames when measuring a stream that stays open.
-- [guide.mjs](guide.mjs) tests all six Help entry points, 25 chapters,
-  internal links, search, examples and local history. Dashboard routes,
+- [guide.mjs](guide.mjs) opens Help from all six pages. The driver attaches
+  to the new top-level browser target. In `guideWindows`, compare the requested
+  1100 × 800 size with the browser’s choice of window or tab. Repeated Help
+  activation must reuse the same document. The test checks all 25 chapters, internal
+  links, search, lab outcomes, reduced motion and local history. Dashboard routes,
   Try changes and browser Back/Forward must leave the open reader in place.
   Help explicitly jumps to the new context. Guide Back restores the
   previous reading position. Check that examples leave real state untouched
-  and guide navigation generates zero requests.
+  and guide navigation generates zero requests. Static document and asset
+  loads are separate from API traffic. Check that the guide receives no
+  snapshot, starts no event stream and still works after the dashboard closes.
 - [collections.mjs](collections.mjs) records `collections.json` and
-  `selection.json`. The [2.3.1 example](wave6.json) replays recorded
+  `selection.json`. Read `matrices.json` for the center of each column across
+  separate expanded matrices, the heading and square offsets, dimensions,
+  spacing and row heights. The largest deviation must stay within one CSS
+  pixel, including across 900 and 901 px. The [2.3.1 example](wave6.json) replays recorded
   timestamps in an isolated tab. Enlarged collections and failure selections
   use browser projections. Keep synthetic identities out of daemon requests.
 

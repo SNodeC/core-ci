@@ -26,6 +26,19 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
             if (message.error) { reject(new Error(message.error.message)); } else { resolve(message.result); }
         } else {
             const tab=tabs.get(message.sessionId), p=message.params;
+            // A script-closed page can detach before replying to the very input that closed it.
+            if (message.method==="Target.detachedFromTarget") {
+                for (const [id,request] of pending) {
+                    if (request.sessionId===p.sessionId) {
+                        pending.delete(id);
+                        if (tabs.get(p.sessionId)?.closing && request.method.startsWith("Input.")) {
+                            console.log("Guide closed before",request.method,"returned");
+                            request.resolve();
+                        } else { request.reject(new Error("Page detached during "+request.method)); }
+                    }
+                }
+            }
+            if (tab && message.method==="Page.windowOpen") { tab.windowRequest=p; }
             if (tab && message.method==="Network.requestWillBeSent") { tab.requests.set(p.requestId,{url:p.request.url,bytes:0,decodedBytes:0}); }
             if (tab && message.method==="Network.loadingFailed") {
                 const r=tab.requests.get(p.requestId);
@@ -58,7 +71,7 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
 function command(method,params={},sessionId) {
     const id=++number;
     return new Promise((resolve,reject)=>{
-        pending.set(id,{resolve,reject}); chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+"\0");
+        pending.set(id,{resolve,reject,method,sessionId}); chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+"\0");
     });
 }
 async function evaluate(tab,expression,awaitPromise=false) {
@@ -72,14 +85,59 @@ async function waitFor(tab,expression) {
     while (!matched && Date.now()<end) { matched=await evaluate(tab,expression); if (!matched) { await delay(50); } }
     assert(matched,expression+"\n"+await evaluate(tab,"document.querySelector('main')?.innerText.slice(0,2000)"));
 }
-async function open(hash,width,isolated=false) {
-    const browserContextId=isolated ? (await command("Target.createBrowserContext")).browserContextId : undefined;
-    const {targetId}=await command("Target.createTarget",{url:"about:blank",browserContextId});
+async function attach(targetId,width) {
     const {sessionId:sid}=await command("Target.attachToTarget",{targetId,flatten:true});
     const tab={sid,targetId,width,requests:new Map()}; tabs.set(sid,tab);
     for (const method of ["Page.enable","Runtime.enable","Network.enable"]) { await command(method,{},sid); }
     await command("Emulation.setDeviceMetricsOverride",{width,height:700,deviceScaleFactor:1,mobile:false},sid);
     await command("Emulation.setFocusEmulationEnabled",{enabled:true},sid);
+    return tab;
+}
+async function openGuide(dashboard,page,activate=click) {
+    await activate(dashboard,"#help");
+    const until=Date.now()+5000;
+    let targets=[];
+    while (!targets.length && Date.now()<until) {
+        targets=(await command("Target.getTargets")).targetInfos.filter(t=>t.type==="page" && t.openerId===dashboard.targetId);
+        if (!targets.length) { await delay(20); }
+    }
+    assert.equal(targets.length,1,"Help must open exactly one independent page");
+    const id=targets[0].targetId;
+    const existing=[...tabs.values()].find(t=>t.targetId===id);
+    const reader=existing || await attach(id,dashboard.width);
+    if (!existing) {
+        const {windowFeatures,windowName,userGesture}=dashboard.windowRequest;
+        assert(userGesture && windowName===(mode==="reference" ? "guide-design-preview" : "core-ci-user-guide"));
+        const parent=await command("Browser.getWindowForTarget",{targetId:dashboard.targetId});
+        const child=await command("Browser.getWindowForTarget",{targetId:id});
+        report.guideWindows??=[];
+        report.guideWindows.push({page,windowFeatures,separateWindow:child.windowId!==parent.windowId});
+        assert(windowFeatures.includes("width=1100") && windowFeatures.includes("height=800"),JSON.stringify(windowFeatures));
+    }
+    await waitFor(reader,mode==="reference" ? 'document.querySelector("#reader #chapter")?.innerText.toLowerCase()==="'+page+'"' :
+        'document.querySelector("#g-'+page+'")?.checkVisibility() && !location.hash');
+    assert(await evaluate(reader,'window===top && !document.querySelector("#help")'));
+    await evaluate(reader,"document.fonts.ready",true);
+    return reader;
+}
+async function closeGuide(reader,escape=false) {
+    if (mode!=="reference") {
+        assert(await evaluate(reader,'!events && !snapshot && !rowStore && performance.getEntriesByType("resource").every(r=>!["fetch","xmlhttprequest","eventsource"].includes(r.initiatorType) && !/\\/(api\\/|events)/.test(r.name))'));
+        assert(!reader.snapshotBytes && ![...reader.requests.values()].some(r=>/\/(api\/|events)/.test(r.url)));
+    }
+    reader.closing=true;
+    if (escape) { await command("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",windowsVirtualKeyCode:27},reader.sid); }
+    else { await click(reader,mode==="reference" ? "#reader button" : "#close-guide"); }
+    const until=Date.now()+5000;
+    const present=async ()=>(await command("Target.getTargets")).targetInfos.some(t=>t.targetId===reader.targetId);
+    while (await present() && Date.now()<until) { await delay(20); }
+    assert(!await present());
+    tabs.delete(reader.sid);
+}
+async function open(hash,width,isolated=false) {
+    const browserContextId=isolated ? (await command("Target.createBrowserContext")).browserContextId : undefined;
+    const {targetId}=await command("Target.createTarget",{url:"about:blank",browserContextId});
+    const tab=await attach(targetId,width), {sid}=tab;
     if (benchmark && benchmark!=="working") {
         assert(["260e7bc","bbc8aa8","129e942"].includes(benchmark));
         tab.assets=new Map(["index.html","style.css","app.js","rows.js","timeline.js"].map(name=>{
@@ -834,10 +892,10 @@ async function operatorChecks(tab) {
     await waitFor(tab,'$("toast").innerText.includes("Outcome unknown")');
     await capture(tab,'restore-unknown',true);
     await click(tab,'#toast button');
-    await click(tab,"#help");
-    await click(tab,"#g-publication [data-to=g-availability]");
-    const reader='[$("guide").matches(":popover-open"),$("reading").ariaLabel,$("reading").scrollTop,document.activeElement.id]';
-    const place=await evaluate(tab,reader);
+    const guide=await openGuide(tab,"publication");
+    await click(guide,"#g-publication [data-to=g-availability]");
+    const reader='[window===top,$("reading").ariaLabel,$("reading").scrollTop,document.activeElement.id]';
+    const place=await evaluate(guide,reader);
     await command('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'document.querySelector(".live.stale") && $("connection").innerText.includes("Stale")');
@@ -849,8 +907,8 @@ async function operatorChecks(tab) {
     await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:0,uploadThroughput:0},tab.sid);
     await evaluate(tab,'window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
     await waitFor(tab,'$("connection").innerText==="Live" && !document.querySelector(".live.stale")');
-    assert.deepEqual(await evaluate(tab,reader),place);
-    await click(tab,"#close-guide");
+    assert.deepEqual(await evaluate(guide,reader),place);
+    await closeGuide(guide);
     report.operatorChecks=['restore confirmed target across re-render and unknown outcome','wave dispatch, claim, execution, writer completion, settlement and retry boundaries','attention and two blocked consequences','independent pause and active waves','supported denominators and zero supported','action accepted once during double click','acknowledgement retained failure','tag isolation','matrix and parent touch navigation','try outcome, color, frozen links and package focus','runner wait, claim, execution, completion and hidden future nodes','failure and acknowledgement excluded from earlier playback','plan, restored feed and interleaved restores','confirmation, cancellation and simulated 409','offline freeze and stream recovery'];
 }
 // The reviewed schema-25 dump has four waves. Check the exact handoffs and current classifications.
@@ -941,7 +999,7 @@ try {
         const tab=await open("#/",390,true);
         repository=await evaluate(tab,'pageHistory.builds.find(b=>b.package==="core-ci").repo');
         const {compare}=await import("./compare.mjs");
-        await compare({tab,command,evaluate,route,capture,click,checkRows,routes:makeRoutes(),screenshots,benchmark});
+        await compare({tab,openGuide,closeGuide,command,evaluate,route,capture,click,checkRows,routes:makeRoutes(),screenshots,benchmark});
         if (report.rowMeasurements) { await writeFile(join(screenshots,"geometry.json"),JSON.stringify(report.rowMeasurements,null,2)+"\n"); }
         assert.deepEqual(report.errors,[]);
     } else if (mode==='reference') {
@@ -949,12 +1007,10 @@ try {
         for (const width of [390,768,1440]) {
             for (const [page,hash] of [['overview','#overview'],['repository','#repo-codexui'],['release','#release-codexui-0-6-0'],['build','#build-codexui-0-6-0-debian-forky-armhf'],['wave','#wave-6'],['publication','#pub-288']]) {
                 const tab=await open(hash,width); report.appearance.push({page,width,values:await appearance(tab)});
-                await click(tab,"#help");
-                assert.equal(await evaluate(tab,'document.querySelector("#reader:popover-open #chapter").innerText.toLowerCase()'),page);
+                const reader=await openGuide(tab,page);
                 assert.deepEqual(await evaluate(tab,'[location.hash,scrollY,document.querySelectorAll(".top button").length]'),[hash,0,1]);
-                await capture(tab,"preview-"+page+"-"+width,true);
-                await click(tab,"#reader button");
-                assert(!(await evaluate(tab,'document.querySelector("#reader").checkVisibility()')));
+                await capture(reader,"preview-"+page+"-"+width,true);
+                await closeGuide(reader);
                 const {cssContentSize:{height}}=await command('Page.getLayoutMetrics',{},tab.sid);
                 await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false},tab.sid);
                 const {data}=await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}},tab.sid);
@@ -1023,18 +1079,18 @@ try {
         await reveal(controller,'.frozen-inputs details');
         assert.equal(await evaluate(controller,'document.querySelectorAll(".frozen-inputs a").length'),4,'historical retry lost frozen inputs from its originating piece');
         report.historicalRetry={try:4,frozenInputs:4};
-        await click(controller,"#help");
-        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'));
+        const tryGuide=await openGuide(controller,"build");
+        assert(await evaluate(tryGuide,'window===top && $("g-build").checkVisibility()'));
         await evaluate(controller,'document.querySelector(".try-tabs select").focus()');
         for (const type of ["keyDown","keyUp"]) { await command("Input.dispatchKeyEvent",{type,key:"Home",windowsVirtualKeyCode:36},controller.sid); }
         await waitFor(controller,'route.parts[4]==="1" && !loading');
-        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'),"changing only the Try must leave the reader alone");
+        assert(await evaluate(tryGuide,'window===top && $("g-build").checkVisibility()'),"changing only the Try must leave the reader alone");
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await waitFor(controller,'route.parts[4]==="2" && !loading');
         assert(await evaluate(controller,`document.querySelector('.try-tabs select').selectedOptions[0].textContent.startsWith("Try 2")`));
-        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'));
-        await click(controller,"#close-guide");
+        assert(await evaluate(tryGuide,'window===top && $("g-build").checkVisibility()'));
+        await closeGuide(tryGuide);
         report.tryTabs='Native Home and ArrowRight name and select the corresponding try';
     }
     if (mode!=="measure") { await trackCheck(controller); await eventNavigation(); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
@@ -1059,7 +1115,7 @@ try {
         // Read live classifications before the deliberately held registry request expires.
         await retainedChecks(controller);
         [report.guide]=await Promise.all([
-            guideChecks({open,command,click,evaluate,route,waitFor,capture,routes,close}),
+            guideChecks({open,openGuide,closeGuide,command,click,evaluate,route,waitFor,capture,routes,close}),
             collections({open,route,evaluate,command,capture,screenshots,routes,close})
         ]);
         for (const width of [390,768,1440]) {
@@ -1177,10 +1233,10 @@ try {
             tab.flow=await evaluate(tab,'__anchor.getBoundingClientRect().top+scrollY-(parseFloat(document.body.style.translate.split(" ")[1]) || 0)');
         }
     }
-    await click(cached,"#help");
-    await click(cached,"#g-wave [data-to=g-causes]");
-    const readerState='[$("guide").matches(":popover-open"),$("g-causes").checkVisibility(),$("reading").scrollTop,document.activeElement.id,scrollY]';
-    const atStart=await evaluate(cached,readerState);
+    const liveGuide=await openGuide(cached,"wave");
+    await click(liveGuide,"#g-wave [data-to=g-causes]");
+    const readerState='[window===top,$("g-causes").checkVisibility(),$("reading").scrollTop,document.activeElement.id,scrollY]';
+    const atStart=await evaluate(liveGuide,readerState);
     assert(atStart[0] && atStart[1] && atStart[3]==="reading");
     // Real GitHubSim reports and authenticated owner actions make the sections grow and shrink.
     const end=Date.now()+60000;
@@ -1243,7 +1299,8 @@ try {
     report.historyDuringLive={from:versionAtStart,to:await evaluate(cached,'snapshot.version')};
     assert(report.historyDuringLive.to>versionAtStart);
     assert.deepEqual(await evaluate(cached,view),beforeInspection);
-    assert.deepEqual(await evaluate(cached,readerState),atStart);
+    assert.deepEqual(await evaluate(liveGuide,readerState),atStart);
+    await closeGuide(liveGuide);
     report.guideDuringLive={sameChapter:true,sameFocus:true,sameScroll:true};
     report.cycles=cycle;
     report.writerRetries=writerRetries;

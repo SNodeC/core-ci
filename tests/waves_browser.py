@@ -14,7 +14,7 @@ sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent / 'dashboa
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from database import database, eventually
-from fixture import fixture
+from fixture import daemon_log, fixture
 from checks import Stream
 from scheduler_http import finish_build, publication_fields, native_inventory
 
@@ -140,7 +140,7 @@ def check(build, screenshots):
             elif line.startswith('SIM_RUN_COMPLETED '):
                 fx.runs[int(line.split()[1])].update(status='completed', conclusion='failure')
         status = process.wait(timeout=10)
-        log = (fx.work / 'daemon.log').read_text()
+        log = daemon_log(fx.work / 'daemon.log')
         print('Fixture before shutdown', dict(daemon=fx.process.poll(), simulator=fx.thread.is_alive(),
               offset=fx.offset, timeouts=log.count('timeout'), epoll=log.count('epoll_ctl MOD failed'),
               status=status, wall=time.time()))

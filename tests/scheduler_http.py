@@ -14,7 +14,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 
 sys.path.insert(0, str(Path(__file__).parent / "dashboard"))
-from fixture import Provider, fixture
+from fixture import Provider, daemon_log, fixture, sanitizer_findings
 from checks import Stream, auth_checks
 from database import database, eventually
 
@@ -237,6 +237,20 @@ def check_listener_recovery(build):
     import socket
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
         fx.ready()
+        # Reproduce a complete non-UTF-8 request diagnostic and an unfinished
+        # write. Neither may hide a bind failure or a sanitizer report.
+        sample = fx.work / "mixed.log"
+        raw = b"bad method: \\x16\xd7\\x17\nAddress already in use :1234 \n"
+        raw += b"AddressSanitizer\nLeakSanitizer\nUndefinedBehaviorSanitizer\nruntime error: example\n\xe2\x80"
+        sample.write_bytes(raw)
+        log = daemon_log(sample)
+        assert log.encode("utf-8", errors="surrogateescape") == raw
+        assert 'Address already in use :1234 ' in log
+        assert sanitizer_findings(log) == ["AddressSanitizer", "LeakSanitizer", "UndefinedBehaviorSanitizer", "runtime error: example"]
+        with sample.open("ab") as stream:
+            stream.write(b"\x94")
+        assert daemon_log(sample).endswith("—")
+
         def redirect():
             connection = http.client.HTTPConnection('127.0.0.1', fx.redirect_port, timeout=1)
             try:
@@ -263,7 +277,7 @@ def check_listener_recovery(build):
                 fx.restart()
                 pid = fx.process.pid
                 assert eventually(lambda: any('Address already in use' in line and f':{port} ' in line
-                                              for line in (fx.work/'daemon.log').read_text().splitlines()))
+                                              for line in daemon_log(fx.work / 'daemon.log').splitlines()))
                 assert eventually(redirect if https else lambda: fx.status()['discovery_ready'])
             assert eventually(lambda: fx.status()['discovery_ready']) and eventually(redirect)
             assert fx.process.pid == pid and fx.process.poll() is None
@@ -275,7 +289,7 @@ def check_listener_recovery(build):
             fx.write_config()
             fx.restart()
             assert eventually(lambda: any('Address already in use' in line and f':{blocker.getsockname()[1]} ' in line
-                                          for line in (fx.work/'daemon.log').read_text().splitlines()))
+                                          for line in daemon_log(fx.work / 'daemon.log').splitlines()))
             with socket.socket() as probe:
                 assert probe.connect_ex(('127.0.0.1',fx.redirect_port)) != 0
             fx.process.terminate()
@@ -1055,7 +1069,7 @@ def check_rerun(build):
                 sql(f"UPDATE control SET version={version}")
                 fx.restart()
                 assert eventually(lambda: fx.process.poll() is not None)
-                assert "upgrade through core-ci v2.0.6 first" in (fx.work / "daemon.log").read_text()
+                assert "upgrade through core-ci v2.0.6 first" in daemon_log(fx.work / "daemon.log")
                 assert sql("SELECT version FROM control").strip() == str(version)
                 assert sql("SHOW TABLES LIKE 'dispatch_changes'") == "" and len(fx.dispatch_posts) == 1
             sql("UPDATE control SET version=18")
