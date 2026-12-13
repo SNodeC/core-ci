@@ -2,7 +2,7 @@
 
 // Playback belongs to a wave's lifetime. Other entities always show their current state.
 const Timeline=(()=>{
-    let id=null,live=true,playing=false,cursor=0,left=0,right=1,lower=0,upper=1,steps=[],speed=1000,stamp=0,frameId;
+    let id=null,live=true,cursor=0,left=0,right=1,lower=0,upper=1,steps=[],speed=1000,stamp=0,frameId;
     function seconds(value,reference) {
         const wall=Date.parse(value+"Z")/1000, candidate=wall+new Date(reference*1000).getTimezoneOffset()*60;
         const matches=t=>Number.isFinite(t) && localDate(t)===new Date(wall*1000).toISOString().slice(0,19);
@@ -16,17 +16,12 @@ const Timeline=(()=>{
         address.searchParams.set("range",[Math.round(left),Math.round(right)].join(","));
         history.replaceState(null,"",address);
     }
-    function wave() {
-        const value=id==null ? null : snapshot?.waves[String(id)];
-        return value && (value.at!=null || value.last!=null) ? value : null;
-    }
-    function updateBounds() {
-        const current=wave(), attempts=current?.attempts.map(id=>pageHistory.attempts.get(id)).filter(Boolean);
-        if (current) {
-            lower=current.at ?? (attempts.length ? Math.min(...attempts.map(a=>a.dispatched_at)) : current.last);
-            upper=current.running ? currentTime() : current.last;
-            cursor=live ? upper : Math.max(lower,Math.min(cursor,upper));
-        }
+    const wave=()=>snapshot?.waves[id];
+    function updateBounds(current) {
+        const attempts=current.attempts.map(id=>pageHistory.attempts.get(id)).filter(Boolean);
+        lower=current.at ?? (attempts.length ? Math.min(...attempts.map(a=>a.dispatched_at)) : current.last);
+        upper=current.running ? currentTime() : current.last;
+        cursor=live ? upper : Math.max(lower,Math.min(cursor,upper));
         return attempts;
     }
     function draw(marks) {
@@ -34,7 +29,7 @@ const Timeline=(()=>{
         $("timeline").hidden=!current;
         if (current) {
             const previous=upper, atEnd=right>=upper;
-            const attempts=updateBounds();
+            const attempts=updateBounds(current);
             if (marks) {
                 const times=[lower,current.last,...marks,...attempts.flatMap(a=>[a.dispatched_at,a.claimed_at,a.completed_at])];
                 steps=[...new Set(times.filter(t=>t!=null && lower<=t && t<=upper))].sort((a,b)=>a-b);
@@ -55,14 +50,14 @@ const Timeline=(()=>{
             const line=$("tcur"); line.setAttribute("x1",x(cursor)); line.setAttribute("x2",x(cursor));
             const thumb=$("zoom-thumb"), span=Math.max(1,upper-lower);
             thumb.style.left=(left-lower)*100/span+"%"; thumb.style.width=(right-left)*100/span+"%";
-            writeText($("play"),playing ? "Pause" : "Run");
-            $("play").title=playing ? "Pause playback (Space)" : "Run playback (Space)";
+            writeText($("play"),frameId!=null ? "Pause" : "Run");
+            $("play").title=frameId!=null ? "Pause playback (Space)" : "Run playback (Space)";
             $("liveTag").hidden=!live || staleAt!=null; $("speed").hidden=live;
             if (document.activeElement!==$("tl-time")) { $("tl-time").value=localDate(cursor); }
             writeText($("clock").firstElementChild,(!current.running && cursor===upper ? "Wave end · " : "")+localStamp(cursor)); $("clock").title=fullClock(cursor);
         }
     }
-    function stop() { playing=false; cancelAnimationFrame(frameId); }
+    function stop() { cancelAnimationFrame(frameId); frameId=null; }
     function modeLive() { seek(upper,true); }
     function seek(value,present=false) {
         stop(); cursor=Math.max(lower,Math.min(upper,Math.floor(value))); live=present || wave().running && cursor===upper;
@@ -74,27 +69,25 @@ const Timeline=(()=>{
         left=Math.max(lower,Math.min(a,upper-size)); right=left+size; save(); draw();
     }
     function step(direction) {
-        const at=live ? Infinity : Math.floor(cursor);
+        const at=live && !wave().running ? Infinity : Math.floor(cursor);
         const next=direction>0 ? steps.find(t=>t>at) : steps.findLast(t=>t<at);
         if (next!=null) { seek(next); }
         else if (direction>0) { modeLive(); }
     }
     function frame(at) {
-        if (playing) {
-            const previous=Math.floor(cursor);
-            cursor=Math.min(upper,cursor+(at-stamp)*speed/1000); stamp=at;
-            if (cursor>=upper) { seek(upper); }
-            else {
-                if (Math.floor(cursor)!==previous) { render(); }
-                frameId=requestAnimationFrame(frame);
-            }
+        const previous=Math.floor(cursor);
+        cursor=Math.min(upper,cursor+(at-stamp)*speed/1000); stamp=at;
+        if (cursor>=upper) { seek(upper); }
+        else {
+            if (Math.floor(cursor)!==previous) { render(); }
+            frameId=requestAnimationFrame(frame);
         }
     }
     function play() {
-        if (playing) { stop(); save(); render(); }
+        if (frameId!=null) { stop(); save(); render(); }
         else {
             live=false; if (cursor>=upper) { cursor=left; }
-            playing=true; stamp=performance.now(); save(); frameId=requestAnimationFrame(frame); render();
+            stamp=performance.now(); save(); frameId=requestAnimationFrame(frame); render();
         }
     }
     document.addEventListener("DOMContentLoaded",()=>{
@@ -164,10 +157,12 @@ const Timeline=(()=>{
         });
     });
     function open(value) {
-        stop(); id=value; live=true;
+        stop();
+        const selected=snapshot?.waves[value];
+        id=selected?.at!=null || selected?.last!=null ? value : null; live=true;
         $("timeline").hidden=!wave();
         if (wave()) {
-            updateBounds(); left=lower; right=upper;
+            updateBounds(selected); left=lower; right=upper;
             const params=new URL(location.href).searchParams, at=Number(params.get("t"));
             if (params.has("t") && Number.isFinite(at)) { cursor=Math.max(lower,Math.min(upper,at)); live=wave().running && cursor>=upper; }
             const saved=params.get("range")?.split(",").map(Number);

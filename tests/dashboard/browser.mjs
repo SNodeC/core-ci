@@ -271,8 +271,14 @@ async function eventNavigation() {
     await evaluate(tab,`$("tl-time").value=localDate(${start+5}); $("tl-time").dispatchEvent(new Event("change"))`);
     await key("ArrowRight",39); await verify(marks.find(t=>t>start+5));
     await key("ArrowLeft",37); await verify(start+4);
+    // When the newest running event is in the current second, Back still moves.
+    await evaluate(tab,`snapshot.waves[route.parts[0]].running=true; staleAt=${marks.at(-1)}; render()`);
+    await key("End",35);
+    await key("ArrowLeft",37); await verify(marks.at(-2));
+    await key("ArrowRight",39);
+    assert(await evaluate(tab,'!Timeline.playback() && Timeline.time()===staleAt'));
     await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
-    report.eventSteps={distinct:marks.length,buttonAndKeyVisits:marks.length*4,betweenClaimAndCompletion:[1,2,3,4],scope:"one wave"};
+    report.eventSteps={liveBoundary:true,distinct:marks.length,buttonAndKeyVisits:marks.length*4,betweenClaimAndCompletion:[1,2,3,4],scope:"one wave"};
 }
 async function capture(tab,name,viewport=false) {
     const {cssContentSize}=await command('Page.getLayoutMetrics',{},tab.sid);
@@ -683,7 +689,10 @@ try {
     const waveRequests=[...cached.requests.values()].filter(r=>r.url.endsWith('/api/waves/'+waveId));
     assert(waveRequests.length && waveRequests.every(r=>r.cached && r.bytes===0),JSON.stringify(waveRequests));
     report.cache=waveRequests;
-    await command('Target.closeTarget',{targetId:cached.targetId}); tabs.delete(cached.sid);
+    const view='[location.href,Timeline.time(),Timeline.playback(),$("hlRest").textContent,$("kpi").textContent,$("content").innerText,$("lanes").innerText]';
+    await click(cached,'#first');
+    const beforeInspection=await evaluate(cached,view), versionAtStart=await evaluate(cached,'snapshot.version');
+    assert(beforeInspection[2]);
     if (mode==="measure") {
         assert(await evaluate(controller,'snapshot.publication_ids.length>200 && $("history").querySelectorAll("tr").length>=snapshot.publication_ids.length && !$("history").textContent.includes("Open to view")'));
         report.retained=await evaluate(controller,'({repositories:pageHistory.repositories.length,versions:pageHistory.releases.length,targets:pageHistory.targets.length,items:pageHistory.items.size,attempts:snapshot.tries.length,waves:pageHistory.waves.length,publications:snapshot.publication_ids.length})');
@@ -831,6 +840,9 @@ try {
     assert(report.failedWriter,'failed publication not exercised');
     await route(controller,'#/build/'+buildId);
     assert(await evaluate(controller,'document.querySelector(".try-tabs select")?.options.length>6 && document.querySelector(".try-result").offsetTop<document.querySelector(".try-tabs").offsetTop'),"many tries must leave the result first");
+    report.historyDuringLive={from:versionAtStart,to:await evaluate(cached,'snapshot.version')};
+    assert(report.historyDuringLive.to>versionAtStart);
+    assert.deepEqual(await evaluate(cached,view),beforeInspection);
     report.cycles=cycle;
     report.writerRetries=writerRetries;
     console.log("Accepted writer retries",writerRetries);
