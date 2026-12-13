@@ -15,14 +15,46 @@ during a run. core-ci shows why that run started and what happened next,
 even across repositories and restarts. One release can lead to many runs,
 and a single publication can carry work from several releases.
 
-[Operate a service](packaging/README.md) · [Maintain the package](ci/README.md) ·
-[Build and qualify](tests/dashboard/README.md) · [Read the specification](SPEC.md)
+## Where to start
+
+| I want to… | Start here |
+| --- | --- |
+| Install a released package | Choose your distribution in [SNodeC/Packages](https://github.com/SNodeC/Packages#installation). For the daemon, follow the [core-ci installation guide](packaging/README.md#install-the-native-package). |
+| Monitor builds or investigate a failure | [Read the dashboard](#start-with-the-dashboard) or preview the [illustrated User Guide](docs/dashboard/measurements/guide-labs/README.md) without a login. |
+| Evaluate the scheduler locally | [Build and run three standalone checks](#try-the-scheduler-locally). No service credentials are needed. |
+| Add a project or maintain a package | [Follow a release across repositories](#how-repositories-participate) and inspect [core-ci’s own packaging recipe](ci/README.md). |
+| Run a service | [Plan the deployment](packaging/README.md#before-you-install) before connecting a database, workflows or a package feed. |
+
+## How repositories participate
+
+[SNode.C](https://github.com/SNodeC/snode.c) is the C++ networking framework
+behind the daemon. [SNode.C IDP](https://github.com/SNodeC/snode.c-idp)
+provides the sign-in service and client library. Both are also packages
+that core-ci builds. For example, a new SNode.C package can change the
+inputs for the IDP client and for core-ci itself. The scheduler checks
+the whole dependency chain on each target before starting another build.
+
+[SNodeC/Packages](https://github.com/SNodeC/Packages) keeps the shared
+[registry](https://github.com/SNodeC/Packages/blob/main/ci/registry.json)
+and [target catalog](https://github.com/SNodeC/Packages/blob/main/ci/targets.json).
+Its [workflows](https://github.com/SNodeC/Packages#package-workflows)
+run the builds and publish signed packages to the
+[feed branch](https://github.com/SNodeC/Packages/tree/feed).
+You can use those packages without operating core-ci.
+
+To join an existing service, agree on targets with its maintainer.
+Put the [declaration and build hooks](https://github.com/SNodeC/Packages#declarations-and-hooks)
+under `ci/` on your repository’s default branch. Coordinate
+[registration](https://github.com/SNodeC/Packages#new-repository) and
+GitHub App access **before** relying on a tag build. If you already have
+stable tags, discovery can admit a release as soon as the repository is
+registered. Check your supported version range first.
 
 ## Start with the dashboard
 
-Sign in at the service’s HTTPS address. On **Overview**, check that the data
-is live and whether dispatch is paused. If **Needs attention** appears, start with
-the root problem. Otherwise, check the running Waves, occupied lanes and
+Ask the operator for the service address and sign in over HTTPS. On
+**Overview**, check that the data is live and whether dispatch is paused.
+If **Needs attention** appears, start with the root problem. Otherwise, check the running Waves, occupied lanes and
 current publication. Expand a repository to see its versions.
 
 | When you want to know… | Open | What to look for |
@@ -34,20 +66,20 @@ current publication. Expand a repository to see its versions.
 | What caused work in another repository? | Wave | Cause tree, shared work, retries and event-by-event playback |
 | What changed in the feed? | Publication | One plan and its results, retirements, earlier publications and restores |
 
-In this [recorded example](tests/dashboard/wave6.json), **20 of 25** targets
+In this [recorded core-ci 2.3.1 example](tests/dashboard/wave6.json), **20 of 25** targets
 reached publication. One is building and four are waiting for publication.
 The Debian group tells you which five. Aligned bars and counts let you
 compare distributions without opening the finished groups. Select a cell
 to inspect the exact Build.
 
-![Release replay with the five outstanding Debian targets above the architecture matrix](docs/dashboard/screenshots/operator-first/default-wave6-768.png)
+![Release replay with the five outstanding Debian targets above the architecture matrix](docs/dashboard/measurements/guide-labs/images/default-wave6-390.png)
 
 Coverage counts supported targets, including unsuccessful ones. A dash marks
 an unsupported target. A dot marks a combination that doesn’t exist. Neither
 counts as a failure. **Published** records that an output reached the feed.
 To check current feed membership, open its Build and look for **Available
-now**. When selecting inputs for new work, core-ci also excludes outputs
-marked for retirement.
+now**. This describes the selected Try’s output today. When selecting inputs
+for new work, core-ci also excludes outputs marked for retirement.
 
 **Help** asks your browser to open a separate window at the chapter for
 your current page. Your browser may use a tab instead. The same guide
@@ -57,6 +89,8 @@ to what you were reading.
 To experiment, search for `lab` in Contents. Try changing runner capacity,
 blocking a dependency or restoring a feed. The examples run entirely in the
 reader. You can close the dashboard and keep reading.
+See [how the labs work](docs/dashboard/measurements/guide-labs/README.md#what-the-eight-labs-teach)
+and [which window behaviors were verified](docs/dashboard/measurements/guide-window/README.md).
 
 ## From a tag to a package
 
@@ -154,37 +188,40 @@ browser gets current state and running Waves through server-sent events
 and loads immutable settled Waves on demand. You can share a link to a
 release, a particular Try or a playback position.
 
-## Get started
+## Where the daemon runs
 
-**Running a service?** Start with the [installation checklist](packaging/README.md).
-You’ll need MariaDB, an HTTPS origin, a GitHub App, compatible workflows in
-the Packages repository and an identity provider. Start paused and verify
-the registered sources and current feed before allowing dispatch.
-
-**Choosing a platform?** This repository [declares 25 native package targets](ci/README.md#where-core-ci-builds).
+This repository [declares 25 native package targets](ci/README.md#where-core-ci-builds).
 Debian trixie, forky and sid cover amd64, arm64, armhf and riscv64. Ubuntu
 noble and resolute cover amd64 and arm64. Raspberry Pi OS trixie covers
 arm64. Fedora 43 and 44 and Rocky Linux 9 and 10 cover x86_64 and aarch64.
 Other repositories choose their own subset of the shared catalog.
 
-**Exploring the scheduler?** From the repository root, use CMake 3.20 or
-newer, a C++20 compiler, a build tool, Python 3, nlohmann_json, OpenSSL and
-zlib development files. The standalone build needs no GitHub account or
-running database.
+## Try the scheduler locally
+
+From the repository root on Linux, use CMake 3.20 or newer, a C++20
+compiler, a build tool, Python 3, a POSIX shell and development files for
+nlohmann_json, OpenSSL and zlib. Choose a fresh, writable build directory
+outside the checkout. The default build needs no GitHub account, SNode.C
+installation or running database.
 
 ```sh
-build=/tmp/codex/build/core-ci/quickstart
+build=$(mktemp -d)
 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$build" --parallel 4
 ctest --test-dir "$build" --output-on-failure
 ```
 
-For the daemon, enable `CORECI_WITH_SNODEC=ON` in a separate build.
+Expect three passing checks. They exercise scheduling, the package upgrade
+script with simulated system commands, and SQL row generation. This builds
+the core libraries and tests. It doesn’t start a dashboard or send any jobs.
+
+For the daemon and dashboard, enable `CORECI_WITH_SNODEC=ON` in a
+separate build.
 The [developer guide](tests/dashboard/README.md) covers prerequisites,
 simulated runs, browser checks and private historical fixtures.
 
 ## Further reading
 
-- [Package declaration and hooks](ci/README.md) explains how ranges become exact native dependencies.
+- See how [dependency ranges become exact native requirements](ci/README.md#three-dependency-checks).
 - [SPEC.md](SPEC.md) defines the contract. Section 7 governs scheduling, execution and publication. Section 8 covers acceptance and rollout.
-- [Dashboard design reference](docs/dashboard/entity-pages-reference.html) illustrates the layout. The [operator walkthrough](docs/dashboard/measurements/operator-first/README.md) preserves the review screenshots and measurements. Its proposed Help and alignment amendment has since been adopted in SPEC.md. See the [illustrated labs and qualification](docs/dashboard/measurements/guide-labs/README.md) for the separate guide window.
+- [Dashboard design reference](docs/dashboard/entity-pages-reference.html) illustrates the layout. The [operator walkthrough](docs/dashboard/measurements/operator-first/README.md) preserves the review screenshots and measurements. It shows an earlier version of Help.

@@ -14,14 +14,20 @@ The schema-2 declaration names the package `core-ci` and covers releases
 the product source. A recipe change on the default branch applies to future
 admissions. It doesn’t silently change a retry of an existing release.
 
-The registry in Packages determines which repositories participate. Its
-target catalog supplies the platform environments and runner choices.
-This repository chooses targets, compatible package versions, extra build
-dependencies and hooks. See [SPEC.md](../SPEC.md) section 7, Y1–Y7.
+### Where to make a change
+
+| If you need to… | Change or inspect |
+| --- | --- |
+| Register another source | Follow the [registration checklist](https://github.com/SNodeC/Packages#new-repository) and coordinate access with the service operator. The [registry](https://github.com/SNodeC/Packages/blob/main/ci/registry.json) lists participating repositories. |
+| Build core-ci on an existing target | Select its ID in [packages.json](packages.json) and check the family hook and dependency ranges here. |
+| Add a platform or change runner placement | Start with the shared [target catalog](https://github.com/SNodeC/Packages/blob/main/ci/targets.json) and [runner routing instructions](https://github.com/SNodeC/Packages#new-repository). The [build workflow](https://github.com/SNodeC/Packages/blob/main/tools/build.py) prepares the environment and runs the [repository hooks](https://github.com/SNodeC/Packages#declarations-and-hooks). |
+| Explain a selected producer or revision | Inspect the Try’s frozen inputs and [scheduler rules](../SPEC.md#7-scheduling-execution-and-publication-authoritative), Y4–Y5. |
+| Diagnose a missing feed entry after a successful build | Inspect the publication plan in core-ci and its per-build results. The [publisher](https://github.com/SNodeC/Packages#package-workflows) changes the feed. |
+
 
 ### Three dependency checks
 
-| Dependency | Scheduler range in the declaration | Daemon build in [CMake](../CMakeLists.txt) |
+| Package | Scheduler range | Daemon build in [CMake](../CMakeLists.txt) |
 | --- | --- | --- |
 | `snodec` | `>=5.0.0,<6.0.0` | Finds `snodec` without a version argument. Requires `db-mariadb`, `http-client`, `net-in-stream-tls` and `http-server-express-tls-in`. |
 | `snodec-idp` | `>=2.0,<2.2` | Finds `snodec-auth`, checks the discovered version against the same bounds and links `snodec-auth::auth-client`. |

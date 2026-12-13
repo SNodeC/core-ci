@@ -6,25 +6,59 @@ an existing daemon?** Read [Upgrade safely](#upgrade-safely) first. On Debian
 the package can restart an active service and the new daemon can begin
 migrating immediately.
 
-This guide describes the native packages built with the `/usr` prefix.
-The installed example sits beside this document. Paths referring to source
-files elsewhere in the guide are relative to the source repository.
+[Install](#install-the-native-package) · [Configure](#configure-a-new-service) ·
+[Verify startup](#start-and-verify) · [Operate](#normal-operation) ·
+[Upgrade](#upgrade-safely) · [Recover](#recover-without-losing-history)
 
 ## Before you install
 
-- Choose a package for the host’s distribution, release and architecture.
-  Check the native transaction, including exact SNode.C and IDP client
-  versions, against your approved feed. Review unexpected replacements,
-  downgrades and removals before proceeding.
-- Provide systemd with credential support, MariaDB and a reachable HTTPS
-  origin. The package supplies the database client integration. You provide
-  the database server, identity provider, GitHub App and workflows.
-- Check that GitHub and the runners can reach the callback origin. The
-  service needs outbound access to GitHub and the IDP and a connection
-  to MariaDB. Keep clocks synchronized for signed requests.
+If you only want to use packages built by core-ci, follow the
+[feed instructions](https://github.com/SNodeC/Packages#installation)
+for your distribution. The daemon is for the operator who coordinates
+builds and changes to a feed.
 
-On an approved host with the package repository configured, choose the
-matching package manager. Review the transaction before accepting it.
+**Decide which feed this service owns.** The example names the SNode.C
+repositories. For a separate deployment, supply your own registry and
+workflow repository. Assign one scheduler to the feed. A new database
+doesn’t inherit the publisher’s history. If the feed already serves packages,
+establish which database and publication point belong to it before starting.
+See [recovery](#recover-without-losing-history) if they’ve become separated.
+
+The native package provides the daemon, dashboard, systemd unit,
+database client integration and an example configuration. Arrange the
+following with the people who operate each service.
+
+| Dependency | What you need before startup |
+| --- | --- |
+| Host and database | A systemd host with credential support, a MariaDB server and a dedicated [database and login](#database-and-dispatch). |
+| Network and TLS | A public HTTPS origin with a matching certificate. GitHub sends webhooks there, runners claim and report there, and browsers return there after sign-in. |
+| Identity provider (IDP) | A reachable issuer, registered dashboard client, verification key and the subject IDs of operators allowed to sign in. |
+| GitHub | A GitHub App installation, registered sources, a target catalog and a [prepared workflow repository](#github-and-workflows) with runners, a feed and signing keys. |
+
+The daemon must reach MariaDB, the GitHub API and the IDP. Browsers must
+also reach the IDP. Keep clocks synchronized for signed requests. Allow
+time to coordinate both sides of each connection before enabling dispatch.
+
+## Install the native package
+
+Choose a [declared core-ci target](https://github.com/SNodeC/core-ci/blob/v2.3.3/ci/README.md#where-core-ci-builds)
+matching the host. A catalog entry alone doesn’t guarantee a package is
+available. To use the SNode.C feed, follow its repository setup through
+the point where the package manager can read the signed indexes.
+
+- [Debian, Ubuntu and Raspberry Pi OS](https://github.com/SNodeC/Packages#debian-ubuntu-and-raspberry-pi-os)
+  use APT. Set the distribution as well as the codename. For core-ci on
+  Raspberry Pi OS use `distribution=raspberrypios`, `codename=trixie` and
+  arm64. The Bookworm example is for other packages.
+- [Fedora and Rocky Linux](https://github.com/SNodeC/Packages#fedora-and-rocky-linux)
+  use the RPM repository for the host’s distribution, release and architecture.
+
+Before trusting the APT/RPM key, compare its full fingerprint with the
+[feed maintainer’s published fingerprint](https://github.com/SNodeC/Packages#key-fingerprints)
+and your approved trust record. Keep signature checks enabled. Replace
+the example’s final `snodec` installation with the transaction below.
+Check the proposed versions, including exact SNode.C and IDP client
+dependencies, for unexpected downgrades, removals or replacements.
 
 | Host | Preview | Install |
 | --- | --- | --- |
@@ -37,7 +71,13 @@ A fresh installation leaves activation to you. The executable is
 
 ## Configure a new service
 
-Copy the [example](coreci.conf.example) **once**, before editing. The
+These paths assume the native package’s `/usr` prefix. The installed
+guide and [configuration example](coreci.conf.example) are together in
+`/usr/share/doc/core-ci/`. For a source reference, use the
+[specification for v2.3.3](https://github.com/SNodeC/core-ci/blob/v2.3.3/SPEC.md)
+or the tag matching your package.
+
+Copy the example **once**, before editing. The
 package doesn’t manage your live configuration. These commands assume
 `/etc/coreci/coreci.conf` doesn’t exist yet.
 
@@ -57,8 +97,13 @@ embedded NUL bytes.
 
 ### Database and dispatch
 
-Provision the database and login before startup. Set `db-name`, `db-user`
-and `db-password-file`. For a local socket, `db-host` defaults to `localhost`
+Have the database administrator create an empty database and a dedicated
+login restricted to the host the daemon connects from. Confirm that the
+login can connect to that database using the intended socket or TCP route.
+Keep the database administrator’s credentials out of the service.
+
+Set `db-name`, `db-user` and `db-password-file`. For a local socket,
+`db-host` defaults to `localhost`
 and `db-socket` can override the client socket. For TCP specify the host
 and, if needed, `db-port` (0 selects the client default).
 
@@ -75,12 +120,16 @@ Keep unrelated tables out of this database.
 
 Set **`dispatch-paused=true`** as in the example. This only seeds a new
 database. After that, **Pause** and **Resume** persist across restarts.
-Editing the file cannot pause an existing scheduler.
+Editing the file cannot pause an existing scheduler. A pause prevents
+new Builds and publications from starting. Discovery and admission can
+still populate the queue, and an authorized restore can run while paused.
 
 ### HTTPS and dashboard sign-in
 
 1. Set `callback-base-url` to the public HTTPS origin, including the port
-   if needed. The example listens on `0.0.0.0:8443` under `[coreci.local]`.
+   if needed. Use the same origin for `CORECI_ORIGIN`, without a path,
+   query or fragment. The example listens on `0.0.0.0:8443` under
+   `[coreci.local]`.
    The optional `[coreci-redirect]` listener is disabled by default in the
    example. Its local port is 8080.
 2. Check `systemctl cat coreci.service`. The packaged unit loads
@@ -91,12 +140,20 @@ Editing the file cannot pause an existing scheduler.
    those same names. Reload systemd after editing a unit. Credentials are
    loaded when the service starts, so plan a restart after renewal. Verify
    the certificate covers the public host.
-3. Register the exact public origin plus `/auth/callback` with the IDP.
-   Set `idp-base-url`, `idp-client-id` and `idp-public-key-path`. The
-   dashboard uses OAuth authorization code with PKCE, MFA, signature
-   verification and introspection. Set `dashboard-users` to the allowed
+3. For a packaged IDP, see [server configuration](https://github.com/SNodeC/snode.c-idp/blob/main/docs/package-deployment.md#8-configure-the-deployment).
+   The client library alone doesn’t run an IDP. In the provider’s
+   `clients` mapping ([`IDP_CLIENTS` for direct configuration](https://github.com/SNodeC/snode.c-idp/blob/main/docs/idp-and-client-guide.md#idp-configuration)),
+   register the exact public origin plus `/auth/callback` under the client
+   ID. Include any nonstandard port. Set `idp-base-url` to the issuer
+   origin and `idp-client-id` to that client ID. Point `idp-public-key-path`
+   to the public PEM for the issuer’s token signing key. Keep the private
+   signing key on the IDP. The dashboard uses OAuth authorization code
+   with PKCE, MFA, signature verification and introspection. Set
+   `dashboard-users` to the allowed
    IDP **subject IDs**, comma-separated without spaces. Email addresses
-   and display names aren’t substitutes for subjects.
+   and display names aren’t substitutes for subjects. Ask the IDP
+   administrator for each user’s `sub` value. Treat this as operator
+   access. The same allowlist protects dashboard actions and views.
 4. If a proxy fronts the service, preserve the public origin, signed
    request bodies and streaming responses on `/events`. The example’s
    `[coreci.http.parser]` limits accommodate 25 MiB webhooks. Signed
@@ -104,14 +161,48 @@ Editing the file cannot pause an existing scheduler.
 
 ### GitHub and workflows
 
+[Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+and install it for the repositories this scheduler needs. Use **Contents
+(read)** for declarations, commits and tags, **Metadata (read)** for
+repository discovery and **Actions (read and write)** for
+[workflow dispatch](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event),
+run inspection and cancellation. The daemon uses one installation ID.
+Check its repository selection whenever you register another source.
+The dashboard’s OAuth callback belongs to the IDP. GitHub needs the
+webhook URL below.
+
 | Setting | What to verify |
 | --- | --- |
 | `registry`, `target-catalog` | Defaults are `SNodeC/Packages:ci/registry.json` and `ci/targets.json` in that same repository. The registry lists allowed repositories. |
 | `workflow-repository` | Defaults to `SNodeC/Packages`. Its `main` branch must provide compatible `build.yml`, `publish.yml` and `restore.yml` workflows. |
-| `github-app-id`, `github-installation-id`, `github-app-key-file` | Use the App ID, installation ID and RSA PEM key. The installation must read registered sources, tags and declarations and dispatch, inspect and cancel workflow runs in the workflow repository. |
+| `github-app-id`, `github-installation-id`, `github-app-key-file` | Supply the numeric App ID and installation ID, then the path to the App’s private RSA PEM. The OAuth client ID won’t work here. |
 | `github-api-url`, `github-ca-cert` | Default API is `https://api.github.com`. Supply a custom CA file if required by the endpoint. |
 | `webhook-secret-file` | Match the GitHub App webhook secret. Subscribe to **Push** events and deliver signed JSON to `POST /api/v1/github/webhook` for registry and source changes. |
 | `callback-secret-file` | Match the workflows’ `CORECI_CALLBACK_SECRET`. Set their `CORECI_ORIGIN` variable to the service origin. Use a separate secret from the webhook. |
+
+Check the [workflow contract](https://github.com/SNodeC/Packages#package-workflows)
+against the repository that will actually run the jobs. The App lets
+the daemon request a run. Within that run, the job uses a separate
+GitHub Actions token.
+
+- [Build](https://github.com/SNodeC/Packages/blob/main/.github/workflows/build.yml)
+  needs Contents read and runners matching the catalog. Check that they
+  can fetch the pinned source, submodules, build recipe and feed files.
+  The supplied workflow requests 90 days of artifact retention. It
+  checks out public sources over HTTPS. App access for discovery alone
+  won’t give a runner access to a private dependency.
+- [Publish](https://github.com/SNodeC/Packages/blob/main/.github/workflows/publish.yml)
+  and [restore](https://github.com/SNodeC/Packages/blob/main/.github/workflows/restore.yml)
+  run in the `publish` environment with Contents write. Publication also
+  needs Actions read to retrieve artifacts. Configure the signing secrets
+  used by the publisher (`PACKAGES_GPG_PRIVATE_KEY`,
+  `OPENWRT_USIGN_PRIVATE_KEY` and `OPENWRT_APK_PRIVATE_KEY`) with their
+  matching public keys. All three jobs need the callback secret.
+- Confirm that repository policy permits the intended updates to `feed`
+  and `refs/rollback/feed/*`. The [publisher](https://github.com/SNodeC/Packages/blob/main/tools/publish.py)
+  expects an existing `feed` branch with a `publications.json` ledger.
+  It checks the predecessor against the scheduler’s plan. A checkout of
+  the workflow files alone doesn’t initialize a feed.
 
 A workflow claims its operation and reports the final outcome through
 signed `/api/v1/{requests,publications,restores}/{id}/claim` and
@@ -153,6 +244,18 @@ files under `/dashboard-assets/<filename>` to authenticated users. Keep
 private files elsewhere. After upgrading, check any override for stale
 assets before diagnosing a browser error.
 
+### Operator browsers
+
+Use a modern browser with JavaScript and cookies enabled. Live updates
+use `EventSource`. The dashboard also uses `Map.groupBy`, iterator helpers,
+`Array.prototype.toSorted`, native dialogs and CSS `:has()`. Test sign-in,
+live changes and Help under your browser policy. If the browser blocks
+Help, allow a window or tab for this origin and choose Help again.
+The [lab checks](https://github.com/SNodeC/core-ci/blob/v2.3.3/docs/dashboard/measurements/guide-labs/README.md#qualification)
+used headless Chrome 159 on Linux. The [window checks](https://github.com/SNodeC/core-ci/blob/v2.3.3/docs/dashboard/measurements/guide-window/README.md)
+include emulated touch and viewport sizes. Other engines and physical
+devices need separate verification.
+
 ## Start and verify
 
 After configuration, use the packaged unit so that credentials and SNode.C
@@ -167,16 +270,33 @@ journalctl -u coreci.service -b -n 100
 1. Check the journal for configuration, writer lock, migration and listener
    errors. The service can be running while it retries a bind or waits for
    database access. A systemd status alone doesn’t confirm readiness.
-2. Check `GET /api/v1/status.json`. Expect `discovery_ready` to become true
-   and verify `paused`. The `ready` array lists queued item IDs. Public
-   status, badges and `GET /api/v1/items/<percent-encoded-item-id>` are
+2. Check `GET /api/v1/status.json` on your origin. A 503 means state is
+   unavailable. On first startup expect `paused: true`. With a populated
+   registry, `discovery_ready: true` means recovery completed and the
+   scheduler knows at least one repository. Compare the inventory with
+   the registry. The `ready` array lists queued items that aren’t waiting.
+   Public status, badges and `GET /api/v1/items/<percent-encoded-item-id>` are
    accessible independently of dashboard sign-in. Account for that when
    deciding who can reach the service.
 3. Sign in at `/`. Check **Live**, the expected repositories and targets,
    pending work and the current publication if one exists. **Reconcile**
    refreshes discovery and can admit real releases.
-4. Enable boot startup with `sudo systemctl enable coreci.service` if
-   desired. Only **Resume** once the owner has authorized dispatch.
+4. Review the latest webhook delivery and check that the intended
+   workflows and credentials are available. Don’t use a release tag as
+   a connectivity test. Enable boot startup with
+   `sudo systemctl enable coreci.service` if desired.
+
+## Normal operation
+
+Use **Resume** only after the owner authorizes dispatch. Ready work can
+start immediately. On Overview, check the connection, dispatch state,
+occupied slots and active Waves. Follow a Build from its runner claim to
+the final report, then check Publication for the feed change. A successful
+Build alone doesn’t make a package available.
+
+Before maintenance, use **Pause** and watch outstanding work settle.
+A pause leaves existing jobs in flight. Check for pending restores too. If a submission loses its response,
+[check the recorded state](#recover-without-losing-history) before acting again.
 
 ## Upgrade safely
 
@@ -247,9 +367,10 @@ validated reports and cannot rebuild its database by scanning the feed.
 The original Contract X **schema 11** transition used a fresh, paused Y
 database. This procedure applies only to that migration. Preserve the X
 backup and rollback environment, quiesce X and verify the pre-x rollback
-point with empty Y membership. From the source root, the historical tool
-checks the backup digest in a disposable MariaDB instance and prints the
-revision-floor transaction for review.
+point with empty Y membership. Run the following command from the matching
+source checkout. The tool isn’t installed with the daemon. It checks the
+backup digest, reads the backup in a disposable MariaDB instance and
+prints the revision-floor transaction for review.
 
 ```sh
 python3 tests/revision_floor.py --dump "$BACKUP" --dump-sha256 "$DIGEST" --sql
