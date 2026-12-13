@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="279.4375" viewBox="0 0 512 263" role="img" aria-labelledby="title description">
+  <title id="title">What remains true after retirement?</title>
+  <desc id="description">Example for one output. After execution it has a successful Try. Publication adds the output to the feed. Retirement removes it but both the Try and the publication stay in history.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --blue:#105da9; --green:#146944 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --blue:#82beff; --green:#78dcaa } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .dash { stroke-dasharray:6 6 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .green { fill:var(--green); color:var(--green) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="time" d="M0-11a11 11 0 1 1-.1 0M0-6V0L5 3"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="263" rx="12" class="paper"/>
+  <!-- Three events on the same timeline -->
+  <g>
+    <text x="20" y="33" class="big">One output over time</text>
+    <text x="492" y="33" text-anchor="end" class="soft">Example</text>
+    <text x="198" y="73" text-anchor="middle" class="b">Built</text>
+    <path class="rule dash" d="M198 83V208"/>
+    <circle cx="198" cy="86" r="4" class="soft"/>
+    <text x="312" y="73" text-anchor="middle" class="b">Published</text>
+    <path class="rule dash" d="M312 83V208"/>
+    <circle cx="312" cy="86" r="4" class="soft"/>
+    <text x="426" y="73" text-anchor="middle" class="b">Retired</text>
+    <path class="rule dash" d="M426 83V208"/>
+    <circle cx="426" cy="86" r="4" class="soft"/>
+    <path class="line" d="M185 86H488" marker-end="url(#arrow)"/>
+  </g>
+  <!-- Two durable records and a finite availability interval -->
+  <g>
+    <text x="20" y="121" class="b">Try succeeded</text>
+    <rect x="198" y="108" width="282" height="14" rx="3" class="blue"/>
+    <text x="20" y="159" class="b">Ever published</text>
+    <rect x="312" y="146" width="168" height="14" rx="3" class="blue"/>
+    <text x="20" y="197" class="b">In the feed</text>
+    <rect x="312" y="184" width="114" height="14" rx="3" class="green"/>
+    <path class="line" d="M426 178V204"/>
+    <path class="rule" d="M20 216H492"/>
+    <use href="#time" transform="translate(35 238) scale(0.78)" class="soft"/>
+    <text x="59" y="244">Retirement leaves both records in history.</text>
+  </g>
+</svg>

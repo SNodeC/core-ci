@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="323" viewBox="0 0 512 304" role="img" aria-labelledby="title description">
+  <title id="title">What goes into the core-ci package?</title>
+  <desc id="description">The IDP client library and core-ci both depend on SNode.C. The daemon also links the IDP client. Participating repositories provide their own recipes. Packages workflows build and publish them.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --blue:#105da9; --sky:#deedff; --green:#146944 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --blue:#82beff; --sky:#17385b; --green:#78dcaa } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    .green { fill:var(--green); color:var(--green) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="git" d="M-8-6v12M-8 3C-8-4 8 4 8-6M-8-6a3 3 0 1 0-.1 0M-8 12a3 3 0 1 0-.1 0M8-6a3 3 0 1 0-.1 0"/>
+    <path id="file" d="M-9-12H3L9-6V12H-9ZM3-12V-6H9M-4-1H4M-4 4H4"/>
+    <path id="feed" d="M-11-11H11V11H-11ZM-11-4H11M-11 3H11M-7-7.5H-5M-7-.5H-5M-7 7H-5"/>
+    <path id="hub" d="M-9-9 6 0-9 9M-9 0H6M7-5a5 5 0 1 1-.1 0M-11-9h2M-11 0h2M-11 9h2"/>
+    <path id="stack" d="M-12-5 0-11 12-5 0 1ZM-12 0 0 6 12 0M-12 5 0 11 12 5"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="304" rx="12" class="paper"/>
+  <!-- Three source repositories and the direction of their dependencies -->
+  <g>
+    <text x="20" y="32" class="big">Package dependencies</text>
+    <text x="492" y="32" text-anchor="end" class="soft">Producer to consumer</text>
+    <rect x="20" y="56" width="134" height="60" rx="8" class="sky"/>
+    <use href="#git" transform="translate(43 86) scale(0.9)" class="blue"/>
+    <text x="65" y="92" class="b blue">SNode.C</text>
+    <rect x="186" y="56" width="140" height="60" rx="8" class="sky"/>
+    <text x="256" y="81" text-anchor="middle" class="b blue">SNode.C IDP</text>
+    <text x="256" y="103" text-anchor="middle" class="blue">client library</text>
+    <rect x="366" y="56" width="126" height="60" rx="8" class="sky"/>
+    <use href="#hub" transform="translate(390 86)" class="blue"/>
+    <text x="412" y="92" class="blue b">core-ci</text>
+    <path class="line" d="M158 86H181" marker-end="url(#arrow)"/>
+    <path class="line" d="M329 86H361" marker-end="url(#arrow)"/>
+    <path class="line" d="M87 119V133Q87 143 97 143H419Q429 143 429 133V121" marker-end="url(#arrow)"/>
+  </g>
+  <!-- Each participating repository supplies a recipe -->
+  <g>
+    <path class="rule" d="M20 169H492"/>
+    <use href="#file" transform="translate(34 198)" class="soft"/>
+    <text x="61" y="205" class="b">Each project supplies its own tag and recipe.</text>
+    <rect x="20" y="227" width="472" height="58" rx="8" class="white"/>
+    <use href="#stack" transform="translate(46 256)" class="blue"/>
+    <text x="71" y="262" class="b">Packages</text>
+    <text x="165" y="262">Builds</text>
+    <path class="line" d="M226 256H253" marker-end="url(#arrow)"/>
+    <text x="266" y="262">Signs</text>
+    <path class="line" d="M318 256H349" marker-end="url(#arrow)"/>
+    <use href="#feed" transform="translate(374 256)" class="green"/>
+    <text x="395" y="262" class="b green">Publishes</text>
+  </g>
+</svg>

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="412.25" viewBox="0 0 512 388" role="img" aria-labelledby="title description">
+  <title id="title">Who makes decisions and who changes the feed?</title>
+  <desc id="description">The daemon reads source and catalog facts, exchanges commands and events with the dashboard, stores decisions in MariaDB, and dispatches jobs. Actions returns signed claims and reports. The publisher or restore job writes the feed.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --white:#ffffff; --blue:#105da9; --sky:#deedff; --green:#146944; --mint:#dbf2e7 }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --white:#1e2937; --blue:#82beff; --sky:#17385b; --green:#78dcaa; --mint:#163e32 } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    .green { fill:var(--green); color:var(--green) }
+    .mint { fill:var(--mint); color:var(--mint) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="db" d="M-11-8C-11-14 11-14 11-8S-11-2-11-8V8C-11 14 11 14 11 8V-8M-11 0C-11 6 11 6 11 0"/>
+    <path id="git" d="M-8-6v12M-8 3C-8-4 8 4 8-6M-8-6a3 3 0 1 0-.1 0M-8 12a3 3 0 1 0-.1 0M8-6a3 3 0 1 0-.1 0"/>
+    <path id="play" d="M-6-10 10 0-6 10Z"/>
+    <path id="screen" d="M-12-10H12V6H-12ZM-12-4H12M0 6V11M-6 11H6"/>
+    <path id="feed" d="M-11-11H11V11H-11ZM-11-4H11M-11 3H11M-7-7.5H-5M-7-.5H-5M-7 7H-5"/>
+    <path id="hub" d="M-9-9 6 0-9 9M-9 0H6M7-5a5 5 0 1 1-.1 0M-11-9h2M-11 0h2M-11 9h2"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="388" rx="12" class="paper"/>
+  <!-- Sources and operator -->
+  <g>
+    <rect x="18" y="16" width="226" height="64" rx="8" class="white"/>
+    <use href="#git" transform="translate(47 48)" class="soft"/>
+    <text x="73" y="43" class="b">Repositories</text>
+    <text x="73" y="66" class="soft">Tags and catalog</text>
+    <rect x="268" y="16" width="226" height="64" rx="8" class="white"/>
+    <use href="#screen" transform="translate(298 48)" class="soft"/>
+    <text x="323" y="43" class="b">Dashboard</text>
+    <text x="323" y="66" class="soft">Operator view</text>
+    <path class="line" d="M50 83V128" marker-end="url(#arrow)"/>
+    <text x="66" y="111" class="soft">Declarations</text>
+    <path class="line" d="M289 83V128" marker-end="url(#arrow)"/>
+    <path class="line" d="M311 129V122Q311 114 319 114H461Q471 114 471 104V84" marker-end="url(#arrow)"/>
+    <text x="274" y="111" text-anchor="end" class="soft">Actions</text>
+    <text x="390" y="105" text-anchor="middle" class="soft">Events</text>
+  </g>
+  <!-- Decisions become durable before dispatch -->
+  <g>
+    <rect x="18" y="133" width="313" height="70" rx="8" class="sky"/>
+    <use href="#hub" transform="translate(53 168) scale(1.14)" class="blue"/>
+    <text x="82" y="162" class="big blue">core-ci daemon</text>
+    <text x="82" y="186" class="blue">Plan and dispatch</text>
+    <path class="line" d="M336 158H374" marker-end="url(#arrow)"/>
+    <path class="line" d="M374 178H336" marker-end="url(#arrow)"/>
+    <rect x="379" y="133" width="115" height="70" rx="8" class="white"/>
+    <use href="#db" transform="translate(436 154) scale(0.85)" class="soft"/>
+    <text x="436" y="189" text-anchor="middle" class="b">MariaDB</text>
+  </g>
+  <!-- Only writer jobs change the feed -->
+  <g>
+    <path class="line" d="M50 207V270" marker-end="url(#arrow)"/>
+    <text x="68" y="243" class="soft">Dispatch</text>
+    <path class="line" d="M229 270V208" marker-end="url(#arrow)"/>
+    <text x="247" y="235" class="soft">Signed claims</text>
+    <text x="247" y="258" class="soft">and reports</text>
+    <rect x="18" y="275" width="244" height="95" rx="8" class="white"/>
+    <use href="#play" transform="translate(46 301)" class="blue"/>
+    <text x="69" y="308" class="big">GitHub Actions</text>
+    <text x="36" y="335">Packages workflows</text>
+    <text x="36" y="357">Build, publish, restore</text>
+    <path class="line" d="M267 322H366" marker-end="url(#arrow)"/>
+    <text x="316" y="307" text-anchor="middle" class="b">Writer</text>
+    <rect x="371" y="275" width="123" height="95" rx="8" class="mint"/>
+    <use href="#feed" transform="translate(433 304)" class="green"/>
+    <text x="433" y="340" text-anchor="middle" class="green b">Package</text>
+    <text x="433" y="361" text-anchor="middle" class="green b">feed</text>
+  </g>
+</svg>

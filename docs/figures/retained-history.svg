@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="410.125" viewBox="0 0 512 386" role="img" aria-labelledby="title description">
+  <title id="title">Two independent restores of the same retained history</title>
+  <desc id="description">The checks import the same schema-25 dump into different disposable databases. One compares projections with committed data. The other tests HTTP and browser behavior with discovery held back. An optional JSON projection models a running Wave.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --blue:#105da9; --sky:#deedff }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --blue:#82beff; --sky:#17385b } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .mono { font:18px ui-monospace,monospace }
+    .dash { stroke-dasharray:6 6 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="db" d="M-11-8C-11-14 11-14 11-8S-11-2-11-8V8C-11 14 11 14 11 8V-8M-11 0C-11 6 11 6 11 0"/>
+    <path id="file" d="M-9-12H3L9-6V12H-9ZM3-12V-6H9M-4-1H4M-4 4H4"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="386" rx="12" class="paper"/>
+  <!-- One unchanged input -->
+  <g>
+    <use href="#file" transform="translate(53 34)" class="blue"/>
+    <text x="79" y="41" class="big">Private SQL dump</text>
+    <text x="468" y="40" text-anchor="end" class="soft">Schema 25</text>
+    <path class="line" d="M256 54v4q0 10-10 10H140q-10 0-10 10v12" marker-end="url(#arrow)"/>
+    <path class="line" d="M256 54v4q0 10 10 10H372q10 0 10 10v12" marker-end="url(#arrow)"/>
+  </g>
+  <!-- No database is shared between checks -->
+  <g>
+    <rect x="18" y="94" width="224" height="174" rx="8" class="white"/>
+    <use href="#db" transform="translate(130 120)" class="blue"/>
+    <text x="130" y="159" text-anchor="middle" class="mono">waves_dump.py</text>
+    <path class="rule" d="M36 176h188"/>
+    <text x="130" y="201" text-anchor="middle" class="b">Compare rows</text>
+    <text x="130" y="229" text-anchor="middle" class="soft">Check retry roots</text>
+    <text x="130" y="252" text-anchor="middle" class="soft">and epoch</text>
+    <rect x="270" y="94" width="224" height="174" rx="8" class="white"/>
+    <use href="#db" transform="translate(382 120)" class="blue"/>
+    <text x="382" y="159" text-anchor="middle" class="mono">waves_transport.py</text>
+    <path class="rule" d="M288 176h188"/>
+    <text x="382" y="201" text-anchor="middle" class="b">Measure transfers</text>
+    <text x="382" y="229" text-anchor="middle" class="soft">Hold discovery</text>
+    <text x="382" y="252" text-anchor="middle" class="soft">during the walk</text>
+  </g>
+  <!-- Optional fourth argument supplies a modeled running snapshot -->
+  <g>
+    <path class="line dash" d="M130 270v17q0 10 10 10h32"/>
+    <path class="line dash" d="M340 297h32q10 0 10-10v-17" marker-end="url(#arrow)"/>
+    <text x="256" y="303" text-anchor="middle" class="b blue">Optional model</text>
+    <rect x="18" y="321" width="476" height="45" rx="8" class="sky"/>
+    <text x="256" y="350" text-anchor="middle" class="blue">Pass largest-running.json to the second check.</text>
+  </g>
+</svg>

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="354.875" viewBox="0 0 512 334" role="img" aria-labelledby="title description">
+  <title id="title">Dispatch and job ownership</title>
+  <desc id="description">The daemon requests a run through the GitHub API using the App installation. A runner claims an attempt, verifies the signed grant, then reports its result. The webhook secret is separate.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --wash:#e7edf4; --blue:#105da9; --sky:#deedff }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --wash:#253445; --blue:#82beff; --sky:#17385b } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .dash { stroke-dasharray:6 6 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .white { fill:var(--white); color:var(--white) }
+    .wash { fill:var(--wash); color:var(--wash) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="key" d="M-2 2a7 7 0 1 1 4-4L12 8 8 12 5 9 7 7 4 8Z"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="334" rx="12" class="paper"/>
+  <!-- Actors -->
+  <g>
+    <rect x="18" y="16" width="130" height="42" rx="8" class="sky"/>
+    <text x="83" y="43" text-anchor="middle" class="b blue">core-ci</text>
+    <rect x="308" y="16" width="186" height="42" rx="8" class="wash"/>
+    <text x="401" y="43" text-anchor="middle" class="b">GitHub Actions</text>
+    <path class="rule dash" d="M83 58V269M401 58V269"/>
+  </g>
+  <!-- App installation -->
+  <g>
+    <text x="242" y="85" text-anchor="middle" class="b">Dispatch · App token</text>
+    <path class="line" d="M83 97H400" marker-end="url(#arrow)"/>
+    <circle cx="83" cy="97" r="4" class="blue"/>
+  </g>
+  <!-- On success the runner receives the signed document -->
+  <g>
+    <rect x="18" y="115" width="476" height="165" rx="8" class="white"/>
+    <path class="rule dash" d="M83 115V279M401 115V279"/>
+    <text x="242" y="144" text-anchor="middle" class="b">Claim one attempt</text>
+    <path class="line" d="M401 156H84" marker-end="url(#arrow)"/>
+    <circle cx="401" cy="156" r="4" class="blue"/>
+    <text x="242" y="195" text-anchor="middle" class="b">Grant + frozen document</text>
+    <path class="line" d="M83 207H400" marker-end="url(#arrow)"/>
+    <circle cx="83" cy="207" r="4" class="blue"/>
+    <text x="242" y="246" text-anchor="middle" class="b">Report the outcome</text>
+    <path class="line" d="M401 258H84" marker-end="url(#arrow)"/>
+    <circle cx="401" cy="258" r="4" class="blue"/>
+  </g>
+  <!-- Three signed messages share the callback secret -->
+  <g>
+    <use href="#key" transform="translate(40 307)" class="blue"/>
+    <text x="66" y="313" class="blue">Claim, grant and report use the callback secret.</text>
+  </g>
+</svg>

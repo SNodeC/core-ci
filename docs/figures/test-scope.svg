@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="363.375" viewBox="0 0 512 342" role="img" aria-labelledby="title description">
+  <title id="title">Three different CTest selections</title>
+  <desc id="description">At this revision the standalone build registers three checks. With the daemon, the package hook runs those three plus five adapter checks. The full 43 include 35 integration tests when Chrome is discovered. Run Release twice and Debug with ASan and UBSan once.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --wash:#e7edf4; --blue:#105da9; --sky:#deedff }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --wash:#253445; --blue:#82beff; --sky:#17385b } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .num { font-size:28px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .white { fill:var(--white); color:var(--white) }
+    .wash { fill:var(--wash); color:var(--wash) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+  </style>
+  <defs>
+    <path id="shield" d="M0-12 10-8V-1Q10 7 0 12Q-10 7-10-1V-8ZM-5-1-1 3 5-4"/>
+    <path id="refresh" d="M-11 0A11 11 0 0 1 9-6L10-10M10-6H4M11 0A11 11 0 0 1-9 6L-10 10M-10 6H-4"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="342" rx="12" class="paper"/>
+  <!-- Each wider selection contains the previous checks -->
+  <g>
+    <text x="20" y="35" class="big">Which checks run?</text>
+    <text x="492" y="34" text-anchor="end" class="soft">Tests included</text>
+    <rect x="18" y="53" width="476" height="199" rx="8" class="sky"/>
+    <text x="35" y="82" class="b blue">Full suite with browser</text>
+    <text x="461" y="84" text-anchor="end" class="num blue">43</text>
+    <text x="35" y="110" class="blue">Includes 35 integration checks</text>
+    <rect x="47" y="126" width="438" height="116" rx="8" class="wash"/>
+    <text x="66" y="158" class="b">Hook · 3 plus 5 adapter checks</text>
+    <text x="461" y="161" text-anchor="end" class="num">8</text>
+    <rect x="76" y="176" width="403" height="48" rx="8" class="white"/>
+    <text x="94" y="203" class="b">Standalone build</text>
+    <text x="461" y="206" text-anchor="end" class="num">3</text>
+  </g>
+  <!-- Three full runs, same source revision -->
+  <g>
+    <text x="20" y="284" class="b">Full qualification</text>
+    <path class="rule" d="M183 278H492"/>
+    <use href="#refresh" transform="translate(34 315) scale(0.9)" class="blue"/>
+    <text x="56" y="321" class="b">Release × 2</text>
+    <use href="#shield" transform="translate(212 315) scale(0.9)" class="blue"/>
+    <text x="234" y="321" class="b">Debug · ASan + UBSan × 1</text>
+  </g>
+</svg>

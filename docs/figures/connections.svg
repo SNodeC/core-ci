@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="544" height="380.375" viewBox="0 0 512 358" role="img" aria-labelledby="title description">
+  <title id="title">Which connections must the operator provide?</title>
+  <desc id="description">GitHub, runners and browsers reach one HTTPS origin. The daemon calls GitHub and the IDP and connects to MariaDB. Operators also need a browser route to the IDP.</desc>
+  <style>
+    :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --blue:#105da9; --sky:#deedff }
+    @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --blue:#82beff; --sky:#17385b } }
+    text { fill:var(--ink); font:18px Arial,Helvetica,sans-serif; font-variant-numeric:tabular-nums }
+    .b { font-weight:700 }
+    .big { font-size:21px; font-weight:700 }
+    .paper { fill:var(--paper); color:var(--paper) }
+    .soft { fill:var(--soft); color:var(--soft) }
+    .blue { fill:var(--blue); color:var(--blue) }
+    .sky { fill:var(--sky); color:var(--sky) }
+    path, use { stroke-linecap:round; stroke-linejoin:round }
+    use[class] { fill:none; stroke:currentColor; stroke-width:2.2 }
+    .rule { fill:none; stroke:var(--rule); stroke-width:1.5 }
+    .line { fill:none; stroke:var(--line); stroke-width:2 }
+  </style>
+  <defs>
+    <marker id="arrow" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="12" refX="9" refY="6">
+      <path d="M1 1 9 6 1 11Z" fill="var(--line)"/>
+    </marker>
+    <path id="git" d="M-8-6v12M-8 3C-8-4 8 4 8-6M-8-6a3 3 0 1 0-.1 0M-8 12a3 3 0 1 0-.1 0M8-6a3 3 0 1 0-.1 0"/>
+    <path id="play" d="M-6-10 10 0-6 10Z"/>
+    <path id="lock" d="M-9-2H9V11H-9ZM-6-2V-6a6 6 0 1 1 12 0V-2M0 3V6"/>
+    <path id="screen" d="M-12-10H12V6H-12ZM-12-4H12M0 6V11M-6 11H6"/>
+    <path id="user" d="M0-11a5 5 0 1 1-.1 0M-10 11C-10-2 10-2 10 11Z"/>
+  </defs>
+  <rect x="0" y="0" width="512" height="358" rx="12" class="paper"/>
+  <!-- Three independent callers of the same public origin -->
+  <g>
+    <use href="#git" transform="translate(89 30)" class="blue"/>
+    <text x="89" y="67" text-anchor="middle" class="b">GitHub</text>
+    <text x="89" y="91" text-anchor="middle" class="soft">Webhook</text>
+    <path class="line" d="M89 102v33" marker-end="url(#arrow)"/>
+    <use href="#play" transform="translate(256 30)" class="blue"/>
+    <text x="256" y="67" text-anchor="middle" class="b">Runner</text>
+    <text x="256" y="91" text-anchor="middle" class="soft">Claim / report</text>
+    <path class="line" d="M256 102v33" marker-end="url(#arrow)"/>
+    <use href="#screen" transform="translate(423 30)" class="blue"/>
+    <text x="423" y="67" text-anchor="middle" class="b">Browser</text>
+    <text x="423" y="91" text-anchor="middle" class="soft">Dashboard</text>
+    <path class="line" d="M423 102v33" marker-end="url(#arrow)"/>
+  </g>
+  <!-- Host boundary -->
+  <g>
+    <rect x="18" y="140" width="476" height="62" rx="8" class="sky"/>
+    <use href="#lock" transform="translate(48 171)" class="blue"/>
+    <text x="75" y="166" class="big blue">core-ci</text>
+    <text x="75" y="190" class="blue">One public HTTPS origin</text>
+    <text x="471" y="177" text-anchor="end" class="b blue">systemd host</text>
+  </g>
+  <!-- Connections from the daemon -->
+  <g>
+    <path class="line" d="M89 206v35" marker-end="url(#arrow)"/>
+    <text x="89" y="267" text-anchor="middle" class="b">GitHub API</text>
+    <text x="89" y="291" text-anchor="middle" class="soft">App access</text>
+    <path class="line" d="M256 206v35" marker-end="url(#arrow)"/>
+    <text x="256" y="267" text-anchor="middle" class="b">MariaDB</text>
+    <text x="256" y="291" text-anchor="middle" class="soft">SQL login</text>
+    <path class="line" d="M423 206v35" marker-end="url(#arrow)"/>
+    <text x="423" y="267" text-anchor="middle" class="b">IDP</text>
+    <text x="423" y="291" text-anchor="middle" class="soft">OAuth client</text>
+    <path class="rule" d="M18 307H494"/>
+    <use href="#user" transform="translate(40 332) scale(0.85)" class="soft"/>
+    <text x="65" y="338">The browser also reaches the IDP for sign-in.</text>
+  </g>
+</svg>
