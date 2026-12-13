@@ -1,0 +1,17 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-history-installed
+    Start 10: Y_WavesHistory
+    Start 18: Y_DashboardGuidance
+1/4 Test #18: Y_DashboardGuidance ..............   Passed   23.00 sec
+    Start 13: Y_Http_Dashboard
+2/4 Test #10: Y_WavesHistory ...................   Passed   28.45 sec
+    Start  1: SchedulerTests
+3/4 Test  #1: SchedulerTests ...................   Passed    0.22 sec
+4/4 Test #13: Y_Http_Dashboard .................   Passed   11.29 sec
+
+100% tests passed out of 4
+
+Label Time Summary:
+integration    =  62.74 sec*proc (3 tests)
+mariadb        =  62.74 sec*proc (3 tests)
+
+Total Test time (real) =  34.29 sec
