@@ -21,6 +21,7 @@
 <section class="box" id="activity" hidden><h2>Running waves</h2><div class="inner" id="running"></div></section>
 <section class="box" id="lanes-section" hidden><h2 id="capacity">Runner lanes</h2><div class="inner" id="lanes"></div></section>
 <section class="box" id="content-section"><h2 id="content-title">Content</h2>
+<div class="inner acts" id="finder" hidden><label><input id="all-repos" type="checkbox"> <span id="settled-count"></span></label><input type="search" id="locate" aria-label="Find a settled repository" placeholder="Find a settled repository"></div>
 <section id="timeline" aria-label="Wave playback" hidden>
   <div class="scrub">
     <div class="ctl" role="group" aria-label="Playback">
@@ -127,12 +128,12 @@
         <li>Open <a data-to="g-publication">Current publication</a> to check what’s available. A pending publication tells you what may change next.</li>
       </ol>
       <h3>Find a version</h3>
-      <p>Expand a repository with its triangle. Compare the <a data-to="g-targets">coverage bars</a>, then choose a version for its <a data-to="g-release">Release</a> or the name for its <a data-to="g-repository">Repository</a>. Open Settled waves by date for past work.</p>
+      <p>Work in progress and problems stay in view. For a long list, search settled repositories by name or show them all. Expand a repository with its triangle. Compare the <a data-to="g-targets">coverage bars</a>, then choose a version for its <a data-to="g-release">Release</a> or the name for its <a data-to="g-repository">Repository</a>. Open Settled waves by date for past work.</p>
       <p>New to core-ci? <a data-to="g-intro">Follow a tag to the feed</a>.</p>
     </article>
     <article id="g-repository">
       <h2>Repository</h2>
-      <p>Did this version break on arm64? Find the column for that platform and follow it down to the last version that worked. Open another distribution to check whether the same version works elsewhere.</p>
+      <p>Start with the highest version number. An older version can arrive later. Open Previous versions to compare coverage, or expand a distribution to follow one architecture down the column. The bars line up so you can compare coverage at a glance.</p>
       <p>Clear <b>Supported columns only</b> when offered to see configurations with no supported version. A dash and an empty combination have <a data-to="g-symbols">different meanings</a>.</p>
       <h3>Where should I look next?</h3>
       <p>Select a version for its <a data-to="g-release">Release</a>, or a cell to inspect the <a data-to="g-build">Build</a>. Compare current <a data-to="g-inputs">dependencies</a> with the Waves that touched the repository.</p>
@@ -257,7 +258,7 @@
       <h2>Target symbols and progress</h2>
       <p>A grey × on a failed Build still means the attempt failed. Check whether it was acknowledged or superseded. Green marks published work, blue shows runner activity, amber flags publication work and red draws attention to problems. The bar counts seven supported targets. Pick a square to find its segment. The dash sits outside the total.</p>
       <details open><summary>Example · Debian · 1 of 7 published</summary>
-        <div id="example-bar" aria-hidden="true"></div>
+        <div id="example-bar" class="phase" aria-hidden="true"></div>
         <table class="availability" id="example-grid" aria-label="Example targets">
           <thead><tr><th>Release</th><th>amd64</th><th>arm64</th><th>armhf</th></tr></thead>
           <tbody>
