@@ -1,0 +1,270 @@
+{
+  "layout": [
+    {
+      "page": "overview",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 40,
+      "shrank": 21
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 37,
+      "shrank": 23
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 20,
+      "shrank": 20
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 28,
+      "shrank": 21
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 43,
+      "shrank": 17
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 20,
+      "shrank": 20
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 41,
+      "shrank": 20
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 28,
+      "shrank": 21
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 49,
+      "shrank": 11
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "maxShift": 0,
+      "samples": 81,
+      "focusKept": true,
+      "pointerKept": true,
+      "grew": 20,
+      "shrank": 20
+    }
+  ],
+  "eventSteps": {
+    "liveBoundary": true,
+    "distinct": 25,
+    "buttonAndKeyVisits": 100,
+    "betweenClaimAndCompletion": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "scope": "one wave"
+  },
+  "boundaries": {
+    "instants": 43,
+    "minuteAndNextSecond": true,
+    "tries": 10,
+    "retries": 2
+  },
+  "historicalRetry": {
+    "try": 4,
+    "frozenInputs": 4
+  },
+  "tryTabs": "Native click and ArrowRight name and select the corresponding try",
+  "playback": "Native wheel, Ctrl/Cmd zoom, Shift pan, track/thumb/edge drags, event keys, play/pause, End live and speeds",
+  "emulatedTouch": [
+    "matrix filter",
+    "version order",
+    "cell",
+    "parent",
+    "overview",
+    "expansion",
+    "wave controls"
+  ],
+  "syntheticScale": {
+    "extraWaves": 300,
+    "extraRepositories": 60,
+    "tries": 305,
+    "distributions": 2,
+    "targets": 40
+  },
+  "operatorChecks": [
+    "restore confirmed target across re-render and unknown outcome",
+    "wave dispatch, claim, execution, writer completion, settlement and retry boundaries",
+    "attention and two blocked consequences",
+    "independent pause and active waves",
+    "supported denominators and zero supported",
+    "action accepted once during double click",
+    "acknowledgement retained failure",
+    "tag isolation",
+    "matrix and parent touch navigation",
+    "try outcome, color, frozen links and package focus",
+    "runner wait, claim, execution, completion and hidden future nodes",
+    "failure and acknowledgement excluded from earlier playback",
+    "plan, restored feed and interleaved restores",
+    "confirmation, cancellation and simulated 409",
+    "offline freeze and stream recovery",
+    "live publication failure, native retry and acceptance"
+  ],
+  "errors": [],
+  "cycles": 20,
+  "writerRetries": 20,
+  "liveNetworkFailures": [],
+  "liveStreams": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "historyDuringLive": {
+    "from": 272,
+    "to": 669
+  }
+}
