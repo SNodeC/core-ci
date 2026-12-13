@@ -161,8 +161,8 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await route(tab,"#/");
             await unchanged();
             assert(await read('document.activeElement.matches("#guide *")'));
-            await activate(".repository-summary button");
-            assert(await read(shown+' && document.querySelector(".version-summary")'));
+            await activate(".repository-summary");
+            await waitFor(tab,shown+' && document.querySelector(".version-summary")');
             await activate(".repository-summary a");
             await waitFor(tab,'route.page==="repository" && !loading');
             await unchanged();

@@ -157,7 +157,7 @@
     </article>
     <article id="g-wave">
       <h2>Wave</h2>
-      <p>Wondering why a tag in one repository started work in another? Start with the event in the headline. Expand the <a data-to="g-causes">cause tree</a> to follow a Build through publication to a refresh. The number beside ↳ tells you how many branches start here. A shared node can appear on several paths.</p>
+      <p>Wondering why a tag in one repository started work in another? Start with the event in the headline. Expand the <a data-to="g-causes">cause tree</a> to follow a Build through publication to a refresh. The triangle opens the node’s targets and its direct branches. ↳ counts those branches. A dot marks the end of a path. A shared node can appear on several paths.</p>
       <p><b>Running</b> can include waiting. <b>Settled</b> means all attempts are final and no refresh caused by this Wave remains pending. It can still contain failures.</p>
       <h3>Where did the work go?</h3>
       <p>“Last seen queued” tells you where the Wave’s record ends for that target. Check the <a data-to="g-build">current Build</a> and any <a data-to="g-handoff">retry Wave</a> before assuming work is still queued. A failed Try count can include earlier attempts.</p>
@@ -256,7 +256,7 @@
     </article>
     <article id="g-symbols" data-part="Reference">
       <h2>Target symbols and progress</h2>
-      <p>A grey × on a failed Build still means the attempt failed. Check whether it was acknowledged or superseded. Green marks published work, blue shows runner activity, amber flags publication work and red draws attention to problems. The bar counts seven supported targets. Pick a square to find its segment. The dash sits outside the total.</p>
+      <p>A grey × still records a failure. You might be looking at an earlier Try, an acknowledgement or a superseded result. During playback, read the colors at the time shown on the clock. Green marks published work, blue shows runner activity, amber flags publication work and red draws attention to problems. The bar counts seven supported targets. Pick a square to find its segment. The dash sits outside the total.</p>
       <details open><summary>Example · Debian · 1 of 7 published</summary>
         <div id="example-bar" class="phase" aria-hidden="true"></div>
         <table class="availability" id="example-grid" aria-label="Example targets">

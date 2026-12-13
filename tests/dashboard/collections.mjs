@@ -36,12 +36,14 @@ export async function collections({open,route,evaluate,command,capture,close,scr
         }
         if (page==="publication") {
             assert(await read(()=>$("content").querySelectorAll(".operation details").length===4 &&
-                $("content").querySelectorAll(".cell.unknown").length===37 && $("kpi").innerText.includes("Unknown")));
+                !$("content").querySelector(".cell") && $("kpi").innerText.includes("Unknown")));
             assert(await read(()=>!$("history-section").open && ![...$("history").querySelectorAll("tbody tr")].some(n=>n.checkVisibility())));
             await read(()=>{ $("content").querySelector(".operation summary").click(); render(); });
             assert(await read(()=>$("content").querySelector(".cell").checkVisibility() && document.documentElement.scrollWidth<=innerWidth));
             assert(await read(()=>$("content").querySelector('.operation td[aria-label="No entry in this group"]').checkVisibility()));
             await capture(tab,"operation-expanded",true);
+            await read(()=>{ document.querySelectorAll(".operation details").forEach(box=>box.open=true); render(); });
+            assert.equal(await read(()=>$("content").querySelectorAll(".cell.unknown").length),37);
         }
     }
     await route(tab,"#/release/core-ci/2.2.1");
@@ -88,7 +90,17 @@ export async function collections({open,route,evaluate,command,capture,close,scr
             shared:[...document.querySelectorAll('main a[href="#/wave/6"]')].filter(a=>a.checkVisibility()).length,
             work:facts.innerText,aboveFold:facts.getBoundingClientRect().bottom<=innerHeight};
     });
-    assert.equal(release.unique,25);
+    assert.equal(release.unique,12);
+    const all=await read(()=>{
+        const boxes=[...document.querySelectorAll("#content details:not([open])")];
+        boxes.forEach(b=>b.open=true);
+        render();
+        const cells=[...$("content").querySelectorAll(".cell")];
+        boxes.forEach(b=>b.open=false);
+        render();
+        return new Set(cells.filter(c=>c.hash.endsWith("/try/1") && c.ariaLabel.includes("wave №6")).map(c=>c.hash)).size;
+    });
+    assert.equal(all,25);
     assert.equal(release.visible,12);
     assert(release.linked && release.aboveFold && release.shared===1,JSON.stringify(release));
     assert.deepEqual(release.outstanding,["debian-forky-armhf","debian-forky-riscv64","debian-sid-armhf","debian-sid-riscv64","debian-trixie-armhf"]);
@@ -112,6 +124,7 @@ export async function collections({open,route,evaluate,command,capture,close,scr
     const sparse=await read(()=>{
         const siblings=pageHistory.builds.filter(b=>b.release==="core-ci/2.3.1" && b.distribution==="Debian");
         siblings[0].stage="unsupported";
+        $("unsupported").open=true;
         pageHistory.builds=pageHistory.builds.filter(b=>b!==siblings[1]);
         render();
         return {absent:$("content").querySelectorAll('td[aria-label="No target configured"]').length,
@@ -119,6 +132,37 @@ export async function collections({open,route,evaluate,command,capture,close,scr
             supported:$("hlRest").innerText.includes("of 23 published"),other:$("unsupported").querySelectorAll(".cell.unsupported").length};
     });
     assert.deepEqual(sparse,{absent:1,unsupported:1,supported:true,other:1});
+    // This tab has no event stream. Never submit the projected states to a server.
+    const impact=await read(()=>{
+        const root=pageHistory.builds.find(b=>b.release==="core-ci/2.3.1" && b.attention);
+        Object.assign(root,{actions:["retry","acknowledge"],changes:[{id:98000}]});
+        for (let i=1;i<=100;i++) {
+            const b={...root,stage:"blocked",item_id:98000+i,id:"core-ci/2.3.1/lab-"+i,blocker:root.id,
+                actions:["acknowledge"],reason:"Waiting for the failed build",changes:[{id:98000+i}],current:null,tries:[]};
+            pageHistory.builds.push(b);
+            pageHistory.items.set(b.item_id,b);
+        }
+        render();
+        const group=$("attRows").querySelector(".failure-group"), toggle=group.querySelector("summary");
+        const result={roots:$("attRows").children.length,initial:group.querySelectorAll(".failure").length,
+            summary:toggle.innerText.includes("100 blocked targets")};
+        toggle.click();
+        render();
+        result.open=group.querySelectorAll(".consequence").length;
+        result.selected=selectedFailures.size;
+        group.querySelector(".consequence input").click();
+        toggle.click();
+        render();
+        result.folded=toggle.innerText.includes("1 selected") && document.querySelectorAll(".selection a").length===1;
+        group.querySelector(":scope>label input").click();
+        result.review=document.querySelectorAll(".selection a").length;
+        pageHistory.items.get(98001).changes.push({id:99000});
+        render();
+        result.changed=selectedFailures.size===100 && !selectedFailures.has(98001) && !document.querySelector('.selection a[href*="lab-1/"]');
+        return result;
+    });
+    assert.deepEqual(impact,{roots:1,initial:1,summary:true,open:100,selected:0,folded:true,review:101,changed:true});
+    await writeFile(join(screenshots,"selection.json"),JSON.stringify(impact,null,2)+"\n");
     await writeFile(join(screenshots,"collections.json"),JSON.stringify(measures,null,2)+"\n");
     await close(tab);
 }
