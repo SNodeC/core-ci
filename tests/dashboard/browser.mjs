@@ -910,6 +910,10 @@ try {
     const beforeInspection=await evaluate(cached,view), versionAtStart=await evaluate(cached,'snapshot.version');
     assert(beforeInspection[2]);
     if (mode==="measure") {
+        const {collections}=await import("./collections.mjs");
+        await collections({open,route,evaluate,command,capture,screenshots,routes,close:async tab=>{
+            await command("Target.closeTarget",{targetId:tab.targetId}); tabs.delete(tab.sid);
+        }});
         assert(await evaluate(controller,'snapshot.publication_ids.length>200 && $("history").querySelectorAll("tr").length>=snapshot.publication_ids.length && !$("history").textContent.includes("Open to view")'));
         report.retained=await evaluate(controller,'({repositories:pageHistory.repositories.length,versions:pageHistory.releases.length,targets:pageHistory.targets.length,items:pageHistory.items.size,attempts:snapshot.tries.length,waves:pageHistory.waves.length,publications:snapshot.publication_ids.length})');
         for (const width of [390,768,1440]) {
