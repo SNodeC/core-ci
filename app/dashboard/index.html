@@ -11,7 +11,7 @@
     <circle cx="46" cy="32" r="10" fill="#2f8f5b"/>
   </svg><span>core-ci</span></a><span class="crumb" id="crumb"></span><span class="sp"></span>
   <span class="live"><i></i><span><span id="connection" role="status">Connecting</span><span class="num" id="hclock"></span></span></span>
-  <button class="btn" id="help" aria-controls="guide" aria-haspopup="dialog">Help</button>
+  <button class="btn" id="help" title="Open the User Guide in a separate window or tab">Help</button>
 </header>
 
 <main class="wrap">
@@ -44,9 +44,9 @@
 <details class="box" id="unsupported" hidden><summary></summary><div class="inner"></div></details>
 <details id="dd" class="box"><summary>Details <span id="dsum"></span></summary><div id="dbody"></div></details>
 </main>
-<aside id="guide" popover="manual" role="dialog" aria-labelledby="guide-title">
+<template id="manual"><main id="guide" aria-labelledby="guide-title">
   <header>
-    <strong id="guide-title" title="Drag to move">User guide</strong>
+    <strong id="guide-title">User guide</strong>
     <button id="contents" aria-controls="topics">Contents</button>
     <button id="back-guide" title="Back in guide" aria-label="Back in guide">←</button>
     <button id="forward-guide" title="Forward in guide" aria-label="Forward in guide">→</button>
@@ -419,7 +419,7 @@
       <div class="choices"><kbd>Home</kbd> Start <kbd>←</kbd><kbd>→</kbd> Step <kbd>Space</kbd> Play <kbd>End</kbd> Live</div>
       <p>Press Space again to pause. Choose ×1 through ×10000 during <a data-to="g-playback">playback</a>. The browser remembers speed per Wave for the session.</p>
       <p>Click or tap to seek, drag the cursor to scrub, drag the track or its lower thumb to pan. Drag the thumb ends to zoom. Use horizontal scroll or Shift+wheel to pan, Ctrl or Cmd+wheel to zoom, + or − to zoom around the cursor, double-click or Shift+Z to fit.</p>
-      <p>Use Move to switch sides, or drag the title on a larger screen. Resize from the lower corner on desktop. Escape closes it while it has focus. Keep reading while you move between pages. Choose Help again to jump to the page you’re on. The guide’s Back arrow brings you back to your place.</p>
+      <p>Help opens in its own browser window or tab. Arrange it beside the dashboard or switch tabs. Close or Escape dismisses it. Keep reading while you move between dashboard pages. Choose Help again to jump to the page you’re on. The guide’s Back arrow brings you back to your place.</p>
     </article>
     <article id="g-questions">
       <h2>Common questions</h2>
@@ -440,8 +440,8 @@
       <details><summary>Wave and subwave</summary><p>Work caused by a starting event and the branch caused by a particular Build. See <a data-to="g-causes">shared work</a>.</p></details>
     </article>
   </div>
-  <div id="chapter-nav"><button id="previous" title="Previous chapter">Previous</button><span></span><button id="following" title="Next chapter">Next</button><button id="move-guide">Move</button></div>
-</aside>
+  <div id="chapter-nav"><button id="previous" title="Previous chapter">Previous</button><span></span><button id="following" title="Next chapter">Next</button></div>
+</main></template>
 <dialog id="confirm" aria-labelledby="question"><form method="dialog">
   <h2 id="question">Restore the package feed?</h2><p id="scope"></p>
   <div class="acts"><button autofocus value="cancel">Cancel</button><button class="btn warn" value="restore">Confirm restore</button></div>

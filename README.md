@@ -49,11 +49,14 @@ To check current feed membership, open its Build and look for **Available
 now**. When selecting inputs for new work, core-ci also excludes outputs
 marked for retirement.
 
-**Help** opens the interactive User Guide at your current page. Try an example,
+**Help** opens the User Guide in a separate window or tab at the chapter
+for your current page. Try an example,
 follow a glossary link or leave an explanation beside the work you’re
 investigating. Changing pages or playing a Wave keeps your place. Select Help
 again to jump to the new context, then use the guide’s Back control to return.
-Examples run entirely in the reader.
+To experiment, search for `lab` in Contents. Try changing runner capacity,
+blocking a dependency or restoring a feed. The examples run entirely in the
+reader. You can close the dashboard and keep reading.
 
 ## From a tag to a package
 

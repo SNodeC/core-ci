@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 
 // Exercise the reader through its visible controls, without calling its navigation functions.
-export async function guideChecks({open,command,click,evaluate,route,waitFor,capture,routes,close}) {
+export async function guideChecks({open,openGuide,closeGuide,command,click,evaluate,route,waitFor,capture,routes,close}) {
     const report={entries:[],examples:[],links:0,requests:0};
-    const shown='document.querySelector("#guide").matches(":popover-open")';
+    const shown='window===top && $("guide").checkVisibility()';
     const current='document.querySelector("#reading article:not([hidden])")?.id';
     for (const width of [390,768,1440]) {
-        const tab=await open("#/",width,true);
+        const dashboard=await open("#/",width,true);
+        const dash=expr=>evaluate(dashboard,expr);
+        let tab;
         const read=expr=>evaluate(tab,expr);
         const press=async (key,code)=>{
             for (const type of ["keyDown","keyUp"]) {
@@ -15,18 +17,18 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
         };
         const activate=selector=>click(tab,selector);
         const dark=width===768;
-        await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:dark?"dark":"light"}]},tab.sid);
         for (const [page,hash] of routes) {
-            await route(tab,hash);
-            if (report.entries.some(e=>e.width===width)) {
+            await route(dashboard,hash);
+            if (tab) {
                 assert(await read(shown+" && "+current+'==="g-intro"'));
-                await activate("#close-guide");
+                await closeGuide(tab);
             }
-            assert(!(await read(shown)));
-            assert.equal(await read('document.querySelectorAll(".top #help").length'),1);
-            const before=await read("[location.href,history.length,scrollY]");
-            const start=tab.requests.size;
-            await activate("#help");
+            assert.equal(await dash('document.querySelectorAll(".top #help").length'),1);
+            assert(await dash('!$("guide")'));
+            const before=await dash("[location.href,history.length,scrollY]");
+            const start=dashboard.requests.size;
+            tab=await openGuide(dashboard,page);
+            await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:dark?"dark":"light"}]},tab.sid);
             assert(await read(shown));
             assert.equal(await read(current),"g-"+page);
             assert(await read('!document.querySelector(":modal") && $("guide").getBoundingClientRect().right<=innerWidth && $("guide").getBoundingClientRect().bottom<=innerHeight'));
@@ -41,18 +43,21 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             assert.equal(await read(current),"g-targets");
             await activate("#forward-guide");
             assert.equal(await read(current),"g-intro");
-            assert.deepEqual(await read("[location.href,history.length,scrollY]"),before);
-            report.requests+=tab.requests.size-start;
+            assert.deepEqual(await dash("[location.href,history.length,scrollY]"),before);
+            report.requests+=dashboard.requests.size-start;
             report.entries.push({page,width,dark});
         }
         const original=await read('[location.href,history.length,scrollY]');
         const count=tab.requests.size;
         const topics=await read('[...document.querySelectorAll("#topics [data-to]")].map(b=>b.dataset.to)');
         assert(topics.length===25 && new Set(topics).size===topics.length);
+        report.figures=await read('document.querySelectorAll("#reading figure").length');
+        assert.equal(report.figures,21);
         for (const id of topics) {
             await activate("#contents");
             await activate('#topics [data-to="'+id+'"]');
             assert.equal(await read(current),id);
+            if (width>=768) { await capture(tab,"chapter-"+id+"-"+width,true); }
             const layout=await read(`(()=>{
                 const article=$("${id}"), rows=[...article.querySelectorAll(".ledger>div")];
                 const deviation=values=>values.length ? Math.max(...values)-Math.min(...values) : 0;
@@ -244,7 +249,7 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
         report.labs??=[];
         report.labs.push({width,lengths,sharedExecution:true,restored:true,rebuild:true});
         const unchanged=await read(`(()=>{
-            const data=()=>JSON.stringify([snapshot,Object.values(rowStore.tables).map(t=>[...t]),[...selectedFailures],[...pending],location.href]);
+            const data=()=>JSON.stringify([snapshot,rowStore,events,[...selectedFailures],[...pending],location.href]);
             const before=data();
             for (const b of document.querySelectorAll("#example-grid button,#reading summary,#reading figure button,#reading figure input")) { b.click(); }
             for (const option of $("example-time").options) {
@@ -274,33 +279,20 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
         }
         assert.deepEqual(await read('[location.href,history.length,scrollY]'),original);
         report.requests+=tab.requests.size-count;
-        await activate("#close-guide");
-        assert(!(await read(shown)));
-        await activate("#help");
+        await closeGuide(tab);
+        tab=await openGuide(dashboard,"publication");
         assert.equal(await read(current),"g-publication");
-        await press("Escape",27);
-        assert(!(await read(shown)));
+        await closeGuide(tab,true);
         if (width===1440) {
-            const drag=async (x,y,dx,dy)=>{
-                const event=(type,point)=>command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point},tab.sid);
-                await event('mousePressed',{x,y});
-                await event('mouseMoved',{buttons:1,x:x+dx,y:y+dy});
-                await event('mouseReleased',{x:x+dx,y:y+dy});
-            };
-            const rect=() => read('(()=>{const r=$("guide").getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,r.width,r.height]})()');
-            await activate("#help");
-            const [x,y]=await rect();
-            await drag(x+54,y+20,-240,20);
-            const [left,top,right,bottom,w,h]=await rect();
-            assert(left<x-200 && top>y);
-            await drag(right-4,bottom-4,-110,-80);
-            await waitFor(tab,'$("guide").offsetWidth<'+w+' && $("guide").offsetHeight<'+h);
-            assert.equal(await read(current),"g-publication");
-            report.window={moved:[left-x,top-y],resized:(await rect()).slice(-2)};
+            tab=await openGuide(dashboard,"publication");
+            const rect=()=>read('[innerWidth,innerHeight,$("guide").clientWidth,$("guide").clientHeight]');
+            await command("Emulation.setDeviceMetricsOverride",{width:1100,height:480,deviceScaleFactor:1,mobile:false},tab.sid);
+            assert.deepEqual(await rect(),[1100,480,1100,480]);
+            report.window={topLevel:true,resized:await rect()};
             await topic("symbols");
             if (!await read('$("example-grid").checkVisibility()')) { await activate("#g-symbols summary"); }
             await activate("#example-grid .acknowledged");
-            const state=()=>read('[$("guide").matches(":popover-open"),$("reading").ariaLabel,$("reading").scrollTop,$("example-state").value,$("example-grid").checkVisibility(),$("back-guide").disabled,$("forward-guide").disabled]');
+            const state=()=>read('[window===top,$("reading").ariaLabel,$("reading").scrollTop,$("example-state").value,$("example-grid").checkVisibility(),$("back-guide").disabled,$("forward-guide").disabled]');
             await read('$("reading").scrollTop=72');
             const place=await state(), geometry=await rect();
             assert(place[2]>0 && place[4]);
@@ -309,68 +301,74 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
                 assert.deepEqual(await state(),place);
                 assert.equal(await read('document.querySelectorAll("#guide").length'),1);
             };
-            await route(tab,"#/");
+            await route(dashboard,"#/");
             await unchanged();
             assert(await read('document.activeElement.matches("#guide *")'));
-            await activate(".repository-summary");
-            await waitFor(tab,shown+' && document.querySelector(".version-summary")');
-            await activate(".repository-summary a");
-            await waitFor(tab,'route.page==="repository" && !loading');
+            await click(dashboard,".repository-summary");
+            await waitFor(dashboard,'document.querySelector(".version-summary")');
+            await click(dashboard,".repository-summary a");
+            await waitFor(dashboard,'route.page==="repository" && !loading');
             await unchanged();
-            await activate(".distribution>summary");
-            await waitFor(tab,'document.querySelector("#content .cell")?.checkVisibility()');
-            await activate("#content .cell");
-            await waitFor(tab,'route.page==="build" && !loading');
+            await click(dashboard,".distribution>summary");
+            await waitFor(dashboard,'document.querySelector("#content .cell")?.checkVisibility()');
+            await click(dashboard,"#content .cell");
+            await waitFor(dashboard,'route.page==="build" && !loading');
             await unchanged();
-            const address=await read("location.href");
-            await activate("#help");
-            await activate("#help");
+            const address=await dash("location.href");
+            const created=await read("performance.timeOrigin");
+            assert.equal(await openGuide(dashboard,"build"),tab);
+            assert.equal(await openGuide(dashboard,"build"),tab);
             assert.equal(await read(current),"g-build");
+            assert.equal(await read("performance.timeOrigin"),created);
+            assert.equal(await read('$("reading").scrollTop'),0);
             await activate("#back-guide");
             assert.deepEqual((await state()).slice(0,6),place.slice(0,6));
-            assert.equal(await read("location.href"),address);
+            assert.equal(await dash("location.href"),address);
             await activate("#forward-guide");
             assert.equal(await read(current),"g-build");
             await activate("#back-guide");
             place[6]=false;
-            await activate("#crumb a");
-            await waitFor(tab,'!route.page && !loading');
+            await click(dashboard,"#crumb a");
+            await waitFor(dashboard,'!route.page && !loading');
             await unchanged();
             for (const [direction,page] of [["back","build"],["forward",""]]) {
-                await read('history.'+direction+'()');
-                await waitFor(tab,'route.page==="'+page+'" && !loading');
+                await dash('history.'+direction+'()');
+                await waitFor(dashboard,'route.page==="'+page+'" && !loading');
                 await unchanged();
             }
-            await route(tab,routes.find(([p])=>p==="wave")[1]);
+            await route(dashboard,routes.find(([p])=>p==="wave")[1]);
             await unchanged();
             report.independent={geometry,scroll:place[2],movement:0,backForward:true};
-            await activate("#first");
-            await activate("#help");
-            const start=await read("Timeline.time()");
+            await click(dashboard,"#first");
+            await unchanged();
+            assert.equal(await openGuide(dashboard,"wave"),tab);
+            const start=await dash("Timeline.time()");
             await press("End",35);
-            assert(await read("Timeline.playback() && Timeline.time()==="+start));
-            await activate("#fwd");
-            assert(await read(shown+" && Timeline.time()>"+start));
-            await read('$("speed").value="10"; $("speed").dispatchEvent(new Event("change"))');
-            const cursor=await read("Timeline.time()");
-            await activate("#play");
-            await waitFor(tab,'Timeline.time()>'+cursor+' && '+shown);
-            await activate("#play");
+            assert(await dash("Timeline.playback() && Timeline.time()==="+start));
+            await click(dashboard,"#fwd");
+            assert(await dash("Timeline.time()>"+start));
+            await dash('$("speed").value="10"; $("speed").dispatchEvent(new Event("change"))');
+            const cursor=await dash("Timeline.time()");
+            await click(dashboard,"#play");
+            await waitFor(dashboard,'Timeline.time()>'+cursor);
+            await click(dashboard,"#play");
             await activate("#contents");
             await activate("#topics [data-to=g-playback]");
             await capture(tab,"guide-with-playback",true);
             report.wave="Local End isolated, dashboard step and Run advanced with Help open";
         } else if (width===390) {
-            await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2},tab.sid);
-            const tap=async selector=>{
-                const [x,y,w,h]=await read('(()=>{const n=document.querySelector("'+selector+'"); n.scrollIntoView({block:"center"});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width,r.height]})()');
+            const touch=async (target,selector)=>{
+                const [x,y,w,h]=await evaluate(target,'(()=>{const n=document.querySelector("'+selector+'"); n.scrollIntoView({block:"center"});const r=n.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,r.width,r.height]})()');
                 assert(w>=44 && h>=44,selector);
-                assert(await read('document.querySelector("'+selector+'").contains(document.elementFromPoint('+x+','+y+'))'),selector+" touch target obscured");
-                await command("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]},tab.sid);
-                await command("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]},tab.sid);
+                assert(await evaluate(target,'document.querySelector("'+selector+'").contains(document.elementFromPoint('+x+','+y+'))'),selector+" touch target obscured");
+                await command("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]},target.sid);
+                await command("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]},target.sid);
             };
-            await tap("#help");
-            await waitFor(tab,shown);
+            const enable=t=>command("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2},t.sid);
+            await enable(dashboard);
+            tab=await openGuide(dashboard,"publication",touch);
+            await enable(tab);
+            const tap=selector=>touch(tab,selector);
             await tap("#contents");
             await waitFor(tab,'$("topics").checkVisibility()');
             await tap("#topics [data-to=g-symbols]");
@@ -396,17 +394,20 @@ export async function guideChecks({open,command,click,evaluate,route,waitFor,cap
             await waitFor(tab,'$("failure-lab").querySelector("output").value.includes("Two alerts")');
             await tap("#contents");
             await tap("#topics [data-to=g-symbols]");
-            await tap("#move-guide");
-            await waitFor(tab,'$("guide").getBoundingClientRect().top===0');
-            for (const size of [320,375,600,601,760,901]) {
+            for (const size of [320,375,600,601,685,686,760,901]) {
                 await command('Emulation.setDeviceMetricsOverride',{width:size,height:700,deviceScaleFactor:1,mobile:false},tab.sid);
                 assert(await read(shown+' && $("reading").clientWidth===$("reading").scrollWidth && $("guide").getBoundingClientRect().right<=innerWidth'),size);
             }
-            await tap("#close-guide");
-            await waitFor(tab,"!"+shown);
-            report.touch={restoredScroll:scroll,move:true,minimumHitArea:44};
+            report.touch={restoredScroll:scroll,minimumHitArea:44};
         }
-        await close(tab);
+        await close(dashboard);
+        if (width!==768) {
+            const previous=await read(current);
+            await activate("#following");
+            assert.notEqual(await read(current),previous);
+            await closeGuide(tab);
+            report.survivesDashboardClose=true;
+        }
     }
     assert.equal(report.requests,0);
     return report;

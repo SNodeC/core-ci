@@ -79,7 +79,6 @@ const groups=(parent,rows,by,draw,unit)=>syncRows(parent,[...Map.groupBy(rows,by
     writeText(box.firstChild.lastChild,unit ? plural(members.length,unit) : progress(members).ratio);
     if (box.open) { draw(box.lastChild,members); } else { box.lastChild.replaceChildren(); }
 });
-document.querySelector("main").addEventListener("toggle",e=>{ if (e.target.matches(".grouped,.repository,.distribution,.previous,.cause-tree details,#unsupported")) { schedule(); } },true);
 const chronology=(host,headers,rows,key,cells)=>groups(host,rows,r=>(r.at ?? r.changed_at)==null ? "Date unknown" : localStamp(r.at ?? r.changed_at).slice(0,10),
     (body,batch)=>table(body,headers,batch,key,cells),"event");
 function table(parent,headers,rows,keyOf,cells,style="list") {
@@ -103,7 +102,7 @@ function section(parent,name,label,fold=false) {
 }
 // Keep the remainder after viewport scrolling, including clamping at the document edge.
 function anchored(work) {
-    const focus=document.activeElement, chosen=focus && !focus.matches("body,html,#guide *") ? focus : pointerRow;
+    const focus=document.activeElement, chosen=focus && !focus.matches("body,html") ? focus : pointerRow;
     const prior=chosen?.getClientRects().length ? chosen.getBoundingClientRect().top : null;
     work();
     if (prior!=null && chosen.getClientRects().length) {
@@ -112,7 +111,6 @@ function anchored(work) {
         document.body.style.translate="0px "+(prior-chosen.getBoundingClientRect().top)+"px";
     }
 }
-document.addEventListener("pointermove",event=>{ pointerRow=event.target.closest("[data-key]"); },{passive:true});
 function waveLabel(wave) {
     let cause="unknown cause";
     if (wave) {
@@ -972,25 +970,35 @@ async function loadDetails() {
         detailsLoading=false;
     }
 }
-$("admit-tag").oninput=$("locate").oninput=$("all-repos").onchange=$("restore-point").onchange=$("supported").onchange=render;
-$("dd").ontoggle=loadDetails;
-$("toast").onclick=()=>$("toast").hidePopover();
-document.addEventListener("click",event=>{
-    const href=event.target.closest("a")?.getAttribute("href");
-    if (href?.startsWith("#/") && href!==location.hash && !event.defaultPrevented && event.button===0 &&
-        !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-        event.preventDefault(); history.pushState(null,"",location.pathname+href);
-        window.dispatchEvent(new HashChangeEvent("hashchange"));
-    }
-});
-window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } });
-window.addEventListener("resize",()=>{ if (snapshot) { render(); } });
-setInterval(render,1000);
-window.onpagehide=()=>events?.close();
-window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"+snapshot.version);
-
-// Guide links and visits are local to the reader. Only the Help button reads the dashboard route.
-{
+// The reader has its own document. Only the dashboard starts playback and the event stream.
+if (!new URLSearchParams(location.search).has("guide")) {
+    Timeline.bind();
+    $("help").onclick=()=>{
+        const reader=window.open("/?guide#topic="+(parseRoute().page || "overview"),"core-ci-user-guide");
+        if (reader) { reader.focus(); }
+        else { feedback("The browser blocked Help. Allow a new window or tab for this site."); }
+    };
+    document.querySelector("main").addEventListener("toggle",e=>{ if (e.target.matches(".grouped,.repository,.distribution,.previous,.cause-tree details,#unsupported")) { schedule(); } },true);
+    document.addEventListener("pointermove",event=>{ pointerRow=event.target.closest("[data-key]"); },{passive:true});
+    $("admit-tag").oninput=$("locate").oninput=$("all-repos").onchange=$("restore-point").onchange=$("supported").onchange=render;
+    $("dd").ontoggle=loadDetails;
+    $("toast").onclick=()=>$("toast").hidePopover();
+    document.addEventListener("click",event=>{
+        const href=event.target.closest("a")?.getAttribute("href");
+        if (href?.startsWith("#/") && href!==location.hash && !event.defaultPrevented && event.button===0 &&
+            !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+            event.preventDefault(); history.pushState(null,"",location.pathname+href);
+            window.dispatchEvent(new HashChangeEvent("hashchange"));
+        }
+    });
+    window.addEventListener("hashchange",()=>{ if (snapshot) { navigate(); } });
+    window.addEventListener("resize",()=>{ if (snapshot) { render(); } });
+    setInterval(render,1000);
+    window.onpagehide=()=>events?.close();
+    window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"+snapshot.version);
+} else {
+    document.title="User Guide · core-ci";
+    document.body.replaceChildren($("manual").content);
     const panel=$("guide"), reading=$("reading"), topics=$("topics"), find=$("find-topic");
     const chapters=[...reading.querySelectorAll("article")], visits=[];
     let index=-1;
@@ -1044,16 +1052,12 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         for (const h of topics.querySelectorAll("h3")) { h.hidden=!!find.value; }
         topics.querySelector("p").hidden=entries.some(e=>!e.hidden);
     };
-    $("help").onclick=()=>{
-        if (!panel.matches(":popover-open")) { panel.showPopover(); index=-1; }
-        visit("g-"+(parseRoute().page || "overview"));
-    };
     $("contents").onclick=()=>contents(!panel.classList.contains("browsing"));
     $("back-guide").onclick=()=>visit(null,index-1);
     $("forward-guide").onclick=()=>visit(null,index+1);
     $("previous").onclick=()=>visit(reading.querySelector("article:not([hidden])").previousElementSibling.id);
     $("following").onclick=()=>visit(reading.querySelector("article:not([hidden])").nextElementSibling.id);
-    $("close-guide").onclick=()=>{ stopClock(); panel.hidePopover(); $("help").focus({preventScroll:true}); };
+    $("close-guide").onclick=()=>window.close();
     panel.onclick=e=>{
         const link=e.target.closest("[data-to]");
         if (link) { visit(link.dataset.to); }
@@ -1063,22 +1067,6 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         if (e.key==="Escape") { $("close-guide").click(); }
         if (e.key==="Enter" && e.target.matches("a")) { e.target.click(); }
     };
-    const title=$("guide-title");
-    title.onpointerdown=e=>{
-        if (e.button===0 && innerWidth>600) {
-            title.setPointerCapture(e.pointerId);
-            const x=e.clientX-panel.offsetLeft, y=e.clientY-panel.offsetTop;
-            title.onpointermove=p=>{
-                panel.style.right="auto";
-                panel.style.setProperty("--x",Math.max(0,Math.min(p.clientX-x,document.documentElement.clientWidth-panel.offsetWidth))+"px");
-                panel.style.setProperty("--y",Math.max(0,Math.min(p.clientY-y,innerHeight-panel.offsetHeight))+"px");
-            };
-        }
-    };
-    title.onlostpointercapture=()=>{ title.onpointermove=null; };
-    const dock=()=>{ for (const prop of ["right","--x","--y"]) { panel.style.removeProperty(prop); } };
-    window.addEventListener("resize",dock);
-    $("move-guide").onclick=()=>{ dock(); panel.classList.toggle("opposite"); };
     const grid=$("example-grid"), sample=$("example-time");
     for (const b of grid.querySelectorAll("button")) {
         const [stage,review]=b.classList, cell=b.parentElement;
@@ -1392,4 +1380,11 @@ window.onpageshow=event=>connect(event.persisted && snapshot && snapshot.run+":"
         },true);
         sample.onchange=()=>{ stopClock(); refresh(); };
     }
+    function context() {
+        const id="g-"+new URLSearchParams(location.hash.slice(1)).get("topic");
+        history.replaceState(null,"",location.pathname+location.search);
+        visit(chapters.some(c=>c.id===id) ? id : "g-intro");
+    }
+    window.onhashchange=context;
+    context();
 }

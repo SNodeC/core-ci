@@ -71,12 +71,12 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 @media(max-width:760px){.crumb{order:3;flex-basis:100%}.cl{min-height:44px}.btn{min-height:44px}}
 </style>
 <header class="top"><a class="logo" href="#overview" aria-label="core-ci overview"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 14L37.28 27.1M14 32H36M14 50L37.28 36.9" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="14" cy="14" r="7" fill="currentColor"/><circle cx="14" cy="32" r="7" fill="currentColor"/><circle cx="14" cy="50" r="7" fill="currentColor"/><path d="M56.93 18.98A17 17 0 1 0 56.93 45.02" stroke="#257de0" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="46" cy="32" r="10" fill="#2f8f5b"/></svg>core-ci</a><span class="crumb" id="crumb"></span><span class="sp"></span><span class="live" id="live"><i></i><span id="liveText"></span></span>
-<button class="btn" id="help" popovertarget="reader" popovertargetaction="show">Help</button></header>
+<button class="btn" id="help">Help</button></header>
 
 <!-- Design study only. The shipped dashboard owns the single guide text.
      Start with the question the operator came here to answer. Keep decisions and exceptions
      visible. Offer the exact records when the reader wants to investigate.
-     One Help control opens the modeless guide. Only Help changes its chapter from the dashboard.
+     One Help control opens a separate browser window or tab. Only Help changes its chapter from the dashboard.
      A new entity, Try, browser navigation, live update or playback leaves reading, geometry,
      examples and local history alone. Guide Back restores the place before a contextual jump.
      Keep teaching inside the reader. Use the same aligned columns for comparable examples.
@@ -85,11 +85,9 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
      A step changes the diagram and explains the consequence. Moving to a different
      lesson pauses its clock. Reset restores just that example. -->
 <style>
-#reader{position:fixed;inset:auto 12px 12px auto;margin:0;padding:0;width:min(820px,64vw);max-height:85dvh;
-  background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px #0002}
 #reader header{display:flex;align-items:center;gap:8px;background:var(--panel);padding:8px 14px;border-bottom:1px solid var(--rule)}
 #reader header b{flex:1}
-#reader:popover-open{display:grid;grid-template-columns:210px minmax(0,1fr)}
+#reader:not([hidden]){display:grid;grid-template-columns:210px minmax(0,1fr)}
 #reader header{grid-column:1/-1}
 #reader nav{padding:16px;border-right:1px solid var(--rule)}
 #reader nav div{border-bottom:1px solid var(--rule);padding:8px 0}
@@ -103,11 +101,11 @@ a{color:var(--build);text-decoration:none}a:hover{text-decoration:underline}
 #reader h2{margin:4px 0;font-size:20px}
 #reader small{color:var(--mute)}
 #reader summary{color:var(--build);cursor:pointer}
-@media(max-width:1075px){#reader:popover-open{grid-template-columns:1fr}#reader nav{display:none}}
-@media(max-width:600px){#reader{inset:auto 0 0;width:100%;max-height:58dvh}}
+@media(max-width:1075px){#reader:not([hidden]){grid-template-columns:1fr}#reader nav{display:none}}
+
 </style>
-<aside id="reader" popover="manual" aria-label="User guide design preview">
-  <header><b>core-ci · User guide</b><button class="btn" popovertarget="reader" popovertargetaction="hide">Close</button></header>
+<aside id="reader" hidden aria-label="User guide design preview">
+  <header><b>core-ci · User guide</b><button class="btn" onclick="window.close()">Close</button></header>
   <nav aria-label="Sample contents">
     <b>Understanding core-ci</b>
     <div>One Build, several Tries · Lab</div>
@@ -614,8 +612,18 @@ function render(){
     pub: ['Publication', 'Which outputs changed, and what is available now?']
   };
   $('#help').onclick=()=>{
-    [$('#chapter').textContent,$('#decision').textContent]=chapters[r.page];
-    $('#reader').scrollTop=0;
+    const preview=window.open("", "guide-design-preview");
+    if (preview) {
+      const doc=preview.document;
+      if (!doc.querySelector("#reader")) {
+        doc.title="User guide preview";
+        for(const style of document.querySelectorAll("style")) { doc.head.append(style.cloneNode(true)); }
+        doc.body.append($('#reader').cloneNode(true));
+        doc.querySelector("#reader").hidden=false;
+      }
+      [doc.querySelector('#chapter').textContent,doc.querySelector('#decision').textContent]=chapters[r.page];
+      preview.focus();
+    }
   };
   $('#app').innerHTML = r.html;
   $('#crumb').innerHTML = ['<a href="#overview">Overview</a>',...r.crumb.map(([t,href])=>href?`<a href="${href}">${t}</a>`:`<b>${t}</b>`)].join(' › ');

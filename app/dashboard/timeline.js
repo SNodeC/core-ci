@@ -90,7 +90,7 @@ const Timeline=(()=>{
             stamp=performance.now(); save(); frameId=requestAnimationFrame(frame); render();
         }
     }
-    document.addEventListener("DOMContentLoaded",()=>{
+    function bind() {
         const axis=$("tsvg"), bar=$("zoom-bar");
         const focus=event=>{
             const rect=axis.getBoundingClientRect();
@@ -155,7 +155,7 @@ const Timeline=(()=>{
                 if (keys[event.key]) { event.preventDefault(); keys[event.key](); }
             }
         });
-    });
+    }
     function open(value) {
         stop();
         const selected=snapshot?.waves[value];
@@ -171,5 +171,5 @@ const Timeline=(()=>{
             $("speed").value=String(speed); draw();
         }
     }
-    return {open,draw,time:()=>live ? currentTime() : Math.floor(cursor),playback:()=>Boolean(wave()) && !live};
+    return {bind,open,draw,time:()=>live ? currentTime() : Math.floor(cursor),playback:()=>Boolean(wave()) && !live};
 })();
