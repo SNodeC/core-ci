@@ -1,0 +1,8 @@
+Release 1
+"Y_WavesBrowser" start time: Dec 13 20:42 CET
+Guide closed before Input.dispatchMouseEvent returned
+"Y_WavesBrowser" end time: Dec 13 20:44 CET
+Release 2
+"Y_WavesBrowser" start time: Dec 13 20:45 CET
+Guide closed before Input.dispatchMouseEvent returned
+"Y_WavesBrowser" end time: Dec 13 20:47 CET

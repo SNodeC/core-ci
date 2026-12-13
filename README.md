@@ -110,7 +110,7 @@ end and **Live** answer different questions. Return to Live to check later
 retries or take action. Older Tries recorded before Waves remain accessible
 through their Builds.
 
-![Historical Wave with the independent guide open alongside the cause tree and runner lanes](docs/dashboard/screenshots/operator-first/guide-with-playback.png)
+![Playback lab in the independent guide, showing the recorded wait, build and publication intervals](docs/dashboard/measurements/guide-labs/images/lab-time-768.png)
 
 ## When work stops
 
@@ -187,4 +187,4 @@ simulated runs, browser checks and private historical fixtures.
 
 - [Package declaration and hooks](ci/README.md) explains how ranges become exact native dependencies.
 - [SPEC.md](SPEC.md) defines the contract. Section 7 governs scheduling, execution and publication. Section 8 covers acceptance and rollout.
-- [Dashboard design reference](docs/dashboard/entity-pages-reference.html) illustrates the layout. The [operator walkthrough](docs/dashboard/measurements/operator-first/README.md) preserves the review screenshots and measurements. Its proposed Help and alignment amendment has since been adopted in SPEC.md.
+- [Dashboard design reference](docs/dashboard/entity-pages-reference.html) illustrates the layout. The [operator walkthrough](docs/dashboard/measurements/operator-first/README.md) preserves the review screenshots and measurements. Its proposed Help and alignment amendment has since been adopted in SPEC.md. See the [illustrated labs and qualification](docs/dashboard/measurements/guide-labs/README.md) for the separate guide window.

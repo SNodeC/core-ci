@@ -1,0 +1,3 @@
+Daemon source 10039 (including generator) + DDL 292 = 10331 (Gate 1 ceiling 10398, target 5000)
+Generated bindings 786 lines (reported separately)
+Daemon source and linked binary contain no replay, legacy persistence or configuration environment lookup
