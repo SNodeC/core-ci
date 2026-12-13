@@ -91,7 +91,7 @@ async function snapshotTransferred(tab,after=0) {
     await delay(200);
 }
 async function appearance(tab) {
-    return evaluate(tab,`Object.fromEntries(Object.entries({header:'.top',headline:'.hl',measures:'.kpi',panel:'.box',sectionTitle:'.box>h2',action:'.head .btn:not(.pri):not(.warn)',primaryAction:'.head .btn.pri',restoreAction:'.head .btn.warn',tryTab:'[role=tab]',track:'.track'}).flatMap(([name,selector])=>{
+    return evaluate(tab,`Object.fromEntries(Object.entries({header:'.top',headline:'.hl',measures:'.kpi',panel:'.box',sectionTitle:'.box>h2',action:'.head .btn:not(.pri):not(.warn)',primaryAction:'.head .btn.pri',restoreAction:'.head .btn.warn',tryPicker:'.try-tabs select',track:'.track'}).flatMap(([name,selector])=>{
         const e=document.querySelector(selector); if (!e || !e.getClientRects().length) { return []; }
         const s=getComputedStyle(e),r=e.getBoundingClientRect();return [[name,{font:s.fontFamily,size:s.fontSize,weight:s.fontWeight,line:s.lineHeight,color:s.color,padding:s.padding,border:s.border,borderRadius:s.borderRadius,height:r.height,x:r.x}]];
     }))`);
@@ -447,6 +447,21 @@ async function scaleChecks() {
     await route(tab,'#/build/'+buildId+'/try/303');
     assert(await evaluate(tab,'$("hlRest").textContent.includes("Published") && document.querySelector(".try-result .failed") && document.querySelector(".try-tabs select").selectedIndex===302 && document.querySelector(".try-result").getBoundingClientRect().bottom<innerHeight'));
     await capture(tab,'hundreds-of-tries',true);
+    await route(tab,'#/build/'+buildId);
+    await click(tab,'.package-files button');
+    await waitFor(tab,'$("dd").open && !detailsLoading && document.querySelector(".artifacts tbody tr")');
+    await evaluate(tab,`(()=>{
+        const tables=rowStore.tables, attempt_id=selectedTry(pageHistory.builds.find(b=>b.id===${JSON.stringify(buildId)})).id;
+        for (let i=0;i<240;i++) {
+            const id=80000+i;
+            tables.artifact_splits.set(id,{id,attempt_id,version:"2.4.0",arch:i%2?"amd64":"armhf",name:"library-"+i,file:i+".deb",sha256:"a".repeat(64)});
+            tables.inventory.set(id,{id,split_id:id,path:"pool/library/"+i+".deb",served_sha256:"b".repeat(64)});
+        }
+        render();
+    })()`);
+    assert(await evaluate(tab,'document.querySelectorAll(".artifacts tbody tr").length>=240 && !document.querySelector(".artifacts tbody tr").checkVisibility()'));
+    await click(tab,'.artifacts details[data-key="2.4.0 · amd64"] summary');
+    assert(await evaluate(tab,'document.querySelectorAll(".artifacts details[open] tr").length===121 && document.querySelector(".artifacts").innerText.includes("pool/library/239.deb")'));
     await evaluate(tab,`(()=>{
         const repo=rowStore.tables.repositories.values().find(r=>r.name==="owner/e");
         repo.name="distribution-engineering/continuous-integration-for-embedded-platforms";
@@ -835,13 +850,14 @@ try {
         await route(controller,'#/build/'+buildId+'/try/4');
         assert.equal(await evaluate(controller,'document.querySelectorAll(".frozen-inputs a").length'),4,'historical retry lost frozen inputs from its originating piece');
         report.historicalRetry={try:4,frozenInputs:4};
-        await click(controller,'[role="tab"]');
+        await evaluate(controller,'document.querySelector(".try-tabs select").focus()');
+        for (const type of ["keyDown","keyUp"]) { await command("Input.dispatchKeyEvent",{type,key:"Home",windowsVirtualKeyCode:36},controller.sid); }
         await waitFor(controller,'route.parts[4]==="1" && !loading');
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await waitFor(controller,'route.parts[4]==="2" && !loading');
-        assert(await evaluate(controller,`document.querySelector('[role="tab"][aria-selected="true"]').textContent.startsWith("Try 2")`));
-        report.tryTabs='Native click and ArrowRight name and select the corresponding try';
+        assert(await evaluate(controller,`document.querySelector('.try-tabs select').selectedOptions[0].textContent.startsWith("Try 2")`));
+        report.tryTabs='Native Home and ArrowRight name and select the corresponding try';
     }
     if (mode!=="measure") { await trackCheck(controller); await eventNavigation(); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
     const cached=await open('#/wave/'+waveId,1440);
@@ -945,6 +961,7 @@ try {
                 await click(tab,'#history-title');
                 assert(await evaluate(tab,'$("history-section").open'));
             }
+            if (page==="build") { await click(tab,'.frozen-inputs summary'); }
             await evaluate(tab,'$("dd").open=true');
             if (page==='overview') { await waitFor(tab,'modeHistoryLoaded'); }
             await checkRows(tab,page);
@@ -959,7 +976,7 @@ try {
             await evaluate(tab,'window.__anchor=[...document.querySelectorAll("#history a,.frozen-inputs a,#dd summary")].find(a=>a.getClientRects().length); __anchor.scrollIntoView({block:"center"}); __anchor.focus();');
             const point=await evaluate(tab,'(()=>{const r=__anchor.getClientRects()[0]; window.__pointerRow=__anchor.closest("[data-key]") || __anchor; return {x:r.x+r.width/2,y:r.y+r.height/2,top:__anchor.getBoundingClientRect().top,rowTop:__pointerRow.getBoundingClientRect().top};})()');
             await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y},tab.sid);
-            assert(await evaluate(tab,`__pointerRow.contains(document.elementFromPoint(${point.x},${point.y}))`),'initial pointer must hit the chosen row');
+            assert(await evaluate(tab,`__pointerRow.contains(document.elementFromPoint(${point.x},${point.y}))`),page+" "+width+" initial pointer "+JSON.stringify(point)+" "+await evaluate(tab,'__anchor.outerHTML.slice(0,200)'));
             tab.anchor=point; tab.maxShift=0; tab.samples=0; tab.focusKept=true; tab.pointerKept=true; tab.grew=0; tab.shrank=0;
             tab.flow=await evaluate(tab,'__anchor.getBoundingClientRect().top+scrollY-(parseFloat(document.body.style.translate.split(" ")[1]) || 0)');
         }

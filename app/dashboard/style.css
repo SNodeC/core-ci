@@ -49,7 +49,7 @@ a:hover { text-decoration: underline; }
 .btn.warn:enabled { border-color: var(--fail); color: var(--fail); }
 #toast,dialog { max-width: min(440px,90vw); border-color: var(--build); padding: 14px; }
 #toast { inset: auto 16px 16px auto; cursor: pointer; box-shadow: 0 2px 14px #0002; }
-.top,.head,h1,#hlRest,.kpi,.acts,.selection-tools,.legend,.ctl,.try-tabs>div>div,.try-result>div,footer {
+.top,.head,h1,#hlRest,.kpi,.acts,.selection-tools,.legend,.ctl,.try-result>div,footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -94,14 +94,16 @@ h1 {
 .stale,#writer-issue:not(:empty),.results .act,#hlRest .act { color: var(--state,var(--fail)); font-weight: 600; }
 .kpi { gap: 4px 18px; margin: 6px 0 16px; color: var(--mute); }
 .kpi b { color: var(--ink); font-weight: 600; }
-.action,.tl,[role="tab"] { display: flex; flex-direction: column; align-items: flex-start; }
-.tl>span,[role="tab"]>span,.kind,.action>span,.clock input { font-size: 11px; color: var(--mute); }
+.action,.tl { display: flex; flex-direction: column; align-items: flex-start; }
+.tl>span,.kind,.action>span,.clock input { font-size: 11px; color: var(--mute); }
 .box { border: 1px solid var(--rule); border-radius: 8px; margin-bottom: 14px; }
 h2,h3,summary,th,footer { font-size: 12px; font-weight: 600; color: var(--mute); margin: 0; }
 h2 { padding: 9px 12px 5px; }
 .inner,#dbody { padding: 0 12px 10px; }
 h3 { font-weight: 500; margin: 6px 0 4px; }
 summary { padding: 9px 12px; }
+.grouped>summary::before { content: "▸"; }
+.grouped[open]>summary::before { content: "▾"; }
 #attention { border-left: 3px solid var(--fail); }
 #attention h2,.failure .state { color: var(--fail); font-weight: 600; }
 #attention input { width: 18px; height: 18px; margin: 0; }
@@ -133,7 +135,7 @@ summary { padding: 9px 12px; }
 .results { font-size: 12px; }
 .results .outcome:first-child { display: inline-block; min-width: 104px; }
 .version-summary .name a { margin-left: 12px; }
-.repository-summary .name,.who a,[role="tab"] b { font-weight: 600; }
+.repository-summary .name,.who a { font-weight: 600; }
 .pipeline,.phase,.lb {
     display: flex;
     gap: 1px;
@@ -176,6 +178,9 @@ th { font-weight: 500; }
 }
 .matrix td:first-child { width: 92px; max-width: 92px; }
 .matrix:has(.target:only-child) th.target { writing-mode: horizontal-tb; transform: none; height: auto; }
+.grouped>summary { padding: 0 8px; min-height: 30px; display: flex; align-items: center; gap: 6px; color: var(--ink); box-shadow: inset 0 1px var(--rule); }
+.grouped>summary .line>*+* { margin-inline-start: 10px; color: var(--mute); font-weight: 400; }
+.grouped>div { padding: 0 6px 6px; }
 .matrix .cell {
     display: grid;
     place-items: center;
@@ -194,12 +199,9 @@ th { font-weight: 500; }
 }
 .cell.unsupported,.unsupported::before { color: var(--mute); background: none !important; border: 1px dashed var(--mute); }
 .legend { font-size: 12px; gap: 6px 12px; }
-[role="tab"] { color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 12px; }
-[aria-selected="true"] { border-color: var(--build); box-shadow: inset 0 -2px 0 var(--build); }
 .try-result { margin-block: 6px; padding: 8px 10px; border-radius: 6px; background: var(--panel); }
 .phase { height: 10px; margin-bottom: 10px; }
 .try-tabs select,#restore-point { max-width: 100%; }
-.frozen-inputs>div>div { padding-block: 3px; }
 .cause-tree,.cause-tree ul { list-style: none; margin: 0; padding: 0; }
 .cause-tree ul:not(:empty) { border-left: 1px solid var(--wait); padding-left: 14px; }
 .node { --columns: 1fr auto; }
@@ -236,7 +238,7 @@ footer { justify-content: space-between; border-top: 1px solid var(--rule); padd
     .matrix .cell { width: 44px; font-size: 14px; }
     #admission input { width: 96px; }
     #admission:not([hidden])+#acts { max-width: clamp(104px,32vw,150px); }
-    button,.btn,input:not([type="checkbox"]),select,summary,.legend label,.logo,.failure-group label { min-height: 44px; }
+    button,.btn,input:not([type="checkbox"]),select,summary,.grouped>summary,.legend label,.logo,.failure-group label { min-height: 44px; }
     button,.failure-group label,.more { min-width: 44px; }
     .matrix td:first-child a,.crumb a,.try-result a { display: inline-flex; align-items: center; min-height: 44px; }
     .line a { display: inline-block; line-height: 44px; padding-block: 0; }

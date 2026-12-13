@@ -30,10 +30,9 @@ function duration(value) {
     const seconds=Math.max(0,Math.floor(value)), minutes=Math.floor(seconds/60);
     return minutes>=60 ? Math.floor(minutes/60)+" h "+minutes%60+" m" : minutes+" m "+seconds%60+" s";
 }
-function element(tag,text,cls) {
-    const node=document.createElement(tag);
-    if (text!==undefined) { node.append(...(Array.isArray(text) ? text : [text])); }
-    if (cls) { node.className=cls; }
+function element(tag,text=[],className="") {
+    const node=Object.assign(document.createElement(tag),{className});
+    node.append(...[text].flat());
     return node;
 }
 function writeText(node,text) {
@@ -73,15 +72,19 @@ function fields(host,values) {
         if (v.label) { node.dataset.measure=v.label; node.setAttribute("aria-label",node.title); }
     });
 }
-function record(parent,entries) {
-    table(parent,["Fact","Value"],entries,([label])=>label,entry=>entry.map(value=>value ?? missing));
-    parent.firstChild.className="facts";
-}
-function table(parent,headers,rows,keyOf,cells) {
-    let grid=parent.querySelector(":scope > table");
+const record=(parent,entries)=>table(parent,["Fact","Value"],entries,([label])=>label,entry=>entry.map(value=>value ?? missing),"facts");
+const groupBox=()=>element("details",[element("summary",line()),element("div")],"grouped");
+const groups=(parent,rows,by,draw,unit)=>syncRows(parent,[...Map.groupBy(rows,by)],([key])=>key,groupBox,(box,[key,members])=>{
+    const title=draw(box.lastChild,members,key,!box.firstChild.textContent);
+    fields(box.firstChild.firstChild,unit ? [key,plural(members.length,unit)] : title);
+});
+const chronology=(host,headers,rows,key,cells)=>groups(host,rows,r=>(r.at ?? r.changed_at)==null ? "Date unknown" : localStamp(r.at ?? r.changed_at).slice(0,10),
+    (body,batch)=>table(body,headers,batch,key,cells),"event");
+function table(parent,headers,rows,keyOf,cells,style="list") {
+    let grid=parent.firstElementChild;
     if (!grid || grid.tHead.rows[0].cells.length!==headers.length) {
         const head=element("thead",element("tr",headers.map(label=>element("th",label,"col-"+label.toLowerCase()))));
-        grid=element("table",[head,element("tbody")],"list");
+        grid=element("table",[head,element("tbody")],style);
         parent.replaceChildren(grid);
     }
     syncRows(grid.tBodies[0],rows,keyOf,()=>element("tr"),(tr,row)=>{
@@ -90,10 +93,9 @@ function table(parent,headers,rows,keyOf,cells) {
         });
     });
 }
-function section(parent,name,label) {
+function section(parent,name,label,fold=false) {
     if (!parent.childElementCount && parent.textContent) { parent.replaceChildren(); }
-    let host=parent.querySelector(":scope > ."+name);
-    if (!host) { host=element("section",[element("h3"),element("div")],name); parent.append(host); }
+    const host=parent.querySelector(":scope > ."+name) || parent.appendChild(element(fold ? "details" : "section",[element(fold ? "summary" : "h3"),element("div")],name));
     writeText(host.firstChild,label);
     return host.lastChild;
 }
@@ -195,7 +197,7 @@ async function navigate(reset=true) {
             rowStore.apply(await loadRows("publications/"+id),true);
         }
         if (serial===viewSerial) { pageHistory=rowStore.history(snapshot); loading=false; render(); if ($("dd").open) { loadDetails(); } }
-        if (serial===viewSerial && refocus) { document.querySelector('.try-tabs select,[role="tab"][aria-selected="true"]')?.focus({preventScroll:true}); }
+        if (serial===viewSerial && refocus) { document.querySelector('.try-tabs select')?.focus({preventScroll:true}); }
     } catch (error) { if (serial===viewSerial) { loading=false; loadError=error.message; render(); } }
 }
 function feedback(message) {
@@ -269,6 +271,13 @@ function progress(builds,bar) {
     return {counts,segments,supported,outstanding,completion,outcomes,review,alert,replaced,ratio:supported ? done+"/"+supported : completion};
 }
 const waveLinks=ids=>[...new Set(ids)].map(id=>({key:id,text:"wave №"+id,href:url("wave",id),className:"wave-link"+(snapshot.waves[id]?.running ? " running" : "")}));
+function outputs(parent,rows,unit) {
+    const source=r=>pageHistory.directory.get(rowStore.tables.outputs.get(r.output_id)?.artifact_attempt_id);
+    const item=r=>pageHistory.items.get(source(r)?.item_id);
+    groups(parent,rows,r=>item(r)?.release || missing,(body,batch)=>table(body,["Target","Try","Output","Revision"],batch,r=>r.output_id,r=>[
+        item(r)?.target || missing,item(r) ? {text:"Try "+source(r).number,href:buildURL(item(r).id,source(r).number)} : missing,
+        "№"+r.output_id,rowStore.tables.requests.get(rowStore.tables.outputs.get(r.output_id)?.request_id)?.revision ?? missing]),unit);
+}
 function links(parent,builds) {
     const grouped=Map.groupBy(builds,b=>route.page==="build" ? b.id : b.release);
     syncRows(parent,[...grouped],([key])=>key,()=>element("div",[line(),route.page==="build" ? line() : element("div"),line("cnt")],"relation"),(row,[key,members])=>{
@@ -363,30 +372,16 @@ function tries(parent,build,meta,attempt) {
     if (historical) { info.push({text:"Return to current try",href:buildURL(build.id)}); }
     if (!historical && build.blocker) { info.push({text:"Blocked by "+build.blocker,href:buildURL(build.blocker)}); }
     if (attempt?.run) { info.push({text:"GitHub run "+attempt.run_id,href:attempt.run}); }
-    fields(result,info);
-    const tabs=section(parent,"try-tabs","Tries"), compact=build.tries.length>6 || innerWidth<=600;
+    fields(result,meta ? info.concat(waveLinks(meta.waves)) : info);
+    const tabs=section(parent,"try-tabs","Tries");
     tabs.parentNode.hidden=build.tries.length<2;
-    const tag=compact ? "select" : "div";
-    if (tabs.firstChild?.localName!==tag) { tabs.replaceChildren(element(tag)); }
-    const picker=tabs.firstChild;
+    const picker=tabs.firstChild || tabs.appendChild(element("select"));
     picker.setAttribute("aria-label","Select a try");
-    if (compact) { picker.onchange=()=>{ location.hash=picker.value; }; }
-    else { picker.setAttribute("role","tablist"); }
-    syncRows(picker,build.tries,t=>t.id,t=>compact ? element("option") : element("a",[element("b"),element("span")]),(node,t)=>{
-        const cause=tryCause(t), selected=t===meta;
-        const name="Try "+t.number+" · "+label(t);
-        if (compact) {
-            node.value=buildURL(build.id,t.number); node.selected=selected; writeText(node,name+" · "+cause);
-        } else {
-            node.href=buildURL(build.id,t.number);
-            writeText(node.firstChild,name); writeText(node.lastChild,cause);
-            node.setAttribute("role","tab"); node.setAttribute("aria-selected",String(selected)); node.tabIndex=selected ? 0 : -1;
-        }
+    picker.onchange=()=>{ location.hash=picker.value; };
+    syncRows(picker,build.tries,t=>t.id,()=>element("option"),(node,t)=>{
+        node.value=buildURL(build.id,t.number); node.selected=t===meta;
+        writeText(node,"Try "+t.number+" · "+label(t)+" · "+tryCause(t));
     });
-    picker.onkeydown=compact ? null : event=>{
-        const index=build.tries.indexOf(meta), keys={ArrowRight:Math.min(build.tries.length-1,index+1),ArrowLeft:Math.max(0,index-1),Home:0,End:build.tries.length-1};
-        if (keys[event.key]!=null) { event.preventDefault(); picker.children[keys[event.key]]?.click(); }
-    };
     const phase=section(parent,"try-phase","Recorded time"); phase.className="phase";
     const end=attempt?.completed_at ?? now;
     const parts=attempt ? [["Runner wait",(attempt.claimed_at ?? end)-attempt.dispatched_at,"queued"]] : [];
@@ -395,7 +390,7 @@ function tries(parent,build,meta,attempt) {
         node.className=state; node.style.flexGrow=seconds; node.title=label+" · "+duration(seconds);
     });
     phase.parentNode.hidden=!phase.childElementCount;
-    const facts=section(parent,"try-content","Recorded try");
+    const facts=section(parent,"try-content","Recorded timing and cause",true);
     facts.parentNode.hidden=!meta;
     const tables=rowStore.tables;
     if (meta) {
@@ -407,19 +402,12 @@ function tries(parent,build,meta,attempt) {
     }
     const frozen=section(parent,"frozen-inputs","Frozen inputs for this try");
     const inputs=[...tables.frozen_bindings.values()].filter(r=>r.request_id===meta?.document_id).sort((a,b)=>a.position-b.position);
-    syncRows(frozen,inputs,b=>b.output_id,()=>line(),(node,b)=>{
-        const output=tables.outputs.get(b.output_id), request=tables.requests.get(output?.request_id);
-        const producer=pageHistory.items.get(request?.item_id), number=pageHistory.directory.get(output?.artifact_attempt_id)?.number;
-        fields(node,[{text:producer?.id || missing,href:producer && number ? buildURL(producer.id,number) : null}," · revision "+(request?.revision ?? missing)]);
-    });
+    outputs(frozen,inputs,"input");
     if (!inputs.length) { writeText(frozen,"None recorded"); }
     const files=section(parent,"package-files","Packages");
     files.parentNode.hidden=attempt?.outcome!=="built";
-    if (!files.firstChild) {
-        const button=element("button","View recorded package details");
-        button.onclick=()=>{ $("dd").open=true; $("dd").querySelector("summary").focus(); $("dd").scrollIntoView(); };
-        files.append(button);
-    }
+    const button=files.firstChild || files.appendChild(element("button","View recorded package details"));
+    button.onclick=()=>{ $("dd").open=true; $("dd").querySelector("summary").focus(); $("dd").scrollIntoView(); };
 }
 function childWaves(wave) {
     const attempts=new Set(wave.attempts);
@@ -852,12 +840,11 @@ function render() {
             }
             if (page==="build" && build && $("dd").open) {
                 const artifacts=[...rowStore.tables.artifact_splits.values()].filter(r=>r.attempt_id===selected?.id);
-                const outputs=new Set([...rowStore.tables.outputs.values()].filter(r=>r.artifact_attempt_id===selected?.id).map(r=>r.id));
-                const inventory=[...rowStore.tables.inventory.values()].filter(r=>outputs.has(r.output_id));
-                table(section($("dbody"),"artifacts","Build artifacts"),["File","Name","Version","Architecture","SHA-256"],artifacts,r=>r.id,r=>[r.file,r.name,r.version,r.arch,r.sha256]);
-                table(section($("dbody"),"inventory","Published files"),["Path","Served SHA-256"],inventory,r=>r.id,r=>[r.path,r.served_sha256]);
-                $("dbody").querySelector(".inventory").hidden=!inventory.length;
-                $("dbody").querySelector(".artifacts").hidden=!artifacts.length;
+                const served=Map.groupBy(rowStore.tables.inventory.values(),r=>r.split_id);
+                const files=section($("dbody"),"artifacts","Packages · "+plural(artifacts.length,"file"));
+                groups(files,artifacts,r=>r.version+" · "+r.arch,(body,rows)=>table(body,
+                    ["Package","File","SHA-256","Published path and checksum"],rows,r=>r.id,r=>[
+                        r.name,r.file,r.sha256,(served.get(r.id) || []).map(s=>s.path+" · "+s.served_sha256)]),"package");
             }
             syncRows($("lanes"),slots,a=>a.id,()=>element("div",[
                 element("span",undefined,"kind"),line(),element("span",element("i"),"lb"),element("span",undefined,"rem")]),(node,a)=>{
