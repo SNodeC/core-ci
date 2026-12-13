@@ -273,11 +273,13 @@ async function eventNavigation() {
     await key("ArrowRight",39); await verify(marks.find(t=>t>start+5));
     await key("ArrowLeft",37); await verify(start+4);
     // When the newest running event is in the current second, Back still moves.
-    await evaluate(tab,`snapshot.waves[route.parts[0]].running=true; staleAt=${marks.at(-1)}; render()`);
+    // Freeze only this synthetic clock. A real SSE patch calls setConnection and clears staleAt.
+    await evaluate(tab,`events.close(); snapshot.waves[route.parts[0]].running=true; staleAt=${marks.at(-1)}; render()`);
     await key("End",35);
     await key("ArrowLeft",37); await verify(marks.at(-2));
     await key("ArrowRight",39);
     assert(await evaluate(tab,'!Timeline.playback() && Timeline.time()===staleAt'));
+    assert.equal(await evaluate(tab,'staleAt'),marks.at(-1));
     await command('Target.closeTarget',{targetId:tab.targetId}); tabs.delete(tab.sid);
     report.eventSteps={liveBoundary:true,distinct:marks.length,buttonAndKeyVisits:marks.length*4,betweenClaimAndCompletion:[1,2,3,4],scope:"one wave"};
 }
@@ -896,9 +898,12 @@ try {
         await route(controller,'#/build/'+buildId+'/try/4');
         assert.equal(await evaluate(controller,'document.querySelectorAll(".frozen-inputs a").length'),4,'historical retry lost frozen inputs from its originating piece');
         report.historicalRetry={try:4,frozenInputs:4};
+        await click(controller,"#help");
+        assert(await evaluate(controller,'$("guide").matches(":popover-open") && $("g-build").checkVisibility()'));
         await evaluate(controller,'document.querySelector(".try-tabs select").focus()');
         for (const type of ["keyDown","keyUp"]) { await command("Input.dispatchKeyEvent",{type,key:"Home",windowsVirtualKeyCode:36},controller.sid); }
         await waitFor(controller,'route.parts[4]==="1" && !loading');
+        assert(!(await evaluate(controller,'$("guide").matches(":popover-open")')),"changing only the Try must close the reader");
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',windowsVirtualKeyCode:39},controller.sid);
         await waitFor(controller,'route.parts[4]==="2" && !loading');
@@ -916,12 +921,19 @@ try {
     const beforeInspection=await evaluate(cached,view), versionAtStart=await evaluate(cached,'snapshot.version');
     assert(beforeInspection[2]);
     if (mode==="measure") {
+        const {guideChecks}=await import("./guide.mjs");
         const {collections}=await import("./collections.mjs");
-        await collections({open,route,evaluate,command,capture,screenshots,routes,close:async tab=>{
+        const close=async tab=>{
             await command("Target.closeTarget",{targetId:tab.targetId}); tabs.delete(tab.sid);
-        }});
+        };
         assert(await evaluate(controller,'snapshot.publication_ids.length>200 && $("history").querySelectorAll("tr").length>=snapshot.publication_ids.length && !$("history").textContent.includes("Open to view")'));
         report.retained=await evaluate(controller,'({repositories:pageHistory.repositories.length,versions:pageHistory.releases.length,targets:pageHistory.targets.length,items:pageHistory.items.size,attempts:snapshot.tries.length,waves:pageHistory.waves.length,publications:snapshot.publication_ids.length})');
+        // Read live classifications before the deliberately held registry request expires.
+        await retainedChecks(controller);
+        [report.guide]=await Promise.all([
+            guideChecks({open,command,click,evaluate,route,waitFor,capture,routes,close}),
+            collections({open,route,evaluate,command,capture,screenshots,routes,close})
+        ]);
         for (const width of [390,768,1440]) {
             controller.width=width;
             await command('Emulation.setDeviceMetricsOverride',{width,height:840,deviceScaleFactor:1,mobile:false},controller.sid);
@@ -952,7 +964,6 @@ try {
                 }
             }
         }
-        await retainedChecks(controller);
         const retirement=await evaluate(controller,'pageHistory.publications.find(p=>p.status==="active" && !p.plan.length)?.id');
         if (retirement) {
             await route(controller,'#/publication/'+retirement);
@@ -1033,6 +1044,11 @@ try {
             tab.flow=await evaluate(tab,'__anchor.getBoundingClientRect().top+scrollY-(parseFloat(document.body.style.translate.split(" ")[1]) || 0)');
         }
     }
+    await click(cached,"#help");
+    await click(cached,"#g-wave [data-to=g-causes]");
+    const readerState='[$("guide").matches(":popover-open"),$("g-causes").checkVisibility(),$("reading").scrollTop,document.activeElement.id,scrollY]';
+    const atStart=await evaluate(cached,readerState);
+    assert(atStart[0] && atStart[1] && atStart[3]==="reading");
     // Real GitHubSim reports and authenticated owner actions make the sections grow and shrink.
     const end=Date.now()+60000;
     let cycle=0, writerRetries=0;
@@ -1094,6 +1110,8 @@ try {
     report.historyDuringLive={from:versionAtStart,to:await evaluate(cached,'snapshot.version')};
     assert(report.historyDuringLive.to>versionAtStart);
     assert.deepEqual(await evaluate(cached,view),beforeInspection);
+    assert.deepEqual(await evaluate(cached,readerState),atStart);
+    report.guideDuringLive={sameChapter:true,sameFocus:true,sameScroll:true};
     report.cycles=cycle;
     report.writerRetries=writerRetries;
     console.log("Accepted writer retries",writerRetries);
