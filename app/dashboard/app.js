@@ -247,46 +247,43 @@ function stageAt(attempt,time,changes) {
     return stage;
 }
 const pipelineOrder=["published","built","build_running","queued_on_github","queued","waiting","blocked","failed","unsupported"];
+const reviewState=b=>b.superseded_by ? "superseded" : b.acknowledged ? "acknowledged" : "";
 function progress(builds,bar) {
-    const counts=new Map(pipelineOrder.map(s=>[s,0]));
-    for (const b of builds) {
-        const state=({processing:"build_running",enrolled:"waiting","publication failed":"failed"})[b.stage] || b.stage;
-        counts.set(state,(counts.get(state) || 0)+1);
-    }
+    const stage=b=>({processing:"build_running",enrolled:"waiting","publication failed":"failed"})[b.stage] || b.stage;
+    const tally=key=>new Map([...pipelineOrder.map(s=>[s,0]),...[...Map.groupBy(builds,key)].map(([s,group])=>[s,group.length])]);
+    const counts=tally(stage), segments=tally(b=>reviewState(b) || stage(b));
     const supported=builds.length-counts.get("unsupported"), done=counts.get("published"), outstanding=supported-done;
     const completion=supported ? done+" of "+supported+" published" : "No supported targets";
-    const problems=counts.get("failed")+counts.get("blocked");
-    const open=builds.filter(b=>b.attention).length, reviewed=builds.filter(b=>b.acknowledged).length;
-    const replaced=builds.filter(b=>b.superseded_by).length, both=builds.filter(b=>b.acknowledged && b.superseded_by).length;
-    const review=[open && open+(Timeline.playback() ? " without recorded acknowledgement" : open===1 ? " needs attention" : " need attention"),
-        replaced && replaced+" superseded",reviewed && (both===reviewed && replaced>reviewed ? "including " : "")+reviewed+" acknowledged",both && both!==reviewed && both+" both"].filter(Boolean).join(" · ");
+    const open=builds.filter(b=>b.attention).length, replaced=builds.filter(b=>b.superseded_by).length;
+    const both=builds.filter(b=>b.acknowledged && b.superseded_by).length, acknowledged=segments.get("acknowledged");
+    const outcomes=["failed","blocked"].filter(s=>counts.get(s)).map(s=>counts.get(s)+" "+s).join(" · ");
+    const review=[replaced && replaced+" superseded",both && "including "+both+" acknowledged",
+        acknowledged && acknowledged+(replaced ? " acknowledged separately" : " acknowledged")].filter(Boolean).join(" · ");
+    const alert=open ? open+(Timeline.playback() ? " without recorded acknowledgement" : open===1 ? " needs attention" : " need attention") : "";
     if (bar) {
         bar.className="pipeline"; bar.setAttribute("role","img"); bar.hidden=!supported;
-        bar.title=[completion,...[...counts].filter(([,n])=>n).map(([s,n])=>n+" "+stateName(s).toLowerCase())].join(" · ");
+        bar.title=[completion,...[...counts].filter(([s,n])=>n && s!=="published").map(([s,n])=>n+" "+stateName(s).toLowerCase()),alert,review].filter(Boolean).join(" · ");
         bar.setAttribute("aria-label",bar.title);
-        syncRows(bar,[...counts].filter(([s,n])=>n && s!=="unsupported"),([state])=>state,()=>element("i"),(node,[state,count])=>{ node.className=state; node.style.flexGrow=count; });
+        syncRows(bar,[...segments].filter(([s,n])=>n && s!=="unsupported"),([state])=>state,()=>element("i"),(node,[state,count])=>{ node.className=state; node.style.flexGrow=count; });
     }
-    return {counts,supported,outstanding,completion,problems,review,open,ratio:supported ? done+"/"+supported : completion};
+    return {counts,segments,supported,outstanding,completion,outcomes,review,alert,replaced,ratio:supported ? done+"/"+supported : completion};
 }
-function waveRefs(parent,ids) {
-    fields(parent,ids.map(id=>({key:id,text:"wave №"+id,href:url("wave",id),className:"wave-link"+(snapshot.waves[String(id)]?.running ? " running" : "")})));
-}
+const waveLinks=ids=>[...new Set(ids)].map(id=>({key:id,text:"wave №"+id,href:url("wave",id),className:"wave-link"+(snapshot.waves[id]?.running ? " running" : "")}));
 function links(parent,builds) {
     const grouped=Map.groupBy(builds,b=>route.page==="build" ? b.id : b.release);
     syncRows(parent,[...grouped],([key])=>key,()=>element("div",[element("div"),element("div"),element("span",undefined,"cnt")],"relation"),(row,[key,members])=>{
         fields(row.firstChild,[{text:key.replace("/"," "),href:route.page==="build" ? buildURL(key) : url("release",...key.split("/"))}]);
-        if (route.page==="build") { fields(row.children[1],[{text:stateName(members[0].stage),state:members[0].stage}]); }
-        else {
-            const release=pageHistory.builds.filter(b=>b.release===key);
-            writeText(row.lastChild,progress(release,row.children[1]).ratio);
-        }
+        if (route.page==="build") { fields(row.children[1],[targetState(members[0])]); }
+        else { writeText(row.lastChild,progress(pageHistory.builds.filter(b=>b.release===key),row.children[1]).ratio); }
     });
 }
-function cellState(cell,stage,title,ack=false,target) {
-    cell.className="cell "+stage+(ack ? " acknowledged" : "");
-    cell.title=title+" · "+stateName(stage)+(ack ? " · acknowledged" : "");
+const targetState=b=>({text:stateName(b.stage)+(b.superseded_by ? " · superseded" : "")+(b.acknowledged ? " · acknowledged" : ""),state:b.stage+" "+reviewState(b)});
+function cellState(cell,b,title,target) {
+    const {text,state}=targetState(b);
+    cell.className="cell "+state;
+    cell.title=title+" · "+text;
     cell.setAttribute("aria-label",cell.title);
-    writeText(cell,target ? target+" · "+stateName(stage)+(ack ? " · acknowledged" : "") : ({published:"✓",failed:"×","publication failed":"×",blocked:"!",unsupported:"–",built:"↑",queued:"…",build_running:"▶",queued_on_github:"…"})[stage] || "");
+    writeText(cell,target ? target+" · "+text : ({published:"✓",failed:"×","publication failed":"×",blocked:"!",unsupported:"–",built:"↑",queued:"…",build_running:"▶",queued_on_github:"…"})[b.stage] || "");
 }
 function matrix(parent,builds) {
     const versions=Map.groupBy(builds,b=>b.release);
@@ -313,7 +310,7 @@ function matrix(parent,builds) {
                 if (b) {
                     const link=td.firstChild instanceof HTMLAnchorElement ? td.firstChild : element("a");
                     if (!link.parentNode) { td.replaceChildren(link); }
-                    link.href=buildURL(b.id); cellState(link,b.stage,b.id+" · "+targetLabel(b),b.acknowledged);
+                    link.href=buildURL(b.id); cellState(link,b,b.id+" · "+targetLabel(b));
                 } else { fields(td,t ? ["—"] : [{text:release.split("/")[1],href:url("release",...release.split("/"))}]); }
             });
         });
@@ -330,18 +327,19 @@ function overview(parent,builds) {
         writeText(row.children[1],repo.declaration?.title || repo.name); row.children[1].href=url("repository",repo.name);
         const versions=Map.groupBy(own,b=>b.release);
         writeText(row.children[2],plural(versions.size,"version"));
-        const summary=progress(own,row.children[3]);
-        const issues=["failed","blocked"].filter(s=>summary.counts.get(s)).map(s=>({text:summary.counts.get(s)+" "+s,state:s}));
-        fields(row.children[4],[summary.ratio,...issues,summary.review]);
-        waveRefs(row.children[5],pageHistory.waves.filter(w=>w.running && w.repositories.includes(repo.id)).map(w=>w.id));
+        summarize(row,own,pageHistory.waves.filter(w=>w.running && w.repositories.includes(repo.id)).map(w=>w.id));
         host.lastChild.hidden=!open;
         syncRows(host.lastChild,open ? [...versions] : [],([release])=>release,()=>summaryRow(false),(node,[release,members])=>{
             writeText(node.children[1],release.replace("/"," ")); node.children[1].href=url("release",...release.split("/"));
-            const summary=progress(members,node.children[3]);
-            writeText(node.children[2],summary.supported+" supported"); fields(node.children[4],[summary.ratio,summary.review]);
-            waveRefs(node.children[5],[...new Set(members.flatMap(b=>currentTry(b)?.waves || []))]);
+            summarize(node,members,members.flatMap(b=>currentTry(b)?.waves || []));
         });
     });
+}
+function summarize(row,builds,waves) {
+    const {supported,ratio,outcomes,review,alert}=progress(builds,row.children[3]);
+    if (row.matches(".version-summary")) { writeText(row.children[2],supported+" supported"); }
+    fields(row.children[4],[ratio,{text:alert,className:"act"},outcomes,review]);
+    fields(row.lastChild,waveLinks(waves));
 }
 const acknowledgement=(at,by)=>at==null && by==null ? "Acknowledged · date and operator "+missing : "Acknowledged "+(at==null ? missing : localStamp(at))+" by "+(by ?? missing);
 const supersession=b=>({text:"Superseded by "+b.superseded_by,href:buildURL(b.superseded_by)});
@@ -352,7 +350,7 @@ function tries(parent,build,meta,attempt) {
     const result=section(parent,"try-result",meta ? (historical ? "Historical" : "Current")+" try "+meta.number : "No try recorded");
     const ack=build.changes.findLast(c=>historical ? c.attempt_id===meta.id : c.id===build.state_change)?.acknowledgement;
     const legacy=rowStore.tables.attempt_actions.get(JSON.stringify([meta?.id,"acknowledge"]));
-    const info=meta ? [{text:label(meta),state:outcome(meta)},attempt?.reason || ""] : [];
+    const info=meta ? [{text:label(meta),state:outcome(meta)+(historical ? "" : " "+reviewState(build))},attempt?.reason || ""] : [];
     const output=rowStore.tables.outputs.values().find(o=>o.artifact_attempt_id===meta?.id);
     if (output) { info.push("Published "+localStamp(output.published_at)+(output.effective ? " · Available now" : " · No longer served")); }
     if (!historical) { info.push(nextStep(build,attempt)); }
@@ -399,7 +397,7 @@ function tries(parent,build,meta,attempt) {
     const tables=rowStore.tables;
     if (meta) {
         const timings=[...tables.attempt_timings.values()].filter(r=>r.attempt_id===meta.id).map(r=>[r.name,r.seconds]);
-        record(facts,[["Cause",tryCause(meta)],["Wave",meta.waves.length ? meta.waves.map(id=>({text:"Wave №"+id,href:url("wave",id)})) : "No recorded wave"],
+        record(facts,[["Cause",tryCause(meta)],["Wave",meta.waves.length ? waveLinks(meta.waves) : "No recorded wave"],
             ...[...parts,...timings].map(([name,value])=>[name,duration(value)]),
             ["Dispatched",timestamp(attempt.dispatched_at)],["Claimed",attempt.claimed_at==null ? "Not claimed" : timestamp(attempt.claimed_at)],
             ["Completed",attempt.completed_at==null ? "Not completed" : timestamp(attempt.completed_at)]]);
@@ -480,8 +478,8 @@ function waveTree(parent,wave,retries,builds,time,members,marks) {
                 const {id,target}=pageHistory.items.get(m.item_id);
                 cell.href=m.pending ? url("build",...id.split("/")) : buildURL(id,m.number);
                 cell.dataset.attempt=m.pending ? "" : m.id;
-                const ack=m.pending?.acknowledged || states.get(m.id)?.at(-1)?.acknowledgement;
-                cellState(cell,m.stage,id+(m.pending ? "" : " · Try "+m.number),ack,target);
+                const result=m.pending || {...builds.find(b=>b.displayTry?.id===m.id),stage:m.stage,acknowledged:states.get(m.id)?.at(-1)?.acknowledgement};
+                cellState(cell,result,id+(m.pending ? "" : " · Try "+m.number),target);
             });
             writeText(row.lastChild,g.build ? progress(cells).ratio : "");
             if (primary) { draw(li.lastChild,g.key); } else { li.lastChild.replaceChildren(); }
@@ -495,7 +493,7 @@ function publication(pub,active) {
     const entries=snapshot.publication_ids.map(id=>{
         const tries=attempts.get(id) || [], latest=tries.at(-1), loaded=rowStore.tables.publications.get(id);
         return {id,key:"pub/"+id,link:publicationLink(id),at:tries[0]?.dispatched_at,status:loaded?.status || latest?.publication_status,
-            count:latest?.publishes.length,waves:[...new Set(tries.flatMap(t=>t.waves))].map(id=>({text:"Wave №"+id,href:url("wave",id),className:"wave-link"}))};
+            count:latest?.publishes.length,waves:waveLinks(tries.flatMap(t=>t.waves))};
     });
     for (const w of pageHistory.waves.filter(w=>w.kind==="restore")) {
         entries.push({key:"restore/"+w.id,link:{text:"Restore №"+w.id,href:url("wave",w.id)},at:w.at,status:w.restore_status,waves:waveLabel(w)});
@@ -636,10 +634,10 @@ const targetLabel=b=>[b.distribution,b.platform,b.architecture].filter(Boolean).
 function targets(parent,builds) {
     table(parent,["Target","State","Try","Wave","Duration"],builds,b=>b.item_id,b=>[
         {text:targetLabel(b),href:buildURL(b.id)},
-        [{text:stateName(b.stage)+(b.acknowledged ? " · acknowledged" : ""),state:b.stage},b.superseded_by ? supersession(b) : b.blocker ?
+        [targetState(b),b.superseded_by ? supersession(b) : b.blocker ?
             {text:"Waiting for "+b.blocker,href:buildURL(b.blocker)} : b.reason && b.reason!==b.stage && b.stage!=="unsupported" ? " "+b.reason : ""],
         currentTry(b) ? {text:"Try "+currentTry(b).number,href:buildURL(b.id)} : "No try",
-        (currentTry(b)?.waves || []).map(id=>({text:"wave №"+id,href:url("wave",id),className:"wave-link"})),
+        waveLinks(currentTry(b)?.waves || []),
         b.current ? duration((b.current.completed_at ?? currentTime())-b.current.dispatched_at) : "—"]);
 }
 const publicationLink=(id,label="Publication")=>({text:label+" №"+id,href:url("publication",id)});
@@ -661,7 +659,7 @@ function waveList(host,waves) {
             return [
                 {text:"Wave №"+w.id,href:url("wave",w.id)},waveLabel(w),
                 w.running ? [{text:host===$("running") ? activity(slots,blocked) : "Running · "+activity(slots,blocked),state:!slots.length && blocked ? "blocked" : "running"}] : {text:"Settled",state:"settled"},
-                [plural(tries.length,"try","tries"),...failed ? [{text:failed+" failed",state:"failed"}] : [],
+                [plural(tries.length,"try","tries"),...failed ? [{text:failed+" failed",state:"past"}] : [],
                     ...blocked && slots.length ? [{text:blocked+" blocked",state:"blocked"}] : []],
                 timestamp(w.at),w.at!=null && (w.running || w.last!=null) ? duration((w.running ? currentTime() : w.last)-w.at) : missing];
         });
@@ -725,7 +723,7 @@ function render() {
             const relevantWaves=(wave ? visibleRetries : pageHistory.waves.filter(w=>!page || (page==="repository" ?
                 w.repositories.includes(pageHistory.repositories.find(r=>r.name===parts[0])?.id) : (page==="release" && w.release_id===release?.release_id) || w.items.some(id=>own.some(b=>b.item_id===id)))))
                 .sort((a,b)=>(!playback && Number(b.running)-Number(a.running)) || (b.at || 0)-(a.at || 0) || b.id-a.id);
-            const {counts,completion,problems,supported,outstanding,review,open}=progress(own);
+            const {counts,segments,completion,supported,outstanding,review,alert,replaced}=progress(own);
             const running=relevantWaves.filter(w=>w.running), dispatch=pageHistory.dispatch;
             const active=pageHistory.publications.filter(p=>["active","retry"].includes(p.status));
             const issues=pageHistory.publications.filter(p=>p.status==="failed" && (!page || p===pub));
@@ -738,24 +736,25 @@ function render() {
                 pub ? (pub.status==="active" && writer && !writer.completed_at ? stateName(stageAt(writer,time)) : stateName(pub.status))+(pub.settled_at ? " · "+timeText(pub.settled_at) : "") :
                 wave && !own.length ? "No build activity" : completion;
             const writerStage=writerChange && (!lastWriter || writerChange.at>(lastWriter.completed_at ?? time)) ? writerChange.state : stageAt(lastWriter,time);
-            const risk=failedRestore || issues.length || pub?.status==="ineligible" || problems || writerStage==="failed";
+            const risk=failedRestore || issues.length || pub?.status==="ineligible" || alert || writerStage==="failed";
             const moving=running.length || active.length || pageHistory.waves.some(w=>w.restore_status==="active");
-            const problemsText=["failed","blocked"].filter(s=>counts.get(s)).map(s=>counts.get(s)+" "+s).join(" · ");
-            const health=failedRestore || issues.length || open ? "Needs attention" : problems ? problemsText :
-                staleAt!=null ? "Stale data" : !supported ? "No supported targets" : moving ? "Work in progress" : outstanding ? "Work pending" : "Healthy";
+            const remaining=outstanding-replaced, unresolved=segments.get("acknowledged");
+            const health=risk ? "Needs attention" : staleAt!=null ? "Stale data" : unresolved ? "Acknowledged problems" :
+                !supported ? "No supported targets" : moving ? "Work in progress" : remaining ? "Work pending" : "Healthy";
             writeText($("hlText"),wave ? title+" · "+waveLabel(wave) : page ? title : health);
-            $("hl").className="hl "+(risk ? "act" : staleAt!=null ? "wait" : wave ? settled ? "settled" : "run" :
-                pub ? pub.status==="published" ? "ok" : "run" : outstanding ? "run" : supported ? "ok" : "wait");
+            $("hl").className="hl "+(risk ? "act" : staleAt!=null || unresolved || build && replaced ? "wait" : wave ? settled ? "settled" : "run" :
+                pub ? pub.status==="published" ? "ok" : "run" : remaining || running.length || !page && moving ? "run" : supported ? "ok" : "wait");
             const status=!page && health===summary ? [] : [summary];
             if (wave) {
                 status.unshift(settled ? "Settled · final target states" : (playback ? "" : "Running · ")+activity(slots,counts.get("blocked")));
                 const failed=failedTries(attempts.filter(a=>a.kind==="build" && a.completed_at!=null && a.completed_at<=time));
-                if (failed) { status.push({text:plural(failed,"failed try","failed tries"),state:"failed"}); }
+                if (failed) { status.push(plural(failed,"failed try","failed tries")); }
                 for (const b of own.filter(b=>b.retry)) { status.push({text:"Retry wave №"+b.retry.id,href:url("wave",b.retry.id)}); }
                 if (playback) { status.unshift("Playback · "+clock); }
             }
+            if (alert) { status.push({text:alert,className:"act"}); }
+            if (!risk && !wave && !build && !unresolved && replaced && staleAt==null) { status.push("No intervention needed · newer versions published"); }
             if (review) { status.push((wave && !playback ? "Now · " : "")+review); }
-            if (!page && problems && !open && review && !failedRestore && !issues.length && staleAt==null) { status.push("No intervention needed"+(own.some(b=>b.superseded_by) ? " · newer versions published" : "")); }
             if (lastWriter || writerChange) {
                 const id=lastWriter ? pageHistory.directory.get(lastWriter.id).publication_id : pageHistory.publications.find(p=>p.document_id===writerChange.document_id)?.id;
                 status.push(id ? publicationLink(id,stateName(writerStage)+" · publication") : "Restore · "+stateName(writerStage));
@@ -794,8 +793,8 @@ function render() {
             actions($("acts"),commands);
             fields($("kpi"),build ? [] :
                 pub ? [["Builds",pub.plan.length],["Published",counts.get("published")],["Elapsed",writer ? duration((writer.completed_at ?? currentTime())-writer.dispatched_at) : "—"]].map(([label,value])=>({key:label,label,value,className:"tl"})) :
-                [...counts].filter(([,n])=>n).map(([state,value])=>({key:state,label:settled && state==="queued" ? "Last seen queued" : stateName(state),value,className:"k "+(state==="requeued" ? "queued" : state)})));
-            $("kpi").title=build || pub || !own.length ? "" : own.length+" configured · "+supported+" supported · "+outstanding+" outstanding";
+                [...counts].filter(([,n])=>n).map(([state,value])=>({key:state,label:settled && state==="queued" ? "Last seen queued" : stateName(state),value,className:"k "+(segments.get(state) ? state : "past")})));
+            $("kpi").title=build || pub || !own.length ? "" : own.length+" configured · "+supported+" supported · "+outstanding+" unpublished";
             attention(build || pub ? [] : own);
             const ownIds=new Set(own.map(b=>b.item_id));
             const waveReleases=new Set(wave ? own.map(b=>b.release) : []);
@@ -809,11 +808,11 @@ function render() {
                 links(host,related);
             }
             $("relations").hidden=!$("relRows").querySelector("section:not([hidden])");
-            if (!pub) { writeText($("content-title"),({repository:"Versions × targets",release:"Supported targets",build:"Build result",wave:"Cause tree"})[page] || "Repositories"); }
+            if (!pub) { writeText($("content-title"),({repository:"Versions × targets",release:"Supported targets",build:"Build result",wave:"Cause tree"})[page] || "Repositories · published / supported"); }
             if (page==="repository") {
                 $("supported").parentNode.hidden=!supported || !counts.get("unsupported");
                 if ($("supported").parentNode.hidden) { $("supported").checked=false; }
-                fields($("legend").lastChild,pipelineOrder.map(state=>({text:stateName(state),className:state})));
+                fields($("legend").lastChild,[...segments.keys()].map(state=>({text:stateName(state),className:state})));
                 matrix($("content"),own);
             }
             else if (page==="release") {

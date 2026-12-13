@@ -373,6 +373,16 @@ async function scaleChecks() {
     })()`);
     assert(counts[0].includes("1 superseded") && /\d+ needs? attention/.test(counts[0]) && counts[2]==="Needs attention");
     assert(!counts[1].includes("e/1.0.0/t1") && counts[3].includes("1 superseded"));
+    assert(await evaluate(tab,`(()=>{
+        const row=document.createElement("div");
+        const mixed=progress([{stage:"failed",attention:true},{stage:"blocked",superseded_by:"new"},
+            {stage:"failed",superseded_by:"new",acknowledged:true},{stage:"blocked",acknowledged:true},
+            {stage:"published"},{stage:"unsupported"}],row);
+        return mixed.ratio==="1/5" && mixed.alert==="1 needs attention" && mixed.outcomes==="2 failed · 2 blocked" &&
+            mixed.review==="2 superseded · including 1 acknowledged · 1 acknowledged separately" &&
+            row.querySelector(".acknowledged").style.flexGrow==="1" && row.querySelector(".superseded").style.flexGrow==="2" &&
+            row.querySelector(".failed").style.flexGrow==="1" && !row.querySelector(".blocked,.unsupported");
+    })()`),"the acknowledgement intersection contributes once, independently of actionability");
     await click(tab,'.failure summary');
     assert(await evaluate(tab,'document.querySelector(".failure details").open && document.querySelector(".failure p").innerText.length>500'));
     await click(tab,'.failure summary');
@@ -453,10 +463,10 @@ async function operatorChecks(tab) {
     await click(tab,'#selection-tools [data-key="acknowledge"] button');
     await waitFor(tab,'$("attention").hidden && $("toast").innerText.includes("3 acknowledged")');
     await click(tab,'#toast button');
-    await check('$("hlText").textContent==="1 failed · 2 blocked" && $("hlRest").textContent.includes("3 acknowledged") && $("hl").classList.contains("act")',"positive problem statement after acknowledgement");
+    await check('$("hlText").textContent==="Acknowledged problems" && $("hlRest").textContent.includes("3 acknowledged") && $("hl").matches(".wait") && !$("hl").matches(".ok,.act") && $("kpi").innerText.match(/Failed\\s*1/) && $("kpi").innerText.match(/Blocked\\s*2/) && document.querySelectorAll(".pipeline .acknowledged").length>=3',"acknowledgement leaves failed and blocked counts, without claiming success or requiring action");
     await capture(tab,'acknowledged-group');
     await route(tab,'#/build/f/1.0.0/t1');
-    await check('$("hlRest").innerText.includes("Failed") && $("content").innerText.includes("Acknowledged") && $("content").innerText.includes("owner") && $("hl").classList.contains("act")','acknowledged failure remains failed');
+    await check('$("hlRest").innerText.includes("Failed") && $("content").innerText.includes("Acknowledged") && $("content").innerText.includes("owner") && $("hl").matches(".wait") && document.querySelector(".try-result .failed.acknowledged")','acknowledged failure remains failed');
     await capture(tab,'acknowledged');
     const failedWave=await evaluate(tab,'document.querySelector(".try-content a").hash');
     await route(tab,failedWave);
@@ -615,10 +625,20 @@ async function retainedChecks(tab) {
     await command('Emulation.setDeviceMetricsOverride',{width:768,height:840,deviceScaleFactor:1,mobile:false},tab.sid);
     const check=async expression=>assert(await evaluate(tab,expression),expression+"\n"+await evaluate(tab,'document.querySelector("main").innerText.slice(0,720)'));
     await route(tab,'#/');
-    await check('$("hlText").textContent==="78 failed · 1 blocked" && $("hlRest").innerText.includes("79 superseded · including 49 acknowledged") && $("hlRest").innerText.includes("No intervention needed") && $("attention").hidden');
+    await check('$("kpi").innerText.match(/Failed\\s*78/) && $("kpi").innerText.match(/Blocked\\s*1/) && $("hlRest").innerText.includes("79 superseded · including 49 acknowledged") && $("hlRest").innerText.includes("No intervention needed") && $("attention").hidden');
+    await check('!$("hl").matches(".act") && !document.querySelector(".pipeline :is(.failed,.blocked,.acknowledged)") && [...document.querySelectorAll(".pipeline .superseded")].reduce((n,s)=>n+Number(s.style.flexGrow),0)===79');
+    await check(`[...document.querySelectorAll(".repository-summary")].every((row,index)=>{
+        const builds=pageHistory.builds.filter(b=>b.repo===pageHistory.repositories[index].name);
+        const n=builds.filter(b=>b.stage!=="unsupported").length;
+        const published=builds.filter(b=>b.stage==="published").length;
+        const bar=row.querySelector(".pipeline");
+        return row.innerText.includes(published+"/"+n) && !row.querySelector(".act:not(:empty)") &&
+            [...bar.children].reduce((count,seg)=>count+Number(seg.style.flexGrow),0)===n &&
+            Number(bar.querySelector(".published").style.flexGrow)===published;
+    })`);
     await check('[...document.querySelectorAll(".repository-summary")].some(row=>row.innerText.includes("superseded") && row.innerText.includes("blocked"))');
     await route(tab,'#/repository/SNodeC%2FAISuite');
-    await check('$("hlRest").innerText.includes("superseded") && $("attention").hidden');
+    await check('$("hlRest").innerText.includes("superseded") && $("attention").hidden && $("hl").matches(".ok") && document.querySelectorAll(".matrix .superseded").length===3 && document.querySelectorAll(\'.matrix .superseded[aria-label*="acknowledged"]\').length===2');
     await route(tab,'#/release/aisuite/1.1.0');
     await check('$("content").innerText.includes("Blocked") && $("content").innerText.includes("Superseded by aisuite/2.0.0/debian-sid-riscv64")');
     await capture(tab,'blocked-replacement',true);

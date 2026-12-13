@@ -92,10 +92,12 @@ h1 {
 .ok,.live,.published,.restored,.try-result .built { --state: var(--done); }
 .run,.build_running,.processing,.queued_on_github,.running { --state: var(--build); }
 .built,.play,.publishing,.restoring,.active,.retry { --state: var(--pub); }
-.queued,.unsupported { --state: var(--queue); }
-.act,.failed,.blocked,.publication.failed,.stale { --state: var(--fail); }
+.queued,.unsupported,.requeued { --state: var(--queue); }
+.act,.failed,.blocked,.stale { --state: var(--fail); }
+.superseded,.acknowledged,.past { --state: var(--mute); }
+.pipeline .superseded { --state: var(--wait); }
 .paused,.play { color: light-dark(#895600,#ffbe46); font-weight: 600; }
-.stale,#writer-issue:not(:empty),#hlRest .act { color: var(--state,var(--fail)); font-weight: 600; }
+.stale,#writer-issue:not(:empty),.cnt .act,#hlRest .act { color: var(--state,var(--fail)); font-weight: 600; }
 .kpi { gap: 4px 18px; margin: 6px 0 16px; color: var(--mute); }
 .kpi b { color: var(--ink); font-weight: 600; }
 .action,.tl,[role="tab"] { display: flex; flex-direction: column; align-items: flex-start; }
@@ -193,7 +195,6 @@ td .state:not(:first-child) { margin-left: 6px; }
     border: 2px solid var(--state,var(--wait));
 }
 .cell.unsupported,.unsupported::before { color: var(--mute); background: none !important; border: 1px dashed var(--mute); }
-.cell.acknowledged { opacity: .7; }
 .legend { font-size: 12px; gap: 6px 12px; }
 .legend label { display: flex; align-items: center; }
 [role="tab"] { color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 12px; }
