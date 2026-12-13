@@ -1,0 +1,205 @@
+{
+  "before": {
+    "snapshot_sse": {
+      "raw_bytes": 2366290,
+      "gzip_bytes": 368433
+    },
+    "settled_piece": {
+      "wave": 1,
+      "raw_bytes": 3665665,
+      "gzip_bytes": 524338
+    },
+    "problems": [
+      {
+        "stage": "blocked",
+        "attention": false,
+        "acknowledged": false,
+        "superseded": true,
+        "count": 1
+      },
+      {
+        "stage": "failed",
+        "attention": false,
+        "acknowledged": false,
+        "superseded": true,
+        "count": 29
+      },
+      {
+        "stage": "failed",
+        "attention": false,
+        "acknowledged": true,
+        "superseded": true,
+        "count": 49
+      }
+    ]
+  },
+  "after": {
+    "snapshot_sse": {
+      "raw_bytes": 2366290,
+      "gzip_bytes": 368440
+    },
+    "settled_piece": {
+      "wave": 1,
+      "raw_bytes": 3665665,
+      "gzip_bytes": 524338
+    },
+    "problems": [
+      {
+        "stage": "blocked",
+        "attention": false,
+        "acknowledged": false,
+        "superseded": true,
+        "count": 1
+      },
+      {
+        "stage": "failed",
+        "attention": false,
+        "acknowledged": false,
+        "superseded": true,
+        "count": 29
+      },
+      {
+        "stage": "failed",
+        "attention": false,
+        "acknowledged": true,
+        "superseded": true,
+        "count": 49
+      }
+    ]
+  },
+  "retained": {
+    "repositories": 6,
+    "versions": 31,
+    "targets": 40,
+    "items": 884,
+    "attempts": 1880,
+    "waves": 4,
+    "publications": 290,
+    "failedCells": [
+      1755,
+      1783,
+      1783,
+      1817
+    ],
+    "handoffs": [
+      {
+        "playback": true,
+        "instant": 1797003558,
+        "links": [
+          "#/wave/3",
+          "#/wave/4"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 1,
+          "Queued for retry": 2
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797003556,
+        "links": [
+          "#/wave/3"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 2,
+          "Queued for retry": 1
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797000685,
+        "links": [],
+        "counts": {
+          "Published": 170,
+          "Failed": 3
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797003556,
+        "links": [
+          "#/wave/3"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 2,
+          "Queued for retry": 1
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797003558,
+        "links": [
+          "#/wave/3",
+          "#/wave/4"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 1,
+          "Queued for retry": 2
+        }
+      }
+    ]
+  },
+  "localRetirementPlan": 290,
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 524671
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "matrixClicks": [
+    {
+      "width": 390,
+      "afterLoad": true,
+      "afterExpansion": true
+    },
+    {
+      "width": 768,
+      "afterLoad": true,
+      "afterExpansion": true
+    },
+    {
+      "width": 1440,
+      "afterLoad": true,
+      "afterExpansion": true
+    }
+  ],
+  "errors": [],
+  "cache": [
+    {
+      "cached": true,
+      "bytes": 0,
+      "decodedBytes": 3665665,
+      "encoding": "gzip"
+    }
+  ]
+}
