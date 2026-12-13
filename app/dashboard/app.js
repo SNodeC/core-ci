@@ -297,10 +297,12 @@ function matrix(parent,builds,mode) {
     const visible=b=>b.stage!=="unsupported" || (!availability && (!repo || !$("supported").checked || $("supported").parentNode.hidden));
     const targets=[...Map.groupBy(builds.filter(visible),axis).values()].map(g=>g[0]);
     const touch=matchMedia("(max-width: 900px), (pointer: coarse)").matches;
-    const columns=Math.max(1,Math.floor((parent.clientWidth-98)/(touch ? 50 : repo ? 24 : 76)));
+    const pitch=touch ? 54 : repo ? 24 : 76;
+    const columns=Math.max(1,Math.floor((parent.clientWidth-92)/pitch));
     const chunks=[];
     for (let i=0;i<targets.length;i+=columns) { chunks.push(targets.slice(i,i+columns)); }
     syncRows(parent,chunks,chunk=>axis(chunk[0]),()=>element("table",[element("thead",element("tr")),element("tbody")],repo ? "matrix" : "matrix availability"),(grid,chunk)=>{
+        grid.style.width=(92+chunk.length*pitch)+"px";
         const platform=repo && chunk.every(t=>t.platform===chunk[0].platform) && chunk[0].platform;
         const labels=[platform || (repo ? "Version" : "Release"),...chunk.map(b=>repo ? platform ? b.architecture : [b.platform,b.architecture].join(" · ") : axis(b))];
         syncRows(grid.tHead.firstChild,labels,(_,i)=>i,()=>element("th"),(th,label)=>writeText(th,label));

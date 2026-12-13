@@ -6,7 +6,51 @@ import {join} from "node:path";
 export async function collections({open,route,evaluate,command,capture,close,screenshots,routes}) {
     const tab=await open("#/",1440,true);
     const read=fn=>evaluate(tab,"("+fn.toString()+")()");
-    const measures=[];
+    const measures=[], matrices=[];
+    async function compareMatrices(page) {
+        await read(()=>{ $("content").querySelectorAll(".distribution").forEach(box=>box.open=true); render(); });
+        for (const width of [390,768,900,901,1440]) {
+            tab.width=width;
+            await command("Emulation.setDeviceMetricsOverride",{width,height:840,deviceScaleFactor:1,mobile:false},tab.sid);
+            await evaluate(tab,'new Promise(resolve=>requestAnimationFrame(()=>{render();resolve(true)}))',true);
+            const sample=await read(()=>{
+                const tables=[...$("content").querySelectorAll(".matrix")].filter(t=>t.checkVisibility());
+                const centers=[], sizes=[], heights=[], offsets=[], steps=[], identities=new Set(), errors=[];
+                const span=list=>list.length ? Math.max(...list)-Math.min(...list) : 0;
+                for (const grid of tables) {
+                    const headers=[...grid.tHead.rows[0].cells];
+                    const column=headers.map(th=>th.getBoundingClientRect().x+th.offsetWidth/2);
+                    for (let i=1;i<headers.length;i++) {
+                        (centers[i-1]??=[]).push(column[i]);
+                        const range=document.createRange();
+                        range.selectNodeContents(headers[i]);
+                        const label=range.getBoundingClientRect();
+                        offsets.push(Math.abs(label.x+label.width/2-column[i]));
+                        if (i>1) { steps.push(column[i]-column[i-1]); }
+                    }
+                    for (const row of grid.tBodies[0].rows) {
+                        const rect=row.getBoundingClientRect();
+                        heights.push(rect.height);
+                        for (const a of row.querySelectorAll(".cell")) {
+                            const r=a.getBoundingClientRect(), i=a.parentElement.cellIndex;
+                            sizes.push(r.width,r.height);
+                            offsets.push(Math.abs(r.x+r.width/2-column[i]),Math.abs(r.y+r.height/2-rect.y-rect.height/2));
+                            const b=pageHistory.builds.find(x=>a.title.startsWith(x.id+" · "));
+                            if (!b || !headers[i].textContent.includes(b.architecture) || !decodeURIComponent(a.hash).startsWith("#/build/"+b.id)) { errors.push(a.title); }
+                            identities.add(a.hash);
+                        }
+                    }
+                }
+                return {tables:tables.length,records:sizes.length/2,targets:identities.size,errors,centers:centers.map(c=>c[0]),square:sizes[0],
+                    rowHeight:heights[0],pitch:steps[0],gap:steps[0]-sizes[0],verticalGap:heights[0]-sizes[0],
+                    deviation:Math.max(...centers.map(span),...offsets,span(heights),span(steps),span(sizes)),overflow:document.documentElement.scrollWidth>innerWidth};
+            });
+            assert(sample.tables>=2 && sample.records && !sample.errors.length && sample.deviation<=1 && !sample.overflow,page+" "+width+" "+JSON.stringify(sample).slice(0,800));
+            matrices.push({page,width,...sample});
+            if (page==="release" || width===1440) { await capture(tab,"aligned-"+page+"-"+width,true); }
+        }
+        assert.equal(new Set(matrices.filter(m=>m.page===page).map(m=>m.targets)).size,1,page);
+    }
     async function sample(page,width,hash) {
         tab.width=width;
         await command("Emulation.setDeviceMetricsOverride",{width,height:840,deviceScaleFactor:1,mobile:false},tab.sid);
@@ -45,7 +89,9 @@ export async function collections({open,route,evaluate,command,capture,close,scr
             await read(()=>{ document.querySelectorAll(".operation details").forEach(box=>box.open=true); render(); });
             assert.equal(await read(()=>$("content").querySelectorAll(".cell.unknown").length),37);
         }
+        if (["release","repository","publication"].includes(page)) { await compareMatrices(page); }
     }
+    await writeFile(join(screenshots,"matrices.json"),JSON.stringify(matrices,null,2)+"\n");
     await route(tab,"#/release/core-ci/2.2.1");
     const rows=JSON.parse(await readFile(new URL("wave6.json",import.meta.url)));
     // Wave 6, 2026-12-13 13:10:12 CET. Use recorded dispatch, claim, completion and publication times only.
