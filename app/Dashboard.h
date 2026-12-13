@@ -68,7 +68,7 @@ namespace coreci::app {
         const Text run;
         std::deque<Text> history;
         std::size_t historyBytes{};
-        Json actions = Json::object(), waveDirectory = Json::object();
+        Json owner = Json::object(), waveDirectory = Json::object();
         bool discoveryReady{};
         Id version{};
     };

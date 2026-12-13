@@ -111,12 +111,8 @@ namespace coreci::app {
         const auto state = queue.state();
         const bool ready = state->recovered && !state->rows<Repository>().empty();
         const bool readinessChanged = std::exchange(discoveryReady, ready) != ready;
-        auto allowed = ownerActions(*state, changes, actions);
+        auto patch = ownerView(*state, changes, owner);
         if (changes) {
-            Json patch;
-            if (!allowed.empty()) {
-                patch["actions"] = std::move(allowed);
-            }
             auto rows = persistence::rowChanges(*changes);
             if (!rows.empty()) {
                 patch["rows"] = std::move(rows);
@@ -127,14 +123,10 @@ namespace coreci::app {
                     }
                 }
                 waveDirectory = directory.at("waves");
-                std::set<Id> inserted;
-                for (const auto& [id, edit] : changes->delta<Attempt>()) {
-                    if (edit.row && (edit.columns & 1)) {
-                        inserted.insert(id);
-                    }
-                }
+                const auto& edits = changes->delta<Attempt>();
                 for (const auto& attempt : directory.at("tries")) {
-                    if (inserted.contains(attempt.at("id").get<Id>())) {
+                    const auto edit = edits.find(attempt.at("id").get<Id>());
+                    if (edit != edits.end() && edit->second.row && (edit->second.columns & 1)) {
                         patch["tries"].push_back(attempt);
                     }
                 }
@@ -500,7 +492,7 @@ namespace coreci::app {
                         duration.second;
                 }
                 model["discovery_ready"] = discoveryReady;
-                model["actions"] = actions;
+                model.update(owner);
                 model["run"] = run;
                 const Waves waves(*state);
                 model.update(persistence::rowSnapshot(*state, waves));

@@ -1098,6 +1098,7 @@ def check_rerun(build):
                 key = next(k for k,r in rendered(snap)["items"].items() if r["id"]==item)
                 allowed = snap["actions"][key]
                 assert allowed == ["retry","acknowledge"] and public["attention"]
+                assert snap["failures"][key] == {"attention": public["attention"], "superseded_by": ""}
                 item_detail = json.load(fx.request(route))
                 assert item_detail["actions"] == allowed and item_detail["state_change"] == public["state_change"]
                 assert item_detail["attempts"][0]["actions"] == ["retry"]
@@ -1107,6 +1108,7 @@ def check_rerun(build):
                 assert fx.post("/api/acknowledge",{"item":item,"state_change":public["state_change"]+1})[0] == 409
                 assert fx.post("/api/acknowledge",{"item":item,"state_change":public["state_change"]})[0] == 200
                 _, event, delta = stream.next()
+                assert delta["failures"] == {key: {"attention": False, "superseded_by": ""}}
                 assert event == "patch" and delta["actions"] == {key:["retry"]} and delta["rows"]["state_acknowledgements"][0][0]==[public["state_change"]]
                 assert json.load(fx.request(route))["attempts"][0]["actions"] == ["retry"]
             finally:

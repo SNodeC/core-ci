@@ -357,11 +357,22 @@ async function scaleChecks() {
             b.stage="failed";
             b.reason="Package verification failed in the distribution-specific integration tests. ".repeat(10);
             b.attention=true;
+            b.acknowledged=false;
             b.actions=["acknowledge","retry"];
         }
         render();
     })()`);
     assert(await evaluate(tab,'$("history").querySelectorAll("tbody tr").length>300 && document.querySelectorAll(".repository-summary").length>60 && $("attRows").querySelectorAll(".failure-group").length>=2 && $("attention").offsetTop<$("content-section").offsetTop'));
+    const counts=await evaluate(tab,`(()=>{
+        const first=pageHistory.builds.find(b=>b.package==="e" && b.target==="t1");
+        first.superseded_by="e/2.0.0/t1";
+        first.attention=false;
+        first.actions=["retry"];
+        render();
+        return [$("hlRest").textContent,$("attRows").innerText,$("hlText").textContent,$("content").innerText];
+    })()`);
+    assert(counts[0].includes("1 superseded") && /\d+ needs? attention/.test(counts[0]) && counts[2]==="Needs attention");
+    assert(!counts[1].includes("e/1.0.0/t1") && counts[3].includes("1 superseded"));
     await click(tab,'.failure summary');
     assert(await evaluate(tab,'document.querySelector(".failure details").open && document.querySelector(".failure p").innerText.length>500'));
     await click(tab,'.failure summary');

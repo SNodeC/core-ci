@@ -25,7 +25,7 @@ namespace coreci {
     bool stableTag(const std::string& tag);
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     Json namedTimings(const State& state, Id attempt);
-    Json ownerActions(const State&, const Changes* changes, Json& previous);
+    Json ownerView(const State&, const Changes* changes, Json& previous);
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
     struct Wave {

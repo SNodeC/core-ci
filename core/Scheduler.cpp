@@ -1651,15 +1651,13 @@ namespace coreci {
         }
         return rows;
     }
-    Json ownerActions(const State& state, const Changes* changes, Json& previous) {
+    Json ownerView(const State& state, const Changes* changes, Json& previous) {
         Json delta = Json::object();
         std::set<Id> candidates;
         Changes committed(state);
         if (!changes) {
-            previous = Json::object();
-            for (const auto& node : state.nodes) {
-                candidates.insert(node->item.id);
-            }
+            previous = {{"actions", Json::object()}, {"failures", Json::object()}};
+            std::ranges::copy(state.byId | std::views::keys, std::inserter(candidates, candidates.end()));
         } else {
             for (auto record : changes->delta<StateAcknowledgement>() | std::views::keys) {
                 candidates.insert(state.get<ItemStateChange>(record).item_id);
@@ -1679,15 +1677,24 @@ namespace coreci {
         for (Id id : candidates) {
             const Text key = std::to_string(id);
             const auto* node = state.byId.at(id);
-            const Json allowed = itemView(committed, node, false).at("actions");
-            if (previous.value(key, Json::array()) != allowed) {
-                delta[key] = allowed;
-                if (allowed.empty()) {
-                    previous.erase(key);
-                } else {
-                    previous[key] = allowed;
+            const auto view = itemView(committed, node, false);
+            const auto project = [&](const char* name, const Json& value, const Json& empty) {
+                auto& rows = previous.at(name);
+                if (rows.value(key, empty) != value) {
+                    delta[name][key] = value;
+                    if (value == empty) {
+                        rows.erase(key);
+                    } else {
+                        rows[key] = value;
+                    }
                 }
+            };
+            project("actions", view.at("actions"), Json::array());
+            Json issue;
+            if (failure(node->item)) {
+                issue = {{"attention", view.at("attention")}, {"superseded_by", view.value("superseded_by", Text())}};
             }
+            project("failures", issue, nullptr);
         }
         return delta;
     }
