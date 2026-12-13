@@ -1,0 +1,1753 @@
+{
+  "navigation": [
+    {
+      "page": "overview",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "repository",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "release",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "build",
+      "requests": 0,
+      "transferredBytes": 0
+    },
+    {
+      "page": "wave",
+      "requests": 1,
+      "transferredBytes": 524671
+    },
+    {
+      "page": "publication",
+      "requests": 0,
+      "transferredBytes": 0
+    }
+  ],
+  "cache": [
+    {
+      "url": "waves/1",
+      "bytes": 0,
+      "decodedBytes": 3665665,
+      "cached": true,
+      "encoding": "gzip",
+      "finished": true
+    }
+  ],
+  "layout": [],
+  "appearance": [],
+  "errors": [],
+  "scrollPrecision": {
+    "requested": 100.25,
+    "scrollTo": 0,
+    "scrollBy": 0,
+    "element": 0
+  },
+  "firstLoad": {
+    "rawFrameBytes": 2366290,
+    "gzipFrameBytes": 368446,
+    "rawSnapshotBytes": 2366227,
+    "gzipSnapshotBytes": 368381,
+    "compressedSnapshotBytes": 311065,
+    "encoding": "gzip",
+    "allResources": {
+      "decodedBodyBytes": 2560119,
+      "transferredBytes": 506002
+    }
+  },
+  "retained": {
+    "repositories": 6,
+    "versions": 31,
+    "targets": 40,
+    "items": 884,
+    "attempts": 1880,
+    "waves": 4,
+    "publications": 290,
+    "failedCells": [
+      1755,
+      1783,
+      1783,
+      1817
+    ],
+    "handoffs": [
+      {
+        "playback": true,
+        "instant": 1797003558,
+        "links": [
+          "#/wave/3",
+          "#/wave/4"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 1,
+          "Queued for retry": 2
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797003556,
+        "links": [
+          "#/wave/3"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 2,
+          "Queued for retry": 1
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797000685,
+        "links": [],
+        "counts": {
+          "Published": 170,
+          "Failed": 3
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797003556,
+        "links": [
+          "#/wave/3"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 2,
+          "Queued for retry": 1
+        }
+      },
+      {
+        "playback": true,
+        "instant": 1797003558,
+        "links": [
+          "#/wave/3",
+          "#/wave/4"
+        ],
+        "counts": {
+          "Published": 170,
+          "Failed": 1,
+          "Queued for retry": 2
+        }
+      }
+    ]
+  },
+  "rowMeasurements": [
+    {
+      "page": "blocked release",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 14,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 11,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 16,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "recorded transition",
+      "width": 768,
+      "rows": {
+        ".failure": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".node": {
+          "count": 32,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 36,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "recorded transition",
+      "width": 768,
+      "rows": {
+        ".failure": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".node": {
+          "count": 31,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 36,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "recorded transition",
+      "width": 768,
+      "rows": {
+        ".failure": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        ".node": {
+          "count": 30,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 36,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "recorded transition",
+      "width": 768,
+      "rows": {
+        ".failure": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        ".node": {
+          "count": 31,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 36,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "recorded transition",
+      "width": 768,
+      "rows": {
+        ".failure": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".node": {
+          "count": 32,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 36,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "expanded",
+      "width": 390,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 3,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 17,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 84,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 2,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 11,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 10,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "try-content": {
+          "count": 11,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            57
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 390,
+      "rows": {
+        ".node": {
+          "count": 32,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 37,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            57
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 390,
+      "rows": {
+        ".grouped>summary": {
+          "count": 20,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 22,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 768,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "expanded",
+      "width": 768,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        ".version-summary": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 17,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 72,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 2,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 11,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 10,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 7,
+          "heights": [
+            44
+          ]
+        },
+        "try-content": {
+          "count": 11,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 768,
+      "rows": {
+        ".node": {
+          "count": 32,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            44
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 36,
+          "heights": [
+            50
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 768,
+      "rows": {
+        ".grouped>summary": {
+          "count": 20,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 22,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "overview",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "expanded",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        ".version-summary": {
+          "count": 3,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 320,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 375,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 600,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            145
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 601,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 760,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            88
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            88
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 761,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 768,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 900,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            44
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            44
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            44
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            44
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 901,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 1100,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "all versions",
+      "width": 1440,
+      "rows": {
+        ".repository-summary": {
+          "count": 6,
+          "heights": [
+            30
+          ]
+        },
+        ".version-summary": {
+          "count": 31,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        ".lane": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 4,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "repository",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 17,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 60,
+          "heights": [
+            24.84375
+          ]
+        },
+        "grouped": {
+          "count": 2,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "release",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 11,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 10,
+          "heights": [
+            24.84375
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "build",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 7,
+          "heights": [
+            30
+          ]
+        },
+        "try-content": {
+          "count": 11,
+          "heights": [
+            22.84375
+          ]
+        },
+        "grouped": {
+          "count": 1,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "wave",
+      "width": 1440,
+      "rows": {
+        ".node": {
+          "count": 32,
+          "heights": [
+            30
+          ]
+        },
+        ".grouped>summary": {
+          "count": 26,
+          "heights": [
+            30
+          ]
+        },
+        ".matrix tbody tr": {
+          "count": 34,
+          "heights": [
+            24.84375
+          ]
+        },
+        "grouped": {
+          "count": 25,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 4,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    },
+    {
+      "page": "publication",
+      "width": 1440,
+      "rows": {
+        ".grouped>summary": {
+          "count": 20,
+          "heights": [
+            30
+          ]
+        },
+        "grouped": {
+          "count": 22,
+          "heights": [
+            30
+          ]
+        },
+        "entity-record": {
+          "count": 3,
+          "heights": [
+            22.84375
+          ]
+        }
+      }
+    }
+  ],
+  "guide": {
+    "entries": [
+      {
+        "page": "overview",
+        "width": 390,
+        "dark": false
+      },
+      {
+        "page": "repository",
+        "width": 390,
+        "dark": false
+      },
+      {
+        "page": "release",
+        "width": 390,
+        "dark": false
+      },
+      {
+        "page": "build",
+        "width": 390,
+        "dark": false
+      },
+      {
+        "page": "wave",
+        "width": 390,
+        "dark": false
+      },
+      {
+        "page": "publication",
+        "width": 390,
+        "dark": false
+      },
+      {
+        "page": "overview",
+        "width": 768,
+        "dark": true
+      },
+      {
+        "page": "repository",
+        "width": 768,
+        "dark": true
+      },
+      {
+        "page": "release",
+        "width": 768,
+        "dark": true
+      },
+      {
+        "page": "build",
+        "width": 768,
+        "dark": true
+      },
+      {
+        "page": "wave",
+        "width": 768,
+        "dark": true
+      },
+      {
+        "page": "publication",
+        "width": 768,
+        "dark": true
+      },
+      {
+        "page": "overview",
+        "width": 1440,
+        "dark": false
+      },
+      {
+        "page": "repository",
+        "width": 1440,
+        "dark": false
+      },
+      {
+        "page": "release",
+        "width": 1440,
+        "dark": false
+      },
+      {
+        "page": "build",
+        "width": 1440,
+        "dark": false
+      },
+      {
+        "page": "wave",
+        "width": 1440,
+        "dark": false
+      },
+      {
+        "page": "publication",
+        "width": 1440,
+        "dark": false
+      }
+    ],
+    "examples": [
+      {
+        "id": "symbols",
+        "width": 390
+      },
+      {
+        "id": "failure",
+        "width": 390
+      },
+      {
+        "id": "causes",
+        "width": 390
+      },
+      {
+        "id": "tries",
+        "width": 390
+      },
+      {
+        "id": "availability",
+        "width": 390
+      },
+      {
+        "id": "restore",
+        "width": 390
+      },
+      {
+        "id": "playback",
+        "width": 390
+      },
+      {
+        "id": "symbols",
+        "width": 768
+      },
+      {
+        "id": "failure",
+        "width": 768
+      },
+      {
+        "id": "causes",
+        "width": 768
+      },
+      {
+        "id": "tries",
+        "width": 768
+      },
+      {
+        "id": "availability",
+        "width": 768
+      },
+      {
+        "id": "restore",
+        "width": 768
+      },
+      {
+        "id": "playback",
+        "width": 768
+      },
+      {
+        "id": "symbols",
+        "width": 1440
+      },
+      {
+        "id": "failure",
+        "width": 1440
+      },
+      {
+        "id": "causes",
+        "width": 1440
+      },
+      {
+        "id": "tries",
+        "width": 1440
+      },
+      {
+        "id": "availability",
+        "width": 1440
+      },
+      {
+        "id": "restore",
+        "width": 1440
+      },
+      {
+        "id": "playback",
+        "width": 1440
+      }
+    ],
+    "links": 104,
+    "requests": 0,
+    "chapters": 25,
+    "touch": {
+      "restoredScroll": 277,
+      "move": true,
+      "minimumHitArea": 44
+    },
+    "window": {
+      "moved": [
+        -240,
+        20
+      ],
+      "resized": [
+        400,
+        515
+      ]
+    },
+    "wave": "Local End isolated, dashboard step and Run advanced with Help open"
+  },
+  "localRetirementPlan": 290,
+  "matrixClicks": [
+    {
+      "width": 390,
+      "afterLoad": true,
+      "afterExpansion": true
+    },
+    {
+      "width": 768,
+      "afterLoad": true,
+      "afterExpansion": true
+    },
+    {
+      "width": 1440,
+      "afterLoad": true,
+      "afterExpansion": true
+    }
+  ],
+  "reload": {
+    "rawFrameBytes": 2366394,
+    "gzipFrameBytes": 368501,
+    "rawSnapshotBytes": 2366330,
+    "gzipSnapshotBytes": 368439,
+    "observedStreamBytes": 327449
+  }
+}
