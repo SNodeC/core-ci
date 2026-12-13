@@ -1,0 +1,30 @@
+{
+  "at_rest": {
+    "prior": {
+      "raw": 2344711,
+      "gzip": 365768
+    },
+    "with_classification": {
+      "raw": 2350878,
+      "gzip": 366351
+    },
+    "change": {
+      "raw": 6167,
+      "gzip": 583
+    }
+  },
+  "largest_as_running": {
+    "prior": {
+      "raw": 5745238,
+      "gzip": 843548
+    },
+    "with_classification": {
+      "raw": 5751405,
+      "gzip": 844189
+    },
+    "change": {
+      "raw": 6167,
+      "gzip": 641
+    }
+  }
+}

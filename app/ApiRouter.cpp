@@ -59,7 +59,7 @@ namespace coreci::app {
                     const std::string body(req->body.begin(), req->body.end());
                     const auto timestamp = req->get("X-CoreCI-Timestamp");
                     if (!github::verifyCallback(secret, body, timestamp, req->get("X-CoreCI-Signature-256"), now())) {
-                        answer(res, 401, "unauthorized");
+                        answer(req, res, 401, "unauthorized");
                     } else {
                         try {
                             const auto form = github::form(body);
@@ -78,20 +78,21 @@ namespace coreci::app {
                                     return state.scheduler().report(facts, kind, id, input, now());
                                 };
                             }
-                            state.enqueue(std::move(transition), [res, secret, claim](const auto& result) {
+                            state.enqueue(std::move(transition), [req, res, secret, claim](const auto& result) {
                                 if (claim && result.code == 200) {
                                     const auto stamp = std::to_string(now());
+                                    HttpEncoding encoding(req, res);
                                     res->set("Content-Type", "application/json")
                                         .set("Cache-Control", "no-store")
                                         .set("X-CoreCI-Timestamp", stamp)
                                         .set("X-CoreCI-Signature-256", github::hmac(secret, stamp + "." + result.text))
-                                        .send(result.text);
+                                        .send(encoding.encode(result.text, true));
                                 } else {
-                                    answer(res, result.code, result.text);
+                                    answer(req, res, result.code, result.text);
                                 }
                             });
                         } catch (const std::exception&) {
-                            answer(res, 400, "invalid form");
+                            answer(req, res, 400, "invalid form");
                         }
                     }
                 });
@@ -99,13 +100,12 @@ namespace coreci::app {
             }
         }
         router.head("/api/v1/status.json", method);
-        router.get("/api/v1/status.json", [&state](const Req&, const Res& res) {
+        router.get("/api/v1/status.json", [&state](const Req& req, const Res& res) {
             if (const auto facts = state.state()) {
-                res->set("Content-Type", "application/json")
-                    .set("Cache-Control", "no-store")
-                    .send(view(*facts, state.scheduler().options(), now()).dump());
+                res->set("Cache-Control", "no-store");
+                json(req, res, view(*facts, state.scheduler().options(), now()));
             } else {
-                answer(res, 503, "unavailable");
+                answer(req, res, 503, "unavailable");
             }
         });
         router.all("/api/v1/status.json", method);
@@ -117,12 +117,12 @@ namespace coreci::app {
                 const auto history = id ? itemHistory(*facts, *id) : Json();
                 res->set("Cache-Control", "no-store");
                 if (history.is_null()) {
-                    answer(res, 404, "not found");
+                    answer(req, res, 404, "not found");
                 } else {
-                    res->json(history);
+                    json(req, res, history);
                 }
             } else {
-                answer(res, 503, "unavailable");
+                answer(req, res, 503, "unavailable");
             }
         });
         router.all(itemPath, method);
@@ -146,9 +146,10 @@ namespace coreci::app {
                     }
                 }
             }
+            HttpEncoding encoding(req, res);
             res->set("Content-Type", "image/svg+xml; charset=utf-8")
                 .set("Cache-Control", "no-store")
-                .send(badge(package, message, message == "published" ? "#207544" : "#6e7781"));
+                .send(encoding.encode(badge(package, message, message == "published" ? "#207544" : "#6e7781"), true));
         });
         router.all(badgePath, method);
         return router;

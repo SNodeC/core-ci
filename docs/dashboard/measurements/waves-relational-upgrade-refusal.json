@@ -1,0 +1,7 @@
+{
+  "schema": 13,
+  "tables_before": 31,
+  "tables_after": 31,
+  "control_unchanged": true,
+  "error": "2026-12-11T21:25:59.813Z INF framework/connection db.mariadb conn=private-wave-payloads \u2014 database session established\nupgrade through core-ci v2.0.6 first\n2026-12-11T21:25:59.814Z INF framework/connection db.mariadb conn=private-wave-payloads \u2014 database session ended"
+}

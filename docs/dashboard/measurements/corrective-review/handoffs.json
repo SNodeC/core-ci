@@ -1,0 +1,228 @@
+[
+  {
+    "target": "mqttsuite/1.3.0/debian-trixie-riscv64",
+    "current_stage": "published",
+    "superseded_by": null,
+    "tries": [
+      {
+        "id": 1817,
+        "number": 2,
+        "outcome": "failed",
+        "waves": [
+          1
+        ]
+      },
+      {
+        "id": 1876,
+        "number": 3,
+        "outcome": "built",
+        "waves": [
+          3
+        ]
+      }
+    ],
+    "retry": [
+      {
+        "wave": 3,
+        "at": 1797003556,
+        "repeats": 1817
+      }
+    ],
+    "changes": [
+      {
+        "wave": 1,
+        "id": 1962,
+        "at": 1796984055,
+        "utc": "2026-12-11T10:14:15+00:00",
+        "attempt": 1817,
+        "state": "processing",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 1965,
+        "at": 1796984280,
+        "utc": "2026-12-11T10:18:00+00:00",
+        "attempt": 1817,
+        "state": "failed",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 2160,
+        "at": 1797003556,
+        "utc": "2026-12-11T15:39:16+00:00",
+        "attempt": 1817,
+        "state": "enrolled",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 2161,
+        "at": 1797003556,
+        "utc": "2026-12-11T15:39:16+00:00",
+        "attempt": 1817,
+        "state": "enrolled",
+        "disposition": "queued"
+      },
+      {
+        "wave": 3,
+        "id": 2162,
+        "at": 1797003556,
+        "utc": "2026-12-11T15:39:16+00:00",
+        "attempt": 1876,
+        "state": "processing",
+        "disposition": ""
+      },
+      {
+        "wave": 3,
+        "id": 2170,
+        "at": 1797004870,
+        "utc": "2026-12-11T16:01:10+00:00",
+        "attempt": 1876,
+        "state": "built",
+        "disposition": ""
+      },
+      {
+        "wave": 3,
+        "id": 2173,
+        "at": 1797005357,
+        "utc": "2026-12-11T16:09:17+00:00",
+        "attempt": 1876,
+        "state": "published",
+        "disposition": ""
+      }
+    ]
+  },
+  {
+    "target": "mqttsuite/1.3.0/rocky-10-x86_64",
+    "current_stage": "published",
+    "superseded_by": null,
+    "tries": [
+      {
+        "id": 1755,
+        "number": 2,
+        "outcome": "failed",
+        "waves": [
+          1
+        ]
+      },
+      {
+        "id": 1877,
+        "number": 3,
+        "outcome": "built",
+        "waves": [
+          4
+        ]
+      }
+    ],
+    "retry": [
+      {
+        "wave": 4,
+        "at": 1797003558,
+        "repeats": 1755
+      }
+    ],
+    "changes": [
+      {
+        "wave": 1,
+        "id": 1726,
+        "at": 1796978160,
+        "utc": "2026-12-11T08:36:00+00:00",
+        "attempt": 1755,
+        "state": "processing",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 1727,
+        "at": 1796978179,
+        "utc": "2026-12-11T08:36:19+00:00",
+        "attempt": 1755,
+        "state": "failed",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 2163,
+        "at": 1797003558,
+        "utc": "2026-12-11T15:39:18+00:00",
+        "attempt": 1755,
+        "state": "enrolled",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 2164,
+        "at": 1797003558,
+        "utc": "2026-12-11T15:39:18+00:00",
+        "attempt": 1755,
+        "state": "enrolled",
+        "disposition": "queued"
+      },
+      {
+        "wave": 4,
+        "id": 2165,
+        "at": 1797003558,
+        "utc": "2026-12-11T15:39:18+00:00",
+        "attempt": 1877,
+        "state": "processing",
+        "disposition": ""
+      },
+      {
+        "wave": 4,
+        "id": 2166,
+        "at": 1797003753,
+        "utc": "2026-12-11T15:42:33+00:00",
+        "attempt": 1877,
+        "state": "built",
+        "disposition": ""
+      },
+      {
+        "wave": 4,
+        "id": 2169,
+        "at": 1797004404,
+        "utc": "2026-12-11T15:53:24+00:00",
+        "attempt": 1877,
+        "state": "published",
+        "disposition": ""
+      }
+    ]
+  },
+  {
+    "target": "core-ci/2.2.0/rocky-10-aarch64",
+    "current_stage": "failed",
+    "superseded_by": "core-ci/2.2.1/rocky-10-aarch64",
+    "tries": [
+      {
+        "id": 1783,
+        "number": 2,
+        "outcome": "failed",
+        "waves": [
+          1
+        ]
+      }
+    ],
+    "retry": [],
+    "changes": [
+      {
+        "wave": 1,
+        "id": 1805,
+        "at": 1796979081,
+        "utc": "2026-12-11T08:51:21+00:00",
+        "attempt": 1783,
+        "state": "processing",
+        "disposition": ""
+      },
+      {
+        "wave": 1,
+        "id": 1808,
+        "at": 1796979104,
+        "utc": "2026-12-11T08:51:44+00:00",
+        "attempt": 1783,
+        "state": "failed",
+        "disposition": ""
+      }
+    ]
+  }
+]

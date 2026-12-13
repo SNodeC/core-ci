@@ -1,0 +1,80 @@
+{
+  "source": "0171caed374d4800cfb42c008959a3e0d4e5548c",
+  "baseline": 9013,
+  "final": 9213,
+  "ceiling": 9382,
+  "groups": {
+    "schema and migration": 79,
+    "navigation, header and derived tree": 14,
+    "typed causes and indexes": 87,
+    "snapshot and pieces": 20
+  },
+  "files": [
+    {
+      "file": "adapters/mariadb/MariaDBStateStore.cpp",
+      "added": 73,
+      "removed": 31,
+      "group": "schema and migration"
+    },
+    {
+      "file": "adapters/mariadb/Schema.sql",
+      "added": 43,
+      "removed": 9,
+      "group": "schema and migration"
+    },
+    {
+      "file": "adapters/mariadb/rows.py",
+      "added": 4,
+      "removed": 1,
+      "group": "schema and migration"
+    },
+    {
+      "file": "app/dashboard/app.js",
+      "added": 18,
+      "removed": 4,
+      "group": "navigation, header and derived tree"
+    },
+    {
+      "file": "core/Model.cpp",
+      "added": 74,
+      "removed": 36,
+      "group": "typed causes and indexes"
+    },
+    {
+      "file": "core/Model.h",
+      "added": 58,
+      "removed": 3,
+      "group": "typed causes and indexes"
+    },
+    {
+      "file": "core/Scheduler.cpp",
+      "added": 68,
+      "removed": 53,
+      "group": "typed causes and indexes"
+    },
+    {
+      "file": "core/Scheduler.h",
+      "added": 3,
+      "removed": 8,
+      "group": "typed causes and indexes"
+    },
+    {
+      "file": "core/Waves.cpp",
+      "added": 93,
+      "removed": 109,
+      "group": "typed causes and indexes"
+    },
+    {
+      "file": "persistence/StateSql.cpp",
+      "added": 28,
+      "removed": 8,
+      "group": "snapshot and pieces"
+    }
+  ],
+  "test_lines": {
+    "added": 227,
+    "removed": 35,
+    "net": 192
+  },
+  "generated_bindings": 786
+}

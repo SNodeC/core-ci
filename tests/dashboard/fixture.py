@@ -304,6 +304,8 @@ class Fixture:
             preload = [line.split()[2] for line in linked.splitlines() if 'libasan.so' in line and '=>' in line]
             preload.append(str(self.build / 'libcoreci-test-clock.so'))
             self.env.update(LD_PRELOAD=':'.join(preload), CORECI_TEST_CLOCK_FILE=str(self.clock_path))
+            if virtual_clock == 'wall':
+                self.env['CORECI_TEST_WALL_ONLY'] = '1'
         self.context = ssl.create_default_context(cafile=str(self.cert))
         self.server = ThreadingHTTPServer(('127.0.0.1', self.api_port), provider)
         self.server.exchanges = []

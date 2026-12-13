@@ -1,0 +1,26 @@
+{
+  "source": "0171caed374d4800cfb42c008959a3e0d4e5548c",
+  "checkout": "/home/voc/projects/snodec/core-ci",
+  "branch": "waves-history",
+  "compiler": "c++ (Debian 16.2.0-4) 16.2.0",
+  "configurations": {
+    "release": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+      "CMAKE_CXX_FLAGS": "",
+      "snodec_DIR": "/tmp/codex/build/snode.c/r501/stage/snodec/lib/cmake/snodec",
+      "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+      "build_path": "/home/voc/projects/snodec/build/codex/core-ci/waves-history-release",
+      "binary_sha256": "a329fae187cb415bc68293b9872fcf95799fc8cde1f473c230221099cf9354d1"
+    },
+    "sanitized": {
+      "CMAKE_BUILD_TYPE": "Debug",
+      "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+      "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+      "snodec_DIR": "/tmp/codex/build/snode.c/r501/stage/snodec/lib/cmake/snodec",
+      "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+      "build_path": "/home/voc/projects/snodec/build/codex/core-ci/waves-history-sanitized",
+      "binary_sha256": "3522feff15a1c0829ad87f13069b26b7401d36b00bbeb523d9f5212bcdddfa87"
+    }
+  }
+}

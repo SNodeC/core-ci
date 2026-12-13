@@ -18,23 +18,23 @@ namespace coreci::app {
                 if (github::verify(secret, std::string(req->body.begin(), req->body.end()), req->get("X-Hub-Signature-256"))) {
                     next();
                 } else {
-                    answer(res, 401, "unauthorized");
+                    answer(req, res, 401, "unauthorized");
                 }
             },
             [&state, registry, reload, deliveries](const Req& req, const Res& res) {
                 const auto event = req->get("X-GitHub-Event"), delivery = req->get("X-GitHub-Delivery");
                 if (event.empty() || delivery.empty() || !contentType(req, "application/json")) {
-                    answer(res, 400, "invalid: webhook headers");
+                    answer(req, res, 400, "invalid: webhook headers");
                 } else {
                     const auto parsed = github::webhook(std::string(req->body.begin(), req->body.end()), event);
                     if (std::holds_alternative<github::Error>(parsed)) {
-                        answer(res, 400, "invalid: " + std::get<github::Error>(parsed).reason);
+                        answer(req, res, 400, "invalid: " + std::get<github::Error>(parsed).reason);
                     } else if (event == "ping") {
-                        answer(res, 200, "pong");
+                        answer(req, res, 200, "pong");
                     } else if (std::find(deliveries->begin(), deliveries->end(), delivery) != deliveries->end()) {
-                        answer(res, 200, "ignored: delivery");
+                        answer(req, res, 200, "ignored: delivery");
                     } else if (std::holds_alternative<std::monostate>(parsed)) {
-                        answer(res, 202, "ignored");
+                        answer(req, res, 202, "ignored");
                     } else {
                         const auto push = std::get<github::Push>(parsed);
 
@@ -51,9 +51,9 @@ namespace coreci::app {
                             }
                         }
                         if (!registryPush && !facts) {
-                            answer(res, 503, "unavailable");
+                            answer(req, res, 503, "unavailable");
                         } else if (registryPush || sourcePush) {
-                            reload([deliveries, delivery, res, registryPush](bool success) {
+                            reload([deliveries, delivery, req, res, registryPush](bool success) {
                                 if (success) {
                                     deliveries->push_back(delivery);
                                     if (deliveries->size() > 1000) {
@@ -61,14 +61,14 @@ namespace coreci::app {
                                     }
                                 }
                                 if (!registryPush) {
-                                    answer(res, success ? 200 : 503, success ? "accepted" : "unavailable");
+                                    answer(req, res, success ? 200 : 503, success ? "accepted" : "unavailable");
                                 }
                             });
                             if (registryPush) {
-                                answer(res, 202, "scheduled");
+                                answer(req, res, 202, "scheduled");
                             }
                         } else {
-                            answer(res, 202, "ignored");
+                            answer(req, res, 202, "ignored");
                         }
                     }
                 }

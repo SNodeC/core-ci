@@ -1,0 +1,179 @@
+{
+  "previous": "2c28983d04de78eacb22f1d325a2bdc77c8c0a40",
+  "validated": "08c830646084f731b4ce67d421c0b5742a910763",
+  "main": "5ab450ea9a326d52be244d86381b54d1facf2da5",
+  "source_including_generator": 9086,
+  "ddl": 292,
+  "production": 9378,
+  "ceiling": 9382,
+  "generated_bindings_separate": 786,
+  "production_vs_previous": {
+    "added": 159,
+    "removed": 159,
+    "net": 0,
+    "added_removed_by_file": {
+      "app/Dashboard.cpp": [
+        5,
+        13
+      ],
+      "app/Dashboard.h": [
+        1,
+        1
+      ],
+      "app/dashboard/app.js": [
+        78,
+        50
+      ],
+      "app/dashboard/index.html": [
+        2,
+        2
+      ],
+      "app/dashboard/rows.js": [
+        8,
+        27
+      ],
+      "app/dashboard/timeline.js": [
+        45,
+        53
+      ],
+      "core/Scheduler.cpp": [
+        19,
+        12
+      ],
+      "core/Scheduler.h": [
+        1,
+        1
+      ]
+    }
+  },
+  "test_vs_previous": {
+    "added": 233,
+    "removed": 15,
+    "net": 218,
+    "added_removed_by_file": {
+      "tests/dashboard/Clock.cpp": [
+        3,
+        2
+      ],
+      "tests/dashboard/browser.mjs": [
+        185,
+        8
+      ],
+      "tests/dashboard/fixture.py": [
+        2,
+        0
+      ],
+      "tests/scheduler_http.py": [
+        2,
+        0
+      ],
+      "tests/waves_browser.py": [
+        10,
+        3
+      ],
+      "tests/waves_transport.py": [
+        31,
+        2
+      ]
+    }
+  },
+  "entire_pr_production": {
+    "added": 2765,
+    "removed": 2769,
+    "net": -4,
+    "added_removed_by_file": {
+      "adapters/mariadb/MariaDBStateStore.cpp": [
+        121,
+        5
+      ],
+      "adapters/mariadb/MariaDBStateStore.h": [
+        1,
+        0
+      ],
+      "adapters/mariadb/Schema.sql": [
+        63,
+        27
+      ],
+      "adapters/mariadb/rows.py": [
+        4,
+        1
+      ],
+      "app/ApiRouter.cpp": [
+        15,
+        14
+      ],
+      "app/App.cpp": [
+        18,
+        19
+      ],
+      "app/Dashboard.cpp": [
+        148,
+        69
+      ],
+      "app/Dashboard.h": [
+        4,
+        2
+      ],
+      "app/Http.h": [
+        89,
+        2
+      ],
+      "app/WebhookRouter.cpp": [
+        11,
+        11
+      ],
+      "app/dashboard/app.js": [
+        903,
+        391
+      ],
+      "app/dashboard/index.html": [
+        26,
+        34
+      ],
+      "app/dashboard/rows.js": [
+        47,
+        191
+      ],
+      "app/dashboard/style.css": [
+        276,
+        177
+      ],
+      "app/dashboard/timeline.js": [
+        143,
+        1520
+      ],
+      "core/Model.cpp": [
+        104,
+        5
+      ],
+      "core/Model.h": [
+        66,
+        4
+      ],
+      "core/Scheduler.cpp": [
+        140,
+        56
+      ],
+      "core/Scheduler.h": [
+        16,
+        6
+      ],
+      "core/Timeline.cpp": [
+        0,
+        168
+      ],
+      "core/Waves.cpp": [
+        249,
+        0
+      ],
+      "persistence/StateSql.cpp": [
+        316,
+        66
+      ],
+      "persistence/StateSql.h": [
+        5,
+        1
+      ]
+    }
+  }
+}

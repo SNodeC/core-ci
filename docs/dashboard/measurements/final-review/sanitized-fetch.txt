@@ -1,0 +1,146 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized
+    Start 11: Y_WavesBrowser
+1/1 Test #11: Y_WavesBrowser ...................***Failed  153.50 sec
+Created TensorFlow Lite XNNPACK delegate for CPU.
+SIM_RUN_STARTED 127
+SIM_RUN_COMPLETED 127
+SIM_ADVANCE 241
+SIM_RUN_STARTED 129
+SIM_RUN_COMPLETED 129
+SIM_RUN_STARTED 130
+SIM_RUN_COMPLETED 130
+SIM_ADVANCE 241
+SIM_RUN_STARTED 131
+SIM_RUN_COMPLETED 131
+SIM_ADVANCE 241
+SIM_RUN_STARTED 132
+SIM_RUN_COMPLETED 132
+SIM_RUN_STARTED 133
+SIM_RUN_COMPLETED 133
+SIM_ADVANCE 241
+SIM_RUN_STARTED 134
+SIM_RUN_COMPLETED 134
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 135
+SIM_RUN_COMPLETED 135
+SIM_RUN_STARTED 136
+SIM_RUN_COMPLETED 136
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 137
+SIM_RUN_COMPLETED 137
+SIM_RUN_STARTED 138
+SIM_RUN_COMPLETED 138
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 139
+SIM_RUN_COMPLETED 139
+SIM_RUN_STARTED 140
+SIM_RUN_COMPLETED 140
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 141
+SIM_RUN_COMPLETED 141
+SIM_RUN_STARTED 142
+SIM_RUN_COMPLETED 142
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_RUN_STARTED 144
+SIM_RUN_COMPLETED 144
+SIM_RUN_STARTED 145
+SIM_RUN_COMPLETED 145
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+SIM_ADVANCE 241
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: TypeError: Failed to fetch
+    at <anonymous>:1:1
+    at evaluate (file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:52:5)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async operate (file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:116:17)
+    at async file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:715:22 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.24.0
+[411329:411405:1213/002401.851812:ERROR:content/browser/devtools/devtools_pipe_handler.cc:187] Connection terminated while reading from pipe
+[411329:411406:1213/002401.856861:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.856879:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.864773:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.864788:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.873715:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.873728:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.880845:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.880856:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.889566:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.889576:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.898440:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.898449:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.905672:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.905686:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.912106:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.912127:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.919712:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.919721:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.928037:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.928046:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.935312:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.935326:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.943000:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.943008:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.949707:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.949715:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.958592:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.958609:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.965810:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.965817:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.972721:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.972728:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.979804:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.979814:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.987471:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.987485:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.995180:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[411329:411406:1213/002401.995192:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+Traceback (most recent call last):
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 147, in <module>
+    check(sys.argv[1], target)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 141, in check
+    assert process.wait(timeout=10) == 0
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+browser        = 153.50 sec*proc (1 test)
+integration    = 153.50 sec*proc (1 test)
+mariadb        = 153.50 sec*proc (1 test)
+
+Total Test time (real) = 153.50 sec
+
+The following tests FAILED:
+	 11 - Y_WavesBrowser (Failed)                           browser integration mariadb
+Errors while running CTest

@@ -1,0 +1,367 @@
+[
+  {
+    "run": "baseline-rel",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 48,
+    "clock_offset_s": 11905,
+    "daemon_timeout_mentions": 425,
+    "epoll_mod_errors": 331,
+    "unexpected_request_failures": {}
+  },
+  {
+    "run": "baseline-san",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 35,
+    "clock_offset_s": 8772,
+    "daemon_timeout_mentions": 339,
+    "epoll_mod_errors": 387,
+    "unexpected_request_failures": {
+      "/api/waves/21 net::ERR_EMPTY_RESPONSE": 2,
+      "/api/dispatch-changes net::ERR_EMPTY_RESPONSE": 10,
+      "/api/dispatch-changes net::ERR_CONNECTION_RESET": 1,
+      "/api/waves/26 net::ERR_EMPTY_RESPONSE": 3,
+      "/api/waves/28 net::ERR_EMPTY_RESPONSE": 1
+    }
+  },
+  {
+    "run": "deadline-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 11,
+    "clock_offset_s": 4297,
+    "daemon_timeout_mentions": 205,
+    "epoll_mod_errors": 293,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "deadline-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 177,
+    "epoll_mod_errors": 393,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "observe-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 12,
+    "clock_offset_s": 5017,
+    "daemon_timeout_mentions": 212,
+    "epoll_mod_errors": 313,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "observe-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 187,
+    "epoll_mod_errors": 352,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "sample-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 11,
+    "clock_offset_s": 4308,
+    "daemon_timeout_mentions": 192,
+    "epoll_mod_errors": 303,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "sample-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3647,
+    "daemon_timeout_mentions": 175,
+    "epoll_mod_errors": 376,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "paced-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 450,
+    "epoll_mod_errors": 290,
+    "unexpected_request_failures": {
+      "/api/dispatch-changes net::ERR_EMPTY_RESPONSE": 8,
+      "/api/waves/25 net::ERR_EMPTY_RESPONSE": 1
+    },
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "paced-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 404,
+    "epoll_mod_errors": 387,
+    "unexpected_request_failures": {
+      "/api/dispatch-changes net::ERR_EMPTY_RESPONSE": 4,
+      "/api/waves/25 net::ERR_EMPTY_RESPONSE": 2,
+      "/api/dispatch-changes net::ERR_CONNECTION_RESET": 1
+    },
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "wall-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 168,
+    "epoll_mod_errors": 306,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "wall-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 163,
+    "epoll_mod_errors": 358,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "steps",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 10,
+    "clock_offset_s": 3637,
+    "daemon_timeout_mentions": 178,
+    "epoll_mod_errors": 318,
+    "unexpected_request_failures": {},
+    "stop": "single writer wait timed out"
+  },
+  {
+    "run": "independent-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 7,
+    "clock_offset_s": 2017,
+    "daemon_timeout_mentions": 159,
+    "epoll_mod_errors": 241,
+    "unexpected_request_failures": {},
+    "callback_error": "ECONNRESET"
+  },
+  {
+    "run": "independent-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 11,
+    "clock_offset_s": 4297,
+    "daemon_timeout_mentions": 171,
+    "epoll_mod_errors": 320,
+    "unexpected_request_failures": {},
+    "callback_error": "ECONNRESET"
+  },
+  {
+    "run": "fresh-rel",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 22,
+    "clock_offset_s": 13837,
+    "daemon_timeout_mentions": 242,
+    "epoll_mod_errors": 302,
+    "unexpected_request_failures": {},
+    "accepted_publication_retries": 18
+  },
+  {
+    "run": "fresh-san",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 17,
+    "clock_offset_s": 9337,
+    "daemon_timeout_mentions": 197,
+    "epoll_mod_errors": 372,
+    "unexpected_request_failures": {},
+    "accepted_publication_retries": 13
+  },
+  {
+    "run": "confirmed-rel",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 22,
+    "clock_offset_s": 13837,
+    "daemon_timeout_mentions": 235,
+    "epoll_mod_errors": 313,
+    "unexpected_request_failures": {
+      "/api/dispatch-changes net::ERR_EMPTY_RESPONSE": 1,
+      "/api/waves/17 net::ERR_EMPTY_RESPONSE": 1
+    },
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 19,
+    "historical_tab": {
+      "from": 271,
+      "to": 624
+    },
+    "simulator_error": "BrokenPipeError"
+  },
+  {
+    "run": "confirmed-san",
+    "passed": false,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 15,
+    "clock_offset_s": 7537,
+    "daemon_timeout_mentions": 180,
+    "epoll_mod_errors": 359,
+    "unexpected_request_failures": {
+      "/api/waves/17 net::ERR_EMPTY_RESPONSE": 1
+    },
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 12,
+    "historical_tab": {
+      "from": 261,
+      "to": 507
+    }
+  },
+  {
+    "run": "monotonic-rel",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 25,
+    "clock_offset_s": 16537,
+    "daemon_timeout_mentions": 177,
+    "epoll_mod_errors": 325,
+    "unexpected_request_failures": {},
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 22,
+    "historical_tab": {
+      "from": 268,
+      "to": 677
+    }
+  },
+  {
+    "run": "monotonic-san",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 23,
+    "clock_offset_s": 14737,
+    "daemon_timeout_mentions": 170,
+    "epoll_mod_errors": 352,
+    "unexpected_request_failures": {},
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 20,
+    "historical_tab": {
+      "from": 260,
+      "to": 642
+    }
+  },
+  {
+    "run": "boundary-rel",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 25,
+    "clock_offset_s": 16537,
+    "daemon_timeout_mentions": 179,
+    "epoll_mod_errors": 381,
+    "unexpected_request_failures": {},
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 21,
+    "historical_tab": {
+      "from": 268,
+      "to": 676
+    }
+  },
+  {
+    "run": "boundary-san",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 23,
+    "clock_offset_s": 14737,
+    "daemon_timeout_mentions": 170,
+    "epoll_mod_errors": 355,
+    "unexpected_request_failures": {},
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 20,
+    "historical_tab": {
+      "from": 255,
+      "to": 632
+    }
+  },
+  {
+    "run": "suite-rel",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 26,
+    "clock_offset_s": 17437,
+    "daemon_timeout_mentions": 182,
+    "epoll_mod_errors": 333,
+    "unexpected_request_failures": {},
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 22,
+    "historical_tab": {
+      "from": 269,
+      "to": 681
+    }
+  },
+  {
+    "run": "suite-san",
+    "passed": true,
+    "daemon_running": true,
+    "simulator_alive": true,
+    "clock_changes": 25,
+    "clock_offset_s": 16537,
+    "daemon_timeout_mentions": 176,
+    "epoll_mod_errors": 355,
+    "unexpected_request_failures": {},
+    "streams": 18,
+    "subscribers": 18,
+    "accepted_publication_retries": 21,
+    "historical_tab": {
+      "from": 256,
+      "to": 653
+    }
+  }
+]

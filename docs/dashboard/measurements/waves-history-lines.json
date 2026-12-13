@@ -1,0 +1,150 @@
+{
+  "baseline": 9382,
+  "final": 9013,
+  "groups": {
+    "schema and causes": 286,
+    "settling and pieces": 419,
+    "snapshot and compression": 434,
+    "pages": 1207,
+    "removed mechanisms": -2715
+  },
+  "files": [
+    {
+      "file": "adapters/mariadb/MariaDBStateStore.cpp",
+      "added": 76,
+      "removed": 2,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "adapters/mariadb/MariaDBStateStore.h",
+      "added": 1,
+      "removed": 0,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "adapters/mariadb/Schema.sql",
+      "added": 30,
+      "removed": 28,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "app/ApiRouter.cpp",
+      "added": 15,
+      "removed": 14,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/App.cpp",
+      "added": 18,
+      "removed": 19,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/Dashboard.cpp",
+      "added": 147,
+      "removed": 63,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "app/Dashboard.h",
+      "added": 4,
+      "removed": 2,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "app/Http.h",
+      "added": 89,
+      "removed": 2,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/WebhookRouter.cpp",
+      "added": 11,
+      "removed": 11,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/dashboard/app.js",
+      "added": 611,
+      "removed": 395,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/index.html",
+      "added": 13,
+      "removed": 31,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/rows.js",
+      "added": 63,
+      "removed": 170,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/style.css",
+      "added": 372,
+      "removed": 175,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/timeline.js",
+      "added": 148,
+      "removed": 1514,
+      "feature": "pages"
+    },
+    {
+      "file": "core/Model.cpp",
+      "added": 65,
+      "removed": 4,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "core/Model.h",
+      "added": 10,
+      "removed": 3,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "core/Scheduler.cpp",
+      "added": 104,
+      "removed": 42,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "core/Scheduler.h",
+      "added": 20,
+      "removed": 5,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "core/Timeline.cpp",
+      "added": 0,
+      "removed": 168,
+      "feature": "removed mechanisms"
+    },
+    {
+      "file": "core/Waves.cpp",
+      "added": 248,
+      "removed": 0,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "persistence/StateSql.cpp",
+      "added": 296,
+      "removed": 66,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "persistence/StateSql.h",
+      "added": 5,
+      "removed": 1,
+      "feature": "snapshot and compression"
+    }
+  ],
+  "test_lines": {
+    "added": 1032,
+    "removed": 879,
+    "net": 153
+  }
+}

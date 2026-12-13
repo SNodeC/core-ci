@@ -1,0 +1,38 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-history-installed
+    Start 11: Y_WavesBrowser
+1/1 Test #11: Y_WavesBrowser ...................***Failed   22.01 sec
+file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:446
+    assert(report.boundaries.minuteAndNextSecond);
+                             ^
+
+TypeError: Cannot read properties of undefined (reading 'minuteAndNextSecond')
+    at operatorChecks (file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:446:30)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///home/voc/projects/snodec/core-ci/tests/dashboard/browser.mjs:589:59
+
+Node.js v24.24.0
+[408679:408746:1213/002109.318163:ERROR:content/browser/devtools/devtools_pipe_handler.cc:187] Connection terminated while reading from pipe
+[408679:408747:1213/002109.319164:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+[408679:408747:1213/002109.319193:ERROR:content/browser/devtools/devtools_pipe_handler.cc:272] Could not write into pipe
+Traceback (most recent call last):
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 147, in <module>
+    check(sys.argv[1], target)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/voc/projects/snodec/core-ci/tests/waves_browser.py", line 141, in check
+    assert process.wait(timeout=10) == 0
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+browser        =  22.01 sec*proc (1 test)
+integration    =  22.01 sec*proc (1 test)
+mariadb        =  22.01 sec*proc (1 test)
+
+Total Test time (real) =  22.01 sec
+
+The following tests FAILED:
+	 11 - Y_WavesBrowser (Failed)                           browser integration mariadb
+Errors while running CTest

@@ -1,0 +1,44 @@
+{
+  "compiler": "c++ (Debian 16.2.0-8) 16.2.0",
+  "browser": "Google Chrome 159.0.8154.58",
+  "builds": {
+    "rel": {
+      "path": "/home/voc/projects/snodec/build/codex/core-ci/waves-history-installed",
+      "settings": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+        "CMAKE_CXX_FLAGS": "",
+        "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+        "snodec_DIR": "/usr/local/lib/cmake/snodec",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_HOME_DIRECTORY": "/home/voc/projects/snodec/core-ci"
+      },
+      "binary_sha256": "60cf3ca7f6320b541e92a4f05bb94ba18eb04edd6b7489c73a30e00a81f4e39a"
+    },
+    "san": {
+      "path": "/home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized",
+      "settings": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "snodec-auth_DIR": "/home/voc/projects/snodec/build/codex/snode.c-idp/snodec-5.0/prefix/lib/cmake/snodec-auth",
+        "snodec_DIR": "/usr/local/lib/cmake/snodec",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_HOME_DIRECTORY": "/home/voc/projects/snodec/core-ci"
+      },
+      "binary_sha256": "371ee0a7d60c75b2aac4a1a8248899484ae1e7d90dcecdd482e9ad315da1a1b0"
+    }
+  },
+  "assets": {
+    "app/dashboard/Geist-OFL.txt": "fb64c1011862d97fe49c633ad9180ffd80a61aab6ff220a2935704e8a0c3a7c4",
+    "app/dashboard/app.js": "f7c25f6619584ce08e51fb0c3d03136b25abd29cace1e13035f26e6c00e8638d",
+    "app/dashboard/geist-latin.woff2": "e9a2eb9def9d16a5606ba6770dbecea55746cb01d53f480bee4fb4dfac25ff7f",
+    "app/dashboard/index.html": "1f66803ae4b851df7811aa0ad25ee45964e37539b3c33b29190cb496f9fc2187",
+    "app/dashboard/rows.js": "c19f31f9cbe9984dc4d6e7023dc3a5d0593682c44caee063c252d531aac1fae6",
+    "app/dashboard/style.css": "50afd0c63788af424a09b51fbf1952a4978066223923a99a9feeff561299d53d",
+    "app/dashboard/timeline.js": "fb44957693573178842401ce2c203e76d4d0348b4c49bd3c1da9dd3ac65e6c0b"
+  },
+  "full_suites_started_at": "1e7f961049b74dd5175ef983dd65e355ce10fcee",
+  "final_assets": "f7e6912f908ed98b11bad3ccf93947bd9e90274e",
+  "final_browser_checks": "16a03cd17e8ffc75b47261be5047522a693b4a56"
+}

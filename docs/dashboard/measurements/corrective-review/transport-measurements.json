@@ -1,0 +1,38 @@
+{
+  "snapshot_sse": {
+    "raw_bytes": 2364404,
+    "gzip_bytes": 368206
+  },
+  "settled_piece": {
+    "wave": 1,
+    "raw_bytes": 3665665,
+    "gzip_bytes": 524338
+  },
+  "problems": [
+    {
+      "stage": "blocked",
+      "attention": false,
+      "acknowledged": false,
+      "superseded": true,
+      "count": 1
+    },
+    {
+      "stage": "failed",
+      "attention": false,
+      "acknowledged": false,
+      "superseded": true,
+      "count": 29
+    },
+    {
+      "stage": "failed",
+      "attention": false,
+      "acknowledged": true,
+      "superseded": true,
+      "count": 49
+    }
+  ],
+  "largest_treated_running_sse": {
+    "raw_bytes": 5751405,
+    "gzip_bytes": 844192
+  }
+}

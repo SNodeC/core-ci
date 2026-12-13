@@ -1,0 +1,97 @@
+Test project /home/voc/projects/snodec/build/codex/core-ci/waves-ui-parity-sanitized
+      Start  1: SchedulerTests
+      Start  2: Package_Upgrade
+      Start  3: Y_SchemaRows
+ 1/43 Test  #2: Package_Upgrade ..................   Passed    0.00 sec
+      Start  4: A_WebhookHmac
+ 2/43 Test  #3: Y_SchemaRows .....................   Passed    0.03 sec
+      Start  5: A_CallbackHmac
+ 3/43 Test  #4: A_WebhookHmac ....................   Passed    0.05 sec
+      Start  6: A_TagPages
+ 4/43 Test  #5: A_CallbackHmac ...................   Passed    0.03 sec
+      Start  7: A_AppToken
+ 5/43 Test  #6: A_TagPages .......................   Passed    0.03 sec
+      Start  8: A_SlimSource
+ 6/43 Test  #7: A_AppToken .......................   Passed    0.13 sec
+      Start  9: Y_RevisionFloors
+ 7/43 Test  #8: A_SlimSource .....................   Passed    0.24 sec
+      Start 10: Y_WavesHistory
+ 8/43 Test  #9: Y_RevisionFloors .................   Passed    3.05 sec
+      Start 11: Y_WavesBrowser
+ 9/43 Test  #1: SchedulerTests ...................   Passed    8.44 sec
+      Start 12: Y_Http
+10/43 Test #10: Y_WavesHistory ...................   Passed   27.78 sec
+      Start 13: Y_Http_Dashboard
+11/43 Test #12: Y_Http ...........................   Passed   30.93 sec
+      Start 14: Y_Http_Auth
+12/43 Test #13: Y_Http_Dashboard .................   Passed   12.31 sec
+      Start 15: Y_ListenerRecovery
+13/43 Test #14: Y_Http_Auth ......................   Passed    7.71 sec
+      Start 16: Y_ClaimDeadline
+14/43 Test #15: Y_ListenerRecovery ...............   Passed   18.10 sec
+      Start 17: Y_DispatchTitles
+15/43 Test #16: Y_ClaimDeadline ..................   Passed   22.16 sec
+      Start 18: Y_DashboardGuidance
+16/43 Test #17: Y_DispatchTitles .................   Passed   16.47 sec
+      Start 19: Y_Http_StreamResume
+17/43 Test #19: Y_Http_StreamResume ..............   Passed   11.10 sec
+      Start 20: Y_Http_StreamRows
+18/43 Test #11: Y_WavesBrowser ...................   Passed   89.30 sec
+      Start 21: Y_Http_SseCoalescing
+19/43 Test #20: Y_Http_StreamRows ................   Passed    7.24 sec
+      Start 22: Y_Http_SseUnchangedRun
+20/43 Test #18: Y_DashboardGuidance ..............   Passed   25.64 sec
+      Start 23: Y_Http_SseExpiry
+21/43 Test #22: Y_Http_SseUnchangedRun ...........   Passed    7.64 sec
+      Start 24: Y_Http_SseRevocation
+22/43 Test #23: Y_Http_SseExpiry .................   Passed    6.72 sec
+      Start 25: Y_Http_SseKeepalive
+23/43 Test #21: Y_Http_SseCoalescing .............   Passed   10.83 sec
+      Start 26: Y_Http_Recovery
+24/43 Test #24: Y_Http_SseRevocation .............   Passed    7.46 sec
+      Start 27: Y_Http_Dispatch_4xx
+25/43 Test #25: Y_Http_SseKeepalive ..............   Passed   12.18 sec
+      Start 28: Y_Http_Dispatch_5xx
+26/43 Test #28: Y_Http_Dispatch_5xx ..............   Passed    8.39 sec
+      Start 29: Y_Http_Dispatch_Connection
+27/43 Test #26: Y_Http_Recovery ..................   Passed   23.86 sec
+      Start 30: Y_Http_Claimed_Cancel
+28/43 Test #27: Y_Http_Dispatch_4xx ..............   Passed   20.18 sec
+      Start 31: Y_Http_Kill_Pending
+29/43 Test #29: Y_Http_Dispatch_Connection .......   Passed    9.46 sec
+      Start 32: Y_Http_Kill_Sent
+30/43 Test #31: Y_Http_Kill_Pending ..............   Passed    8.91 sec
+      Start 33: Y_Http_Kill_Claimed
+31/43 Test #32: Y_Http_Kill_Sent .................   Passed   13.79 sec
+      Start 34: Y_Http_Pagination
+32/43 Test #33: Y_Http_Kill_Claimed ..............   Passed    8.85 sec
+      Start 35: Y_Http_Rerun
+33/43 Test #30: Y_Http_Claimed_Cancel ............   Passed   20.16 sec
+      Start 36: Y_Http_CatalogWaves
+34/43 Test #34: Y_Http_Pagination ................   Passed    9.36 sec
+      Start 37: Y_Http_WaveUpgrade
+35/43 Test #36: Y_Http_CatalogWaves ..............   Passed    8.00 sec
+      Start 38: Y_Http_Report_Size
+36/43 Test #38: Y_Http_Report_Size ...............   Passed    7.28 sec
+      Start 39: Y_Http_Apply_Recovery
+37/43 Test #37: Y_Http_WaveUpgrade ...............   Passed   15.97 sec
+      Start 40: Y_Http_Atomic_Publication
+38/43 Test #39: Y_Http_Apply_Recovery ............   Passed   15.34 sec
+      Start 41: Y_Http_Publish_Pending
+39/43 Test #35: Y_Http_Rerun .....................   Passed   35.74 sec
+      Start 42: Y_Http_Repository_Policy
+40/43 Test #40: Y_Http_Atomic_Publication ........   Passed   15.52 sec
+      Start 43: Y_Http_Restore
+41/43 Test #41: Y_Http_Publish_Pending ...........   Passed   12.84 sec
+42/43 Test #42: Y_Http_Repository_Policy .........   Passed   20.22 sec
+43/43 Test #43: Y_Http_Restore ...................   Passed   23.15 sec
+
+100% tests passed out of 43
+
+Label Time Summary:
+adapters       =   0.49 sec*proc (5 tests)
+browser        =  89.30 sec*proc (1 test)
+integration    = 593.61 sec*proc (35 tests)
+mariadb        = 593.61 sec*proc (35 tests)
+
+Total Test time (real) = 209.42 sec

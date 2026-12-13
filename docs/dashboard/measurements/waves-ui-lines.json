@@ -1,0 +1,206 @@
+{
+  "production_source": "dbc242b8e00d091ed24ac144f615a9747afaf7da",
+  "original_baseline": 9382,
+  "reviewed_relational_baseline": 9213,
+  "final": 9382,
+  "ui_net": 169,
+  "ceiling": 9382,
+  "generated_bindings": 786,
+  "whole_pr_added_by_feature_and_all_deletions": {
+    "schema and causes": 482,
+    "snapshot and compression": 454,
+    "settling and pieces": 398,
+    "pages": 1388,
+    "removed lines": -2722
+  },
+  "accounting_note": "All removed lines include replacements and formatting; only the mechanisms named in the review are claimed as deleted mechanisms. Source/DDL total uses the unchanged slim_source rule.",
+  "ui_files": [
+    {
+      "file": "app/dashboard/app.js",
+      "added": 284,
+      "removed": 175,
+      "net": 109
+    },
+    {
+      "file": "app/dashboard/index.html",
+      "added": 9,
+      "removed": 7,
+      "net": 2
+    },
+    {
+      "file": "app/dashboard/rows.js",
+      "added": 1,
+      "removed": 1,
+      "net": 0
+    },
+    {
+      "file": "app/dashboard/style.css",
+      "added": 189,
+      "removed": 131,
+      "net": 58
+    }
+  ],
+  "whole_pr_files": [
+    {
+      "file": "adapters/mariadb/MariaDBStateStore.cpp",
+      "added": 121,
+      "removed": 5,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "adapters/mariadb/MariaDBStateStore.h",
+      "added": 1,
+      "removed": 0,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "adapters/mariadb/Schema.sql",
+      "added": 63,
+      "removed": 27,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "adapters/mariadb/rows.py",
+      "added": 4,
+      "removed": 1,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "app/ApiRouter.cpp",
+      "added": 15,
+      "removed": 14,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/App.cpp",
+      "added": 18,
+      "removed": 19,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/Dashboard.cpp",
+      "added": 147,
+      "removed": 63,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "app/Dashboard.h",
+      "added": 4,
+      "removed": 2,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "app/Http.h",
+      "added": 89,
+      "removed": 2,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/WebhookRouter.cpp",
+      "added": 11,
+      "removed": 11,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "app/dashboard/app.js",
+      "added": 731,
+      "removed": 392,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/index.html",
+      "added": 16,
+      "removed": 32,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/rows.js",
+      "added": 63,
+      "removed": 170,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/style.css",
+      "added": 430,
+      "removed": 175,
+      "feature": "pages"
+    },
+    {
+      "file": "app/dashboard/timeline.js",
+      "added": 148,
+      "removed": 1514,
+      "feature": "pages"
+    },
+    {
+      "file": "core/Model.cpp",
+      "added": 104,
+      "removed": 5,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "core/Model.h",
+      "added": 66,
+      "removed": 4,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "core/Scheduler.cpp",
+      "added": 123,
+      "removed": 46,
+      "feature": "schema and causes"
+    },
+    {
+      "file": "core/Scheduler.h",
+      "added": 15,
+      "removed": 5,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "core/Timeline.cpp",
+      "added": 0,
+      "removed": 168,
+      "feature": "removed mechanisms"
+    },
+    {
+      "file": "core/Waves.cpp",
+      "added": 232,
+      "removed": 0,
+      "feature": "settling and pieces"
+    },
+    {
+      "file": "persistence/StateSql.cpp",
+      "added": 316,
+      "removed": 66,
+      "feature": "snapshot and compression"
+    },
+    {
+      "file": "persistence/StateSql.h",
+      "added": 5,
+      "removed": 1,
+      "feature": "snapshot and compression"
+    }
+  ],
+  "ui_tests": {
+    "added": 169,
+    "removed": 38,
+    "net": 131,
+    "files": [
+      {
+        "file": "tests/dashboard/browser.mjs",
+        "added": 113,
+        "removed": 36
+      },
+      {
+        "file": "tests/dashboard/reference.py",
+        "added": 42,
+        "removed": 0
+      },
+      {
+        "file": "tests/waves_browser.py",
+        "added": 14,
+        "removed": 2
+      }
+    ]
+  },
+  "test_revision": "d34faeff5ff6587a8d39c8ec933ad55c24f4ddcf"
+}
