@@ -75,8 +75,9 @@ if(CORECI_WITH_SNODEC)
     # initializes.
     target_compile_options(coreci-test-clock PRIVATE -fno-sanitize=all)
     find_package(
-        snodec REQUIRED COMPONENTS db-mariadb http-client net-in-stream-tls
-                                   http-server-express-tls-in
+        snodec 6.0.0 REQUIRED
+        COMPONENTS db-mariadb http-client net-in-stream-tls
+                   http-server-express-tls-in
     )
     find_package(snodec-auth REQUIRED)
     if(snodec-auth_VERSION VERSION_LESS 2.0 OR NOT snodec-auth_VERSION
