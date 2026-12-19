@@ -1,5 +1,12 @@
 #pragma once
-#include "core/Scheduler.h"
+#include "core/Model.h"
+
+#include <string>
+#include <vector>
+
+namespace coreci {
+    struct Waves;
+}
 
 namespace coreci::persistence {
     struct Table {

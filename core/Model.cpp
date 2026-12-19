@@ -1,6 +1,29 @@
-#include "Scheduler.h"
+#include "Model.h"
 
+#include "Rows.h"
+#include "Scheduler.h"
+#include "Version.h"
+
+#include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace coreci {
     Declaration::Declaration(const std::optional<Json>& data)

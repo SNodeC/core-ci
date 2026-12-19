@@ -1,9 +1,22 @@
 #include "Scheduler.h"
 
+#include "Model.h"
+#include "Rows.h"
 #include "Version.h"
 
+#include <algorithm>
+#include <cctype>
+#include <compare>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <openssl/sha.h>
 #include <ranges>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <tuple>
+#include <unordered_map>
 
 namespace coreci {
     std::string hex(const unsigned char* bytes, std::size_t length) {

@@ -1,6 +1,7 @@
 #include "Badge.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <string_view>
 
 namespace coreci {

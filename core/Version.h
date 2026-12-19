@@ -1,7 +1,8 @@
 #pragma once
-#include <compare>
+#include <compare> // IWYU pragma: keep  // std::strong_ordering
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace coreci {

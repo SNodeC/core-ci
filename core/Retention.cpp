@@ -1,4 +1,17 @@
+#include "Model.h"
+#include "Rows.h"
 #include "Scheduler.h"
+
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <ranges>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace coreci {
     namespace {
