@@ -1,3 +1,4 @@
+#include "core/Scheduler.h"
 #include "persistence/StateSql.h"
 
 #include <chrono>
@@ -166,6 +167,17 @@ int main(int argc, char** argv) {
     const Id id = 1;
     const auto now = s.get<Attempt>(id).poll_at;
     Scheduler scheduler({});
+
+    // Settling the synthetic attempts schedules their final pass. Open and scan it before measuring idle turns.
+    while (s.lastEligible > Changes(s).pass() || !s.rows<Pass>().rbegin()->second.scanned) {
+        Changes pass(s);
+        scheduler.turn(pass, now);
+        if (pass.delta<Pass>().empty() || persistence::statements(pass).size() != 1) {
+            throw std::runtime_error("expected only the synthetic final pass");
+        }
+        pass.apply(s);
+    }
+
     std::cout << "items=" << s.nodes.size() << " attempts=" << s.rows<Attempt>().size() << " outputs=" << s.rows<Output>().size()
               << " bindings=" << s.rows<Binding>().size() << "\n";
     auto scan = [&] {

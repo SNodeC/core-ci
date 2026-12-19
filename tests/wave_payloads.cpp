@@ -1,5 +1,7 @@
 #include "adapters/mariadb/MariaDBStateStore.h"
 #include "core/SNodeC.h"
+#include "core/Scheduler.h"
+#include "persistence/StateSql.h"
 
 #include <filesystem>
 #include <fstream>

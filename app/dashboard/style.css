@@ -133,8 +133,10 @@ summary { padding: 9px 12px; }
 .version-summary::before { content: ""; }
 .repository-summary .name,.distribution-summary .name,.who a { font-weight: 600; }
 .distribution-summary .name { grid-column: 2/4; }
+.distribution-summary label { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 400; cursor: pointer; justify-self: end; }
 .distribution-summary .size,.distribution-summary .refs { display: none; }
-@media (min-width: 761px) { .distribution-summary .results { grid-column: 6/-1; } }
+.distribution-summary:has(label) .results { margin-right: 144px; }
+@media (min-width: 761px) { .distribution-summary :is(.results,label) { grid-area: 1 / 6 / 2 / -1; } }
 .pipeline,.phase,.lb {
     display: flex;
     gap: 1px;
@@ -251,7 +253,7 @@ footer { justify-content: space-between; border-top: 1px solid var(--rule); padd
     .crumb:not(:only-child) { order: 3; flex-basis: 100%; }
     .coverage-row { --columns: 18px 1fr 64px 14% 10ch; grid-auto-rows: minmax(44px,auto); gap: 0 4px; font-size: clamp(11px,3.4vw,13px); }
     .coverage-row .refs { grid-column: 4/-1; grid-row: 2; }
-    .results { grid-column: 1/-1; grid-row: 2; }
+    .results,.distribution-summary label { grid-column: 1/-1; grid-row: 2; }
     .results:has(+.refs a) { grid-column-end: 4; }
     .cause-tree ul ul ul ul:not(:empty) { padding-left: 0; border: 0; }
     .failure { --columns: 1fr 44px; gap: 2px; }

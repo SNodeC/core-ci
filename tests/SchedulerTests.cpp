@@ -59,7 +59,7 @@ namespace {
                 return options;
             }()) {
             Changes initial(state);
-            initial.put(Control{controlName, 26, "fixture"});
+            initial.put(Control{controlName, 27, "fixture"});
             initial.recovered = true;
             initial.apply(state);
         }
@@ -383,8 +383,8 @@ namespace {
             Json results = Json::array();
             for (const auto& item : plan.at("items")) {
                 auto split = item.at("inventory").front();
-                split["path"] =
-                    "apt/fixture/pool/main/" + item.at("package").get<std::string>() + "/native/" + split.at("file").get<std::string>();
+                split["path"] = "apt/fixture/pool/main/" + item.at("package").get<Text>() + "/" + item.at("target").at("id").get<Text>() +
+                                "/" + split.at("file").get<Text>();
                 split.erase("file");
                 split["served_sha256"] = split.at("sha256");
                 if (item.at("package") == package) {
@@ -405,7 +405,275 @@ namespace {
                 complete(aid);
             }
         }
+
+        void drain() {
+            for (unsigned round = 0; round < 12 && !state.open.empty(); ++round) {
+                const auto open = state.open;
+                for (Id id : open) {
+                    if (state.rows<Attempt>().at(id).document->request) {
+                        build(id);
+                    } else {
+                        publish(id);
+                    }
+                }
+                now += options.batch + 1;
+                turn();
+            }
+        }
     };
+
+    void automaticRebuilds(bool reenableDuringConflict) {
+        Scenario s(8, 0);
+        s.add("sdk", {});
+        s.add("auth", {"sdk"});
+        s.add("app", {"sdk", "auth"});
+        s.add("client", {"sdk"});
+        s.add("peer", {"sdk"});
+        s.load();
+
+        const auto toggle = [&](const Text& consumer, bool enabled) {
+            const Json body{{"repo", "example/" + consumer}, {"provider", "example/sdk"}, {"enabled", enabled}};
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "automatic-rebuild", body, "owner");
+                      }).code,
+                     200);
+            s.turn();
+
+            Changes repeated(s.state);
+            CHECK_EQ(s.scheduler.action(repeated, "automatic-rebuild", body, "owner").code, 200);
+            CHECK(!repeated.changed());
+        };
+
+        const auto item = [&](const Text& name) -> const Node& {
+            return **std::ranges::find_if(s.state.nodes, [&](const auto& n) {
+                return n->package.name == name;
+            });
+        };
+
+        for (const auto* name : {"auth", "app", "client"}) {
+            toggle(name, false);
+        }
+        s.drain();
+        CHECK_EQ(s.state.rows<Output>().size(), 5U);
+
+        for (const auto* tag : {"v2.0.0", "v3.0.0"}) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, "example/sdk", tag, Text(40, 'b'));
+                      }).code,
+                     200);
+            s.turn();
+            s.drain();
+            for (const auto* name : {"auth", "app", "client"}) {
+                CHECK_EQ(item(name).item.state, ItemState::Published);
+                CHECK_EQ(item(name).requests.size(), 1U);
+            }
+        }
+        CHECK_EQ(item("peer").requests.size(), 3U);
+
+        if (reenableDuringConflict) {
+            // The old auth still requires sdk v1. A later auth publication must not reopen the sdk wave.
+            toggle("app", true);
+            CHECK(s.state.open.empty());
+        }
+
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "rebuild", {{"item", "auth/1.0.0/native"}}, "owner");
+                  }).code,
+                 200);
+        s.turn();
+        s.drain();
+        CHECK_EQ(item("auth").requests.size(), 2U);
+        const auto sdk = item("auth").current->bound.front().output;
+        CHECK_EQ(sdk->request->node->version, *Version::parse("3.0.0"));
+
+        // The enabled auth publication triggers app even when the direct sdk trigger remains disabled.
+        CHECK_EQ(item("app").item.state, ItemState::Published);
+        CHECK(s.state.open.empty());
+        CHECK_EQ(item("app").requests.size(), 2U);
+        CHECK_EQ(item("app").current->bound.size(), 2U);
+        CHECK(std::ranges::find(item("app").current->bound, sdk, &Bound::output) != item("app").current->bound.end());
+        const auto& app = s.state.rows<Attempt>().at(*item("app").item.attempt_id);
+        CHECK_EQ(app.parents, (std::set<Id>{*item("auth").item.attempt_id}));
+
+        const auto waves = s.state.rows<WaveEvent>().size();
+        toggle("auth", true);
+        toggle("app", true);
+        CHECK_EQ(s.state.rows<WaveEvent>().size(), waves);
+        CHECK(s.state.open.empty());
+
+        auto& next = s.declarations["example/client"];
+        next["tree"] = Text(40, 'c');
+        next["depends_on"] = Json::array();
+        s.load();
+
+        toggle("client", true);
+        s.drain();
+        CHECK_EQ(s.state.rows<WaveEvent>().size(), waves + 1);
+        CHECK_EQ(item("client").requests.size(), 2U);
+        CHECK_EQ(item("client").current->bound.front().producer->version, *Version::parse("3.0.0"));
+
+        const auto& attempt = s.state.rows<Attempt>().at(*item("client").item.attempt_id);
+        CHECK(attempt.parents.empty());
+        const auto& event = s.state.get<WaveEvent>(attempt.event_id.value());
+        CHECK_EQ(event.kind, WaveKind::AutomaticRebuildEnabled);
+        CHECK_EQ(event.started_by, "owner");
+    }
+
+    void automaticRebuildTargets() {
+        Scenario s(4, 0);
+        s.add("sdk", {});
+        s.add("tools", {});
+        s.add("client", {"sdk", "tools"});
+        for (auto& declaration : s.declarations) {
+            declaration["targets"].push_back("other");
+        }
+        auto other = s.target;
+        other["id"] = "other";
+
+        const auto action = [&](const Text& operation, const Json& body) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, operation, body, "owner");
+                      }).code,
+                     200);
+            s.turn();
+        };
+
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.declarations(tx,
+                                                      {Text(40, 'a'), {{"native", s.target}, {"other", other}}, s.declarations, s.tags});
+                  }).code,
+                 200);
+        s.turn();
+        s.drain();
+
+        Json setting{{"repo", "example/client"}, {"provider", "example/sdk"}, {"enabled", false}};
+        action("automatic-rebuild", setting);
+        Json tools{{"repo", "example/client"}, {"provider", "example/tools"}, {"enabled", false}};
+        action("automatic-rebuild", tools);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/sdk", "v2.0.0", Text(40, 'd'));
+                  }).code,
+                 200);
+        s.turn();
+        s.drain();
+        CHECK_EQ(s.state.rows<Request>().size(), 8U);
+
+        const auto waves = s.state.rows<WaveEvent>().size();
+        // Rechecking unchanged tools cannot trigger a rebuild for the disabled sdk.
+        tools["enabled"] = true;
+        action("automatic-rebuild", tools);
+        CHECK_EQ(s.state.rows<WaveEvent>().size(), waves);
+        CHECK(s.state.open.empty());
+
+        // Rechecking sdk catches up both targets even with tools disabled.
+        tools["enabled"] = false;
+        action("automatic-rebuild", tools);
+        action("dispatch-paused", {{"paused", true}});
+        setting["enabled"] = true;
+        action("automatic-rebuild", setting);
+        CHECK_EQ(s.state.rows<WaveEvent>().size(), waves + 1);
+        setting["enabled"] = false;
+        action("automatic-rebuild", setting);
+        const Id event = s.state.rows<WaveEvent>().rbegin()->first;
+        CHECK_EQ(std::ranges::count_if(s.state.nodes,
+                                       [&](const auto& node) {
+                                           return node->item.disposition == Disposition::Queued && node->item.pending_event_id == event;
+                                       }),
+                 2);
+
+        action("dispatch-paused", {{"paused", false}});
+        s.drain();
+        CHECK_EQ(s.state.rows<Output>().size(), 10U);
+        CHECK_EQ(Waves(s.state).events.at(event).items.size(), 2U);
+    }
+
+    void directTriggerAcrossDiamond() {
+        Scenario s(8, 0);
+        s.add("sdk", {});
+        s.add("library", {"sdk"});
+        // The two consumers are scanned on opposite sides of library.
+        s.add("app", {"sdk", "library"});
+        s.add("tool", {"sdk", "library"});
+        s.load();
+        s.drain();
+
+        const auto action = [&](const Text& operation, const Json& body) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, operation, body, "owner");
+                      }).code,
+                     200);
+            s.turn();
+            s.drain();
+        };
+        for (const auto* consumer : {"example/app", "example/tool"}) {
+            action("automatic-rebuild", {{"repo", consumer}, {"provider", "example/library"}, {"enabled", false}});
+        }
+
+        action("rebuild", {{"item", "sdk/1.0.0/native"}});
+        for (const auto& node : s.state.nodes) {
+            CHECK_EQ(node->requests.size(), 2U);
+            if (node->dependencies.size() == 2) {
+                CHECK_EQ(node->current->bound.size(), 2U);
+                for (const auto* dep : node->dependencies) {
+                    CHECK(std::ranges::find(node->current->bound, dep->newest, &Bound::output) != node->current->bound.end());
+                    CHECK_EQ(s.state.rows<Attempt>().at(*node->item.attempt_id).parents.contains(*dep->item.attempt_id),
+                             dep->package.name == "sdk");
+                }
+            }
+        }
+
+        // Once the sdk wave has settled in conflict, neither a later library build nor starting the next sdk build can revive it.
+        action("automatic-rebuild", {{"repo", "example/library"}, {"provider", "example/sdk"}, {"enabled", false}});
+        action("rebuild", {{"item", "sdk/1.0.0/native"}});
+        action("rebuild", {{"item", "library/1.0.0/native"}});
+        action("rebuild", {{"item", "sdk/1.0.0/native"}});
+        for (const auto& node : s.state.nodes) {
+            if (node->dependencies.size() == 2) {
+                CHECK_EQ(node->requests.size(), 2U);
+            }
+        }
+        CHECK(s.state.rows<PendingParent>().empty());
+    }
+
+    void sharedRefresh(bool disableLeft) {
+        Scenario s(8, 0);
+        s.add("sdk", {});
+        s.add("left", {"sdk"});
+        s.add("right", {"sdk"});
+        s.add("client", {"left", "right"});
+        s.load();
+        s.drain();
+
+        if (disableLeft) {
+            const Json body{{"repo", "example/client"}, {"provider", "example/left"}, {"enabled", false}};
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "automatic-rebuild", body, "owner");
+                      }).code,
+                     200);
+            s.turn();
+        }
+
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/sdk", "v2.0.0", Text(40, 'b'));
+                  }).code,
+                 200);
+        s.turn();
+        s.drain();
+
+        const auto& client = **std::ranges::find_if(s.state.nodes, [](const auto& n) {
+            return n->package.name == "client";
+        });
+        CHECK_EQ(client.requests.size(), 2U);
+        std::set<Id> parents;
+        for (auto* dep : client.dependencies) {
+            CHECK(std::ranges::find(client.current->bound, dep->newest, &Bound::output) != client.current->bound.end());
+            if (!disableLeft || dep->package.name == "right") {
+                parents.insert(*dep->item.attempt_id);
+            }
+        }
+        CHECK_EQ(s.state.rows<Attempt>().at(*client.item.attempt_id).parents, parents);
+    }
+
     void completedBuildWithoutReport() {
         Scenario s(1, 0);
         s.add("pkg", {});
@@ -635,21 +903,7 @@ namespace {
         s.add("c", {"a"});
         s.add("d", {"b"});
         s.load();
-        auto drain = [&] {
-            for (unsigned round = 0; round < 12 && !s.state.open.empty(); ++round) {
-                const auto open = s.state.open;
-                for (Id id : open) {
-                    if (s.state.rows<Attempt>().at(id).document->request) {
-                        s.build(id);
-                    } else {
-                        s.publish(id);
-                    }
-                }
-                s.now += 11;
-                s.turn();
-            }
-        };
-        drain();
+        s.drain();
         CHECK_EQ(s.state.rows<Output>().size(), 4U);
         for (const Text name : {"a", "b"}) {
             CHECK_EQ(s.apply([&](Changes& tx) {
@@ -658,7 +912,7 @@ namespace {
                      200);
         }
         s.turn();
-        drain();
+        s.drain();
         const Waves waves(s.state);
         Id a{}, b{};
         for (const auto& [id, event] : s.state.rows<WaveEvent>()) {
@@ -1688,6 +1942,12 @@ int main() {
     unavailableMembership(true);
     unavailableMembership(false);
     refreshAvailableConsumer();
+    automaticRebuilds(false);
+    automaticRebuilds(true);
+    automaticRebuildTargets();
+    directTriggerAcrossDiamond();
+    sharedRefresh(false);
+    sharedRefresh(true);
     seededEnrollment();
     admissionCutoff();
     retirementClosure();

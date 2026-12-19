@@ -114,7 +114,7 @@ function anchored(work) {
 function waveLabel(wave) {
     let cause="unknown cause";
     if (wave) {
-        if (wave.kind==="retry") { cause="retry by "+(wave.started_by ?? missing); }
+        if (wave.kind==="retry" || wave.kind==="automatic rebuild enabled") { cause=wave.kind+" by "+(wave.started_by ?? missing); }
         else if (wave.kind==="admission") {
             const release=pageHistory.releases.find(r=>r.release_id===wave.release_id);
             cause="tag "+(release ? "v"+release.version+" · "+release.package : missing);
@@ -626,7 +626,8 @@ function nextStep(build,attempt) {
     return next===stateName(build.stage) || next===attempt?.reason || next===build.stage ? "" : next;
 }
 const targetLabel=b=>[b.distribution,b.platform,b.architecture].filter(Boolean).join(" · ");
-function targets(parent,builds,mode) {
+
+function targets(parent,builds,mode,consumer) {
     const repo=mode==="repository", links=mode==="links", operation=mode==="operation";
     if (repo) {
         const [highest,...rest]=Map.groupBy(builds.toSorted((a,b)=>sortName.compare(b.version,a.version)),b=>b.release);
@@ -636,10 +637,24 @@ function targets(parent,builds,mode) {
         versions(previous,previous.parentNode.open ? rest : []);
         parent=section(parent,"comparison","Compare versions by distribution");
     }
-    const by=operation ? b=>b.release || missing : links ? b=>b.package : b=>b.distribution;
-    syncRows(parent,[...Map.groupBy(builds,by)],([key])=>key,()=>element("details",[summaryRow("distribution"),element("div")],"distribution"),(box,[name,members])=>{
+    const by=operation ? b=>b.release || missing : consumer ? b=>b.repo : links ? b=>b.package : b=>b.distribution;
+    const grouped=Map.groupBy(builds,by);
+    const rows=consumer ? snapshot.dependencies.filter(([id])=>id===consumer.id).map(([,id])=>{
+        const {name}=rowStore.tables.repositories.get(id);
+        return [name,grouped.get(name) || [],JSON.stringify([consumer.id,id])];
+    }) : [...grouped];
+    syncRows(parent,rows,([name,,pair])=>pair || name,()=>element("details",[summaryRow("distribution"),element("div")],"distribution"),(box,[name,members,pair])=>{
         const fresh=!box.firstChild.textContent, body=box.lastChild, issues=members.filter(outstanding);
         const stats=summarize(box.firstChild,operation && members[0].release ? releaseLink(members[0]) : name,members);
+        if (pair) {
+            const label=box.querySelector("label") || box.firstChild.appendChild(element("label",[element("input")," Automatic rebuild"]));
+            label.title="Let changes from this provider trigger a rebuild. All builds still use every required dependency.";
+            const input=label.firstChild;
+            input.type="checkbox"; input.ariaLabel="Automatic rebuild on changes to "+name;
+            input.checked=!rowStore.tables.disabled_rebuilds.has(pair);
+            input.disabled=staleAt!=null || pending.has(pair);
+            input.onchange=()=>submit({key:"automatic-rebuild",text:input.ariaLabel,scopes:[pair],body:{repo:consumer.name,provider:name,enabled:input.checked}});
+        }
         box.hidden=mode==="release" && !stats.supported || repo && !stats.supported && !$("supported").parentNode.hidden && $("supported").checked;
         if (fresh && !repo && !links && issues.length) { box.open=true; }
         if (!box.open || box.hidden) { if (!links && body.childElementCount) { body.replaceChildren(); } }
@@ -657,6 +672,7 @@ function targets(parent,builds,mode) {
         }
     });
 }
+
 const publicationLink=(id,label="Publication")=>({text:label+" №"+id,href:url("publication",id)});
 function activity(slots,blocked) {
     const active=slots.filter(a=>a.claimed_at!=null && a.claimed_at<=Timeline.time()).length;
@@ -835,8 +851,9 @@ function render() {
                 const host=section($("relRows"),label,name);
                 const ids=new Set(rowStore.tables.edges.values().filter(e=>ownIds.has(e[from]) && !ownIds.has(e[to])).map(e=>e[to]));
                 const related=pageHistory.builds.filter(b=>ids.has(b.item_id) && !waveReleases.has(b.release));
-                host.parentNode.hidden=!related.length;
-                targets(host,related,"links");
+                const consumer=page==="repository" && label==="dependencies" && pageHistory.repositories.find(r=>r.name===parts[0]);
+                targets(host,related,"links",consumer);
+                host.parentNode.hidden=!host.childElementCount;
             }
             $("relations").hidden=!$("relRows").querySelector("section:not([hidden])");
             if (!pub) { writeText($("content-title"),({repository:"Versions × targets",release:"Supported targets",build:"Build result",wave:"Cause tree"})[page] || "Repositories · published / supported"); }

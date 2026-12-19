@@ -126,6 +126,16 @@ and [which window behaviors were verified](docs/dashboard/measurements/guide-win
    can trigger a refresh of the newest published consumer version on that
    target if its selected inputs change.
 
+On the consumer’s **Repository** page, open **Depends on**. Each direct
+provider has **Automatic rebuild** checked by default. Clear a box to stop
+that provider’s publications from triggering a rebuild directly. Another
+checked provider can still trigger a build that uses the latest compatible
+outputs from both. Explicit builds and work already admitted are unaffected.
+
+Recheck a box to pick up changes from that provider. Each affected target
+rebuilds once with current compatible inputs. Up-to-date targets need no work.
+**Used by** is read-only.
+
 ### Follow the cause
 
 A **Wave** follows one starting event. Each Build can start a branch, or
