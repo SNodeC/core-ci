@@ -1183,6 +1183,30 @@ try {
         await writeFile(join(screenshots,'browser-measurements.json'),JSON.stringify(report,null,2)+'\n');
     } else {
     routes=makeRoutes().map(([page,hash])=>[page,page==='wave' ? '#/wave/'+(liveWaveId || waveId) : hash]);
+    await route(controller,'#/repository/owner%2Fd');
+    const dependencyTab=await open('#/repository/owner%2Fd',390,true);
+    const toggles='#relRows .dependencies input[type=checkbox]';
+    const dependencies=`[...document.querySelectorAll("${toggles}")]`;
+    for (const tab of [controller,dependencyTab]) {
+        assert.deepEqual(await evaluate(tab,`${dependencies}.map(e=>[e.ariaLabel,e.checked,e.disabled])`),[
+            ['Automatic rebuild on changes to owner/b',true,false],['Automatic rebuild on changes to owner/c',true,false]]);
+        assert(await evaluate(tab,`${dependencies}.every(e=>e.parentNode.textContent.trim()==="Automatic rebuild" && e.parentNode.title.includes("every required dependency"))`));
+        assert(await evaluate(tab,'!document.querySelector("#relRows .dependents input") && document.documentElement.scrollWidth<=innerWidth'));
+    }
+    await click(controller,toggles);
+    for (const tab of [controller,dependencyTab]) {
+        await waitFor(tab,`${dependencies}.every((e,i)=>e.checked===Boolean(i) && !e.disabled)`);
+        assert(await evaluate(tab,'!document.querySelector("#relRows .dependencies details[open]")'));
+    }
+    await command('Page.reload',{},dependencyTab.sid);
+    await delay(120);
+    await waitFor(dependencyTab,`${dependencies}.length===2 && !${dependencies}[0].checked`);
+    await click(dependencyTab,toggles);
+    await waitFor(controller,`${dependencies}.every(e=>e.checked && !e.disabled)`);
+    await command("Target.closeTarget",{targetId:dependencyTab.targetId});
+    tabs.delete(dependencyTab.sid);
+    await route(controller,'#/release/d/1.0.0');
+    assert(await evaluate(controller,'!document.querySelector("#relRows input")'));
     await route(controller,'#/repository/owner%2Fa');
     await matrixClick(controller);
     await route(controller,'#/'); await click(controller,'.repository-summary');

@@ -505,8 +505,23 @@ Y5 Identity, revisions, retry.
  - Revision high-water mark per package×version×target in MariaDB; at cutover seeded to
    max(revision in the old production database backup) + 1 per key. Never lowered by
    restart or restore.
- - Refresh: a newly published producer output re-enrolls the newest published consumer
-   version per target only if its binding vector changes.
+ - Owner amendment (Y5, automatic rebuilds per direct dependency).
+   On the consumer's Depends on list show one Automatic rebuild checkbox per
+   direct provider, including direct requirements pinned by admitted releases.
+   Keep Used by read-only. The authenticated owner sets the desired value
+   idempotently. Persist one disabled consumer-provider pair in MariaDB across
+   versions and targets. Absence means enabled. Show committed state through
+   the existing snapshot and stream.
+   A publication may automatically re-enroll the newest published consumer
+   version per target only if an enabled direct provider triggers a change
+   in its binding vector. A disabled provider cannot trigger enrollment or
+   receive Wave attribution. Keep admitted work, pinned requirements, explicit
+   operations, selection and closure checks unchanged. An enabled trigger may
+   also select newer compatible inputs from a disabled provider.
+   Re-enabling runs the existing evaluation against current compatible outputs.
+   Refresh once per affected target if its selected inputs changed. Otherwise
+   do nothing. Attribute work caused by re-enabling to that operator action.
+   Never accumulate skipped publications or reopen settled Waves.
  - Operation ids (requests, publications, restores) carry an epoch chosen when the
    database is created, so they never collide with runs of an earlier database.
 
@@ -903,7 +918,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,398 (including the integrated guide and learning laboratories)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,491 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,

@@ -120,7 +120,7 @@
       </figure>
       <h3>Reconstruct a past decision</h3>
       <p>When core-ci prepares a build, it records exactly which outputs the build will use. On the selected <a data-to="g-build">Try</a>, open Frozen inputs and follow the producer Try. Compare output numbers and revisions. A newer release appearing later cannot change this record.</p>
-      <p>A newly published producer may trigger a <a data-to="g-causes">refresh</a> when the consumer would select different inputs.</p>
+      <p>Under <b>Depends on</b> on the consumer’s Repository page, each direct dependency has an <b>Automatic rebuild</b> checkbox. Clear it to stop this provider from triggering a <a data-to="g-causes">refresh</a> directly. Builds triggered by other providers still use all required dependencies. Recheck it to pick up compatible changes from this provider once per affected target.</p>
     </article>
     <article id="g-availability">
       <h2>Built, published, available</h2>
@@ -141,7 +141,7 @@
     </article>
     <article id="g-causes">
       <h2>How work spreads</h2>
-      <p>A Wave begins with a tag admission, catalog or registration change, publication repair, operator retry, rebuild or restore. It follows the attempts caused by that event across repositories. Each Build can start a branch called a subwave.</p>
+      <p>A Wave begins with a tag admission, catalog or registration change, publication repair, operator retry, rebuild or restore. Re-enabling automatic rebuilds starts a Wave when inputs have changed. Each Build can start a branch called a subwave.</p>
       <p>When a new library reaches the feed, core-ci checks whether a consumer would use a different <a data-to="g-binding">binding</a>. That change can trigger a refresh. Two unrelated builds can ship together and still belong to separate Waves.</p>
       <figure id="overlap-lab">
         <figcaption>Two Waves · how many runs?</figcaption>

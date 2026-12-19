@@ -87,6 +87,27 @@ namespace coreci {
         bool taken(const Item& i) {
             return i.disposition == Disposition::Queued || i.state == ItemState::Processing || i.state == ItemState::Built;
         }
+
+        std::set<Pair> directDependencies(const Changes& s) {
+            std::set<Pair> result;
+            const auto collect = [&](Id consumer, const Declaration& declaration) {
+                for (const auto& dep : declaration.requirements) {
+                    if (const auto* provider = s.find<Package>(s.lookup<Package>(dep.package))) {
+                        result.emplace(consumer, provider->repository_id);
+                    }
+                }
+            };
+
+            for (const auto& [id, repo] : s.base.rows<Repository>()) {
+                collect(id, Declaration(repo.declaration));
+            }
+            for (const auto& [id, release] : s.base.rows<Release>()) {
+                collect(s.get<Package>(release.package_id).repository_id, release.parsed);
+            }
+
+            return result;
+        }
+
         Id recordEvent(Changes& s, WaveEvent& event) {
             if (!event.id) {
                 event.id = s.next<WaveEvent>();
@@ -461,45 +482,30 @@ namespace coreci {
             }
             return {identity(s.base, n, env, s.base.plan.bound), std::move(inputs)};
         }
-        bool newestAvailable(const Changes& s, const Node& n) {
-            bool newest = false;
-            s.base.ranked(n, [&](const Node& owner, const Output& output) {
-                const bool found = available(s, output.id);
-                newest = found && &owner == &n;
-                return !found;
+
+        bool refreshable(const Changes& s, const Node& n) {
+            const bool changed = std::ranges::any_of(n.dependencies, [&](const Node* dep) {
+                const Pair pair{n.package.repository_id, dep->package.repository_id};
+                return s.delta<DisabledRebuild>().contains(pair) || s.delta<Pass>().contains(dep->item.eligible);
             });
+
+            bool newest = false;
+            if (n.item.state == ItemState::Published && n.current && (changed || !s.parents<PendingParent>(n.item.id).empty())) {
+                s.base.ranked(n, [&](const Node& owner, const Output& output) {
+                    const bool found = available(s, output.id);
+                    newest = found && &owner == &n;
+                    return !found;
+                });
+            }
+
             return newest;
         }
-        bool changedBindings(const Changes& s, const Node& n, Id cutoff) {
-            bool changed = false;
-            if (!n.dependencies.empty() && n.current) {
-                const auto& bound = n.current->bound;
-                if (bound.size() == 1 && n.dependencies.size() == 1) {
-                    changed = n.dependencies.front()->newest != bound.front().output;
-                } else {
-                    changed = std::ranges::any_of(n.dependencies, [&](const Node* dep) {
-                        auto old = std::ranges::find_if(bound, [&](Bound b) {
-                            return b.producer->package.id == dep->package.id;
-                        });
-                        return old != bound.end() && old->producer == dep
-                                   ? old->output != dep->newest
-                                   : dep->newest && dep->item.eligible <= cutoff &&
-                                         (old == bound.end() || dep->version > old->producer->version);
-                    });
-                    // An unavailable transitive input can invalidate the direct output that froze it.
-                    if (!changed) {
-                        changed = std::ranges::any_of(bound, [&](Bound b) {
-                            return b.producer->newest != b.output && !available(s, b.output->id);
-                        });
-                    }
-                }
-            }
-            return changed;
-        }
+
         Pair queueOrder(const Item& item) {
             return {item.release_id, item.id};
         }
-        void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh, Time now) {
+
+        void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh, Time now, WaveEvent* enabled = nullptr) {
             if (n.item.state == ItemState::Enrolled) {
                 for (const auto& requirement : n.declaration.requirements) {
                     s.selections[n.item.id][requirement.package] = {};
@@ -512,38 +518,43 @@ namespace coreci {
                 // Y5 proposes enrollment locally. Persist it only if Y4 can bind a different closure.
                 const Item proposal{.id = prior.id, .state = ItemState::Enrolled, .eligible = prior.eligible};
                 const auto pick = select(s, refresh ? proposal : prior, cutoff);
-                if (!refresh) {
-                    condition = pick;
-                }
-                if (refresh ||
-                    (prior.state == ItemState::Enrolled && !prior.pending_event_id && !s.parents<PendingParent>(prior.id).empty() &&
-                     (!prior.attempt_id || !s.parents<PendingParent>(prior.id).contains(*prior.attempt_id)))) {
-                    auto i = prior;
+                if (refresh) {
                     std::set<Id> origins;
-                    for (const auto& [package, selected] : s.selections[prior.id]) {
-                        if (selected.first) {
-                            const auto old = std::ranges::find_if(n.current->bound, [&](const Bound& b) {
-                                return b.producer->package.name == package;
-                            });
-                            if (old == n.current->bound.end() || old->producer->item.id != selected.first ||
-                                old->output->id != selected.second) {
-                                if (selected.second && pick.disposition == Disposition::Queued) {
-                                    origins.insert(s.get<Output>(selected.second).artifact_attempt_id);
-                                }
+                    const auto& bound = n.current->bound;
+                    for (const auto& [producer, output] : s.selections[prior.id] | std::views::values) {
+                        const auto* selected = s.find<Output>(output);
+                        if (selected && std::ranges::find(bound, selected, &Bound::output) == bound.end()) {
+                            const Id parent = selected->artifact_attempt_id;
+                            const auto& dep = *s.base.byId.at(producer);
+                            const Pair pair{n.package.repository_id, dep.package.repository_id};
+                            const bool published = dep.item.state == ItemState::Published && s.delta<Pass>().contains(dep.item.eligible);
+                            const bool trigger = published || s.find<PendingParent>({prior.id, parent});
+                            if (enabled ? s.delta<DisabledRebuild>().contains(pair) : trigger && !s.find<DisabledRebuild>(pair)) {
+                                origins.insert(parent);
                             }
                         }
                     }
-                    if (refresh && pick.disposition == Disposition::Queued && s.base.plan.bound != n.current->bound) {
-                        reset(s, i, prior.eligible);
+
+                    if (!origins.empty() && pick.disposition == Disposition::Queued) {
+                        auto i = prior;
+                        reset(s, i, enabled ? cutoff + 1 : prior.eligible);
                         i.disposition = Disposition::Queued;
+                        i.pending_event_id = enabled ? std::optional{recordEvent(s, *enabled)} : prior.pending_event_id;
+                        s.put(i);
                     }
-                    s.parents<PendingParent>(i.id, origins);
-                    s.put(i);
-                } else if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
-                    auto i = prior;
-                    i.disposition = pick.disposition;
-                    i.reason = pick.reason();
-                    s.put(i);
+                    if (!enabled) {
+                        // A conflicting provider may itself be queued later in this pass.
+                        const bool pending = !s.delta<Pass>().empty() || pick.cause == Cause::Waiting;
+                        s.parents<PendingParent>(prior.id, pending || pick.disposition == Disposition::Queued ? origins : std::set<Id>{});
+                    }
+                } else {
+                    condition = pick;
+                    if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
+                        auto i = prior;
+                        i.disposition = pick.disposition;
+                        i.reason = pick.reason();
+                        s.put(i);
+                    }
                 }
             }
             if (const auto& current = s.item(n); current.disposition == Disposition::Unsupported && current.pending_event_id) {
@@ -558,6 +569,7 @@ namespace coreci {
             }
             s.wait(n, condition.cause == Cause::Waiting, condition.blocker);
         }
+
         Text operation(const Changes& s, const Text& prefix) {
             return prefix + "." + s.get<Control>(controlName).epoch + "." + std::to_string(s.next<Document>());
         }
@@ -917,13 +929,12 @@ namespace coreci {
                     ready.clear();
                     built.clear();
                     bool processing = false;
+                    const bool triggers = !s.base.rows<PendingParent>().empty() || !s.delta<Pass>().empty();
                     for (const auto& n : s.base.nodes) {
                         const bool published = n->item.state == ItemState::Published;
-                        const bool refresh = published && changedBindings(s, *n, cutoff) && newestAvailable(s, *n);
-                        if (published && !refresh && !s.parents<PendingParent>(n->item.id).empty()) {
-                            auto i = n->item;
-                            s.parents<PendingParent>(i.id, {});
-                            s.put(i);
+                        const bool refresh = triggers && refreshable(s, *n);
+                        if (triggers && published && !refresh) {
+                            s.parents<PendingParent>(n->item.id, {});
                         }
                         if (!published || refresh || n->waiting) {
                             evaluate(s, *n, cutoff, refresh, now);
@@ -1420,6 +1431,22 @@ namespace coreci {
             (body.at("paused") == s.paused() || !login.empty())) {
             pause(body.at("paused"), login);
             r = {};
+        } else if (name == "automatic-rebuild" && !login.empty() && body.at("enabled").is_boolean()) {
+            const Pair pair{s.lookup<Repository>(str(body, "repo")), s.lookup<Repository>(str(body, "provider"))};
+            if (directDependencies(s).contains(pair)) {
+                if (!body.at("enabled").get<bool>()) {
+                    s.put(DisabledRebuild{pair.first, pair.second});
+                } else if (s.find<DisabledRebuild>(pair)) {
+                    s.erase<DisabledRebuild>(pair);
+                    WaveEvent event{.at = std::time(nullptr), .kind = WaveKind::AutomaticRebuildEnabled, .started_by = login};
+                    for (const auto* n : s.base.rows<Repository>().at(pair.first).nodes) {
+                        if (refreshable(s, *n)) {
+                            evaluate(s, *n, s.pass(), true, *event.at, &event);
+                        }
+                    }
+                }
+                r = {};
+            }
         } else if (name == "restore") {
             const auto& target = str(body, "target");
             const auto point = std::ranges::find(s.base.retained, target, &Point::name);
@@ -1686,6 +1713,9 @@ namespace coreci {
                     return true;
                 });
             }
+        }
+        if (!changes || !changes->delta<Repository>().empty() || !changes->delta<Release>().empty()) {
+            delta["dependencies"] = previous["dependencies"] = directDependencies(committed);
         }
         for (Id id : candidates) {
             const Text key = std::to_string(id);

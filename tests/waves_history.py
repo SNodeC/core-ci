@@ -179,6 +179,49 @@ def check(build):
             assert decoded(fx.request('/api/v1/status.json', browser=False, headers={'Accept-Encoding': encoding}))['discovery_ready']
         print(f'Wave across two repositories, subwaves, retry and overlap; {matching} settled-piece rows match MariaDB; REST and flushed SSE gzip/deflate verified')
 
+        # Reconstruct schema 26 in this disposable database, keeping the populated history.
+        epoch = sql('SELECT epoch FROM control')
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        sql("DROP TABLE disabled_rebuilds; ALTER TABLE wave_events MODIFY kind "
+            "ENUM('admission','catalog or registration change','publication repair','retry','restore') NOT NULL; "
+            "UPDATE control SET version=26")
+        fx.restart()
+        assert eventually(lambda: fx.status()['discovery_ready'])
+        assert sql('SELECT epoch FROM control WHERE version=27') == epoch
+        assert fx.request('/').status == 200
+        action = '/api/automatic-rebuild'
+        pair = dict(repo='owner/b', provider='owner/a', enabled=False)
+        assert fx.post(action, dict(pair, enabled='false'))[0] == 400
+        assert fx.post(action, dict(pair, repo='owner/a', provider='owner/b'))[0] == 400
+        assert not snapshot(fx)['rows'].get('disabled_rebuilds')
+        for _ in range(2):
+            assert fx.post(action, pair)[0] == 200
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()['discovery_ready'])
+        assert fx.request('/').status == 200
+        restored = snapshot(fx)
+        assert restored['rows']['disabled_rebuilds'] == [[restored['dependencies'][0], {}]]
+        count = int(sql('SELECT COUNT(*) FROM outputs'))
+        assert fx.webhook('owner/a', 'v5.0.0') == 200
+        drain(count + 1)
+        assert int(sql('SELECT COUNT(*) FROM outputs')) == count + 1
+        settled = snapshot(fx)['waves']
+        for _ in range(2):
+            assert fx.post(action, dict(pair, enabled=True))[0] == 200
+        run, build = fx.dispatches.get(timeout=12)
+        request = fx.plan(build)
+        assert request['package'] == 'b' and request['closure'][0]['version'] == '5.0.0'
+        finish(run, build)
+        drain(count + 2)
+        refreshed = snapshot(fx)
+        assert not refreshed['rows'].get('disabled_rebuilds')
+        assert settled.items() <= refreshed['waves'].items()
+        event, = refreshed['waves'].keys() - settled.keys()
+        assert refreshed['waves'][event]['kind'] == 'automatic rebuild enabled'
+        assert refreshed['waves'][event]['started_by'] == 'owner'
+        assert int(sql('SELECT COUNT(*) FROM outputs')) == count + 2
+
 
 if __name__ == '__main__':
     check(sys.argv[1])

@@ -61,6 +61,7 @@ namespace coreci {
     using Relations = std::tuple<T<Control>,
                                  T<DispatchChange>,
                                  T<Repository>,
+                                 T<DisabledRebuild>,
                                  T<Package>,
                                  T<Target>,
                                  T<Release>,

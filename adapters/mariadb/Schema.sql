@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS documents (
 
 CREATE TABLE IF NOT EXISTS wave_events (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, at BIGINT,
-    kind ENUM('admission','catalog or registration change','publication repair','retry','restore') NOT NULL,
+    kind ENUM('admission','catalog or registration change','publication repair','retry','restore','automatic rebuild enabled') NOT NULL,
     catalog_commit CHAR(40), release_id BIGINT UNSIGNED REFERENCES releases(id),
     publication_document_id BIGINT UNSIGNED REFERENCES documents(id),
     started_by VARCHAR(255), repeated_attempt_id BIGINT UNSIGNED UNIQUE,
@@ -290,3 +290,9 @@ CREATE TABLE IF NOT EXISTS prerequisite_selection_parents (
 ) ENGINE=InnoDB;
 
 ALTER TABLE wave_events ADD FOREIGN KEY IF NOT EXISTS fk_wave_repeated_attempt (repeated_attempt_id) REFERENCES attempts(id);
+
+CREATE TABLE IF NOT EXISTS disabled_rebuilds (
+    consumer_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
+    provider_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
+    PRIMARY KEY (consumer_id,provider_id)
+) ENGINE=InnoDB;

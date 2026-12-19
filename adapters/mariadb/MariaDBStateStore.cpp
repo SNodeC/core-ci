@@ -78,7 +78,8 @@ namespace coreci::mariadb {
                                                          {PendingParent::table, 26},
                                                          {PassEvent::table, 26},
                                                          {StateParent::table, 26},
-                                                         {SelectionParent::table, 26}};
+                                                         {SelectionParent::table, 26},
+                                                         {DisabledRebuild::table, 27}};
         std::size_t known = 0;
         bool valid = true;
         for (const auto& table : persistence::tables()) {
@@ -102,7 +103,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',26)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',27)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -247,12 +248,18 @@ namespace coreci::mariadb {
                     upgradeWaves(0, advance);
                 },
                 schema.find("ALTER TABLE wave_events"));
-        } else if (version == "26" && present.size() == persistence::tables().size()) {
+        } else if (version == "26" && hasTables(26)) {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS disabled_rebuilds"), [this, advance] {
+                execute("ALTER TABLE wave_events MODIFY kind ENUM('admission','catalog or registration change','publication repair',"
+                        "'retry','restore','automatic rebuild enabled') NOT NULL",
+                        advance);
+            });
+        } else if (version == "27" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 26 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 27 scheduler control row"});
         }
     }
 

@@ -10,6 +10,7 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
 ROWS = {
+    "disabled_rebuilds": "DisabledRebuild",
     "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
     "attempt_parents": "AttemptParent", "item_pending_parents": "PendingParent", "pass_events": "PassEvent",
     "item_state_change_parents": "StateParent", "prerequisite_selection_parents": "SelectionParent",
