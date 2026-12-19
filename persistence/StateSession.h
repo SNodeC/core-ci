@@ -1,7 +1,11 @@
 #pragma once
 #include "adapters/mariadb/MariaDBStateStore.h"
+#include "core/Model.h"
+#include "core/Scheduler.h"
 
+#include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 
 namespace coreci::persistence {

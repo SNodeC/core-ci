@@ -11,6 +11,11 @@ option(CORECI_WITH_SNODEC "Build SNode.C adapters" OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_INCLUDE_WHAT_YOU_USE)
+    list(APPEND CMAKE_CXX_INCLUDE_WHAT_YOU_USE -Xiwyu
+         "--mapping_file=${CMAKE_CURRENT_SOURCE_DIR}/cmake/iwyu.imp"
+    )
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED)

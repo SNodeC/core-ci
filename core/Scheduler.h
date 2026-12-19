@@ -1,8 +1,16 @@
 #pragma once
 #include "Model.h"
+#include "Rows.h"
 
 #include <ctime>
 #include <limits>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace coreci {
     struct Options {

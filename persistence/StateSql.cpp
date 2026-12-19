@@ -1,6 +1,23 @@
 #include "StateSql.h"
 
+#include "Rows.h"
+#include "core/Scheduler.h"
+
+#include <algorithm>
 #include <charconv>
+#include <cstdint>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 
 namespace coreci::persistence {
     namespace {

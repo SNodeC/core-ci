@@ -1,12 +1,25 @@
 #include "Check.h"
+#include "Rows.h"
+#include "core/Model.h"
 #include "core/Scheduler.h"
 #include "core/Version.h"
 #include "persistence/StateSql.h"
 
 #include <algorithm>
+#include <compare>
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
 #include <ranges>
 #include <set>
-#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 using namespace coreci;
 

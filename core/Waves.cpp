@@ -1,4 +1,16 @@
+#include "Model.h"
+#include "Rows.h"
 #include "Scheduler.h"
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace coreci {
     Json namedTimings(const State& state, Id attempt) {
