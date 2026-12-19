@@ -31,7 +31,7 @@ class DashboardRows {
         const changes=Map.groupBy(t.item_state_changes.values().map(c=>({...c,acknowledgement:t.state_acknowledgements.get(c.id)})),c=>c.item_id);
         for (const i of t.items.values()) {
             const r=releases.get(i.release_id), target=t.targets.get(i.target_id), env=target.environment || {};
-            builds.set(i.id,{...i,item_id:i.id,id:r.id+"/"+target.name,release:r.id,repo:r.repository,package:r.package,version:r.version,
+            builds.set(i.id,{...i,item_id:i.id,id:r.id+"/"+target.name,release:r.id,repo:r.repository,package:r.package,version:r.version,check_number:r.check_number,
                 target:target.name,platform:env.release,distribution:env.distribution_label || env.distribution || target.name,architecture:env.arch || target.name,
                 revision:i.selected_revision,stage:i.disposition || i.state,changes:changes.get(i.id) || [],tries:tries.get(i.id) || [],
                 actions:model.actions?.[i.id] || [],attention:false,...model.failures?.[i.id]});

@@ -1392,13 +1392,25 @@ try {
     assert.deepEqual(report.liveNetworkFailures,[]);
     console.log("SIM_CHECK_TAG");
     await route(controller,'#/');
-    await waitFor(controller,'pageHistory.builds.filter(b=>b.release==="a/2.0.0+check.1").length===40');
+    const checkTag="check/v2.0.0 · Check №1", checkPath="#/release/a/check/v2.0.0/1";
+    await waitFor(controller,'pageHistory.builds.filter(b=>b.package==="a" && b.version==="2.0.0" && b.check_number===1).length===40');
     await reveal(controller,'.repository');
-    await waitFor(controller,`document.querySelector('#content a[href*="%2Bcheck.1"]')`);
-    await click(controller,'#content a[href*="%2Bcheck.1"]');
-    await waitFor(controller,'route.page==="release" && !loading && $("hlText").textContent.includes("2.0.0+check.1")');
+    const checkLink='#content a[href="'+checkPath+'"]';
+    await waitFor(controller,`document.querySelector('${checkLink}')?.textContent===${JSON.stringify(checkTag)}`);
+    assert.equal(await evaluate(controller,`document.querySelector('${checkLink}').closest(".repository").querySelector("summary .size").textContent`),"2 versions");
+    await click(controller,checkLink);
+    await waitFor(controller,`route.page==="release" && !loading && $("hlText").textContent.includes(${JSON.stringify(checkTag)})`);
+    assert.equal(await evaluate(controller,'location.hash'),checkPath);
+    await route(controller,'#/repository/owner%2Fa');
+    assert.deepEqual(await evaluate(controller,'[...document.querySelectorAll(".highest .version-summary .name a")].map(a=>a.textContent)'),["2.0.0",checkTag]);
+    assert.equal(await evaluate(controller,'document.querySelector(".previous > summary").textContent'),"Previous versions (1)");
+    await reveal(controller,'.previous');
+    assert.deepEqual(await evaluate(controller,'[...document.querySelectorAll(".previous .version-summary .name a")].map(a=>a.textContent)'),["1.0.0"]);
+    await route(controller,'#/build/a/check/v2.0.0/1/t1');
+    await waitFor(controller,`route.page==="build" && !loading && $("hlText").textContent.includes(${JSON.stringify(checkTag)})`);
+    assert.equal(await evaluate(controller,'$("crumb").querySelectorAll("a")[2].hash'),checkPath);
     await route(controller,'#/');
-    await waitFor(controller,'pageHistory.waves.some(w=>waveLabel(w).includes("Check №1 · v2.0.0"))');
+    await waitFor(controller,`pageHistory.waves.some(w=>waveLabel(w).includes(${JSON.stringify(checkTag)}))`);
     console.log(JSON.stringify({pages:6,widths:[390,768,1440],liveSeconds:60,cycles:cycle,maxShift:Math.max(...report.layout.map(r=>r.maxShift)),cacheBytes:report.cache.reduce((n,r)=>n+r.bytes,0)}));
     }
     }

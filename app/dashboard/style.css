@@ -108,6 +108,7 @@ summary { padding: 9px 12px; }
 .failure-group label,.selection-tools { display: flex; align-items: center; justify-content: flex-end; color: var(--mute); gap: 8px; font-size: 12px; }
 .line>*+*,.failure-group>div:first-child>*+* { margin-left: 6px; }
 .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: auto; }
+.coverage-row.scoped .size .line,.line:has(a[href*="/check/v"]) { white-space: normal; }
 .line:has(+[aria-expanded=true]),.line:has(a:focus-visible) { white-space: normal; overflow: visible; }
 .more { flex: none; padding: 0; background: transparent; border: 0; color: var(--mute); min-width: 22px; }
 .more[aria-expanded=true] { transform: rotate(180deg); }
