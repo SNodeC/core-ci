@@ -48,17 +48,103 @@ namespace coreci {
         }
         return result;
     }
-    std::set<Id> Waves::cause(const Origins& origin) const {
+    const WaveChange* WaveRoots::change(Id event, Id atAttempt) const {
+        const auto& rows = state.rows<WaveChange>();
+        auto it = rows.upper_bound({event, ~Id{}});
+        const WaveChange* result{};
+        while (!result && it != rows.begin() && std::prev(it)->first.first == event) {
+            const auto& row = (--it)->second;
+            if (row.next_attempt <= atAttempt) {
+                result = &row;
+            }
+        }
+
+        return result;
+    }
+
+    const std::set<Id>& WaveRoots::roots(Id id) const {
+        auto [it, fresh] = attempts.try_emplace(id);
+        if (fresh) {
+            const auto& a = state.rows<Attempt>().at(id);
+            auto& assigned = it->second;
+            if (const auto* publication = a.document->publication; publication && !publication->plan.empty()) {
+                for (const auto* entry : publication->plan) {
+                    assigned.merge(cause(publicationOrigin(state, id, entry->id), entry->document->request->item_id));
+                }
+            } else {
+                assigned = cause({a.event_id, a.event_id ? std::set<Id>{} : a.parents});
+            }
+            std::erase_if(assigned, [&](Id root) {
+                const auto* control = change(root, id);
+                return control && control->status != WaveChangeStatus::Active;
+            });
+        }
+
+        return it->second;
+    }
+
+    WaveChangeStatus WaveRoots::policy(const Origins& origin, Id item) const {
+        auto result = WaveChangeStatus::Active;
+        if (!state.rows<WaveChange>().empty()) {
+            const auto owners = cause(origin, item);
+            if (!owners.empty()) {
+                result = WaveChangeStatus::Canceled;
+                for (Id id : owners) {
+                    const auto* row = change(id);
+                    result = std::min(result, row ? row->status : WaveChangeStatus::Active);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    bool WaveRoots::allows(const Stored<Attempt>& a) const {
+        bool allowed = true;
+        if (!state.rows<WaveChange>().empty()) {
+            allowed = policy({{}, {a.id}}) == WaveChangeStatus::Active;
+            if (allowed && a.document->publication) {
+                allowed = std::ranges::all_of(a.document->publication->plan, [&](const auto* entry) {
+                    return policy(publicationOrigin(state, a.id, entry->id)) == WaveChangeStatus::Active;
+                });
+            }
+        }
+
+        return allowed;
+    }
+
+    std::set<Id> WaveRoots::cause(const Origins& origin, Id item) const {
         std::set<Id> result;
         if (origin.event) {
             result.insert(*origin.event);
         }
         for (Id id : origin.parents) {
-            const auto& roots = attempts.at(id);
-            result.insert(roots.begin(), roots.end());
+            const auto& a = state.rows<Attempt>().at(id);
+            const auto* pub = a.document->publication;
+            const auto member = item && pub ? std::ranges::find_if(pub->plan,
+                                                                   [&](const auto* b) {
+                                                                       return b->document->request->item_id == item;
+                                                                   })
+                                            : Plan::const_iterator{};
+            if (item && pub && member != pub->plan.end()) {
+                result.merge(slot(id, (*member)->id));
+            } else {
+                const auto& owners = roots(id);
+                result.insert(owners.begin(), owners.end());
+            }
         }
         return result;
     }
+    std::set<Id> WaveRoots::slot(Id publisher, Id build) const {
+        auto owners = cause(publicationOrigin(state, publisher, build));
+        const auto& assigned = roots(publisher);
+        std::erase_if(owners, [&](Id id) {
+            return !assigned.contains(id);
+        });
+
+        return owners;
+    }
+
     std::set<Id> Waves::outputCause(Id id) const {
         const auto& output = state.rows<Output>().at(id);
         const auto* first = output.availability.empty() ? nullptr : output.availability.front();
@@ -68,15 +154,16 @@ namespace coreci {
         const auto slot =
             publisher ? publisher->itemsByAttempt.find(output.artifact_attempt_id) : std::map<Id, const PlanItem*>::const_iterator{};
         const auto result = publisher && slot != publisher->itemsByAttempt.end() && slot->second->first_publication == true
-                                ? cause(publicationOrigin(state, *first->attempt_id, output.artifact_attempt_id))
+                                ? this->slot(*first->attempt_id, output.artifact_attempt_id)
                                 : attempts.at(output.artifact_attempt_id);
         return result;
     }
     Waves::Waves(const State& state)
-        : state(state) {
+        : WaveRoots(state) {
         const Changes committed(state);
         for (const auto& [id, event] : state.rows<WaveEvent>()) {
-            events[id].last = event.at;
+            const auto* control = change(id);
+            events[id].last = control ? std::optional{std::max(event.at.value_or(control->at), control->at)} : event.at;
             const auto* document = event.repeated_attempt_id   ? state.rows<Attempt>().at(*event.repeated_attempt_id).document
                                    : event.restore_document_id ? &state.rows<Document>().at(*event.restore_document_id)
                                                                : nullptr;
@@ -94,18 +181,7 @@ namespace coreci {
         }
         std::map<Id, unsigned> counts;
         for (const auto& [id, a] : state.rows<Attempt>()) {
-            auto& roots = attempts[id];
-            roots = cause(Origins{a.event_id, a.event_id ? std::set<Id>{} : a.parents});
-            if (a.document->publication) {
-                const auto* publication = a.document->publication;
-                const auto& slots = state.rows<PlanItem>();
-                for (auto it = slots.lower_bound({publication->id, 0}); it != slots.end() && it->first.first == publication->id; ++it) {
-                    if (it->second.first_publication == true) {
-                        const auto& inherited = attempts.at(it->second.attempt_id);
-                        roots.insert(inherited.begin(), inherited.end());
-                    }
-                }
-            }
+            const auto& roots = this->roots(id);
             const auto* request = a.document->request;
             if (request) {
                 tries[id] = ++counts[request->item_id];
@@ -126,7 +202,7 @@ namespace coreci {
         }
         for (const auto& [id, row] : state.rows<ItemStateChange>()) {
             auto& roots = itemStates[id];
-            roots = cause(Origins{row.event_id, committed.parents<StateParent>(id)});
+            roots = cause(Origins{row.event_id, committed.parents<StateParent>(id)}, row.item_id);
             for (Id root : roots) {
                 auto& wave = events.at(root);
                 wave.items.insert(row.item_id);
@@ -137,7 +213,7 @@ namespace coreci {
         for (const auto& [id, row] : state.rows<AvailabilityChange>()) {
             const auto& output = state.get<Output>(row.output_id);
             const auto roots = row.attempt_id ? (row.available && state.rows<Attempt>().at(*row.attempt_id).document->publication
-                                                     ? cause(publicationOrigin(state, *row.attempt_id, output.artifact_attempt_id))
+                                                     ? slot(*row.attempt_id, output.artifact_attempt_id)
                                                      : attempts.at(*row.attempt_id))
                                               : outputCause(output.id);
             for (Id root : roots) {
@@ -156,13 +232,18 @@ namespace coreci {
             if (!((enrolled && !item.pending_event_id) || built || item.state == ItemState::Published)) {
                 origin.parents.clear();
             }
-            for (Id root : cause(origin)) {
-                events.at(root).running = true;
+            for (Id root : cause(origin, item.id)) {
+                const auto* control = change(root);
+                if (control && control->status == WaveChangeStatus::Paused && (enrolled || built) &&
+                    policy(origin, item.id) != WaveChangeStatus::Active) {
+                    ++events.at(root).held;
+                }
+                events.at(root).running |= !control || control->status != WaveChangeStatus::Canceled;
                 events.at(root).items.insert(item.id);
             }
         }
         for (const auto& [id, p] : state.rows<Publication>()) {
-            if (p.pending_event_id) {
+            if (p.pending_event_id && policy({p.pending_event_id, {}}) != WaveChangeStatus::Canceled) {
                 events.at(*p.pending_event_id).running = true;
             }
         }
@@ -194,6 +275,10 @@ namespace coreci {
                      {"items", wave.items},
                      {"repositories", repositories},
                      {"attempts", wave.attempts}};
+            if (const auto* control = change(id)) {
+                row["dispatch"] = label(control->status);
+                row["held"] = wave.held;
+            }
             if (wave.running) {
                 row["state_changes"] = wave.stateChanges;
             }

@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS restores (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     document_id BIGINT UNSIGNED NOT NULL UNIQUE REFERENCES documents(id),
     point_id BIGINT UNSIGNED NOT NULL REFERENCES rollback_points(id),
-    status ENUM('waiting','active','restored','failed') NOT NULL, reason TEXT NOT NULL
+    status ENUM('waiting','active','restored','failed','canceled') NOT NULL, reason TEXT NOT NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS outputs (
@@ -297,4 +297,11 @@ CREATE TABLE IF NOT EXISTS disabled_rebuilds (
     consumer_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
     provider_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
     PRIMARY KEY (consumer_id,provider_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS wave_changes (
+    event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id), sequence BIGINT UNSIGNED NOT NULL,
+    at BIGINT NOT NULL, operator_name VARCHAR(255) NOT NULL,
+    status ENUM('active','paused','canceled') NOT NULL, next_attempt BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (event_id,sequence)
 ) ENGINE=InnoDB;

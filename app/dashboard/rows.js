@@ -46,14 +46,15 @@ class DashboardRows {
             b.changes.sort((a,c)=>a.id-c.id);
             b.tries.sort((a,c)=>a.number-c.number);
             const change=b.changes.at(-1), a=attempts.get(b.attempt_id);
-            if (change?.disposition==="waiting") { b.stage="waiting"; }
+            if (!["paused","canceled"].includes(b.stage) && change?.disposition==="waiting") { b.stage="waiting"; }
             if (b.state==="processing") { b.stage=a?.claimed_at ? "build_running" : "queued_on_github"; }
             b.blocker=builds.get(change?.blocker_id)?.id;
             b.acknowledged=Boolean(change?.acknowledgement);
             b.current=a;
             b.request=a?.request; b.attempt=a?.number; b.state_change=change?.id;
         }
-        const publications=[...t.publications.values()].map(p=>({...p,plan:[...t.publication_items.values()].filter(r=>r.publication_id===p.id)
+        const writerWaves=new Map(directory.values().filter(a=>a.kind!=="build").map(a=>[a.document_id,a.waves]));
+        const publications=[...t.publications.values()].map(p=>({...p,canceled:writerWaves.get(p.document_id)?.length && writerWaves.get(p.document_id).every(id=>model.waves[id]?.dispatch==="canceled"),plan:[...t.publication_items.values()].filter(r=>r.publication_id===p.id)
             .sort((a,b)=>a.position-b.position).map(r=>({...r,attempt:attempts.get(r.attempt_id),build:builds.get(directory.get(r.attempt_id)?.item_id ?? t.requests.get(t.attempts.get(r.attempt_id)?.document_id)?.item_id)}))}));
         const slots=[...attempts.values()].filter(a=>["dispatched","claimed"].includes(a.run_state))
             .map(a=>({...a,build:builds.get(t.requests.get(a.document_id)?.item_id),since:a.claimed_at ?? a.dispatched_at}));

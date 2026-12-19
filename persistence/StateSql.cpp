@@ -300,7 +300,7 @@ namespace coreci::persistence {
                         roots = waves.itemStates.at(row.id);
                         include = current && state.byId.at(row.item_id)->history.back() == &row;
                     } else {
-                        roots = waves.cause(Origins{row.event_id, Changes(state).parents<SelectionParent>(row.id)});
+                        roots = waves.cause(Origins{row.event_id, Changes(state).parents<SelectionParent>(row.id)}, row.item_id);
                         include = current && state.byId.at(row.item_id)->selections.at(row.prerequisite) == &row;
                     }
                     include |= item && item == row.item_id && roots.empty();
@@ -324,13 +324,14 @@ namespace coreci::persistence {
                     if constexpr (std::is_same_v<R, AvailabilityChange>) {
                         if (row.attempt_id) {
                             roots = row.available && state.rows<Attempt>().at(*row.attempt_id).document->publication
-                                        ? waves.cause(publicationOrigin(state, *row.attempt_id, out.artifact_attempt_id))
+                                        ? waves.slot(*row.attempt_id, out.artifact_attempt_id)
                                         : waves.attempts.at(*row.attempt_id);
                         }
                         include = current && out.availability.back() == &row;
                     }
                     include |= (attempt && out.artifact_attempt_id == attempt) || (item && out.request->item_id == item);
-                } else if constexpr (std::is_same_v<R, WaveEvent> || std::is_same_v<R, WaveTarget> || std::is_same_v<R, WaveRegistration>) {
+                } else if constexpr (std::is_same_v<R, WaveEvent> || std::is_same_v<R, WaveChange> || std::is_same_v<R, WaveTarget> ||
+                                     std::is_same_v<R, WaveRegistration>) {
                     roots.insert([&] {
                         Id result{};
                         if constexpr (std::is_same_v<R, WaveEvent>) {

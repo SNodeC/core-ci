@@ -1,4 +1,4 @@
-"""Preserve recorded restore targets and republication causes across schema 25 to 29."""
+"""Preserve recorded restore targets and republication causes across schema 25 to 30."""
 import json
 import os
 import subprocess
@@ -44,7 +44,7 @@ def check(build):
         sql('ALTER TABLE requests ADD COLUMN event_id BIGINT UNSIGNED REFERENCES wave_events(id); '
             'UPDATE requests r JOIN attempts a ON a.document_id=r.document_id AND a.number=1 SET r.event_id=a.event_id; '
             'ALTER TABLE frozen_bindings ADD COLUMN triggered_refresh BOOLEAN NOT NULL DEFAULT FALSE; '
-            'DROP TABLE attempt_parents,item_pending_parents,pass_events,item_state_change_parents,prerequisite_selection_parents')
+            'DROP TABLE wave_changes,attempt_parents,item_pending_parents,pass_events,item_state_change_parents,prerequisite_selection_parents')
         for table, field in [('attempts', 'event_id'), ('publications', 'pending_event_id'),
                 ('item_state_changes', 'event_id'), ('prerequisite_selections', 'event_id'),
                 ('writer_state_changes', 'event_id'), ('writer_state_changes', 'attempt_id'),
@@ -60,7 +60,7 @@ def check(build):
             'UPDATE control SET version=25')
         fx.restart()
         assert eventually(lambda: fx.status()['discovery_ready'])
-        assert sql('SELECT epoch FROM control WHERE version=29') == epoch
+        assert sql('SELECT epoch FROM control WHERE version=30') == epoch
         assert sql("SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "
                    "AND table_name IN ('attempt_parents','item_pending_parents','pass_events','item_state_change_parents','prerequisite_selection_parents') AND referenced_table_name IS NOT NULL") == '10'
         assert sql("SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "

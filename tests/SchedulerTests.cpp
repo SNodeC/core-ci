@@ -378,8 +378,7 @@ namespace {
                     {"inventory", Json::array({split})}});
             complete(aid);
         }
-        void publish(Id aid, const std::string& package = {}, const std::string& failure = {}, bool completeRun = true) {
-            const auto plan = claim(aid);
+        Json publicationResult(const Json& plan, const Text& package = {}, const Text& failure = {}) {
             Json results = Json::array();
             for (const auto& item : plan.at("items")) {
                 auto split = item.at("inventory").front();
@@ -397,10 +396,16 @@ namespace {
                     results.push_back({{"request", item.at("request")}, {"outcome", "published"}, {"inventory", Json::array({split})}});
                 }
             }
-            report(aid,
-                   {{"outcome", "published"},
-                    {"commit", std::string(40, 'c')},
-                    {"result", {{"publication", plan.at("publication")}, {"items", results}, {"retirements", plan.at("retirements")}}}});
+
+            return Json(
+                {{"outcome", "published"},
+                 {"commit", std::string(40, 'c')},
+                 {"result", {{"publication", plan.at("publication")}, {"items", results}, {"retirements", plan.at("retirements")}}}});
+        }
+
+        void publish(Id aid, const std::string& package = {}, const std::string& failure = {}, bool completeRun = true) {
+            const auto plan = claim(aid);
+            report(aid, publicationResult(plan, package, failure));
             if (completeRun) {
                 complete(aid);
             }
@@ -1302,6 +1307,151 @@ namespace {
         CHECK(changed.contains("outputs"));
         CHECK_EQ(s.state.rows<Output>().at(changed.at("outputs").back().at(0).at(0)).request->node->version.text(), "2.0.0");
     }
+    void unsentBuildYieldsSlot() {
+        Scenario s(1, 0);
+        s.add("a", {});
+        s.add("b", {});
+        s.load();
+        const auto wave = *s.state.get<Attempt>(1).event_id;
+        const auto original = s.op(1);
+        auto action = [&](const Text& status) {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.action(tx, "wave-dispatch", {{"wave", wave}, {"state", status}}, "operator");
+                })
+                .code;
+        };
+
+        CHECK_EQ(action("paused"), 200);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.handoff(tx, 1);
+                  }).code,
+                 409);
+        CHECK_EQ(s.state.get<Attempt>(1).dispatch_state, Dispatch::Pending);
+        s.turn();
+        CHECK_EQ(s.state.open, (std::set<Id>{2}));
+        CHECK_EQ(s.state.get<Attempt>(1).run_state, RunState::Superseded);
+        CHECK_EQ(Json::parse(s.op(2).at("body").get<Text>()).at("package"), "b");
+        CHECK_EQ(action("active"), 200);
+        s.build(2);
+        s.drain();
+        CHECK_EQ(s.state.rows<Output>().size(), 2U);
+        const auto& d = s.state.rows<Document>().at(original.at("id").get<Id>());
+        CHECK_EQ(d.attempts.size(), 2U);
+        CHECK_EQ(d.body, original.at("body").get<Text>());
+    }
+
+    void waveReservationControls(const Text& decision) {
+        Scenario s(2, 15);
+        s.add("a", {});
+        s.add("b", {});
+        s.load();
+        const auto first = *s.state.get<Attempt>(1).event_id;
+        const auto second = *s.state.get<Attempt>(2).event_id;
+        auto control = [&](Id id, const Text& policy) {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.action(tx, "wave-dispatch", {{"wave", id}, {"state", policy}}, "operator");
+                })
+                .code;
+        };
+
+        s.build(1);
+        s.build(2);
+        s.now += 16;
+        s.turn();
+        const auto frozen = s.op(3);
+        CHECK_EQ(Json::parse(frozen.at("body").get<Text>()).at("items").size(), 2U);
+        CHECK_EQ(control(first, decision), 200);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.handoff(tx, 3);
+                  }).code,
+                 409);
+        s.turn();
+        CHECK_EQ(s.op(3), frozen);
+        CHECK_EQ(s.state.get<Attempt>(3).run_state, RunState::Superseded);
+        CHECK_EQ(s.state.writerRun, 4U);
+        CHECK_EQ(Waves(s.state).attempts.at(4), (std::set<Id>{second}));
+        const auto plan = Json::parse(s.op(4).at("body").get<Text>());
+        CHECK_EQ(plan.at("items").size(), 1U);
+        CHECK_EQ(plan.at("items").front().at("package"), "b");
+        s.publish(4);
+        CHECK(s.state.open.empty());
+        if (decision == "paused") {
+            CHECK_EQ(control(first, "active"), 200);
+            s.turn();
+            CHECK_EQ(s.state.writerRun, 5U);
+            s.publish(5);
+            CHECK_EQ(s.state.rows<Output>().size(), 2U);
+        } else {
+            CHECK_EQ(control(first, "active"), 409);
+            CHECK_EQ(s.state.rows<Output>().size(), 1U);
+        }
+    }
+
+    void canceledUnreportedWriter(bool withdrawReplay) {
+        Scenario s(2, 0);
+        s.add("a", {});
+        s.load();
+        const auto wave = *s.state.get<Attempt>(1).event_id;
+        s.build(1);
+        const auto plan = s.claim(2);
+        s.complete(2);
+        if (withdrawReplay) {
+            s.now += s.options.grace + 1;
+            s.turn();
+            CHECK_EQ(s.state.writerRun, 3U);
+        }
+
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "wave-dispatch", {{"wave", wave}, {"state", "canceled"}}, "operator");
+                  }).code,
+                 200);
+        s.now += s.options.grace + 1;
+        s.turn();
+        CHECK(s.state.writerOccupied(s.state.writerRun));
+        CHECK_EQ(s.state.open, (std::set<Id>{2}));
+        CHECK_EQ(s.state.slots, 0U);
+        CHECK(Waves(s.state).events.at(wave).running);
+        s.report(2, s.publicationResult(plan));
+        CHECK(!s.state.writerOccupied(s.state.writerRun));
+        CHECK(!Waves(s.state).events.at(wave).running);
+        CHECK_EQ(s.state.rows<Output>().size(), 1U);
+    }
+
+    void canceledWaitingRestore() {
+        Scenario s(2, 0);
+        s.add("a", {});
+        s.load();
+        s.drain();
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/a", "v2.0.0", Text(40, 'b'));
+                  }).code,
+                 200);
+        s.turn();
+        s.drain();
+
+        auto action = [&](const Text& name, const Json& body) {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.action(tx, name, body, "operator");
+                })
+                .code;
+        };
+        CHECK_EQ(action("restore", {{"target", s.op(2).at("operation")}}), 200);
+        const auto id = s.state.rows<WaveEvent>().rbegin()->first;
+        CHECK_EQ(action("wave-dispatch", {{"wave", id}, {"state", "paused"}}), 200);
+        s.turn();
+        CHECK(s.state.paused() && s.state.open.empty());
+        CHECK_EQ(action("dispatch-paused", {{"paused", false}}), 400);
+        CHECK_EQ(action("wave-dispatch", {{"wave", id}, {"state", "canceled"}}), 200);
+        s.turn();
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Canceled);
+        CHECK(s.state.paused() && s.state.open.empty());
+        CHECK_EQ(action("dispatch-paused", {{"paused", false}}), 200);
+        CHECK(!s.state.paused());
+    }
+
     void writerFence() {
         Scenario s(3, 0);
         s.add("a", {});
@@ -2009,6 +2159,12 @@ int main() {
     failureAttention();
     replacementPublication();
     newerPublicationSupersedesBlockedItem();
+    unsentBuildYieldsSlot();
+    waveReservationControls("paused");
+    waveReservationControls("canceled");
+    canceledUnreportedWriter(false);
+    canceledUnreportedWriter(true);
+    canceledWaitingRestore();
     writerFence();
     unavailableMembership(true);
     unavailableMembership(false);

@@ -257,6 +257,28 @@ The stream still carries every committed change. The snapshot carries the curren
 state and the rows of running waves, nothing older; every fact stays reachable,
 current state and running waves from snapshot and patches, every settled wave from
 its piece. Responses and the stream are compressed when the browser accepts it.
+Owner amendment (Wave dispatch control). On the live Wave page the owner can
+Pause or Cancel an active Wave, and Continue or Cancel a paused Wave. Cancel is
+terminal. Settled Waves have no controls. Use explicit desired state, authenticated
+committed changes with operator, order and time, and the existing dashboard stream.
+A duplicate action is harmless. No action reopens a settled or canceled Wave.
+Pause keeps outstanding work for the same Wave. Cancel withdraws its authority
+for outstanding and future work. Remove canceled-only work from active totals
+and attention while preserving actual build outcomes and acknowledgement records.
+Apply control to all future core-ci dispatches, including automatic retries, new
+publications, restores and downstream work. Shared work may dispatch once when any
+owning Wave is active and ordinary gates permit it. Determine writer eligibility
+per newly published entry. Preserve independent maintenance and unattributed work.
+A definitely unsent reservation must not consume capacity needed by active work.
+The committed send decision orders handoff against Pause or Cancel. Observe and
+settle work already handed off, including ambiguous delivery and late callbacks.
+Never request GitHub cancellation because of a Wave action. Preserve frozen
+documents and existing dependency, check-tag, retention and global restore rules.
+A Wave action never resumes global dispatch. Preserve original causal history.
+Display the policy separately from jobs still finishing. Keep a paused or
+draining history live until final, then preserve its immutable piece. Independent
+later work cannot reactivate it. Cover shared causes, handoff races, publication,
+restore, restart, attention, history and live browser controls in focused tests.
 Every page shows one entity in the same positions, ordered by what the operator needs
 first: headline and actions; measures; content, the entity's children live at their
 latest wave and try; what is wrong; history, a list of identities; relations, where
@@ -940,7 +962,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,731 (including the integrated guide and learning laboratories)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,944 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,

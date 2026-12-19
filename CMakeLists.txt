@@ -176,8 +176,32 @@ if(CORECI_WITH_SNODEC)
         Y_WavesHistory PROPERTIES LABELS "integration;mariadb" TIMEOUT 150
                                   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
     )
+    add_test(
+        NAME Y_WaveControls
+        COMMAND
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_controls.py
+            ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(
+        Y_WaveControls PROPERTIES LABELS "integration;mariadb" TIMEOUT 150
+                                  ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
+    )
     find_program(CHROME_BROWSER NAMES google-chrome chromium chromium-browser)
     if(CHROME_BROWSER)
+        add_test(
+            NAME Y_WaveControlsBrowser
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/wave_controls.py
+                ${CMAKE_BINARY_DIR} --browser
+        )
+        set_tests_properties(
+            Y_WaveControlsBrowser
+            PROPERTIES LABELS "integration;mariadb;browser" TIMEOUT 100
+                       ENVIRONMENT
+                       "PYTHONDONTWRITEBYTECODE=1;CHROME_BIN=${CHROME_BROWSER}"
+        )
         add_test(
             NAME Y_WavesBrowser
             COMMAND

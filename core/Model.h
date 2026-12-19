@@ -68,6 +68,7 @@ namespace coreci {
                                  T<Pass>,
                                  T<Document>,
                                  T<WaveEvent>,
+                                 T<WaveChange>,
                                  T<WaveTarget>,
                                  T<WaveRegistration>,
                                  T<Attempt>,
@@ -357,11 +358,9 @@ namespace coreci {
         std::optional<Text> predecessor() const;
         auto pendingRestores() const {
             const auto& restores = rows<Restore>();
-            // A single writer serves admitted restores in id order. Only the suffix is open.
-            auto lastSettled = std::ranges::find_if(restores | std::views::reverse, [](const auto& entry) {
-                return entry.second.status == RestoreStatus::Restored || entry.second.status == RestoreStatus::Failed;
-            });
-            return std::ranges::subrange(lastSettled.base(), restores.end()) | std::views::values;
+            return restores | std::views::values | std::views::filter([](const Restore& r) {
+                       return r.status == RestoreStatus::Waiting || r.status == RestoreStatus::Active;
+                   });
         }
         bool recovered{};
         void index();
@@ -375,6 +374,21 @@ namespace coreci {
             return rows<Pass>().empty() ? 0 : rows<Pass>().rbegin()->first;
         }
     };
+    struct WaveRoots {
+        explicit WaveRoots(const State& state)
+            : state(state) {
+        }
+
+        const State& state;
+        mutable std::map<Id, std::set<Id>> attempts;
+        const WaveChange* change(Id event, Id atAttempt = ~Id{}) const;
+        const std::set<Id>& roots(Id attempt) const;
+        std::set<Id> cause(const Origins&, Id item = 0) const;
+        std::set<Id> slot(Id publisher, Id build) const;
+        WaveChangeStatus policy(const Origins&, Id item = 0) const;
+        bool allows(const Stored<Attempt>& attempt) const;
+    };
+
     class Changes : public Reservations {
     public:
         explicit Changes(const State& source)
@@ -384,6 +398,7 @@ namespace coreci {
         }
         Changes(const Changes&) = delete;
         const State& base;
+        WaveRoots waves{base};
         Relations<Edits> edits;
         Catalog catalog;
         std::map<Id, Declaration> declarations;

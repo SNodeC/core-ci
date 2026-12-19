@@ -184,12 +184,13 @@ def check(build):
         fx.process.terminate()
         fx.process.wait(timeout=10)
         sql("ALTER TABLE releases DROP INDEX package_id, ADD UNIQUE INDEX package_id(package_id,version), DROP COLUMN check_number; "
+            "ALTER TABLE restores MODIFY status ENUM('waiting','active','restored','failed') NOT NULL; DROP TABLE wave_changes; "
             "ALTER TABLE repositories DROP COLUMN propagation_paused; DROP TABLE disabled_rebuilds; ALTER TABLE wave_events MODIFY kind "
             "ENUM('admission','catalog or registration change','publication repair','retry','restore') NOT NULL; "
             "UPDATE control SET version=26")
         fx.restart()
         assert eventually(lambda: fx.status()['discovery_ready'])
-        assert sql('SELECT epoch FROM control WHERE version=29') == epoch
+        assert sql('SELECT epoch FROM control WHERE version=30') == epoch
         assert fx.request('/').status == 200
         assert sql('SELECT SUM(propagation_paused) FROM repositories') == '0'
         gate = '/api/downstream-rebuilds'

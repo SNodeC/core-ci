@@ -389,7 +389,9 @@ namespace coreci::app {
                         if (operation == "admit-tag") {
                             admit(body, user.subject, std::move(reply));
                         } else {
-                            const auto& login = operation == "dispatch-paused" || operation == "restore" ? user.login : user.subject;
+                            const auto& login = operation == "dispatch-paused" || operation == "wave-dispatch" || operation == "restore"
+                                                    ? user.login
+                                                    : user.subject;
                             queue.enqueue(
                                 [this, operation, body, login](auto& state) {
                                     return queue.scheduler().action(state, operation, body, login);

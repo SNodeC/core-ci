@@ -39,16 +39,15 @@ namespace coreci {
     struct Wave {
         std::set<Id> attempts, items, stateChanges;
         bool running{};
+        std::size_t held{};
         std::optional<Time> last;
     };
     Origins publicationOrigin(const State&, Id publisher, Id build);
-    struct Waves {
+    struct Waves : WaveRoots {
         explicit Waves(const State&);
         std::map<Id, Wave> events;
-        std::map<Id, std::set<Id>> attempts, passes, itemStates;
+        std::map<Id, std::set<Id>> passes, itemStates;
         std::map<Id, unsigned> tries;
-        const State& state;
-        std::set<Id> cause(const Origins&) const;
         std::set<Id> outputCause(Id output) const;
         Json directory(const State&) const;
     };
@@ -99,6 +98,7 @@ namespace coreci {
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;
         Result report(Changes&, const std::string& kind, const std::string& id, const Report& report, Time now) const;
+        Result handoff(Changes&, Id attempt) const;
         Result dispatchFailed(Changes&, Id attempt, int status, Time now) const;
         Result observed(Changes&, Id attempt, const Json& run, Time now) const;
 

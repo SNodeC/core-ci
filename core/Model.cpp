@@ -409,8 +409,12 @@ namespace coreci {
                 result = {};
                 for (Id publisher : actor.parents) {
                     const auto origin = publicationOrigin(base, publisher, *item.attempt_id);
-                    result.event = origin.event;
-                    result.parents.insert(origin.parents.begin(), origin.parents.end());
+                    if (!base.rows<WaveChange>().empty() && waves.cause(origin) != waves.slot(publisher, *item.attempt_id)) {
+                        result.parents.insert(publisher);
+                    } else {
+                        result.event = origin.event;
+                        result.parents.insert(origin.parents.begin(), origin.parents.end());
+                    }
                 }
             }
         } else if (item.pending_event_id) {
@@ -549,8 +553,11 @@ namespace coreci {
         }
     }
     bool State::writerOccupied(Id reservedRun) const {
-        const auto restores = pendingRestores();
-        return reservedRun || (!restores.empty() && restores.front().status == RestoreStatus::Active) ||
+        return reservedRun ||
+               std::ranges::any_of(pendingRestores(),
+                                   [](const Restore& r) {
+                                       return r.status == RestoreStatus::Active;
+                                   }) ||
                std::ranges::any_of(writers, [&](Id id) {
                    return get<Publication>(id).status == PublicationStatus::Active;
                });

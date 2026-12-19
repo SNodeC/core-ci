@@ -30,7 +30,7 @@ source_suffixes = {'.cpp', '.h', '.js', '.html', '.css', '.py'}
 lines = sum(len(path.read_text().splitlines()) for path in production if path.suffix in source_suffixes)
 schema = (root / 'adapters/mariadb/Schema.sql').read_text()
 ddl = len(schema.splitlines())
-ceiling = 10_731
+ceiling = 10_944
 assert f"generator and DDL ceiling is {ceiling:,}" in (root / "SPEC.md").read_text()
 # The only non-source dashboard assets are the existing font and its licence.
 for path in production:

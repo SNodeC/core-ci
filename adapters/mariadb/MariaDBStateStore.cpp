@@ -79,7 +79,8 @@ namespace coreci::mariadb {
                                                          {PassEvent::table, 26},
                                                          {StateParent::table, 26},
                                                          {SelectionParent::table, 26},
-                                                         {DisabledRebuild::table, 27}};
+                                                         {DisabledRebuild::table, 27},
+                                                         {WaveChange::table, 30}};
         std::size_t known = 0;
         bool valid = true;
         for (const auto& table : persistence::tables()) {
@@ -103,7 +104,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',29)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',30)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -249,11 +250,14 @@ namespace coreci::mariadb {
                 },
                 schema.find("ALTER TABLE wave_events"));
         } else if (version == "26" && hasTables(26)) {
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS disabled_rebuilds"), [this, advance] {
-                execute("ALTER TABLE wave_events MODIFY kind ENUM('admission','catalog or registration change','publication repair',"
-                        "'retry','restore','automatic rebuild enabled') NOT NULL",
-                        advance);
-            });
+            createSchema(
+                schema.find("CREATE TABLE IF NOT EXISTS disabled_rebuilds"),
+                [this, advance] {
+                    execute("ALTER TABLE wave_events MODIFY kind ENUM('admission','catalog or registration change','publication repair',"
+                            "'retry','restore','automatic rebuild enabled') NOT NULL",
+                            advance);
+                },
+                schema.find("CREATE TABLE IF NOT EXISTS wave_changes"));
         } else if (version == "27" && hasTables(27)) {
             execute("ALTER TABLE repositories ADD COLUMN IF NOT EXISTS propagation_paused BOOLEAN NOT NULL DEFAULT FALSE", advance);
         } else if (version == "28" && hasTables(28)) {
@@ -261,12 +265,16 @@ namespace coreci::mariadb {
                 "ALTER TABLE releases ADD COLUMN IF NOT EXISTS check_number BIGINT UNSIGNED NOT NULL DEFAULT 0, "
                 "ADD UNIQUE INDEX IF NOT EXISTS package_version_check (package_id,version,check_number), DROP INDEX IF EXISTS package_id",
                 advance);
-        } else if (version == "29" && present.size() == persistence::tables().size()) {
+        } else if (version == "29" && hasTables(29)) {
+            createSchema(schema.find("CREATE TABLE IF NOT EXISTS wave_changes"), [this, advance] {
+                execute("ALTER TABLE restores MODIFY status ENUM('waiting','active','restored','failed','canceled') NOT NULL", advance);
+            });
+        } else if (version == "30" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 29 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 30 scheduler control row"});
         }
     }
 

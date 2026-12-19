@@ -360,7 +360,8 @@ namespace coreci::app {
                         for (auto key : snapshot->open) {
                             const auto& record = snapshot->rows<Attempt>().at(key);
                             if (reserved(record) && !busy.contains(key) && (snapshot->recovered || recovering.contains(key))) {
-                                const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending;
+                                const bool dispatch = snapshot->recovered && record.dispatch_state == Dispatch::Pending &&
+                                                      WaveRoots(*snapshot).allows(record);
                                 const auto deadline = recovering.contains(key) ? recovering.at(key)
                                                       : dispatch               ? record.retry_at.value_or(0)
                                                                                : record.poll_at;
@@ -404,14 +405,8 @@ namespace coreci::app {
                 }
                 const Json request{{"ref", "main"}, {"return_run_details", true}, {"inputs", inputs}};
                 queue->enqueue(
-                    [key = record.id](auto& state) {
-                        auto current = state.template get<Attempt>(key);
-                        const bool pending = current.dispatch_state == Dispatch::Pending && !current.run_id && reserved(current);
-                        if (pending) {
-                            current.dispatch_state = Dispatch::Sent;
-                            state.put(current);
-                        }
-                        return pending ? Result{} : Result{409, "dispatch no longer pending"};
+                    [this, key = record.id](auto& state) {
+                        return queue->scheduler().handoff(state, key);
                     },
                     [this, key = record.id, kind = Text(label(doc.kind)), request = request.dump()](const auto& result) {
                         if (result.code != 200) {

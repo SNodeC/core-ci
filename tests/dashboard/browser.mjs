@@ -1023,6 +1023,22 @@ try {
         await compare({tab,openGuide,closeGuide,command,evaluate,route,capture,click,checkRows,routes:makeRoutes(),screenshots,benchmark});
         if (report.rowMeasurements) { await writeFile(join(screenshots,"geometry.json"),JSON.stringify(report.rowMeasurements,null,2)+"\n"); }
         assert.deepEqual(report.errors,[]);
+    } else if (mode==='wave-controls') {
+        const first=await open('#/wave/'+waveId,1440), second=await open('#/wave/'+waveId,768);
+        const button=state=>'#acts [data-key="'+state+'"] button';
+        for (const [tab,state,next] of [[first,"paused","active"],[second,"active","paused"],[first,"canceled",null]]) {
+            await waitFor(tab,'document.querySelector('+JSON.stringify(button(state))+')?.disabled===false');
+            await click(tab,button(state));
+            for (const page of [first,second]) {
+                await waitFor(page,'snapshot.waves['+waveId+'].dispatch==='+JSON.stringify(state));
+                if (next) { await waitFor(page,'document.querySelector('+JSON.stringify(button(next))+')?.disabled===false'); }
+                else { await waitFor(page,'!document.querySelector("#acts button") && $("hlRest").textContent.includes("Canceled")'); }
+            }
+        }
+        await command("Page.reload",{},second.sid);
+        await waitFor(second,'document.querySelector("#hlRest")?.textContent.includes("Canceled") && !document.querySelector("#acts button")');
+        assert.equal(report.errors.length,0,JSON.stringify(report.errors));
+        console.log("Two live Wave pages reflected Pause, Continue, terminal Cancel and reload");
     } else if (mode==='reference') {
         report.appearance=[];
         for (const width of [390,768,1440]) {
