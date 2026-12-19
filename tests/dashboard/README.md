@@ -132,9 +132,9 @@ request in a log can’t hide subsequent diagnostic lines.
 daemon symbols. `--gate-1` enforces the ceiling. Count C++, headers, JS,
 HTML including Help, CSS and Python including the row generator under
 `core/`, `persistence/`, `adapters/` and `app/`, then add the DDL once.
-The approved ceiling is **10,491**. Every guide illustration and lab is
+The approved ceiling is **10,731**. Every guide illustration and lab is
 part of those files. Only the font and its licence are exempt in the dashboard
-directory. Report the 799 generated binding lines and test changes separately.
+directory. Report the 803 generated binding lines and test changes separately.
 The gate here covers core-ci. Cross-repository checks in the specification
 require their own evidence. This revision has no local workflow files.
 
@@ -217,7 +217,7 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   "$out/dump/largest-running.json"
 ```
 
-- [waves_dump.py](../waves_dump.py) upgrades a private copy from 25 to 27,
+- [waves_dump.py](../waves_dump.py) upgrades a private copy from 25 to 29,
   checks the epoch and recorded retry roots, then compares projected
   columns from the snapshot and pieces with MariaDB. Inspect
   `dump-verification.json` for coverage and raw and compressed sizes.

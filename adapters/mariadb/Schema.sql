@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS repositories (
     branch VARCHAR(255) NOT NULL,
     ci_commit CHAR(40) NOT NULL,
     ci_tree CHAR(40) NOT NULL,
-    declaration JSON
+    declaration JSON,
+    propagation_paused BOOLEAN NOT NULL DEFAULT FALSE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS packages (
@@ -31,7 +32,8 @@ CREATE TABLE IF NOT EXISTS releases (
     source_commit CHAR(40) NOT NULL,
     declaration JSON,
     admitted_at BIGINT, admitted_by VARCHAR(255),
-    UNIQUE (package_id,version)
+    check_number BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    UNIQUE (package_id,version,check_number)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS passes (

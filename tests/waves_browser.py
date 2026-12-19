@@ -133,7 +133,9 @@ def check(build, screenshots):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in process.stdout:
             print(line, end='', flush=True)
-            if line.startswith('SIM_RUN_STARTED '):
+            if line.startswith('SIM_CHECK_TAG'):
+                assert fx.webhook('owner/a', 'check/v2.0.0') == 200
+            elif line.startswith('SIM_RUN_STARTED '):
                 fx.runs[int(line.split()[1])].update(status='in_progress')
             elif line.startswith('SIM_ADVANCE '):
                 fx.advance(int(line.split()[1]))

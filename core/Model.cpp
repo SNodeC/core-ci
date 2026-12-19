@@ -115,7 +115,7 @@ namespace coreci {
                 const auto& package = s.get<Package>(release.package_id);
                 const auto version = std::get<Unique<Release>>(s.catalog).find(catalogKey<Release>(release));
                 auto& repository = s.object<Repository>(package.repository_id);
-                auto node = std::make_unique<Node>(r, package, version->first.second.value(), release.parsed);
+                auto node = std::make_unique<Node>(r, package, version->first.second.first.value(), release.parsed);
                 node->configure(s.get<Target>(r.target_id), repository.declaration.has_value());
                 it->second = node.get();
                 s.object<Target>(r.target_id).nodes.push_back(node.get());

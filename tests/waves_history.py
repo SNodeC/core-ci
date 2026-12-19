@@ -183,13 +183,19 @@ def check(build):
         epoch = sql('SELECT epoch FROM control')
         fx.process.terminate()
         fx.process.wait(timeout=10)
-        sql("DROP TABLE disabled_rebuilds; ALTER TABLE wave_events MODIFY kind "
+        sql("ALTER TABLE releases DROP INDEX package_id, ADD UNIQUE INDEX package_id(package_id,version), DROP COLUMN check_number; "
+            "ALTER TABLE repositories DROP COLUMN propagation_paused; DROP TABLE disabled_rebuilds; ALTER TABLE wave_events MODIFY kind "
             "ENUM('admission','catalog or registration change','publication repair','retry','restore') NOT NULL; "
             "UPDATE control SET version=26")
         fx.restart()
         assert eventually(lambda: fx.status()['discovery_ready'])
-        assert sql('SELECT epoch FROM control WHERE version=27') == epoch
+        assert sql('SELECT epoch FROM control WHERE version=29') == epoch
         assert fx.request('/').status == 200
+        assert sql('SELECT SUM(propagation_paused) FROM repositories') == '0'
+        gate = '/api/downstream-rebuilds'
+        setting = dict(provider='owner/a', enabled=False)
+        assert fx.post(gate, dict(setting, provider='owner/unknown'))[0] == 400
+        assert fx.post(gate, dict(setting, enabled='false'))[0] == 400
         action = '/api/automatic-rebuild'
         pair = dict(repo='owner/b', provider='owner/a', enabled=False)
         assert fx.post(action, dict(pair, enabled='false'))[0] == 400
@@ -197,11 +203,13 @@ def check(build):
         assert not snapshot(fx)['rows'].get('disabled_rebuilds')
         for _ in range(2):
             assert fx.post(action, pair)[0] == 200
+            assert fx.post(gate, setting)[0] == 200
         fx.restart(hard=True)
         assert eventually(lambda: fx.status()['discovery_ready'])
         assert fx.request('/').status == 200
         restored = snapshot(fx)
         assert restored['rows']['disabled_rebuilds'] == [[restored['dependencies'][0], {}]]
+        assert sql("SELECT name FROM repositories WHERE propagation_paused") == 'owner/a'
         count = int(sql('SELECT COUNT(*) FROM outputs'))
         assert fx.webhook('owner/a', 'v5.0.0') == 200
         drain(count + 1)
@@ -209,6 +217,10 @@ def check(build):
         settled = snapshot(fx)['waves']
         for _ in range(2):
             assert fx.post(action, dict(pair, enabled=True))[0] == 200
+        assert snapshot(fx)['waves'] == settled
+        assert fx.dispatches.empty()
+        for _ in range(2):
+            assert fx.post(gate, dict(setting, enabled=True))[0] == 200
         run, build = fx.dispatches.get(timeout=12)
         request = fx.plan(build)
         assert request['package'] == 'b' and request['closure'][0]['version'] == '5.0.0'
@@ -221,6 +233,44 @@ def check(build):
         assert refreshed['waves'][event]['kind'] == 'automatic rebuild enabled'
         assert refreshed['waves'][event]['started_by'] == 'owner'
         assert int(sql('SELECT COUNT(*) FROM outputs')) == count + 2
+
+
+        # Both propagation controls are enabled. Two fixes check the same version
+        # while its original release, published outputs and old tries retain their identities.
+        check_tag = 'check/v5.0.0'
+        checks = []
+        for number, commit in enumerate(['c' * 40, 'd' * 40], 1):
+            fx.tags['owner/a'][check_tag] = commit
+            payload = dict(ref='refs/tags/' + check_tag, created=number == 1, deleted=False,
+                           after=commit, repository=dict(full_name='owner/a'))
+            assert fx.push(payload, 'check-' + str(number)) == 200
+            run, values = fx.dispatches.get(timeout=12)
+            plan = fx.plan(values)
+            assert (plan['package'], plan['version'], plan['commit']) == ('a', '5.0.0', commit)
+            checks.append((run, values, plan['revision']))
+        assert checks[1][2] > checks[0][2]
+        for run, values, _ in reversed(checks):
+            finish(run, values)
+        drain(count + 4)
+        assert sql("SELECT COUNT(*) FROM outputs") == str(count + 4)
+        assert sql("SELECT check_number,source_commit FROM releases WHERE version='5.0.0' ORDER BY check_number").splitlines() == [
+            str(i) + '\t' + c * 40 for i, c in enumerate('bcd')]
+        assert fx.post('/api/reconcile', {})[0] == 200
+        fx.restart(hard=True)
+        assert eventually(lambda: fx.status()['discovery_ready'])
+        assert fx.request('/').status == 200
+        rows = [i for i in fx.status()['items'] if i['version'] == '5.0.0']
+        assert sorted((i['id'], i['state']) for i in rows) == [
+            ('a/5.0.0+check.1/t1', 'published'), ('a/5.0.0+check.2/t1', 'published'), ('a/5.0.0/t1', 'published')]
+        assert sql('SELECT COUNT(*) FROM outputs') == str(count + 4)
+        assert fx.dispatches.empty()
+
+        assert fx.post('/api/rebuild', {'item': 'b/1.0.0/t1'})[0] == 200
+        run, values = fx.dispatches.get(timeout=12)
+        bound, = fx.plan(values)['closure']
+        assert (bound['version'], bound['commit'], bound['revision']) == ('5.0.0', 'd' * 40, checks[1][2])
+        finish(run, values)
+        drain(count + 5)
 
 
 if __name__ == '__main__':

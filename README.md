@@ -61,7 +61,11 @@ registered. Check your supported version range first.
 Ask the operator for the service address and sign in over HTTPS. On
 **Overview**, check that the data is live and whether dispatch is paused.
 If **Needs attention** appears, start with the root problem. Otherwise, check the running Waves, occupied lanes and
-current publication. Expand a repository to see its versions.
+current publication. Collapsed repository rows show the active version,
+including retries, or the last attempted version when idle. A failed
+release stays visible. Expand the row to see totals and details for all
+versions. Distribution comparisons, **Depends on** and **Used by** follow
+the same rule within their respective groups.
 
 | When you want to know… | Open | What to look for |
 | --- | --- | --- |
@@ -126,14 +130,20 @@ and [which window behaviors were verified](docs/dashboard/measurements/guide-win
    can trigger a refresh of the newest published consumer version on that
    target if its selected inputs change.
 
+Push `check/vA.B.C` to check a commit across the provider’s declared matrix. Update the check tag after a fix to start the next numbered check of the same version. Each check publishes successful targets. Its outputs suppress automatic downstream rebuilds even when both checkboxes are checked.
+
+On the provider’s **Repository** page, clear **Trigger downstream rebuilds**
+to pause automatic triggers for all direct consumers. Their choices are
+preserved and marked **Paused by provider**.
+
 On the consumer’s **Repository** page, open **Depends on**. Each direct
 provider has **Automatic rebuild** checked by default. Clear a box to stop
 that provider’s publications from triggering a rebuild directly. Another
 checked provider can still trigger a build that uses the latest compatible
 outputs from both. Explicit builds and work already admitted are unaffected.
 
-Recheck a box to pick up changes from that provider. Each affected target
-rebuilds once with current compatible inputs. Up-to-date targets need no work.
+When both boxes are checked again, each affected target rebuilds once with
+current compatible inputs. Up-to-date targets need no work.
 **Used by** is read-only.
 
 ### Follow the cause

@@ -234,7 +234,8 @@ namespace coreci::github {
                 output = Error{"expected object"};
             } else if (event == "push") {
                 const auto ref = j.at("ref").get<std::string>();
-                if (ref.starts_with("refs/tags/") && j.at("created").get<bool>() && !j.at("deleted").get<bool>()) {
+                if (ref.starts_with("refs/tags/") && (j.at("created").get<bool>() || ref.starts_with("refs/tags/check/")) &&
+                    !j.at("deleted").get<bool>()) {
                     output = Push{j.at("repository").at("full_name").get<std::string>(), ref.substr(10), j.at("after").get<std::string>()};
                 } else if (ref.starts_with("refs/heads/") && !j.at("deleted").get<bool>()) {
                     output = Push{j.at("repository").at("full_name").get<std::string>(),

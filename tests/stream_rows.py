@@ -78,6 +78,7 @@ def compare(fx, cli, freeze, wall):
         rows = {name: {} for name in keys}
         apply(rows, keys, snap["rows"])
         setting = dict(repo="owner/b", provider="owner/a", enabled=False)
+        assert fx.post("/api/downstream-rebuilds", dict(provider="owner/a", enabled=False))[0] == 200
         assert fx.post("/api/automatic-rebuild", setting)[0] == 200
         assert fx.post("/api/automatic-rebuild", dict(setting, enabled=True))[0] == 200
         assert fx.post("/api/automatic-rebuild", dict(setting, repo="owner/c"))[0] == 200

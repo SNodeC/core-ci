@@ -24,7 +24,8 @@ class DashboardRows {
         const directory=new Map((model.tries || []).map(a=>[a.id,a]));
         for (const r of t.releases.values()) {
             const p=t.packages.get(r.package_id);
-            releases.set(r.id,{...r,id:p.name+"/"+r.version,release_id:r.id,package:p.name,repository:t.repositories.get(p.repository_id).name});
+            const run=r.check_number ? r.version+"+check."+r.check_number : r.version;
+            releases.set(r.id,{...r,id:p.name+"/"+run,release_id:r.id,package:p.name,repository:t.repositories.get(p.repository_id).name});
         }
         const tries=Map.groupBy(directory.values(),a=>a.item_id);
         const changes=Map.groupBy(t.item_state_changes.values().map(c=>({...c,acknowledgement:t.state_acknowledgements.get(c.id)})),c=>c.item_id);

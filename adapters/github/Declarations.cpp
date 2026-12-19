@@ -207,7 +207,7 @@ namespace coreci::github {
                     require(tags.is_array(), "invalid tag page");
                     for (const auto& tag : tags) {
                         const auto value = tag.at("name").get<Text>();
-                        if (stableTag(value)) {
+                        if (buildTag(value)) {
                             const auto commit = tag.at("commit").at("sha").get<Text>();
                             require(std::regex_match(commit, std::regex("[0-9a-f]{40}")), "invalid tagged commit");
                             self->loaded.releases.push_back({{"repo", name}, {"tag", value}, {"commit", commit}});

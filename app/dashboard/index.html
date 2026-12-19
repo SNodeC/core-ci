@@ -15,7 +15,7 @@
 </header>
 
 <main class="wrap">
-<section class="head" aria-live="polite"><h1 class="hl" id="hl"><span class="mark" aria-hidden="true"></span><span id="hlText">Connecting</span><span class="rest" id="hlRest"></span></h1><div class="acts"><label id="admission" hidden>Stable tag <input id="admit-tag" placeholder="v1.2.3" aria-label="Stable tag"></label><div id="acts" class="acts"></div></div></section>
+<section class="head" aria-live="polite"><h1 class="hl" id="hl"><span class="mark" aria-hidden="true"></span><span id="hlText">Connecting</span><span class="rest" id="hlRest"></span></h1><div class="acts"><label hidden><input type="checkbox" id="downstream"> Trigger downstream rebuilds</label><label id="admission" hidden>Stable tag <input id="admit-tag" placeholder="v1.2.3" aria-label="Stable tag"></label><div id="acts" class="acts"></div></div></section>
 <div id="kpi" class="kpi" aria-label="Measures"></div>
 <section class="box" id="attention" hidden><h2>Needs attention</h2><div class="inner"><div id="writer-issue"></div><div id="attRows"></div><div id="selection-tools" class="selection-tools"></div></div></section>
 <section class="box" id="activity" hidden><h2>Running waves</h2><div class="inner" id="running"></div></section>
@@ -120,7 +120,8 @@
       </figure>
       <h3>Reconstruct a past decision</h3>
       <p>When core-ci prepares a build, it records exactly which outputs the build will use. On the selected <a data-to="g-build">Try</a>, open Frozen inputs and follow the producer Try. Compare output numbers and revisions. A newer release appearing later cannot change this record.</p>
-      <p>Under <b>Depends on</b> on the consumer’s Repository page, each direct dependency has an <b>Automatic rebuild</b> checkbox. Clear it to stop this provider from triggering a <a data-to="g-causes">refresh</a> directly. Builds triggered by other providers still use all required dependencies. Recheck it to pick up compatible changes from this provider once per affected target.</p>
+      <p>A <b>check/vA.B.C</b> tag builds and publishes the provider’s matrix. Each new check commit receives a run number. Check outputs can satisfy dependencies, and their publication starts zero downstream rebuilds.</p>
+      <p>On the provider’s Repository page, clear <b>Trigger downstream rebuilds</b> to pause automatic rebuilds for every direct consumer while preserving individual choices. Under <b>Depends on</b> on the consumer’s Repository page, each direct dependency has an <b>Automatic rebuild</b> checkbox. Clear it to stop this provider from triggering a <a data-to="g-causes">refresh</a> directly. Builds triggered by other providers still use all required dependencies. When both checkboxes are checked again, compatible changes from this provider trigger at most one rebuild per affected target.</p>
     </article>
     <article id="g-availability">
       <h2>Built, published, available</h2>
@@ -164,6 +165,7 @@
     <article id="g-overview" data-part="Using the dashboard">
       <h2>Overview</h2>
       <p>Taking over a shift? Look for <b>Live</b> beside the clock. If you see <a data-to="g-connection">Stale</a>, you’re looking at the last update the browser received.</p>
+      <p>Collapsed rows show the version currently building or being retried. When idle, they show the last attempted version, even if it failed. Expand a row to compare all versions. Older problems remain in <b>Needs attention</b>.</p>
       <ol>
         <li>Start at <a data-to="g-failure">Needs attention</a>. One broken library can hold up several applications. Start with the library.</li>
         <li>Jobs that have already started can finish during a <a data-to="g-pause">pause</a>. Check <a data-to="g-runners">runner lanes</a> for actual work.</li>

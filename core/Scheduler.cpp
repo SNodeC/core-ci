@@ -34,9 +34,10 @@ namespace coreci {
         SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), digest);
         return hex(digest, sizeof(digest));
     }
-    bool stableTag(const Text& tag) {
-        const auto ver = Version::parse(tag);
-        return tag.starts_with('v') && ver && !ver->prerelease() && tag.find('+') == Text::npos;
+    bool buildTag(const Text& tag) {
+        const auto stable = tag.starts_with("check/") ? tag.substr(6) : tag;
+        const auto ver = Version::parse(stable);
+        return stable.starts_with('v') && ver && !ver->prerelease() && stable.find('+') == Text::npos;
     }
     Scheduler::Scheduler(Options options)
         : config(std::move(options)) {
@@ -61,8 +62,9 @@ namespace coreci {
             const auto first = name.find('/'), last = name.rfind('/');
             if (first < last) {
                 const auto version = name.substr(first + 1, last - first - 1);
-                const auto release = s.lookup<Release>({s.lookup<Package>(name.substr(0, first)), Version::parse(version)});
-                if (release && s.get<Release>(release).version == version) {
+                const auto release = s.lookup<Release>(
+                    {s.lookup<Package>(name.substr(0, first)), {Version::parse(version.substr(0, version.find('+'))), version}});
+                if (release) {
                     result = s.lookup<Item>({release, s.lookup<Target>(name.substr(last + 1))});
                 }
             }
@@ -82,7 +84,7 @@ namespace coreci {
             return s.get<Repository>(package(s, i).repository_id);
         }
         Text key(const Changes& s, const Item& i) {
-            return package(s, i).name + "/" + release(s, i).version + "/" + s.get<Target>(i.target_id).name;
+            return package(s, i).name + "/" + releaseName(release(s, i)) + "/" + s.get<Target>(i.target_id).name;
         }
         bool taken(const Item& i) {
             return i.disposition == Disposition::Queued || i.state == ItemState::Processing || i.state == ItemState::Built;
@@ -154,17 +156,32 @@ namespace coreci {
     Result Scheduler::admit(Changes& s, const Text& repo, const Text& tag, const Text& commit, const Text& source) const {
         Result r;
         auto id = s.lookup<Repository>(repo);
-        if (!id || !stableTag(tag) || !s.get<Repository>(id).declaration) {
+        const bool check = tag.starts_with("check/");
+        const auto stable = check ? tag.substr(6) : tag;
+        if (!id || !buildTag(tag) || !s.get<Repository>(id).declaration) {
             r = {400, "invalid release or repository"};
         } else {
             const auto& data = s.get<Repository>(id).declaration;
             auto pkg = s.lookup<Package>(data->at("package"));
-            auto version = tag.substr(1);
-            auto prior = s.lookup<Release>({pkg, Version::parse(version)});
+            auto version = stable.substr(1);
+            Id number = 0;
+            Id prior = s.lookup<Release>({pkg, {Version::parse(version), version}});
+            if (check) {
+                number = 1;
+                prior = 0;
+                s.group<Release>(pkg, [&](const Release& run) {
+                    if (run.version == version && run.check_number) {
+                        number = std::max(number, run.check_number + 1);
+                        if (run.source_commit == commit) {
+                            prior = run.id;
+                        }
+                    }
+                });
+            }
             if (!prior) {
                 auto rid = s.next<Release>();
                 WaveEvent admission{.at = std::time(nullptr), .kind = WaveKind::Admission, .release_id = rid};
-                s.put(Release{rid, pkg, version, commit, data, admission.at, source});
+                s.put(Release{rid, pkg, version, commit, data, admission.at, source, number});
                 recordEvent(s, admission);
                 enroll(s, rid, s.declaration(rid), admission);
             } else if (s.get<Release>(prior).source_commit != commit) {
@@ -213,10 +230,12 @@ namespace coreci {
                 if (!id) {
                     id = s.next<Repository>();
                 }
-                if (auto* prior = s.find<Repository>(id); !prior || !prior->declaration) {
+                const auto* prior = s.find<Repository>(id);
+                if (!prior || !prior->declaration) {
                     s.put(WaveRegistration{recordEvent(s, catalogChange), id, true});
                 }
-                s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}});
+                const bool paused = prior && prior->propagation_paused;
+                s.put(Repository{id, name, data.at("branch"), data.at("ci_commit"), data.at("tree"), std::optional{data}, paused});
             }
             auto pkg = s.lookup<Package>(data.at("package"));
             if (!pkg) {
@@ -233,7 +252,7 @@ namespace coreci {
             }
             std::vector<const Json*> tags;
             for (const auto& tag : loaded.releases) {
-                if (tag.at("repo") == name && stableTag(str(tag, "tag"))) {
+                if (tag.at("repo") == name && buildTag(str(tag, "tag"))) {
                     tags.push_back(&tag);
                 }
             }
@@ -241,8 +260,8 @@ namespace coreci {
                 return Version::parse(str(*tag, "tag"));
             });
             for (auto* tag : tags) {
-                if ((!highest && tag == tags.back()) || (highest && Version::parse(str(*tag, "tag")) >= highest)) {
-                    const auto tagName = str(*tag, "tag");
+                const auto& tagName = str(*tag, "tag");
+                if (tagName.starts_with("check/") || (!highest && tag == tags.back()) || (highest && Version::parse(tagName) >= highest)) {
                     const auto source = sources.tags.find({name, tagName});
                     auto admitted =
                         admit(s, name, tagName, str(*tag, "commit"), source == sources.tags.end() ? sources.scan : source->second);
@@ -483,10 +502,18 @@ namespace coreci {
             return {identity(s.base, n, env, s.base.plan.bound), std::move(inputs)};
         }
 
+        bool allowsRebuild(const Changes& s, const Pair& pair) {
+            return !s.find<DisabledRebuild>(pair) && !s.get<Repository>(pair.second).propagation_paused;
+        }
+
+        bool reenabled(const Changes& s, const Pair& pair) {
+            return (s.delta<DisabledRebuild>().contains(pair) || s.delta<Repository>().contains(pair.second)) && allowsRebuild(s, pair);
+        }
+
         bool refreshable(const Changes& s, const Node& n) {
             const bool changed = std::ranges::any_of(n.dependencies, [&](const Node* dep) {
                 const Pair pair{n.package.repository_id, dep->package.repository_id};
-                return s.delta<DisabledRebuild>().contains(pair) || s.delta<Pass>().contains(dep->item.eligible);
+                return reenabled(s, pair) || s.delta<Pass>().contains(dep->item.eligible);
             });
 
             bool newest = false;
@@ -529,7 +556,7 @@ namespace coreci {
                             const Pair pair{n.package.repository_id, dep.package.repository_id};
                             const bool published = dep.item.state == ItemState::Published && s.delta<Pass>().contains(dep.item.eligible);
                             const bool trigger = published || s.find<PendingParent>({prior.id, parent});
-                            if (enabled ? s.delta<DisabledRebuild>().contains(pair) : trigger && !s.find<DisabledRebuild>(pair)) {
+                            if (!release(s, dep.item).check_number && (enabled ? reenabled(s, pair) : trigger && allowsRebuild(s, pair))) {
                                 origins.insert(parent);
                             }
                         }
@@ -609,6 +636,12 @@ namespace coreci {
                 auto [identity, inputs] = freeze(s, n);
                 Id doc = n.current ? n.current->document_id : 0;
                 if (!doc || i.identity != identity || n.current->output) {
+                    s.base.versions(n, [&](const Node& peer) {
+                        if (peer.version == n.version) {
+                            i.next_revision = std::max(i.next_revision, s.item(peer).next_revision);
+                        }
+                        return peer.version >= n.version;
+                    });
                     inputs["revision"] = i.next_revision;
                     const auto& env = *s.get<Target>(i.target_id).environment;
                     doc = makeDocument(s, Kind::Build, "b", inputs);
@@ -1172,6 +1205,7 @@ namespace coreci {
                 detail.update({{"package", n->package.name},
                                {"repo", repository(s, i).name},
                                {"version", release(s, i).version},
+                               {"check_number", release(s, i).check_number},
                                {"target", s.get<Target>(i.target_id).name},
                                {"identity", wire(i.identity)},
                                {"order", i.release_id},
@@ -1431,17 +1465,31 @@ namespace coreci {
             (body.at("paused") == s.paused() || !login.empty())) {
             pause(body.at("paused"), login);
             r = {};
-        } else if (name == "automatic-rebuild" && !login.empty() && body.at("enabled").is_boolean()) {
-            const Pair pair{s.lookup<Repository>(str(body, "repo")), s.lookup<Repository>(str(body, "provider"))};
-            if (directDependencies(s).contains(pair)) {
-                if (!body.at("enabled").get<bool>()) {
-                    s.put(DisabledRebuild{pair.first, pair.second});
-                } else if (s.find<DisabledRebuild>(pair)) {
-                    s.erase<DisabledRebuild>(pair);
-                    WaveEvent event{.at = std::time(nullptr), .kind = WaveKind::AutomaticRebuildEnabled, .started_by = login};
-                    for (const auto* n : s.base.rows<Repository>().at(pair.first).nodes) {
-                        if (refreshable(s, *n)) {
-                            evaluate(s, *n, s.pass(), true, *event.at, &event);
+        } else if ((name == "automatic-rebuild" || name == "downstream-rebuilds") && !login.empty() && body.at("enabled").is_boolean()) {
+            const bool all = name == "downstream-rebuilds";
+            const bool enabled = body.at("enabled");
+            const Id provider = s.lookup<Repository>(str(body, "provider"));
+            const Id consumer = all ? 0 : s.lookup<Repository>(str(body, "repo"));
+            const auto pairs = directDependencies(s);
+
+            if (provider && (all || pairs.contains({consumer, provider}))) {
+                if (all) {
+                    auto repo = s.get<Repository>(provider);
+                    repo.propagation_paused = !enabled;
+                    s.put(repo);
+                } else if (enabled) {
+                    s.erase<DisabledRebuild>({consumer, provider});
+                } else {
+                    s.put(DisabledRebuild{consumer, provider});
+                }
+
+                WaveEvent event{.at = std::time(nullptr), .kind = WaveKind::AutomaticRebuildEnabled, .started_by = login};
+                for (const auto& pair : pairs) {
+                    if (enabled && pair.second == provider && reenabled(s, pair)) {
+                        for (const auto* n : s.base.rows<Repository>().at(pair.first).nodes) {
+                            if (refreshable(s, *n)) {
+                                evaluate(s, *n, s.pass(), true, *event.at, &event);
+                            }
                         }
                     }
                 }

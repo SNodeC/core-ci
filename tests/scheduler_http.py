@@ -1017,7 +1017,7 @@ def check_wave_upgrade(build):
             "DROP TABLE wave_event_targets,wave_event_registrations; DROP TABLE wave_events; UPDATE control SET version=24")
         fx.restart()
         assert eventually(lambda: fx.status()["discovery_ready"])
-        assert sql("SELECT epoch FROM control WHERE version=27") == epoch
+        assert sql("SELECT epoch FROM control WHERE version=29") == epoch
         assert sql("SELECT event_id FROM attempts") == "NULL"
         assert sql("SELECT COUNT(*) FROM wave_events") == "0"
         assert fx.request("/").status == 200
@@ -1078,7 +1078,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "27"
+            assert sql("SELECT version FROM control").strip() == "29"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -1086,7 +1086,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=27") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=29") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -1147,7 +1147,7 @@ def check_rerun(build):
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=27") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=29") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "

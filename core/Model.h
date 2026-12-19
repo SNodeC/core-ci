@@ -147,10 +147,14 @@ namespace coreci {
         const Node* producer;
         bool operator==(const Bound&) const = default;
     };
+    inline Text releaseName(const Release& release) {
+        return release.check_number ? release.version + "+check." + std::to_string(release.check_number) : release.version;
+    }
+
     template <class R>
     auto catalogKey(const R& row) {
         if constexpr (std::is_same_v<R, Release>) {
-            return std::pair{row.package_id, Version::parse(row.version)};
+            return std::pair{row.package_id, std::pair{Version::parse(row.version), releaseName(row)}};
         } else if constexpr (std::is_same_v<R, Item>) {
             return Pair{row.release_id, row.target_id};
         } else {
@@ -306,11 +310,37 @@ namespace coreci {
             }
         }
         void ranked(const Node& node, auto visit) const {
-            versions(node, [&](const Node& owner) {
-                return std::ranges::all_of(owner.outputs, [&](const auto& out) {
-                    return visit(owner, *out.second);
+            std::map<Id, const Stored<Output>*, std::greater<>> shared;
+            const Version* version = nullptr;
+            auto flush = [&] {
+                const bool more = std::ranges::all_of(shared | std::views::values, [&](const auto* out) {
+                    return visit(*out->request->node, *out);
                 });
+                shared.clear();
+
+                return more;
+            };
+            bool more = true;
+            versions(node, [&](const Node& owner) {
+                if (version && owner.version != *version) {
+                    more = flush();
+                    version = nullptr;
+                }
+                if (more) {
+                    if (version || get<Release>(owner.item.release_id).check_number) {
+                        version = &owner.version;
+                        shared.insert(owner.outputs.begin(), owner.outputs.end());
+                    } else {
+                        more = std::ranges::all_of(owner.outputs, [&](const auto& out) {
+                            return visit(owner, *out.second);
+                        });
+                    }
+                }
+                return more;
             });
+            if (more && version) {
+                flush();
+            }
         }
         void eachEffective(auto visit) const {
             for (const auto& node : nodes) {
@@ -496,8 +526,12 @@ namespace coreci {
             for (const auto* source : {&base.catalog, &catalog}) {
                 const auto& releases = std::get<Unique<Release>>(*source);
                 auto end = releases.lower_bound({package + 1, {}});
-                if (end != releases.begin() && (--end)->first.first == package) {
-                    highest = std::max(highest, end->first.second);
+                bool found = false;
+                while (!found && end != releases.begin() && (--end)->first.first == package) {
+                    found = !get<Release>(end->second).check_number;
+                    if (found) {
+                        highest = std::max(highest, end->first.second.first);
+                    }
                 }
             }
             return highest;

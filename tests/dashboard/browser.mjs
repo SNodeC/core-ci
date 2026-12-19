@@ -568,6 +568,25 @@ async function scaleChecks() {
             row.querySelector(".failed").style.flexGrow==="1" && !row.querySelector(".blocked,.unsupported");
     })()`),"the acknowledgement intersection contributes once, independently of actionability");
     await checkRows(tab,"scale");
+    const retry=await evaluate(tab,`(()=>{
+        const host=document.createElement("section");
+        $("content").append(host);
+        const row=pageHistory.builds.find(b=>b.package==="a" && b.target==="t1");
+        const latest={...row,release:"a/2.0.0",version:"2.0.0",state_change:12,stage:"failed",attention:true};
+        const prior={...row,release:"a/1.0.0",version:"1.0.0",state_change:11,stage:"build_running"};
+        const other={...prior,stage:"published",state_change:10};
+        const read=()=>{
+            targets(host,[latest,prior,other],"links");
+            return [...host.querySelectorAll("summary .size,summary .cnt")].map(e=>e.innerText);
+        };
+        const active=read();
+        prior.stage="published";
+        const failed=read();
+        host.remove();
+
+        return [active,failed];
+    })()`);
+    assert.deepEqual(retry,[["v1.0.0","1/2"],["v2.0.0","0/1"]]);
     const dependency=await evaluate(tab,`(()=>{
         const host=document.createElement("section");
         $("content").append(host);
@@ -918,7 +937,9 @@ async function retainedChecks(tab) {
     const check=async expression=>assert(await evaluate(tab,expression),expression+"\n"+await evaluate(tab,'document.querySelector("main").innerText.slice(0,720)'));
     await route(tab,'#/');
     await check('$("kpi").innerText.match(/Failed\\s*78/) && $("kpi").innerText.match(/Blocked\\s*1/) && $("hlRest").innerText.includes("79 superseded · including 49 acknowledged") && $("hlRest").innerText.includes("No intervention needed") && $("attention").hidden');
-    await check('!$("hl").matches(".act") && !document.querySelector(".pipeline :is(.failed,.blocked,.acknowledged)") && [...document.querySelectorAll(".pipeline .superseded")].reduce((n,s)=>n+Number(s.style.flexGrow),0)===79');
+    await check('[...document.querySelectorAll(".repository-summary")].every(row=>row.querySelector(".size").textContent.startsWith("v"))');
+    await reveal(tab,'.repository');
+    await check('!$("hl").matches(".act") && !document.querySelector(".pipeline :is(.failed,.blocked,.acknowledged)") && [...document.querySelectorAll(".repository-summary .pipeline .superseded")].reduce((n,s)=>n+Number(s.style.flexGrow),0)===79');
     await check(`[...document.querySelectorAll(".repository-summary")].every((row,index)=>{
         const builds=pageHistory.builds.filter(b=>b.repo===pageHistory.repositories[index].name);
         const n=builds.filter(b=>b.stage!=="unsupported").length;
@@ -1193,6 +1214,29 @@ try {
         assert(await evaluate(tab,`${dependencies}.every(e=>e.parentNode.textContent.trim()==="Automatic rebuild" && e.parentNode.title.includes("every required dependency"))`));
         assert(await evaluate(tab,'!document.querySelector("#relRows .dependents input") && document.documentElement.scrollWidth<=innerWidth'));
     }
+    const provider=await open("#/repository/owner%2Fb",390,true);
+    await waitFor(provider,'$("downstream").checked && !$("downstream").disabled && $("downstream").checkVisibility()');
+    await click(provider,"#downstream");
+    const paused='document.querySelector("#relRows .dependencies label small").textContent==="Paused by provider"';
+    for (const tab of [controller,dependencyTab]) {
+        await waitFor(tab,paused);
+        assert(await evaluate(tab,`${dependencies}.every(e=>e.checked && !e.disabled) && document.documentElement.scrollWidth<=innerWidth`));
+        assert(await evaluate(tab,'document.querySelector("#relRows .dependencies .results").clientWidth>80'));
+    }
+    await capture(dependencyTab,"provider-paused-390");
+    await command("Page.reload",{},provider.sid);
+    await waitFor(provider,'document.getElementById("connection")?.innerText==="Live" && $("downstream").checkVisibility() && !$("downstream").checked');
+    assert(await evaluate(provider,'document.documentElement.scrollWidth<=innerWidth'));
+    const fold=async (tab,selector,closed="v2.0.0 1/1",expanded="2 versions 2/2")=>{
+        const stats=`[...document.querySelector("${selector}").querySelectorAll(".size,.cnt")].slice(0,2).map(e=>e.innerText).join(" ")`;
+        await waitFor(tab,stats+"==="+JSON.stringify(closed));
+        await click(tab,selector);
+        await waitFor(tab,stats+"==="+JSON.stringify(expanded));
+        await click(tab,selector);
+        await waitFor(tab,stats+"==="+JSON.stringify(closed));
+    };
+    await fold(provider,"#relRows .dependencies .distribution-summary");
+    await fold(provider,"#relRows .dependents .distribution-summary","v1.0.0 1/1","1 version 1/1");
     await click(controller,toggles);
     for (const tab of [controller,dependencyTab]) {
         await waitFor(tab,`${dependencies}.every((e,i)=>e.checked===Boolean(i) && !e.disabled)`);
@@ -1201,6 +1245,11 @@ try {
     await command('Page.reload',{},dependencyTab.sid);
     await delay(120);
     await waitFor(dependencyTab,`${dependencies}.length===2 && !${dependencies}[0].checked`);
+    await click(provider,"#downstream");
+    await waitFor(controller,"!("+paused+")");
+    assert(await evaluate(controller,`!${dependencies}[0].checked && ${dependencies}[1].checked`));
+    await command("Target.closeTarget",{targetId:provider.targetId});
+    tabs.delete(provider.sid);
     await click(dependencyTab,toggles);
     await waitFor(controller,`${dependencies}.every(e=>e.checked && !e.disabled)`);
     await command("Target.closeTarget",{targetId:dependencyTab.targetId});
@@ -1208,8 +1257,11 @@ try {
     await route(controller,'#/release/d/1.0.0');
     assert(await evaluate(controller,'!document.querySelector("#relRows input")'));
     await route(controller,'#/repository/owner%2Fa');
+    await fold(controller,".comparison .distribution-summary");
     await matrixClick(controller);
-    await route(controller,'#/'); await click(controller,'.repository-summary');
+    await route(controller,'#/');
+    await fold(controller,".repository-summary");
+    await click(controller,'.repository-summary');
     await waitFor(controller,'document.querySelector(".version-summary")');
     assert(await evaluate(controller,'document.querySelectorAll(".version-summary").length>=2'));
     assert.equal(await evaluate(controller,'document.querySelectorAll("#content .cell").length'),0);
@@ -1338,6 +1390,15 @@ try {
     assert(report.layout.every(r=>r.grew>0 && r.shrank>0),'sections above each anchor must both grow and shrink: '+JSON.stringify(report.layout));
     assert.deepEqual(report.errors,[]);
     assert.deepEqual(report.liveNetworkFailures,[]);
+    console.log("SIM_CHECK_TAG");
+    await route(controller,'#/');
+    await waitFor(controller,'pageHistory.builds.filter(b=>b.release==="a/2.0.0+check.1").length===40');
+    await reveal(controller,'.repository');
+    await waitFor(controller,`document.querySelector('#content a[href*="%2Bcheck.1"]')`);
+    await click(controller,'#content a[href*="%2Bcheck.1"]');
+    await waitFor(controller,'route.page==="release" && !loading && $("hlText").textContent.includes("2.0.0+check.1")');
+    await route(controller,'#/');
+    await waitFor(controller,'pageHistory.waves.some(w=>waveLabel(w).includes("Check №1 · v2.0.0"))');
     console.log(JSON.stringify({pages:6,widths:[390,768,1440],liveSeconds:60,cycles:cycle,maxShift:Math.max(...report.layout.map(r=>r.maxShift)),cacheBytes:report.cache.reduce((n,r)=>n+r.bytes,0)}));
     }
     }

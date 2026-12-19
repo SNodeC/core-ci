@@ -587,6 +587,77 @@ namespace {
         CHECK_EQ(Waves(s.state).events.at(event).items.size(), 2U);
     }
 
+    void providerRebuilds() {
+        Scenario s(8, 0);
+        s.add("sdk", {});
+        s.add("tools", {});
+        s.add("app", {"sdk", "tools"});
+        s.add("client", {"sdk"});
+        s.add("peer", {"sdk"});
+        s.load();
+        s.drain();
+
+        const auto action = [&](const Text& operation, const Json& body) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, operation, body, "owner");
+                      }).code,
+                     200);
+            s.turn();
+            s.drain();
+        };
+
+        const auto requests = [&](const Text& name) {
+            const auto node = std::ranges::find_if(s.state.nodes, [&](const auto& n) {
+                return n->package.name == name;
+            });
+
+            return (*node)->requests.size();
+        };
+
+        Json gate{{"provider", "example/sdk"}, {"enabled", false}};
+        Json edge{{"repo", "example/client"}, {"provider", "example/sdk"}, {"enabled", false}};
+        action("automatic-rebuild", edge);
+        action("downstream-rebuilds", gate);
+        action("downstream-rebuilds", gate);
+        s.declarations["example/sdk"]["tree"] = Text(40, 'c');
+        s.load();
+        action("rebuild", {{"item", "sdk/1.0.0/native"}});
+        action("rebuild", {{"item", "sdk/1.0.0/native"}});
+        CHECK_EQ(requests("sdk"), 3U);
+        CHECK_EQ(requests("client"), 1U);
+        CHECK_EQ(requests("peer"), 1U);
+        CHECK_EQ(requests("app"), 1U);
+
+        const auto waves = s.state.rows<WaveEvent>().size();
+        edge["enabled"] = true;
+        action("automatic-rebuild", edge);
+        CHECK_EQ(requests("client"), 1U);
+        CHECK_EQ(s.state.rows<WaveEvent>().size(), waves);
+        edge["enabled"] = false;
+        action("automatic-rebuild", edge);
+
+        // Independent inputs can still trigger, and explicit builds still resolve the paused provider.
+        action("rebuild", {{"item", "tools/1.0.0/native"}});
+        CHECK_EQ(requests("app"), 2U);
+        action("rebuild", {{"item", "app/1.0.0/native"}});
+        CHECK_EQ(requests("app"), 3U);
+        const auto before = s.state.rows<WaveEvent>().size();
+        gate["enabled"] = true;
+        action("downstream-rebuilds", gate);
+        action("downstream-rebuilds", gate);
+        CHECK_EQ(requests("app"), 3U);
+        CHECK_EQ(requests("client"), 1U);
+        CHECK_EQ(requests("peer"), 2U);
+        CHECK_EQ(s.state.rows<DisabledRebuild>().size(), 1U);
+        CHECK_EQ(s.state.rows<WaveEvent>().size(), before + 1);
+        CHECK_EQ(s.state.rows<WaveEvent>().rbegin()->second.kind, WaveKind::AutomaticRebuildEnabled);
+
+        edge["enabled"] = true;
+        action("automatic-rebuild", edge);
+        CHECK_EQ(requests("client"), 2U);
+        CHECK_EQ(requests("peer"), 2U);
+    }
+
     void directTriggerAcrossDiamond() {
         Scenario s(8, 0);
         s.add("sdk", {});
@@ -1945,6 +2016,7 @@ int main() {
     automaticRebuilds(false);
     automaticRebuilds(true);
     automaticRebuildTargets();
+    providerRebuilds();
     directTriggerAcrossDiamond();
     sharedRefresh(false);
     sharedRefresh(true);

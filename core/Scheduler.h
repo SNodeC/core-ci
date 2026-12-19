@@ -30,7 +30,7 @@ namespace coreci {
     };
     std::string hex(const unsigned char* bytes, std::size_t length);
     std::string sha256(const std::string& bytes);
-    bool stableTag(const std::string& tag);
+    bool buildTag(const std::string& tag);
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     Json namedTimings(const State& state, Id attempt);
     Json ownerView(const State&, const Changes* changes, Json& previous);

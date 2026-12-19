@@ -103,7 +103,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',27)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',29)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -254,12 +254,19 @@ namespace coreci::mariadb {
                         "'retry','restore','automatic rebuild enabled') NOT NULL",
                         advance);
             });
-        } else if (version == "27" && present.size() == persistence::tables().size()) {
+        } else if (version == "27" && hasTables(27)) {
+            execute("ALTER TABLE repositories ADD COLUMN IF NOT EXISTS propagation_paused BOOLEAN NOT NULL DEFAULT FALSE", advance);
+        } else if (version == "28" && hasTables(28)) {
+            execute(
+                "ALTER TABLE releases ADD COLUMN IF NOT EXISTS check_number BIGINT UNSIGNED NOT NULL DEFAULT 0, "
+                "ADD UNIQUE INDEX IF NOT EXISTS package_version_check (package_id,version,check_number), DROP INDEX IF EXISTS package_id",
+                advance);
+        } else if (version == "29" && present.size() == persistence::tables().size()) {
             read(std::make_shared<State>(), 0, done);
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 27 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 29 scheduler control row"});
         }
     }
 

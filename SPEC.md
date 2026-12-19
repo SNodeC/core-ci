@@ -302,6 +302,10 @@ and aligned. Sections grow and shrink freely. Live changes and playback preserve
 explicit disclosure choices, viewport, pointer and focus. A new actionable problem
 remains visible and directly reachable even when its group is closed.
 Overview keeps expandable repository summaries, active waves and occupied lanes.
+Collapsed repository rows summarize the full release matrix for current work,
+including retries, or the latest attempted release when idle. Keep a failed
+latest release visible. Expanded rows summarize all versions and list each
+version. Keep earlier actionable problems reachable in the attention list.
 Repository compares versions by grouped target columns. Release leads with
 outstanding work and distribution matrices of releases by architecture. Distinguish
 absent combinations from unsupported targets. Build leads with the selected try,
@@ -402,6 +406,18 @@ Y1 Roles.
 Y2 Admission.
  - Release = (repository, stable tag vMAJOR.MINOR.PATCH, peeled commit); ordering =
    numeric SemVer; a retag is a conflict and is not admitted.
+ - Owner amendment: check/vMAJOR.MINOR.PATCH requests the provider's full
+   declared matrix at the peeled check commit, using that package version.
+   Track checks by an increasing run number per package and version. Retrying
+   a failed job preserves its frozen inputs. A fixing push followed by an
+   updated check tag starts a new check at the new commit. Rediscovery,
+   redelivery and restart must not duplicate work. Preserve admitted stable
+   tags and the source and results of previous runs, including an in-flight
+   run of the same version. Record the check number and commit in history.
+   Use ordinary publication and package revision allocation. For automatic
+   downstream enrollment, a check publication has the same effect as clearing
+   the provider's Trigger downstream rebuilds checkbox for this output. Keep
+   stored checkbox choices and normal dependency selection intact.
  - Sources: tag webhooks, Reconcile, "Admit tag" (historical tags only this way). First
    discovery admits the highest stable tag.
  - Every admitted release yields one item per declared target. A tag outside the
@@ -508,17 +524,23 @@ Y5 Identity, revisions, retry.
  - Owner amendment (Y5, automatic rebuilds per direct dependency).
    On the consumer's Depends on list show one Automatic rebuild checkbox per
    direct provider, including direct requirements pinned by admitted releases.
-   Keep Used by read-only. The authenticated owner sets the desired value
+   Keep Used by read-only. On each provider repository page show one
+   Trigger downstream rebuilds checkbox, enabled by default. Persist its
+   setting across discovery and restarts. A provider pause preserves each
+   consumer choice and shows Paused by provider beside that choice.
+   The authenticated owner sets the desired value
    idempotently. Persist one disabled consumer-provider pair in MariaDB across
    versions and targets. Absence means enabled. Show committed state through
    the existing snapshot and stream.
    A publication may automatically re-enroll the newest published consumer
-   version per target only if an enabled direct provider triggers a change
+   version per target only if both the provider and the consumer allow
+   automatic rebuilds for the direct dependency and that provider triggers a change
    in its binding vector. A disabled provider cannot trigger enrollment or
    receive Wave attribution. Keep admitted work, pinned requirements, explicit
    operations, selection and closure checks unchanged. An enabled trigger may
    also select newer compatible inputs from a disabled provider.
-   Re-enabling runs the existing evaluation against current compatible outputs.
+   Re-enabling either side runs the existing evaluation against current
+   compatible outputs only for direct pairs that become enabled.
    Refresh once per affected target if its selected inputs changed. Otherwise
    do nothing. Attribute work caused by re-enabling to that operator action.
    Never accumulate skipped publications or reopen settled Waves.
@@ -918,13 +940,14 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,491 (including the integrated guide and learning laboratories)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,731 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,
 bulk acknowledgement, waves, catalog provenance and closing the event stream while a
 page is hidden, and for loading the Timeline from the row store and a reliable stream
-reconnect; any further growth needs a new owner decision). The index audit is recorded in PR #105.
+reconnect, and on 19 December 2026 for provider control and repository summaries;
+any further growth needs a new owner decision). The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests

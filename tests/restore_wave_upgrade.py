@@ -1,4 +1,4 @@
-"""Preserve recorded restore targets and republication causes across schema 25 to 27."""
+"""Preserve recorded restore targets and republication causes across schema 25 to 29."""
 import json
 import os
 import subprocess
@@ -60,7 +60,7 @@ def check(build):
             'UPDATE control SET version=25')
         fx.restart()
         assert eventually(lambda: fx.status()['discovery_ready'])
-        assert sql('SELECT epoch FROM control WHERE version=27') == epoch
+        assert sql('SELECT epoch FROM control WHERE version=29') == epoch
         assert sql("SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "
                    "AND table_name IN ('attempt_parents','item_pending_parents','pass_events','item_state_change_parents','prerequisite_selection_parents') AND referenced_table_name IS NOT NULL") == '10'
         assert sql("SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "
