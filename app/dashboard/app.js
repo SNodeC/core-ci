@@ -230,12 +230,12 @@ async function submit(e) {
     for (const scope of e.scopes) { pending.delete(scope); } render();
 }
 function actions(parent,entries) {
-    syncRows(parent,entries,e=>e.body?.state || e.key,()=>element("span",[element("button"),element("span")],"action"),(row,e)=>{
+    syncRows(parent,entries,e=>e.body?.dispatch || e.key,()=>element("span",[element("button"),element("span")],"action"),(row,e)=>{
         const button=row.firstChild;
         e.scopes=e.body?.items?.map(b=>"acknowledge/"+b.item) || [e.key+"/"+(e.body?.item || e.body?.publication || e.body?.repo || e.body?.wave || "")];
         const reason=Timeline.playback() ? "Playback cursor is not at the present" : staleAt!=null ? "Waiting for live data" :
             e.scopes.some(s=>pending.has(s)) ? "Submitting…" : e.reason || "";
-        button.className="btn"+(e.key==="restore" || e.body?.state==="canceled" ? " warn" : e.key==="retry" ? " pri" : "");
+        button.className="btn"+(e.key==="restore" || e.body?.dispatch==="canceled" ? " warn" : e.key==="retry" ? " pri" : "");
         writeText(button,e.text); button.disabled=Boolean(reason); button.title=reason || e.text;
         button.onclick=e.run || (()=>submit(e)); button.setAttribute("aria-description",button.title); writeText(row.lastChild,reason);
     });
@@ -782,8 +782,8 @@ function render() {
             const retries=wave ? childWaves(wave) : [], marks=retries.map(w=>w.at);
             const visibleRetries=retries.filter(w=>!playback || w.at!=null && w.at<=time);
             const controls=wave ? [...rowStore.tables.wave_changes.values()].filter(c=>c.event_id===wave.id).sort((a,b)=>a.sequence-b.sequence) : [];
-            const control=controls.findLast(c=>c.at<=time);
-            marks.push(...controls.map(c=>c.at));
+            const control=controls.findLast(c=>c.changed_at<=time);
+            marks.push(...controls.map(c=>c.changed_at));
             const writers=wave ? [...rowStore.tables.writer_state_changes.values()].filter(c=>c.event_id===wave.id || wave.attempts.includes(c.attempt_id)) : [];
             const writerChange=writers.sort((a,b)=>a.id-b.id).findLast(c=>c.at<=time);
             if (wave) {
@@ -829,8 +829,8 @@ function render() {
                 pub ? pub.status==="published" ? "ok" : "run" : remaining || running.length || !page && moving ? "run" : supported ? "ok" : "wait");
             const status=!page && health===summary ? [] : [summary];
             if (wave) {
-                status.unshift(control?.status==="canceled" || control?.status==="paused" && !settled
-                    ? waveDispatchLabel(control.status,slots.length,playback ? 0 : wave.held) : settled ? "Settled · final target states" : (playback ? "" : "Running · ")+activity(slots,counts.get("blocked")));
+                status.unshift(control?.dispatch==="canceled" || control?.dispatch==="paused" && !settled
+                    ? waveDispatchLabel(control.dispatch,slots.length,playback ? 0 : wave.held) : settled ? "Settled · final target states" : (playback ? "" : "Running · ")+activity(slots,counts.get("blocked")));
                 const failed=failedTries(attempts.filter(a=>a.kind==="build" && a.completed_at!=null && a.completed_at<=time));
                 if (failed) { status.push(plural(failed,"failed try","failed tries")); }
                 for (const b of own.filter(b=>b.retry)) { status.push({text:"Retry wave №"+b.retry.id,href:url("wave",b.retry.id)}); }
@@ -883,7 +883,7 @@ function render() {
                 commands=[{key:"admit-tag",text:"Admit tag",reason:/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag) ? "" : "Enter a stable vA.B.C tag",body:{repo:parts[0],tag}}];
             } else if (wave && !playback && wave.running && wave.dispatch!=="canceled") {
                 const choices=wave.dispatch==="paused" ? [["active","Continue"],["canceled","Cancel"]] : [["paused","Pause"],["canceled","Cancel"]];
-                commands=choices.map(([state,text])=>({key:"wave-dispatch",text,subject:title,body:{wave:wave.id,state}}));
+                commands=choices.map(([dispatch,text])=>({key:"wave-dispatch",text,subject:title,body:{wave:wave.id,dispatch}}));
             } else if (build) { commands=buildActions(build,selected); }
             if (pub) { commands=publication(pub,active,own); }
             actions($("acts"),commands);
@@ -930,7 +930,7 @@ function render() {
             const ack=build?.changes.at(-1)?.acknowledgement;
             const repeated=pageHistory.directory.get(wave?.repeated_attempt_id), repeatedBuild=pageHistory.items.get(repeated?.item_id);
             const facts=page==="wave" ? [["Cause",wave?.publication_id ? {text:waveLabel(wave),href:url("publication",wave.publication_id)} : waveLabel(wave)],["Started",timeText(wave?.at)],...(playback ? [["Playback",timeText(time)]] : [["Last activity",timeText(wave.last)]]),
-                ...(control ? [["Dispatch change",stateName(control.status==="active" ? "Continued" : control.status)+" · "+control.operator_name+" · "+timeText(control.at)]] : []),
+                ...(control ? [["Dispatch change",stateName(control.dispatch==="active" ? "Continued" : control.dispatch)+" · "+control.changed_by+" · "+timeText(control.changed_at)]] : []),
                 ...(wave?.repeated_attempt_id ? [["Repeated try",repeatedBuild ? {text:buildLabel(repeatedBuild)+" · Try "+repeated.number,href:buildURL(repeatedBuild.id,repeated.number)} : "Attempt №"+wave.repeated_attempt_id]] : [])] :
                 page==="build" ? [["Identity",selectedAttempt?.identity],["Current try",currentTry(build)?.number],["Current acknowledgement",ack ? acknowledgement(ack.acknowledged_at,ack.acknowledged_by) : "No acknowledgement"]] :
                 page==="release" ? [["Source commit",release?.source_commit],["Admitted",timeText(release?.admitted_at)],["Admitted by",release?.admitted_by]] :

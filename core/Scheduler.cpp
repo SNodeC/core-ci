@@ -557,9 +557,8 @@ namespace coreci {
                             const bool published = dep.item.state == ItemState::Published && s.delta<Pass>().contains(dep.item.eligible);
                             const bool trigger = published || s.find<PendingParent>({prior.id, parent});
                             if (!release(s, dep.item).check_number &&
-                                (enabled
-                                     ? reenabled(s, pair)
-                                     : trigger && allowsRebuild(s, pair) && s.waves.policy({{}, {parent}}) != WaveChangeStatus::Canceled)) {
+                                (enabled ? reenabled(s, pair)
+                                         : trigger && allowsRebuild(s, pair) && s.waves.policy({{}, {parent}}) != WaveDispatch::Canceled)) {
                                 origins.insert(parent);
                             }
                         }
@@ -762,7 +761,7 @@ namespace coreci {
             const auto& writers = s.base.writers;
             const auto found = std::ranges::find_if(writers, [&](Id id) {
                 const auto& p = s.get<Publication>(id);
-                return p.status == PublicationStatus::Retry && s.waves.policy({p.pending_event_id, {}}) == WaveChangeStatus::Active;
+                return p.status == PublicationStatus::Retry && s.waves.policy({p.pending_event_id, {}}) == WaveDispatch::Active;
             });
 
             return found == writers.end() ? 0 : *found;
@@ -926,13 +925,13 @@ namespace coreci {
                 }
             } else {
                 auto r = s.get<Restore>(d.restore->id);
-                r.status = s.waves.policy({{}, {a.id}}) == WaveChangeStatus::Canceled ? RestoreStatus::Canceled : RestoreStatus::Waiting;
+                r.status = s.waves.policy({{}, {a.id}}) == WaveDispatch::Canceled ? RestoreStatus::Canceled : RestoreStatus::Waiting;
                 s.put(r);
             }
         }
 
-        WaveChangeStatus itemPolicy(const Changes& s, const Item& i) {
-            auto result = WaveChangeStatus::Active;
+        WaveDispatch itemPolicy(const Changes& s, const Item& i) {
+            auto result = WaveDispatch::Active;
             if (!s.base.rows<WaveChange>().empty()) {
                 result = s.waves.policy(s.pending(i.id), i.id);
             }
@@ -1050,12 +1049,12 @@ namespace coreci {
                             s.parents<PendingParent>(n->item.id, {});
                         }
                         if ((!published || refresh || n->waiting) &&
-                            (n->item.state != ItemState::Enrolled || itemPolicy(s, n->item) != WaveChangeStatus::Canceled)) {
+                            (n->item.state != ItemState::Enrolled || itemPolicy(s, n->item) != WaveDispatch::Canceled)) {
                             evaluate(s, *n, cutoff, refresh, now);
                             const auto& i = s.item(*n);
                             processing |= i.state == ItemState::Processing;
                             if (i.eligible <= cutoff && (i.disposition == Disposition::Queued || i.state == ItemState::Built) &&
-                                itemPolicy(s, i) == WaveChangeStatus::Active) {
+                                itemPolicy(s, i) == WaveDispatch::Active) {
                                 if (i.disposition == Disposition::Queued) {
                                     ready.push_back(n.get());
                                 } else if (i.state == ItemState::Built && i.disposition != Disposition::PublicationFailed) {
@@ -1068,7 +1067,7 @@ namespace coreci {
                         auto intents = s.base.pendingRestores();
                         const auto intent = std::ranges::find_if(intents, [&](const Restore& r) {
                             const auto* event = s.base.rows<Document>().at(r.document_id).restoreEvent;
-                            return !event || s.waves.policy({event->id, {}}) == WaveChangeStatus::Active;
+                            return !event || s.waves.policy({event->id, {}}) == WaveDispatch::Active;
                         });
                         if (intent != intents.end() && !processing) {
                             Restore r = *intent;
@@ -1208,7 +1207,7 @@ namespace coreci {
                     } else if (failure == "artifact-expired" || failure == "served-digest-changed") {
                         require(failure != "served-digest-changed" || req.output, "unexpected served digest failure");
                         const auto origin = publicationOrigin(s.base, attempt.id, a->id);
-                        if (s.waves.policy(origin) != WaveChangeStatus::Active) {
+                        if (s.waves.policy(origin) != WaveDispatch::Active) {
                             i.pending_event_id = origin.event;
                             s.parents<PendingParent>(i.id, origin.parents);
                         } else if (req.output) {
@@ -1317,7 +1316,7 @@ namespace coreci {
             }
             if ((i.state == ItemState::Enrolled || i.state == ItemState::Built) && !failure(i)) {
                 const auto policy = itemPolicy(s, i);
-                if (policy != WaveChangeStatus::Active) {
+                if (policy != WaveDispatch::Active) {
                     detail["stage"] = label(policy);
                 }
             }
@@ -1355,9 +1354,8 @@ namespace coreci {
                     return newer && !peer.everPublished;
                 });
                 const auto* last = n->history.empty() ? nullptr : n->history.back();
-                const bool canceled =
-                    last && !s.base.rows<WaveChange>().empty() &&
-                    s.waves.policy({last->event_id, s.parents<StateParent>(last->id)}, i.id) == WaveChangeStatus::Canceled;
+                const bool canceled = last && !s.base.rows<WaveChange>().empty() &&
+                                      s.waves.policy({last->event_id, s.parents<StateParent>(last->id)}, i.id) == WaveDispatch::Canceled;
                 detail["attention"] = !canceled && !detail.value("acknowledged", false) && !detail.contains("superseded_by");
             }
             if (owner) {
@@ -1582,25 +1580,25 @@ namespace coreci {
         };
         if (name == "wave-dispatch" && !login.empty()) {
             const Id id = body.at("wave");
-            const auto desired = parseEnum<WaveChangeStatus>(str(body, "state"));
+            const auto desired = parseEnum<WaveDispatch>(str(body, "dispatch"));
             const auto* previous = s.waves.change(id);
             if (s.find<WaveEvent>(id)) {
-                if (previous && previous->status == desired) {
+                if (previous && previous->dispatch == desired) {
                     r = {};
-                } else if ((!previous || previous->status != WaveChangeStatus::Canceled) && Waves(s.base).events.at(id).running) {
-                    if (previous || desired != WaveChangeStatus::Active) {
+                } else if ((!previous || previous->dispatch != WaveDispatch::Canceled) && Waves(s.base).events.at(id).running) {
+                    if (previous || desired != WaveDispatch::Active) {
                         s.put(WaveChange{id, previous ? previous->sequence + 1 : 1, std::time(nullptr), login, desired, s.next<Attempt>()});
                     }
                     s.actor = {id, {}};
                     for (Id pid : s.base.writers) {
                         auto pub = s.get<Publication>(pid);
-                        if (desired != WaveChangeStatus::Active && pub.pending_event_id == id && pub.status == PublicationStatus::Retry) {
+                        if (desired != WaveDispatch::Active && pub.pending_event_id == id && pub.status == PublicationStatus::Retry) {
                             for (const auto* out : s.base.rows<Publication>().at(pid).retirements) {
                                 if (const auto* m = s.find<Mark>(out->id); m && m->publication_id == pid) {
                                     s.erase<Mark>(out->id);
                                 }
                             }
-                            if (desired == WaveChangeStatus::Canceled) {
+                            if (desired == WaveDispatch::Canceled) {
                                 pub.status = PublicationStatus::Ineligible;
                                 pub.pending_event_id.reset();
                                 s.put(pub);
@@ -1608,7 +1606,7 @@ namespace coreci {
                         }
                     }
                     const auto& event = s.get<WaveEvent>(id);
-                    if (event.restore_document_id && desired == WaveChangeStatus::Canceled) {
+                    if (event.restore_document_id && desired == WaveDispatch::Canceled) {
                         auto restore = *s.base.rows<Document>().at(*event.restore_document_id).restore;
                         if (restore.status == RestoreStatus::Waiting) {
                             restore.status = RestoreStatus::Canceled;
@@ -1959,10 +1957,10 @@ namespace coreci {
         bool built = false;
         for (const auto& n : state.nodes) {
             auto row = itemView(s, n.get(), true, false);
-            if (n->item.disposition == Disposition::Queued && !n->waiting && itemPolicy(s, n->item) == WaveChangeStatus::Active) {
+            if (n->item.disposition == Disposition::Queued && !n->waiting && itemPolicy(s, n->item) == WaveDispatch::Active) {
                 ready.push_back(row.at("id"));
             }
-            built |= n->item.state == ItemState::Built && itemPolicy(s, n->item) == WaveChangeStatus::Active;
+            built |= n->item.state == ItemState::Built && itemPolicy(s, n->item) == WaveDispatch::Active;
             items.push_back(std::move(row));
         }
         for (auto id : state.open) {

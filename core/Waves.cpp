@@ -50,16 +50,12 @@ namespace coreci {
     }
     const WaveChange* WaveRoots::change(Id event, Id atAttempt) const {
         const auto& rows = state.rows<WaveChange>();
-        auto it = rows.upper_bound({event, ~Id{}});
-        const WaveChange* result{};
-        while (!result && it != rows.begin() && std::prev(it)->first.first == event) {
-            const auto& row = (--it)->second;
-            if (row.next_attempt <= atAttempt) {
-                result = &row;
-            }
+        auto it = std::make_reverse_iterator(rows.upper_bound({event, ~Id{}}));
+        while (it != rows.rend() && it->second.event_id == event && it->second.next_attempt > atAttempt) {
+            ++it;
         }
 
-        return result;
+        return it != rows.rend() && it->second.event_id == event ? &it->second : nullptr;
     }
 
     const std::set<Id>& WaveRoots::roots(Id id) const {
@@ -76,22 +72,22 @@ namespace coreci {
             }
             std::erase_if(assigned, [&](Id root) {
                 const auto* control = change(root, id);
-                return control && control->status != WaveChangeStatus::Active;
+                return control && control->dispatch != WaveDispatch::Active;
             });
         }
 
         return it->second;
     }
 
-    WaveChangeStatus WaveRoots::policy(const Origins& origin, Id item) const {
-        auto result = WaveChangeStatus::Active;
+    WaveDispatch WaveRoots::policy(const Origins& origin, Id item) const {
+        auto result = WaveDispatch::Active;
         if (!state.rows<WaveChange>().empty()) {
             const auto owners = cause(origin, item);
             if (!owners.empty()) {
-                result = WaveChangeStatus::Canceled;
+                result = WaveDispatch::Canceled;
                 for (Id id : owners) {
                     const auto* row = change(id);
-                    result = std::min(result, row ? row->status : WaveChangeStatus::Active);
+                    result = std::min(result, row ? row->dispatch : WaveDispatch::Active);
                 }
             }
         }
@@ -102,10 +98,10 @@ namespace coreci {
     bool WaveRoots::allows(const Stored<Attempt>& a) const {
         bool allowed = true;
         if (!state.rows<WaveChange>().empty()) {
-            allowed = policy({{}, {a.id}}) == WaveChangeStatus::Active;
+            allowed = policy({{}, {a.id}}) == WaveDispatch::Active;
             if (allowed && a.document->publication) {
                 allowed = std::ranges::all_of(a.document->publication->plan, [&](const auto* entry) {
-                    return policy(publicationOrigin(state, a.id, entry->id)) == WaveChangeStatus::Active;
+                    return policy(publicationOrigin(state, a.id, entry->id)) == WaveDispatch::Active;
                 });
             }
         }
@@ -163,7 +159,7 @@ namespace coreci {
         const Changes committed(state);
         for (const auto& [id, event] : state.rows<WaveEvent>()) {
             const auto* control = change(id);
-            events[id].last = control ? std::optional{std::max(event.at.value_or(control->at), control->at)} : event.at;
+            events[id].last = control ? std::optional{std::max(event.at.value_or(control->changed_at), control->changed_at)} : event.at;
             const auto* document = event.repeated_attempt_id   ? state.rows<Attempt>().at(*event.repeated_attempt_id).document
                                    : event.restore_document_id ? &state.rows<Document>().at(*event.restore_document_id)
                                                                : nullptr;
@@ -234,16 +230,16 @@ namespace coreci {
             }
             for (Id root : cause(origin, item.id)) {
                 const auto* control = change(root);
-                if (control && control->status == WaveChangeStatus::Paused && (enrolled || built) &&
-                    policy(origin, item.id) != WaveChangeStatus::Active) {
+                if (control && control->dispatch == WaveDispatch::Paused && (enrolled || built) &&
+                    policy(origin, item.id) != WaveDispatch::Active) {
                     ++events.at(root).held;
                 }
-                events.at(root).running |= !control || control->status != WaveChangeStatus::Canceled;
+                events.at(root).running |= !control || control->dispatch != WaveDispatch::Canceled;
                 events.at(root).items.insert(item.id);
             }
         }
         for (const auto& [id, p] : state.rows<Publication>()) {
-            if (p.pending_event_id && policy({p.pending_event_id, {}}) != WaveChangeStatus::Canceled) {
+            if (p.pending_event_id && policy({p.pending_event_id, {}}) != WaveDispatch::Canceled) {
                 events.at(*p.pending_event_id).running = true;
             }
         }
@@ -276,7 +272,10 @@ namespace coreci {
                      {"repositories", repositories},
                      {"attempts", wave.attempts}};
             if (const auto* control = change(id)) {
-                row["dispatch"] = label(control->status);
+                row["dispatch"] = label(control->dispatch);
+                row["changed_by"] = control->changed_by;
+                row["changed_at"] = control->changed_at;
+                row["sequence"] = control->sequence;
                 row["held"] = wave.held;
             }
             if (wave.running) {

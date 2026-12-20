@@ -25,7 +25,7 @@ def session(build):
         assert fx.request('/').status == 200
 
         def control(wave, state):
-            return fx.post('/api/wave-dispatch', {'wave': wave, 'state': state})[0]
+            return fx.post('/api/wave-dispatch', {'wave': wave, 'dispatch': state})[0]
 
         def expect_request(repo):
             run, fields = fx.dispatches.get(timeout=15)
@@ -42,7 +42,10 @@ def session(build):
         fx.ambiguous_build = True
         assert fx.webhook('owner/a') == 200
         build_a = expect_request('owner/a')
-        wave = next(w['id'] for w in snapshot(fx)['waves'].values() if w['kind'] == 'admission')
+        initial = next(w for w in snapshot(fx)['waves'].values() if w['kind'] == 'admission')
+        assert {'dispatch', 'changed_by', 'changed_at', 'sequence', 'held'}.isdisjoint(initial)
+        wave = initial['id']
+        assert fx.post('/api/wave-dispatch', {'wave': wave, 'state': 'paused'})[0] == 400
         result = control(wave, 'paused')
         assert result == 200, ('Pause Wave', wave, result)
         assert control(wave, 'paused') == 200
@@ -58,7 +61,12 @@ def session(build):
         assert fx.request('/').status == 200
         restored = snapshot(fx)
         assert restored['waves'][str(wave)]['dispatch'] == 'paused'
-        assert len(restored['rows']['wave_changes']) == 1
+        ((key, change),) = restored['rows']['wave_changes']
+        summary = restored['waves'][str(wave)]
+        assert key == [wave, 1] and restored['keys']['wave_changes'] == ['event_id', 'sequence']
+        assert set(change) == {'dispatch', 'changed_by', 'changed_at', 'next_attempt'}
+        assert change['changed_by'] and change['changed_at'] > 0
+        assert summary['sequence'] == 1 and all(summary[k] == change[k] for k in ('dispatch', 'changed_at', 'changed_by'))
         assert control(wave, 'active') == 200
         assert control(wave, 'active') == 200
         run, fields = fx.dispatches.get(timeout=15)
@@ -73,6 +81,11 @@ def session(build):
         assert control(wave, 'canceled') == 200
         assert control(wave, 'canceled') == 200
         assert control(wave, 'active') in (400, 409)
+        latest = snapshot(fx)
+        summary = latest['waves'][str(wave)]
+        changes = dict((pk[1], fields) for pk, fields in latest['rows']['wave_changes'] if pk[0] == wave)
+        assert summary['sequence'] == max(changes) == 3 and summary['dispatch'] == 'canceled'
+        assert all(summary[k] == changes[3][k] for k in ('dispatch', 'changed_at', 'changed_by'))
         run, fields = active_build
         owner = dict(attempt=int(fields['attempt']), run_id=run, run_attempt=1)
         assert fx.callback(fields, 'claim', **owner).status == 200
@@ -125,7 +138,7 @@ def shared(build):
             fx.runs[run].update(status='completed', conclusion='success')
 
         def change(wave, status):
-            response = fx.post('/api/wave-dispatch', {'wave': int(wave), 'state': status})
+            response = fx.post('/api/wave-dispatch', {'wave': int(wave), 'dispatch': status})
             assert response[0] == 200, (wave, status, response)
 
         for name in 'abc':
@@ -195,7 +208,7 @@ def pending_delivery(build):
                     return subprocess.check_output([*cli, '-NB', 'probe', '-e',
                         "SELECT event_id FROM attempts WHERE dispatch_state='pending' AND dispatch_failures=1"], text=True).strip()
                 root = int(eventually(pending))
-                assert fx.post('/api/wave-dispatch', {'wave': root, 'state': policy})[0] == 200
+                assert fx.post('/api/wave-dispatch', {'wave': root, 'dispatch': policy})[0] == 200
                 freeze(wall + 5_000_000_000)
                 assert len(fx.dispatch_posts) == 1
                 request = fx.dispatch_posts[0][0]
@@ -208,7 +221,7 @@ def pending_delivery(build):
                     run = fx.create_run(request['title'])
                     finish_build(fx, run, request)
                 if policy == 'paused':
-                    assert fx.post('/api/wave-dispatch', {'wave': root, 'state': 'active'})[0] == 200
+                    assert fx.post('/api/wave-dispatch', {'wave': root, 'dispatch': 'active'})[0] == 200
                     if response == 403:
                         run, resumed = fx.dispatches.get(timeout=12)
                         assert resumed['request_id'] == request['request_id']

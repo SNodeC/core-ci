@@ -23,7 +23,7 @@ ROWS = {
     "edges": "Edge", "outputs": "Output", "frozen_bindings": "Binding", "inventory": "Inventory", "publication_items": "PlanItem",
     "publication_retirements": "Retirement", "retention_marks": "Mark", "rollback_members": "Member",
 }
-ENUMS = {"result": "PublicationItemResult", "action": "Action","state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
+ENUMS = {"dispatch": "WaveDispatch", "result": "PublicationItemResult", "action": "Action","state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
 CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
        "TEXT": "std::string", "LONGTEXT": "std::string", "BOOLEAN": "bool", "JSON": "nlohmann::json"}
 

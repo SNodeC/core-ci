@@ -1317,7 +1317,7 @@ namespace {
         auto action = [&](const Text& status) {
             return s
                 .apply([&](Changes& tx) {
-                    return s.scheduler.action(tx, "wave-dispatch", {{"wave", wave}, {"state", status}}, "operator");
+                    return s.scheduler.action(tx, "wave-dispatch", {{"wave", wave}, {"dispatch", status}}, "operator");
                 })
                 .code;
         };
@@ -1351,7 +1351,7 @@ namespace {
         auto control = [&](Id id, const Text& policy) {
             return s
                 .apply([&](Changes& tx) {
-                    return s.scheduler.action(tx, "wave-dispatch", {{"wave", id}, {"state", policy}}, "operator");
+                    return s.scheduler.action(tx, "wave-dispatch", {{"wave", id}, {"dispatch", policy}}, "operator");
                 })
                 .code;
         };
@@ -1404,7 +1404,7 @@ namespace {
         }
 
         CHECK_EQ(s.apply([&](Changes& tx) {
-                      return s.scheduler.action(tx, "wave-dispatch", {{"wave", wave}, {"state", "canceled"}}, "operator");
+                      return s.scheduler.action(tx, "wave-dispatch", {{"wave", wave}, {"dispatch", "canceled"}}, "operator");
                   }).code,
                  200);
         s.now += s.options.grace + 1;
@@ -1440,11 +1440,11 @@ namespace {
         };
         CHECK_EQ(action("restore", {{"target", s.op(2).at("operation")}}), 200);
         const auto id = s.state.rows<WaveEvent>().rbegin()->first;
-        CHECK_EQ(action("wave-dispatch", {{"wave", id}, {"state", "paused"}}), 200);
+        CHECK_EQ(action("wave-dispatch", {{"wave", id}, {"dispatch", "paused"}}), 200);
         s.turn();
         CHECK(s.state.paused() && s.state.open.empty());
         CHECK_EQ(action("dispatch-paused", {{"paused", false}}), 400);
-        CHECK_EQ(action("wave-dispatch", {{"wave", id}, {"state", "canceled"}}), 200);
+        CHECK_EQ(action("wave-dispatch", {{"wave", id}, {"dispatch", "canceled"}}), 200);
         s.turn();
         CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Canceled);
         CHECK(s.state.paused() && s.state.open.empty());

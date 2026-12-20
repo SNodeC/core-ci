@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS disabled_rebuilds (
 
 CREATE TABLE IF NOT EXISTS wave_changes (
     event_id BIGINT UNSIGNED NOT NULL REFERENCES wave_events(id), sequence BIGINT UNSIGNED NOT NULL,
-    at BIGINT NOT NULL, operator_name VARCHAR(255) NOT NULL,
-    status ENUM('active','paused','canceled') NOT NULL, next_attempt BIGINT UNSIGNED NOT NULL,
+    changed_at BIGINT NOT NULL, changed_by VARCHAR(255) NOT NULL,
+    dispatch ENUM('active','paused','canceled') NOT NULL, next_attempt BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (event_id,sequence)
 ) ENGINE=InnoDB;

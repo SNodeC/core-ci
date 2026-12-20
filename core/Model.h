@@ -385,7 +385,7 @@ namespace coreci {
         const std::set<Id>& roots(Id attempt) const;
         std::set<Id> cause(const Origins&, Id item = 0) const;
         std::set<Id> slot(Id publisher, Id build) const;
-        WaveChangeStatus policy(const Origins&, Id item = 0) const;
+        WaveDispatch policy(const Origins&, Id item = 0) const;
         bool allows(const Stored<Attempt>& attempt) const;
     };
 
