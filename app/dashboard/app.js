@@ -900,7 +900,7 @@ function render() {
                     status.push({text:(w.restore_status==="waiting" ? "Restore pending" : "Restoring")+" · wave №"+w.id,href:url("wave",w.id)});
                 }
             }
-            fields($("hlRest"),status);
+            fields($("hlRest"),snapshot.load_error ? [...status,"Repository discovery failed · "+snapshot.load_error] : status);
             const warnings=issues.flatMap(p=>[publicationLink(p.id,"Publication failed")," · "+[...new Set(p.reason.trim().split("\n"))].join(" ")]);
             if (failedWriter) { warnings.push(writerChange?.reason || lastWriter?.reason || (lastWriter?.kind==="restore" ? "Restore failed" : "Publication failed")); }
             if (failedRestore) { warnings.push({text:"Last restore failed · wave №"+restore.id,href:url("wave",restore.id)}); }
@@ -1015,7 +1015,7 @@ function render() {
         }
     }); }
 }
-function setConnection(text) {
+function setConnection(text=snapshot.discovery_ready ? "Live" : "Recovering") {
     staleAt=text==="Live" ? null : snapshot && currentTime();
     anchored(()=>{
         document.querySelector(".live").classList.toggle("stale",text!=="Live");
@@ -1056,7 +1056,7 @@ function receive(event) {
             }
             if (publication_ids) { snapshot.publication_ids=[...new Set([...snapshot.publication_ids,...publication_ids])]; }
         }
-        setConnection(snapshot.load_error ? "Error · "+snapshot.load_error : snapshot.discovery_ready ? "Live" : "Recovering");
+        setConnection();
         pageHistory=rowStore.history(snapshot);
         if (initial) { navigate(first); }
         else if (route.page==="wave" && metadata.waves?.[route.parts[0]]?.running===false) { navigate(false); }
@@ -1068,7 +1068,7 @@ function connect(resume) {
     events=new EventSource("/events"+(resume ? "?resume="+encodeURIComponent(resume) : ""));
     events.onopen=()=>setConnection(snapshot ? "Synchronizing" : "Loading");
     events.addEventListener("snapshot",receive); events.addEventListener("patch",receive);
-    events.addEventListener("caught-up",event=>{ if (JSON.parse(event.data)===snapshot?.run+":"+snapshot?.version) { setConnection("Live"); render(); } });
+    events.addEventListener("caught-up",event=>{ if (JSON.parse(event.data)===snapshot?.run+":"+snapshot?.version) { setConnection(); render(); } });
     events.onerror=()=>{ setConnection(events.readyState===EventSource.CLOSED ? "Disconnected · reload to reconnect" : "Reconnecting…"); render(); };
 }
 async function loadDetails() {
