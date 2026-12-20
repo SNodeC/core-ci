@@ -264,10 +264,8 @@ namespace coreci::persistence {
                     if constexpr (std::is_same_v<R, AttemptAction>) {
                         roots.clear();
                         if (row.action == Action::Retry) {
-                            for (const auto& [id, event] : state.rows<WaveEvent>()) {
-                                if (event.repeated_attempt_id == aid) {
-                                    roots.insert(id);
-                                }
+                            if (a.firstRepeat) {
+                                roots.insert(a.firstRepeat);
                             }
                         } else {
                             include |= current;
@@ -390,6 +388,11 @@ namespace coreci::persistence {
                         roots.insert(found->second.begin(), found->second.end());
                     }
                     include = (current && row.id == state.pass()) || ((attempt || item) && roots.empty());
+                } else if constexpr (std::is_same_v<R, RebuildSettingChange>) {
+                    include = current;
+                    if (row.event_id) {
+                        roots.insert(*row.event_id);
+                    }
                 } else if constexpr (std::is_same_v<R, DispatchChange>) {
                     include = current && row.id == state.rows<DispatchChange>().rbegin()->first;
                 } else if constexpr (std::is_same_v<R, Restore>) {

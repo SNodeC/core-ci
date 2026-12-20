@@ -82,17 +82,16 @@ Owner amendment (5 December 2026): The daemon declares applicable owner actions,
 starting with Acknowledge, in dashboard snapshots, patches and on-demand details.
 An empty list clears earlier controls. Validate session and exact attempt at
 execution and restrict coalesced patches to currently authorized streams.
+A single scheduler decision supplies each applicable authenticated action, its refusal code and command validation. Item and build details expose item actions and sparse refusals. Try detail exposes applicable build retry. Publication detail exposes publication retry and the associated point’s restore decision. Commands revalidate committed facts. Preserve error and message, include a stable code for a command refusal, distinguish invalid input from an unavailable action under 400, and return 409 for stale evidence and state conflicts. Preserve the existing authentication, authorization and unavailable-state boundaries.
 Owner amendment: the dashboard offers Retry and Acknowledge beside a failed build.
-Acknowledging an exact request and attempt persists in MariaDB and removes it
-from Needs attention. Retry and dependency blocking retain their meanings. A
+Acknowledging the current problem state follows the state-record rule below. Retry and dependency blocking retain their meanings. A
 newer published version of the same package on the same target automatically
 clears the older failure from attention. The server projects attention once for failed,
 blocked and publication-failed items. The Failed links and Needs attention
 use that field. A newer built version alone leaves attention open. History retains the failure, its
 acknowledgement and its frozen inputs under Built with. Link each open failure directly to its build page. Show the stream connection
 status and last update time in the header.
-Known routes reject unsupported methods with 405. Unknown resources return 404.
-Use no-store for dynamic responses and 503 while authoritative state is unavailable.
+Known routes reject unsupported methods with 405. Unknown identified resources return 404. Repository lookup is a collection search and returns 200 with an empty items array when no repository matches. Match each public or authenticated item key as one path segment, decode percent escapes exactly once across the entire request path and compare decoded identity bytes exactly. Hexadecimal digits are case-insensitive. A literal plus remains a plus. A malformed escape in the matched segment returns 400. Never decode a second time. Preserve no-store for dynamic responses, except the specified immutable settled pieces, and return 503 while authoritative state is unavailable.
 Retain the optional HTTP 308 redirect to the configured HTTPS origin.
 
 The webhook body limit is 25 MiB, the signed report body limit is 1 MiB
@@ -152,6 +151,7 @@ in-memory state. Record every fact: releases.admitted_at and admitted_by,
 items.enrolled_at, and attempt_actions (retry, acknowledge) with time and
 operator. Acknowledgements that existed before attempt_actions keep an unknown
 time and operator, displayed as "unavailable".
+Use the committed stream, immutable wave pieces and the existing scoped build, try, publication and dispatch-history reads for playback. This supersedes the earlier timeline-route requirement. Playback uses UTC epoch seconds. Preserve unknown baselines and unresolved ties. Use recorded causal order when available. Keep a fixed historical cursor independent of later live ingestion. Never infer a cross-table order or a send time from unrelated identities or equal timestamps.
 
 Owner amendment (8 December 2026, layout): The page must not jump. Live updates
 change the affected rows and cells in place and keep scroll positions, the row under
@@ -194,6 +194,7 @@ unchanged rows. Only an explicit deny list stays out of the stream: the signed
 execution document and other secrets stay on the workflow claim path. The browser
 builds its views from the rows. The snapshot carries the current state and the
 selected window; older history comes from the scoped endpoint.
+Preserve primary-key order and sparse column semantics. Merge supplied columns, clear explicit nullable values, insert a key-only relation with an empty column object and delete a row on a null row payload. Replace a changed wave summary as a whole. Append each try identity only once. The try directory carries stable identity and linkage. Omit outcome and publication_status from it only after cold and warm histories have demonstrated correct failure counts and publication statuses without fetching every historical try or wave. Unknown evidence cannot establish a zero count. Read mutable results from attempts.outcome and publications.status by identity, loading scoped evidence on demand. A late historical read cannot reverse a current value, clear or deletion. Preserve numeric identity precision through emitted commands. Expose runtime timing_seconds with batch, unclaimed, execution, writer_grace, poll and retention in seconds. Replace the object on an effective change.
 Owner amendment (9 December 2026, selections, resume and acknowledgement): Before
 take-on the scheduler records each prerequisite's selected producer and output in
 prerequisite_selections, append-only, in the commit that changes the selection;
@@ -201,12 +202,7 @@ take-on's frozen_bindings remain the immutable binding of a request. Event ids c
 the daemon run and the version. A reconnect resumes from the retained in-memory
 history of the same daemon run; a different run, a version older than that history
 or a database reload receives a fresh snapshot. This replaces per-stream numbering.
-Acknowledge attaches to the item's current state record in item_state_changes, not
-to an attempt, and applies to Failed and Blocked alike. It holds only while that
-record is the item's current state; any later state change ends it without an
-explicit clear. Retry stays bound to the current failed attempt and is offered only
-for a real failure. What is wrong lists root causes: real failures with Retry and
-Acknowledge; blocked items grouped under their root, with Acknowledge only. The root
+Acknowledgment is bound to the exact current item_state_changes record. A new acknowledgment requires current attention on a failed, blocked or publication-failed item. An exact accepted duplicate on the same current record succeeds without changing the original actor or time. A later state change ends its effect. Reject a stale individual selection with 409. Retry requires a proven current failure subject to the explicit canceled-intent rule. A proven terminal publication-entry rejection can offer only the explicit recovery rebuild under Y5 and Y8 in place of build retry. Group blocked items by recorded root and offer acknowledgment only when permitted. The root
 is a failed or cancelled producer, or the recorded blocking reason with its subject:
 no producer in range for a prerequisite, target missing, the members of a cycle, a
 closure conflict, or a dependency lacking openwrt_register. Items blocked through a
@@ -215,6 +211,7 @@ wrong and keep their state and count, marked as acknowledged. Existing attempt
 acknowledgements remain recorded and visible in history; an upgrade turns an
 acknowledgement of an item's current failed attempt into an acknowledgement of its
 current state record with the same time and operator.
+Retain the latest state record and applicable acknowledgment evidence for each failure. Preserve actual failures caused only by canceled waves with attention false, and account for independent active causes. Keep nonproblem paused and canceled stage markers distinct. A null failure entry removes the issue. Record a nullable reason_code at an authoritative classified transition. Preserve the original diagnostic, typed blocking subject and unknown older evidence.
 Owner amendment (10 December 2026, local time and Timeline track): The dashboard
 shows every time in the browser's local time zone and names that zone; the time control
 and its inputs use it too. MariaDB, the stream, the REST endpoints and shared URLs keep
@@ -228,8 +225,7 @@ history starts; before it, counts read unknown and never count as failed or wait
 Owner amendment (10 December 2026, acknowledging several builds): What is wrong
 supports selecting items like a file browser: a checkbox per item and per root group,
 click to select one, Ctrl or Cmd+click to toggle, Shift+click for a range, select all and
-none. Acknowledge selected acknowledges each selected item's current state record in one
-commit; an item whose state changed meanwhile is skipped and reported. Live updates keep
+none. Acknowledge selected applies eligible exact selections in one commit, counts exact current duplicates as satisfied without rewriting them, and reports changed or newly unavailable selections in skipped. Live updates keep
 the selection; items that leave the list leave the selection.
 Owner amendment (10 December 2026, waves): Take-on records each request's cause:
 the event that started it (a release admission, a catalog or target change, or a
@@ -253,10 +249,8 @@ single version. A wave is settled when every attempt in its tree is final and no
 refresh it caused is pending; a settled wave never changes and is served as one
 immutable, compressed, cacheable piece holding every row it caused. Attempts recorded
 before waves existed belong to no wave and are reached through their build's tries.
-The stream still carries every committed change. The snapshot carries the current
-state and the rows of running waves, nothing older; every fact stays reachable,
-current state and running waves from snapshot and patches, every settled wave from
-its piece. Responses and the stream are compressed when the browser accepts it.
+Record the first transition to finality in wave_events.settled_at, in UTC epoch seconds, in the same committed change. Include waves immediately final at creation. Use the same predicate as running. Never stamp old closed waves on load, substitute last activity or reopen a settled wave. Preserve the timestamp and immutable causal membership when later actions repeat an attempt.
+The authenticated stream carries every permitted committed change. A snapshot carries current state, the complete wave and try identity directories, current failure heads and acknowledgment evidence, rows of running waves and all recorded rebuild_setting_changes. Send later setting changes as ordinary row insertions. Obtain earlier detailed history through the applicable scoped read or immutable settled piece. Compress responses and the stream when negotiated. Settled pieces are private and immutable within a representation. Use the representation query parameter on the existing wave URL and the same value in the reader cache key when released representation bytes change, independently of database version. Preserve the unqualified route. This parameter separates caches and does not request historical serialization. Use validators specific to the selected bytes. An absent historical addition remains unknown.
 Owner amendment (Wave dispatch control). On the live Wave page the owner can
 Pause or Cancel an active Wave, and Continue or Cancel a paused Wave. Cancel is
 terminal. Settled Waves have no controls. Use explicit desired state, authenticated
@@ -279,6 +273,8 @@ Display the policy separately from jobs still finishing. Keep a paused or
 draining history live until final, then preserve its immutable piece. Independent
 later work cannot reactivate it. Cover shared causes, handoff races, publication,
 restore, restart, attention, history and live browser controls in focused tests.
+Use POST /api/wave-dispatch with wave and dispatch. The values are active, paused and canceled. Key wave_changes by event_id and per-wave sequence. Use dispatch, changed_by and changed_at on that relation. The changed summary includes those fields, sequence and held alongside running. Before the first change omit that group and interpret current policy as active at sequence zero. Preserve next_attempt as the allocation boundary.
+Accept optional expected_sequence as a nonnegative integer. Authenticate, authorize and validate input and wave identity first. For this command, a canceled or settled wave is closed even when a canceled wave is still draining and running is true. A matching desired value succeeds with 200 and no transition, including a stale same-value request, initial active and a repeat on a closed wave. A different value on a closed wave returns 409 wave_closed. A different value with a stale supplied sequence returns 409 stale_sequence. Otherwise commit one change and increment sequence once. Both 200 and these 409 results include error, useful message, committed dispatch and sequence. A state conflict also includes code.
 Every page shows one entity in the same positions, ordered by what the operator needs
 first: headline and actions; measures; content, the entity's children live at their
 latest wave and try; what is wrong; history, a list of identities; relations, where
@@ -314,6 +310,8 @@ attempts that produced its triggering outputs, never to the publication that mad
 them available. A publication attempt belongs to the waves of its cause: the builds
 it publishes for the first time, or the restore that made it republish. Republishing
 a build never adds rows to that build's settled wave.
+Each accepted operator build retry, rebuild or publication retry creates its own wave of kind retry with the authenticated actor, time, requested_action and repeated_attempt_id. Store the requested verb as retry or rebuild. Several events may repeat one attempt. Preserve its foreign key and the unique restore-document relationship. Keep only the original attempt_actions marker for a given attempt and action. Attribute that marker only to its original proven retry event. Retain historical attempt acknowledgments separately.
+After cancellation before take-on, permit a deliberate repeat only for the same proven eligible target with no replacement or independently pending intent. This includes the Y5 recovery rebuild as well as ordinary build retry, rebuild and publication retry. For an eligible ambiguous repeat expose the top-level positive integer expected_canceled_event_id on authenticated item and build details, applicable build retry on try detail, or publication retry on publication detail. Omit it otherwise. Require its value on the repeat and atomically compare it with the latest applicable accepted starting event. That event must still be canceled before take-on. For builds revalidate item, request operation, operation-local attempt and requested action. For publications revalidate the operation, its current writer attempt and requested action. Reject absent required, stale or inapplicable evidence with 409 canceled_intent_changed and no work. Preserve ordinary first submissions. At most one competing repeat may create an event. Never silently add fresh evidence to a replayed command. An item-only command cannot bypass the repeat check. If the applicable cancellation cannot be established, deny the repeat. The dashboard must never automatically resend a command.
 Owner amendment (13 December 2026, grouped dashboard collections): Complete access
 supersedes complete default rendering wherever earlier amendments required every row
 to be shown. At every level show the summary, operational exceptions and meaningful
@@ -543,6 +541,7 @@ Y5 Identity, revisions, retry.
  - Revision high-water mark per package×version×target in MariaDB; at cutover seeded to
    max(revision in the old production database backup) + 1 per key. Never lowered by
    restart or restore.
+ - For an explicit operator rebuild of an exactly targeted current built attempt whose accepted publication entry was terminally rejected under Y8, allocate one fresh revision and one immutable build request at first committed take-on, even if product identity is unchanged. An accepted intent alone consumes no revision. Cancellation before that take-on creates no replacement request. Preserve the original built attempt, request, rejection, ancestry, prior revisions and successful siblings. Recheck the retained evidence and current eligibility for a guarded repeat even when the item is now enrolled. Only eventual take-on advances the shared high-water mark once. Ordinary retries of the replacement follow the existing identity rule.
  - Owner amendment (Y5, automatic rebuilds per direct dependency).
    On the consumer's Depends on list show one Automatic rebuild checkbox per
    direct provider, including direct requirements pinned by admitted releases.
@@ -566,6 +565,7 @@ Y5 Identity, revisions, retry.
    Refresh once per affected target if its selected inputs changed. Otherwise
    do nothing. Attribute work caused by re-enabling to that operator action.
    Never accumulate skipped publications or reopen settled Waves.
+ - Record each actual stored provider or direct consumer-provider setting change once in rebuild_setting_changes with id, provider_id, nullable consumer_id, enabled, changed_by, changed_at and nullable event_id. A null consumer identifies provider scope. Record a changed pair even while inhibited by its provider. Link a starting event only when the change causes work. Equal settings produce no audit row. Current settings alone govern scheduling. Historical gaps remain unknown.
  - Operation ids (requests, publications, restores) carry an epoch chosen when the
    database is created, so they never collide with runs of an earlier database.
 
@@ -637,15 +637,15 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
  - Item failures: artifact-unavailable → the next publication retries it (bounded
    backoff); artifact-expired → never-published revision: next build attempt of the
    same revision if Y5 retry rules allow, else a new selection; ever-published
-   revision: next revision; immutable-conflict and artifact-invalid → item failed,
-   terminal, with reason (siblings unaffected).
+   revision: next revision; immutable-conflict and artifact-invalid leave the item failed with reason and its siblings unaffected. They are terminal for automatic recovery. Permit only an explicit operator rebuild under Y5 after proving that a validated published batch rejected that exact current built attempt with one of those two classes and that the target remains supported and otherwise eligible for recovery. A cancellation before take-on preserves that evidence. The deliberate-repeat precondition applies even if the current state label has changed to enrolled. Never retry the accepted batch for an entry rejection.
  - Writer failure (push, signing, other): bounded backoff, then the publication is
-   failed with reason and can be retried by publication id; waiting consumes no slot.
- - Retry by publication id first rechecks and atomically reacquires every retirement
+   failed with reason and can be retried by publication operation string; waiting consumes no slot.
+ - Retry by publication operation string first rechecks and atomically reacquires every retirement
    mark against the current keep set (Y6); if any planned retirement is now protected,
    the old plan is ineligible and the remaining work is planned afresh. Idle turns never
    recreate an unchanged, terminally failed retirement set; a retry or a changed set
    makes it eligible again.
+ - Retry a failed publication by its operation string. An occupied writer awaiting a report remains a writer even after slot release. Revalidate predecessor, reserved rotation and every retirement. Return the committed old-plan disposition as plan_disposition, either retry or ineligible. Maintain failed-entry inhibition while the valid retry is pending. If its sole authorizing intent is canceled before take-on, restore failed, retain the original failure and entry inhibition, clear the pending intent and release its own marks and rotation reservation. Preserve independent causes, failed-retirement suppression and frozen evidence. Distinguish plan obsolescence, withdrawal of a definitely unsent reservation and observation of an already handed-off writer. Apply the deliberate-repeat precondition to this operation.
  - Legacy content of the pre-Y feed is handled only by the publisher: legacy RPM and
    OpenWrt payloads stay byte-identical and are included in their rebuilt indices;
    the legacy APT tree (apt/dists, apt/pool) stays frozen for old clients and is not
@@ -678,6 +678,7 @@ Y9 restore.yml (environment publish; run-name from title).
    remain admissible and are pinned immediately. Retrying a failed plan rechecks
    and reacquires its rotation reservation. Recovery uses the frozen plan and
    the stored restore intent.
+ - Publication detail exposes retry decisions and the associated rollback point’s current restore decision, including rotation conflict and the reserving publication when applicable. Retain row-based evidence for pre-x. Compare complete effective and retained memberships at a common boundary. An incomplete comparison is unknown. A read reserves nothing. Restore admission by point name rechecks all constraints.
  - Job: claim and verify → if the feed head already equals the target commit, report
    success (idempotent) → otherwise move `feed` to the target commit with lease → one
    final report (target, resulting commit).
@@ -755,9 +756,7 @@ reason, dependencies, build record and server-declared Retry and Acknowledge act
 The attempt table shows number, dispatch, claim and finish times, outcome and GitHub run.
 The GitHub run supplies runner details.
 
-Record each real pause or resume once in append-only dispatch_changes (id, changed_at,
-changed_by, paused). The newest row determines dispatch state. A restore-triggered pause
-records “restore”. Seed one row only when schema 18 control is paused, preserving available
+Record each actual global pause or resume once in append-only dispatch_changes with id, changed_at, changed_by, paused and nullable restore_id referencing restores.id. The newest row determines dispatch state. A restore-triggered pause records “restore” in changed_by and links the initiating restore in the same commit. A direct operator change records the operator and no restore link. Admission during an existing pause makes no new transition and preserves the earlier provenance. Preserve all historical values and unknown links. For a known restore expose its restore_id on the corresponding wave directory entry using the existing document relationship. Resolve the linked initiating operator by matching restore_id to that entry and reading started_by. A missing or ambiguous match or missing actor stays unknown. Never infer a historical link from time, point or marker alone. Seed one row only when schema 18 control is paused, preserving available
 provenance and displaying “unavailable” for missing values. An enabled system starts with
 empty history. Remove the old pause fields in both cases. Reject
 schemas 13–17 before any write with “upgrade through core-ci v2.0.6 first”.
@@ -855,6 +854,7 @@ Y14 (owner amendment): a single vector scan after committed changes.
  - Owner amendment: Settling visits only the in-memory open attempts corresponding
    to the run_state index. Maintain the occupied slot count. The pass scans nodes
    and uses indexed relations for selection; per-turn work never scans history.
+ - Capture first finality in the same transaction using the existing running predicate on staged state. Include previously open waves that can lose their last contribution and newly created waves, including those immediately final. Cover changed and removed shared causes, pending work, reservation and writer state, restores and final-pass scanning. Restrict evaluation to relevant open and newly created work. No full-history scan per scheduling turn or additional update after commit is permitted. Treat the later of build completion plus batch delay and applicable retry time as an evaluation threshold subject to the existing scheduling gates.
  - Owner amendment: Parse declarations at admission or load into typed package
    requirements and ranges, target and hook flags, and openwrt_register. The
    scheduling scan reads typed fields only. Store item disposition, publication
@@ -916,6 +916,7 @@ every distribution. At startup it applies the required migration using its
 configured database account. If MariaDB denies a required table operation,
 core-ci reports the denied privilege and table and retries. Granting the
 permission allows the running daemon to complete recovery.
+Fresh creation and every supported upgrade converge on the final unreleased schema 30 through the existing 29 to 30 boundary. Preserve prior supported upgrade behavior and data, including epochs, revision floors, acknowledgments, foreign keys and historical unknowns. Keep earlier stages restartable. Verify the complete target before advancing the control version. Do not introduce a migration for a discarded development draft. If a durable intermediate schema is identified, obtain an owner decision before changing that path.
 
 ## 8. Acceptance and rollout
 
@@ -962,7 +963,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 10,944 (including the integrated guide and learning laboratories)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 11,614 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,
@@ -974,6 +975,7 @@ Count the row generator in the ceiling and report generated bindings separately.
 The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests
 separately. Exceeding either ceiling at Gate 1 prevents acceptance.
+For the approved wave naming and dashboard API work together, net nonblank growth across the same selected production files including DDL and reader code shall not exceed 612 lines over the 10,711-line baseline at 8c84bf7. The physical limit and the nonblank limit both apply. Charge changes already landed against the same allowance. Report production, generated output, tests and documentation separately. Further growth requires a new owner decision.
 
 **Gate 1.** Submit one linked feature PR per repository. Start detached
 GitHubSim default and global-10 scenarios on the Y branches on dashboard ports

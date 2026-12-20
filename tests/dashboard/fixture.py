@@ -23,13 +23,6 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import hashes, serialization
 
 
-def port():
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        result = sock.getsockname()[1]
-    return result
-
-
 def b64(value):
     return base64.urlsafe_b64encode(value).decode().rstrip('=')
 
@@ -160,7 +153,7 @@ class Provider(BaseHTTPRequestHandler):
             else:
                 now = state.now()
                 claims = dict(iss=state.api, aud='coreci-test', sub=data['subject'], sid='session-' + data['subject'],
-                              email='same@example.invalid', username='Fixture', scope=['openid', 'profile', 'email'],
+                              email='same@example.invalid', username=state.usernames.get(data['subject'], 'Fixture'), scope=['openid', 'profile', 'email'],
                               exp=now + state.token_lifetime, iat=now, nbf=now, mfa_verified=True)
                 def sign(kind):
                     payload = dict(claims, token_use=kind)
@@ -239,7 +232,7 @@ def sanitizer_findings(log):
 class Fixture:
     ci_commit = 'a' * 40
     ci_tree = 'd' * 40
-    def __init__(self, build, work, small=False, wrong_host=False, parser=(), virtual_clock=False, wave_deadline=120,
+    def __init__(self, build, work, https, redirect, small=False, wrong_host=False, parser=(), virtual_clock=False, wave_deadline=120,
                  coreci_options=None, executable="core-ci", provider=Provider):
         self.build, self.work = Path(build), Path(work)
         self.codes, self.tokens = {}, {}
@@ -263,6 +256,7 @@ class Fixture:
         self.tag_responses = {}
         self.tags, self.contents, self.api_requests, self.mints = {}, [], [], 0
         self.subject, self.revoked = 'owner', set()
+        self.usernames = {}
         self.unavailable = False
         self.token_lifetime = 3600
         self.dispatches = queue.Queue()
@@ -273,7 +267,9 @@ class Fixture:
         self.dispatch_response = threading.Event()
         self.dispatch_response.set()
         self.requested, self.release = threading.Event(), threading.Event()
-        self.api_port, self.app_port, self.redirect_port = port(), port(), port()
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), provider)
+        self.api_port = self.server.server_port
+        self.app_port, self.redirect_port = https.getsockname()[1], redirect.getsockname()[1]
         self.api = 'https://localhost:' + str(self.api_port)
         self.app = 'https://localhost:' + str(self.app_port)
         self.cert, self.key_path = self.work / 'fixture.crt', self.work / 'fixture.key'
@@ -318,7 +314,6 @@ class Fixture:
             if virtual_clock == 'wall':
                 self.env['CORECI_TEST_WALL_ONLY'] = '1'
         self.context = ssl.create_default_context(cafile=str(self.cert))
-        self.server = ThreadingHTTPServer(('127.0.0.1', self.api_port), provider)
         self.server.exchanges = []
         self.server.state = self
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -352,6 +347,9 @@ class Fixture:
         if parser:
             index = self.command.index('parser') + 1
             self.command[index:index] = parser
+        # Keep distinct loopback ports bound through certificate, config and provider setup.
+        https.close()
+        redirect.close()
         self.process = subprocess.Popen(self.command, env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
         if not wrong_host and not self.requested.wait(10):
             self.log.flush()
@@ -489,7 +487,10 @@ def fixture(build, **options):
     root = Path(build) / 'tmp'
     root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='dashboard-', dir=root) as directory:
-        value = Fixture(build, directory, **options)
+        with socket.socket() as https, socket.socket() as redirect:
+            https.bind(('127.0.0.1', 0))
+            redirect.bind(('127.0.0.1', 0))
+            value = Fixture(build, directory, https, redirect, **options)
         try:
             yield value
         except Exception:

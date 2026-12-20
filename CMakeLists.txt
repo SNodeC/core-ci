@@ -188,6 +188,110 @@ if(CORECI_WITH_SNODEC)
                                   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
     )
     find_program(CHROME_BROWSER NAMES google-chrome chromium chromium-browser)
+    find_program(NODE_EXECUTABLE node)
+    add_test(NAME Y_API_examples
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_examples.py
+    )
+    set(api_cases
+        routing
+        controls
+        recovery
+        conflict
+        invalid
+        retry
+        writer
+        provenance
+        wire
+        shared
+        late
+        retirement
+        mixed
+        successor
+        policies
+    )
+    if(NODE_EXECUTABLE)
+        list(APPEND api_cases precision)
+        add_test(
+            NAME Y_API_reader
+            COMMAND ${NODE_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard/contract.mjs
+        )
+        if(CHROME_BROWSER)
+            list(APPEND api_cases loss)
+        endif()
+    endif()
+    set(CORECI_TEST_PREVIOUS_BUILD
+        ""
+        CACHE PATH "Optional earlier daemon for disposable upgrade checks"
+    )
+    if(CORECI_TEST_PREVIOUS_BUILD)
+        list(APPEND api_cases upgrade)
+    endif()
+    foreach(scenario IN LISTS api_cases)
+        add_test(
+            NAME Y_API_${scenario}
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_contract.py
+                ${CMAKE_BINARY_DIR} ${scenario}
+        )
+        set_tests_properties(
+            Y_API_${scenario}
+            PROPERTIES LABELS "integration;mariadb" TIMEOUT 150 ENVIRONMENT
+                       "PYTHONDONTWRITEBYTECODE=1;CHROME_BIN=${CHROME_BROWSER}"
+        )
+    endforeach()
+    if(CORECI_TEST_PREVIOUS_BUILD)
+        set_property(
+            TEST Y_API_upgrade
+            APPEND
+            PROPERTY ENVIRONMENT
+                     "CORECI_TEST_PREVIOUS_BUILD=${CORECI_TEST_PREVIOUS_BUILD}"
+        )
+    endif()
+    set(qualification
+        closure
+        hooks
+        repair
+        paused_repair
+        canceled_repair
+        causes
+        actors
+        dependencies
+        exclusions
+        oversized
+        migration
+        utf8
+        transition_loss
+    )
+    if(NODE_EXECUTABLE)
+        set_property(
+            TEST Y_API_wire
+            APPEND
+            PROPERTY ENVIRONMENT "CORECI_READER_NODE=${NODE_EXECUTABLE}"
+        )
+        list(APPEND qualification independent independent_cold
+             independent_empty explicit
+        )
+        if(CHROME_BROWSER)
+            list(APPEND qualification command_browser)
+        endif()
+    endif()
+    foreach(scenario IN LISTS qualification)
+        add_test(
+            NAME Y_API_${scenario}
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_qualification.py
+                ${CMAKE_BINARY_DIR} ${scenario}
+        )
+        set_tests_properties(
+            Y_API_${scenario}
+            PROPERTIES LABELS "integration;mariadb" TIMEOUT 300 ENVIRONMENT
+                       "PYTHONDONTWRITEBYTECODE=1;CHROME_BIN=${CHROME_BROWSER}"
+        )
+    endforeach()
     if(CHROME_BROWSER)
         add_test(
             NAME Y_WaveControlsBrowser

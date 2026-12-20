@@ -186,6 +186,7 @@ namespace coreci {
                 enroll(s, rid, s.declaration(rid), admission);
             } else if (s.get<Release>(prior).source_commit != commit) {
                 r = {409, "retag conflict"};
+                r.details = {{"code", "retag_conflict"}};
             }
         }
         return r;
@@ -243,6 +244,7 @@ namespace coreci {
                 s.put(Package{pkg, data.at("package"), id});
             } else if (s.get<Package>(pkg).repository_id != id) {
                 result = {409, "package already owned"};
+                result.details = {{"code", "package_already_owned"}};
             }
             const auto highest = s.highestRelease(pkg);
             if (!targets.empty()) {
@@ -578,6 +580,9 @@ namespace coreci {
                     }
                 } else {
                     condition = pick;
+                    if (pick.cause != Cause::None) {
+                        s.classifications[prior.id] = pick.code();
+                    }
                     if (prior.disposition != pick.disposition || prior.reason != pick.reason()) {
                         auto i = prior;
                         i.disposition = pick.disposition;
@@ -617,6 +622,27 @@ namespace coreci {
                           .poll_at = now,
                           .event_id = origin.event});
             s.parents<AttemptParent>(id, origin.parents);
+
+            auto& roots = s.waves.attempts[id];
+            const auto slot = [&](const PlanItem& entry) {
+                roots.merge(s.waves.cause(entryOrigin(s.base, origin, entry.attempt_id, entry.first_publication == true)));
+            };
+            const auto* pub = previous == s.base.rows<Document>().end() ? nullptr : previous->second.publication;
+            if (pub && !pub->plan.empty()) {
+                for (const auto* entry : pub->itemsByAttempt | std::views::values) {
+                    slot(*entry);
+                }
+            } else if (s.get<Document>(doc).kind == Kind::Publish && !s.delta<PlanItem>().empty()) {
+                for (const auto& entry : s.delta<PlanItem>() | std::views::values) {
+                    slot(*entry.row);
+                }
+            } else {
+                roots = s.waves.cause(origin);
+            }
+            std::erase_if(roots, [&](Id root) {
+                const auto* change = s.waves.change(root);
+                return change && change->dispatch != WaveDispatch::Active;
+            });
             return id;
         }
         Text space(const Json& item) {
@@ -631,13 +657,17 @@ namespace coreci {
             const auto pick = select(s, i, s.pass());
             if (pick.disposition != Disposition::Queued) {
                 s.subjects[i.id] = pick.subject;
+                s.classifications[i.id] = pick.code();
                 s.wait(n, pick.cause == Cause::Waiting, pick.blocker);
                 i.disposition = pick.disposition;
                 i.reason = pick.reason();
             } else {
                 auto [identity, inputs] = freeze(s, n);
                 Id doc = n.current ? n.current->document_id : 0;
-                if (!doc || i.identity != identity || n.current->output) {
+                const bool rebuild = i.pending_event_id &&
+                                     s.get<WaveEvent>(*i.pending_event_id).requested_action == RequestedAction::Rebuild &&
+                                     s.get<WaveEvent>(*i.pending_event_id).repeated_attempt_id == i.attempt_id;
+                if (!doc || i.identity != identity || n.current->output || rebuild) {
                     s.base.versions(n, [&](const Node& peer) {
                         if (peer.version == n.version) {
                             i.next_revision = std::max(i.next_revision, s.item(peer).next_revision);
@@ -788,6 +818,15 @@ namespace coreci {
             }
             return target;
         }
+        void releaseEntries(Changes& s, const Stored<Publication>& p) {
+            for (const auto* build : p.plan) {
+                auto i = s.get<Item>(build->document->request->item_id);
+                if (i.attempt_id == build->id && i.disposition == Disposition::PublicationFailed) {
+                    i.disposition = Disposition::None;
+                    s.put(i);
+                }
+            }
+        }
         bool retryEligible(const Changes& s, const Stored<Publication>& p) {
             const auto allowed = retiring(s, std::time(nullptr), p.plan);
             return p.predecessor == s.base.predecessor() && p.rotates == rotation(s) &&
@@ -816,6 +855,7 @@ namespace coreci {
                     } else if (empty + row > limit) {
                         item.state = ItemState::Failed;
                         item.reason = "report too large";
+                        s.classifications[item.id] = "report_too_large";
                         s.put(item);
                     }
                 }
@@ -831,8 +871,9 @@ namespace coreci {
                     bytes += extra;
                 }
             }
-            if (plan.empty() && !removals.empty() && s.base.failedRetirements.contains(removals)) {
+            if (!removals.empty() && s.base.failedRetirements.contains(removals)) {
                 removals.clear();
+                retiredRows.clear();
             }
             if (!plan.empty() || !removals.empty()) {
                 const auto pub = s.next<Publication>();
@@ -960,6 +1001,7 @@ namespace coreci {
                         for (const auto* build : frozen->plan) {
                             auto i = s.get<Item>(build->document->request->item_id);
                             i.disposition = Disposition::PublicationFailed;
+                            s.classifications[i.id] = "publication_failed";
                             s.put(i);
                         }
                         for (const auto* out : frozen->retirements) {
@@ -1082,6 +1124,7 @@ namespace coreci {
                             if (auto id = retryPublication(s)) {
                                 auto p = s.get<Publication>(id);
                                 const auto& frozen = s.base.rows<Publication>().at(id);
+                                releaseEntries(s, frozen);
                                 const bool resumed = p.pending_event_id && s.waves.change(*p.pending_event_id);
                                 if (resumed && !retryEligible(s, frozen)) {
                                     p.status = PublicationStatus::Ineligible;
@@ -1200,6 +1243,7 @@ namespace coreci {
                     i.reason = row.outcome;
                 } else {
                     const auto& failure = row.failure;
+                    s.classifications[i.id] = failure;
                     if (failure == "artifact-unavailable") {
                         auto a = s.get<Attempt>(*i.attempt_id);
                         a.retry_at = now + (a.retry_at ? std::clamp<Time>(now - *a.completed_at + 60, 60, 900) : 60);
@@ -1293,7 +1337,130 @@ namespace coreci {
         bool failure(const Item& i) {
             return i.state == ItemState::Failed || i.disposition == Disposition::Blocked || i.disposition == Disposition::PublicationFailed;
         }
+        struct Decision {
+            Text retry{"not_retryable"}, rebuild{"not_rebuildable"}, acknowledge{"not_actionable"};
+            Id expected{}, head{};
+            bool acknowledged{}, terminal{};
+            const Item *replacement{}, *superseded{};
+
+            void project(Json& out, bool detail, bool onlyRetry = false) const {
+                auto& actions = out["actions"] = Json::array();
+                if (detail) {
+                    out["refusals"] = Json::object();
+                }
+                auto offer = [&](const Text& verb, const Text& denial) {
+                    if (denial.empty()) {
+                        actions.push_back(verb);
+                    } else if (detail) {
+                        out["refusals"][verb] = {{"code", denial}};
+                    }
+                };
+
+                offer("retry", retry);
+                if (!onlyRetry) {
+                    offer("rebuild", rebuild);
+                    offer("acknowledge", acknowledge);
+                }
+                if (detail && expected && !actions.empty()) {
+                    out["expected_canceled_event_id"] = expected;
+                }
+            }
+        };
+
+        Id canceledIntent(const Changes& s, const Stored<Attempt>& a) {
+            const auto* change = a.repeat ? s.waves.change(a.repeat->id) : nullptr;
+
+            return change && change->dispatch == WaveDispatch::Canceled && a.repeat->requested_action ? a.repeat->id : 0;
+        }
+
+        Decision itemDecision(const Changes& s, const Node& n) {
+            Decision d;
+            const auto& i = n.item;
+            if (failure(i)) {
+                s.base.versions(n, [&](const Node& peer) {
+                    const bool newer = peer.version > n.version;
+                    if (newer && peer.everPublished) {
+                        d.superseded = &peer.item;
+                    } else if (newer && !d.replacement) {
+                        d.replacement = &peer.item;
+                    }
+                    return newer && !peer.everPublished;
+                });
+                if (!n.history.empty()) {
+                    const auto& last = *n.history.back();
+                    d.head = last.id;
+                    d.acknowledged = s.find<StateAcknowledgement>(last.id);
+                    if (!d.acknowledged && !d.superseded &&
+                        s.waves.policy({last.event_id, s.parents<StateParent>(last.id)}, i.id) != WaveDispatch::Canceled) {
+                        d.acknowledge.clear();
+                    }
+                }
+            }
+
+            if (i.attempt_id) {
+                const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
+                const auto* entry = a.entry;
+                const bool supported = n.support.disposition == Disposition::Queued && !n.waiting &&
+                                       i.disposition != Disposition::Blocked && i.disposition != Disposition::Unsupported;
+                const auto guard = canceledIntent(s, a);
+                const bool repeat = guard && i.pending_event_id == guard && i.state == ItemState::Enrolled && supported &&
+                                    itemPolicy(s, i) == WaveDispatch::Canceled;
+                const bool failed = i.state == ItemState::Failed;
+                d.terminal = a.outcome == Outcome::Built && entry && entry->result == PublicationItemResult::Rejected &&
+                             (entry->failure == "artifact-invalid" || entry->failure == "immutable-conflict") &&
+                             s.get<Publication>(entry->publication_id).status == PublicationStatus::Published;
+                if (a.outcome != Outcome::Built && (failed || (repeat && a.repeat->requested_action == RequestedAction::Retry))) {
+                    d.retry.clear();
+                }
+                if (supported &&
+                    (i.state == ItemState::Published || (failed && d.terminal) ||
+                     (repeat && a.repeat->requested_action == RequestedAction::Rebuild && (a.document->request->output || d.terminal)))) {
+                    d.rebuild.clear();
+                }
+                if (repeat && (d.retry.empty() || d.rebuild.empty())) {
+                    d.expected = guard;
+                }
+            }
+
+            return d;
+        }
+
+        Decision writerDecision(const Changes& s, const Stored<Publication>& p) {
+            Decision d;
+            d.retry = p.status != PublicationStatus::Failed ? "not_failed" : s.base.writerOccupied(s.writerRun) ? "writer_busy" : "";
+            if (d.retry.empty()) {
+                const auto& attempts = s.base.rows<Document>().at(p.document_id).attempts;
+                if (!attempts.empty()) {
+                    d.expected = canceledIntent(s, *attempts.back());
+                }
+            }
+
+            return d;
+        }
+
+        struct RestoreDecision {
+            Id writer{};
+            Text denial;
+        };
+
+        RestoreDecision restoreDecision(const State& state, Id point) {
+            RestoreDecision result;
+            if (std::ranges::find(state.retained, point, &Point::id) == state.retained.end()) {
+                result.denial = "ineligible_rollback_point";
+            } else {
+                auto match = std::ranges::find_if(state.writers, [&](Id id) {
+                    return state.get<Publication>(id).rotate_point == point;
+                });
+                if (match != state.writers.end()) {
+                    result = {*match, "rotation_in_progress"};
+                }
+            }
+
+            return result;
+        }
+
         Json itemView(const Changes& s, const Node* n, bool full = true, bool owner = true) {
+            const auto decision = itemDecision(s, *n);
             const auto& i = n->item;
             auto condition = n->waiting ? "waiting" : label(i.disposition);
             Json detail{{"id", key(s, i)}, {"revision", i.selected_revision}, {"stage", condition.empty() ? label(i.state) : condition}};
@@ -1309,10 +1476,7 @@ namespace coreci {
                                {"condition", condition}});
             }
             if (full || i.state == ItemState::Failed || i.state == ItemState::Built || i.disposition == Disposition::Blocked) {
-                detail.update({{"state", label(i.state)},
-                               {"reason", i.reason},
-                               {"retryable",
-                                i.state == ItemState::Failed && i.attempt_id && s.get<Attempt>(*i.attempt_id).outcome != Outcome::Built}});
+                detail.update({{"state", label(i.state)}, {"reason", i.reason}, {"retryable", decision.retry.empty()}});
             }
             if ((i.state == ItemState::Enrolled || i.state == ItemState::Built) && !failure(i)) {
                 const auto policy = itemPolicy(s, i);
@@ -1338,39 +1502,56 @@ namespace coreci {
                                    {"finished_at", a.completed_at.value_or(0)}});
                 }
             }
-            detail["attention"] = false;
-            if (failure(i)) {
-                if (!n->history.empty()) {
-                    detail["state_change"] = n->history.back()->id;
-                    detail["acknowledged"] = s.find<StateAcknowledgement>(n->history.back()->id) != nullptr;
-                }
-                s.base.versions(*n, [&](const Node& peer) {
-                    const bool newer = peer.version > n->version;
-                    if (newer && peer.everPublished) {
-                        detail["superseded_by"] = key(s, peer.item);
-                    } else if (newer && !detail.contains("replacement")) {
-                        detail["replacement"] = key(s, peer.item);
-                    }
-                    return newer && !peer.everPublished;
-                });
-                const auto* last = n->history.empty() ? nullptr : n->history.back();
-                const bool canceled = last && !s.base.rows<WaveChange>().empty() &&
-                                      s.waves.policy({last->event_id, s.parents<StateParent>(last->id)}, i.id) == WaveDispatch::Canceled;
-                detail["attention"] = !canceled && !detail.value("acknowledged", false) && !detail.contains("superseded_by");
+            detail["attention"] = decision.acknowledge.empty();
+            if (decision.head) {
+                detail["state_change"] = decision.head;
+                detail["acknowledged"] = decision.acknowledged;
+            }
+            if (decision.superseded) {
+                detail["superseded_by"] = key(s, *decision.superseded);
+            }
+            if (decision.replacement) {
+                detail["replacement"] = key(s, *decision.replacement);
             }
             if (owner) {
-                auto& actions = detail["actions"];
-                actions = detail.value("retryable", false) ? Json::array({"retry"}) : Json::array();
-                if (i.state == ItemState::Published && n->support.disposition == Disposition::Queued) {
-                    actions.push_back("rebuild");
-                }
-                if (detail.contains("state_change") && detail.at("attention") == true) {
-                    actions.push_back("acknowledge");
-                }
+                decision.project(detail, false);
             }
             return detail;
         }
     } // namespace
+    void decisions(Json& detail, const State& state, const Text& entity, Id id) {
+        const Changes s(state);
+        if (entity == "publications") {
+            const auto& pub = state.rows<Publication>().at(id);
+            writerDecision(s, pub).project(detail, true, true);
+            for (const auto& [key, point] : state.rows<Point>()) {
+                if (point.publication_id == id) {
+                    const auto decision = restoreDecision(state, key);
+                    auto& restore = detail["restore"] = {{"point_id", key}, {"allowed", decision.denial.empty()}};
+                    if (!decision.denial.empty()) {
+                        restore["code"] = decision.denial;
+                        if (decision.writer) {
+                            restore["publication_id"] = decision.writer;
+                        }
+                    }
+                }
+            }
+        } else if (entity == "builds") {
+            itemDecision(s, *state.byId.at(id)).project(detail, true);
+        } else if (entity == "tries") {
+            if (const auto* request = state.rows<Attempt>().at(id).document->request) {
+                auto decision = itemDecision(s, *request->node);
+                if (request->node->item.attempt_id != id) {
+                    decision.retry = "stale_attempt";
+                }
+                decision.project(detail, true, true);
+            } else {
+                detail["actions"] = Json::array();
+                detail["refusals"] = Json::object();
+            }
+        }
+    }
+
     Result Scheduler::claim(Changes& s, const Text& kind, const Text& op, const Json& who, Time now) const {
         Result result{409, "stale attempt or foreign run"};
         auto* found = s.base.attempt(kind, op, who.at("attempt"));
@@ -1570,25 +1751,81 @@ namespace coreci {
         }
         return {};
     }
+    namespace {
+        bool integer(const Json& value, Id minimum = 1) {
+            return value.is_number_unsigned() ? value.get<Id>() >= minimum
+                                              : value.is_number_integer() && value.get<Time>() >= static_cast<Time>(minimum);
+        }
+
+        Result refused(int status, const Text& code, const Text& message) {
+            Result r{status, message};
+            r.details = {{"code", code}};
+
+            return r;
+        }
+
+    } // namespace
+
     Result Scheduler::action(Changes& s, const Text& name, const Json& body, const Text& login) const {
-        Result r{400, "invalid owner action"};
+        Result r = refused(400, "invalid_input", "Invalid owner action.");
+        const Text guard = "expected_canceled_event_id";
+        const bool guarded = body.contains(guard);
+        auto accept = [&](const Decision& d, const Attempt& a, bool exact) {
+            const bool rebuild = name == "rebuild";
+            const auto& denial = rebuild ? d.rebuild : d.retry;
+            Id id{};
+            if ((guarded || d.expected) && (!exact || !d.expected || !guarded || !denial.empty() || body.at(guard) != d.expected)) {
+                r = refused(409, "canceled_intent_changed", "Review the canceled intent before repeating.");
+            } else if (!denial.empty()) {
+                r = refused(400, denial, "Action is unavailable for this target.");
+            } else if (rebuild && d.terminal && !exact) {
+                r = refused(400, "invalid_input", "Select the exact rejected build.");
+            } else {
+                const auto at = std::time(nullptr);
+                if (!s.find<AttemptAction>({a.id, Action::Retry})) {
+                    s.put(AttemptAction{a.id, Action::Retry, at, login});
+                }
+                WaveEvent event{.at = at,
+                                .kind = WaveKind::Retry,
+                                .started_by = login,
+                                .repeated_attempt_id = a.id,
+                                .requested_action = rebuild ? RequestedAction::Rebuild : RequestedAction::Retry};
+                id = recordEvent(s, event);
+                r = {};
+            }
+
+            return id;
+        };
         const bool restoring = !s.base.pendingRestores().empty();
-        auto pause = [&](bool paused, const Text& by) {
+        auto pause = [&](bool paused, const Text& by, std::optional<Id> restore = {}) {
             if (paused != s.paused()) {
-                s.put(DispatchChange{s.next<DispatchChange>(), std::time(nullptr), by, paused});
+                s.put(DispatchChange{s.next<DispatchChange>(), std::time(nullptr), by, paused, restore});
             }
         };
-        if (name == "wave-dispatch" && !login.empty()) {
+        if (!body.is_object() || (guarded && !integer(body.at(guard)))) {
+            r.text = "Invalid command or intent identity.";
+        } else if (guarded && name != "retry" && name != "rebuild") {
+            r = refused(409, "canceled_intent_changed", "This command cannot repeat a canceled intent.");
+        } else if (name == "wave-dispatch" && !login.empty() && integer(body.at("wave")) &&
+                   body.size() == 2 + body.count("expected_sequence") &&
+                   (!body.contains("expected_sequence") || integer(body.at("expected_sequence"), 0))) {
             const Id id = body.at("wave");
             const auto desired = parseEnum<WaveDispatch>(str(body, "dispatch"));
             const auto* previous = s.waves.change(id);
-            if (s.find<WaveEvent>(id)) {
-                if (previous && previous->dispatch == desired) {
-                    r = {};
-                } else if ((!previous || previous->dispatch != WaveDispatch::Canceled) && Waves(s.base).events.at(id).running) {
-                    if (previous || desired != WaveDispatch::Active) {
-                        s.put(WaveChange{id, previous ? previous->sequence + 1 : 1, std::time(nullptr), login, desired, s.next<Attempt>()});
-                    }
+            auto dispatch = previous ? previous->dispatch : WaveDispatch::Active;
+            Id sequence = previous ? previous->sequence : 0;
+            if (!s.find<WaveEvent>(id)) {
+                r = refused(404, "not_found", "Wave not found.");
+            } else {
+                if (dispatch == desired) {
+                    r = {200, "Wave is already " + Text(label(dispatch)) + "."};
+                } else if (dispatch == WaveDispatch::Canceled || !s.base.rows<WaveEvent>().at(id).work.running(previous)) {
+                    r = refused(409, "wave_closed", "Wave is closed.");
+                } else if (body.contains("expected_sequence") && body.at("expected_sequence") != sequence) {
+                    r = refused(409, "stale_sequence", "Wave changed. Review the current policy.");
+                } else {
+                    dispatch = desired;
+                    s.put(WaveChange{id, ++sequence, std::time(nullptr), login, desired, s.next<Attempt>()});
                     s.actor = {id, {}};
                     for (Id pid : s.base.writers) {
                         auto pub = s.get<Publication>(pid);
@@ -1599,7 +1836,7 @@ namespace coreci {
                                 }
                             }
                             if (desired == WaveDispatch::Canceled) {
-                                pub.status = PublicationStatus::Ineligible;
+                                pub.status = PublicationStatus::Failed;
                                 pub.pending_event_id.reset();
                                 s.put(pub);
                             }
@@ -1613,11 +1850,13 @@ namespace coreci {
                             s.put(restore);
                         }
                     }
-                    r = {};
-                } else {
-                    r = {409, "Wave is closed"};
+                    r = {200, desired == WaveDispatch::Active ? "Wave continued." : "Wave " + Text(label(desired)) + "."};
                 }
+                r.details["dispatch"] = label(dispatch);
+                r.details["sequence"] = sequence;
             }
+        } else if (name == "dispatch-paused" && body.at("paused") == false && restoring) {
+            r = refused(400, "restore_pending", "Restore is pending.");
         } else if (name == "dispatch-paused" && body.at("paused").is_boolean() && (body.at("paused") == true || !restoring) &&
                    (body.at("paused") == s.paused() || !login.empty())) {
             pause(body.at("paused"), login);
@@ -1650,64 +1889,60 @@ namespace coreci {
                         }
                     }
                 }
+                if (!s.delta<Repository>().empty() || !s.delta<DisabledRebuild>().empty()) {
+                    s.put(RebuildSettingChange{s.next<RebuildSettingChange>(),
+                                               provider,
+                                               all ? std::nullopt : std::optional{consumer},
+                                               enabled,
+                                               login,
+                                               *event.at,
+                                               event.id ? std::optional{event.id} : std::nullopt});
+                }
                 r = {};
             }
         } else if (name == "restore") {
             const auto& target = str(body, "target");
             const auto point = std::ranges::find(s.base.retained, target, &Point::name);
-            const bool rotating = std::ranges::any_of(s.base.writers, [&](Id id) {
-                auto* ref = s.base.rows<Publication>().at(id).rotates;
-                return ref && ref->name == target;
-            });
-            if (rotating) {
-                r = {409, "rotation in progress"};
-            } else if (point != s.base.retained.end()) {
+            const auto decision = restoreDecision(s.base, point == s.base.retained.end() ? 0 : (*point)->id);
+            if (!decision.denial.empty()) {
+                r = refused(409, decision.denial, decision.writer ? "rotation in progress" : "ineligible rollback point");
+            } else {
                 auto doc = makeDocument(s, Kind::Restore, "r", {{"target", target}, {"commit", (*point)->target_commit}});
                 WaveEvent event{.at = std::time(nullptr),
                                 .kind = WaveKind::Restore,
                                 .started_by = login.empty() ? std::nullopt : std::optional<Text>(login),
                                 .restore_document_id = doc};
-                recordEvent(s, event);
-                s.put(Restore{s.next<Restore>(), doc, (*point)->id, RestoreStatus::Waiting, {}});
-                pause(true, "restore");
+                s.actor.event = recordEvent(s, event);
+                const auto restore = s.next<Restore>();
+                s.put(Restore{restore, doc, (*point)->id, RestoreStatus::Waiting, {}});
+                pause(true, "restore", restore);
                 r = {};
-            } else {
-                r = {409, "ineligible rollback point"};
             }
-        } else if (name == "retry" && !login.empty() && body.contains("publication") && !s.base.writerOccupied(s.writerRun)) {
+        } else if (name == "retry" && !login.empty() && body.contains("publication") && !body.contains("item")) {
             const auto* doc = s.base.document(str(body, "publication"));
             const auto* publication = doc ? doc->publication : nullptr;
-            if (publication && publication->status == PublicationStatus::Failed) {
-                const auto id = publication->id;
-                const auto at = std::time(nullptr);
-                s.put(AttemptAction{doc->attempts.back()->id, Action::Retry, at, login});
-                WaveEvent retry{.at = at, .kind = WaveKind::Retry, .started_by = login, .repeated_attempt_id = doc->attempts.back()->id};
-                const auto event = recordEvent(s, retry);
+            if (!publication || doc->attempts.empty()) {
+                r = refused(404, "not_found", "Publication not found.");
+            } else if (const auto event = accept(writerDecision(s, *publication), *doc->attempts.back(), true)) {
                 s.actor = {event, {}};
-                const bool eligible = retryEligible(s, *publication);
-                for (const auto* build : publication->plan) {
-                    auto i = s.get<Item>(build->document->request->item_id);
-                    i.disposition = Disposition::None;
-
-                    s.put(i);
+                auto pub = s.get<Publication>(publication->id);
+                if (retryEligible(s, *publication)) {
+                    mark(s, pub.id, publication->retirements);
+                    pub.status = PublicationStatus::Retry;
+                    pub.pending_event_id = event;
+                } else {
+                    releaseEntries(s, *publication);
+                    pub.status = PublicationStatus::Ineligible;
                 }
-                if (eligible) {
-                    mark(s, id, publication->retirements);
-                }
-                auto pub = s.get<Publication>(id);
-                pub.status = eligible ? PublicationStatus::Retry : PublicationStatus::Ineligible;
-                pub.pending_event_id = eligible ? std::optional{event} : std::nullopt;
                 s.put(pub);
-                r = {};
+                r.details = {{"plan_disposition", label(pub.status)}};
             }
         } else if (name == "acknowledge" && !login.empty()) {
             const bool bulk = body.contains("items");
             const auto pairs = bulk ? body.at("items") : Json::array({body});
             const bool valid = pairs.is_array() && std::ranges::all_of(pairs, [](const Json& pair) {
                                    return pair.is_object() && pair.contains("item") && pair.at("item").is_string() &&
-                                          pair.contains("state_change") &&
-                                          (pair.at("state_change").is_number_unsigned() ||
-                                           (pair.at("state_change").is_number_integer() && pair.at("state_change") > 0));
+                                          pair.contains("state_change") && integer(pair.at("state_change"));
                                });
             if (valid) {
                 Json skipped = Json::array();
@@ -1715,47 +1950,52 @@ namespace coreci {
                 for (const auto& pair : pairs) {
                     const Id record = pair.at("state_change");
                     const auto id = namedItem(s, str(pair, "item"));
-                    const Json detail = id ? itemView(s, s.base.byId.at(id)) : Json::object();
-                    if (record && detail.value("state_change", Id{}) == record && !detail.contains("superseded_by")) {
+                    const auto d = id ? itemDecision(s, *s.base.byId.at(id)) : Decision{};
+                    if (d.head == record && (d.acknowledged || d.acknowledge.empty())) {
                         if (!s.find<StateAcknowledgement>(record)) {
                             s.put(StateAcknowledgement{record, at, login});
                         }
                     } else {
                         skipped.push_back(pair);
+                        if (!bulk) {
+                            r = d.head == record ? refused(400, d.acknowledge, "This failure needs no attention.")
+                                                 : refused(409, "state_changed", "failure is no longer current");
+                        }
                     }
                 }
-                r = {};
+                if (bulk || skipped.empty()) {
+                    r = {};
+                }
                 if (bulk) {
                     const auto count = pairs.size() - skipped.size();
                     r.text = std::to_string(count) + " acknowledged, " + std::to_string(skipped.size()) + " skipped (state changed)";
                     r.details = {{"acknowledged", count}, {"skipped", std::move(skipped)}};
-                } else if (!skipped.empty()) {
-                    r = {409, "failure is no longer current"};
                 }
-            } else {
-                r = {bulk ? 400 : 409, bulk ? "invalid state selection" : "failure is no longer current"};
             }
-        } else if ((name == "retry" || name == "rebuild") && !login.empty() && body.contains("item")) {
-            if (auto id = namedItem(s, str(body, "item"))) {
+        } else if ((name == "retry" || name == "rebuild") && !login.empty() && body.contains("item") && !body.contains("publication")) {
+            const bool exact = body.contains("request") && body.contains("attempt");
+            const auto id = namedItem(s, str(body, "item"));
+            if ((body.contains("request") != body.contains("attempt")) ||
+                (exact && (!body.at("request").is_string() || !integer(body.at("attempt"))))) {
+                r.text = "Supply both operation and attempt.";
+            } else if (!id) {
+                r = refused(404, "not_found", "Item not found.");
+            } else {
                 auto i = s.get<Item>(id);
-                const auto detail = itemView(s, s.base.byId.at(id));
-                const bool targeted = body.contains("request") || body.contains("attempt");
-                const bool current = i.attempt_id && detail.contains("request") && detail.contains("attempt") &&
-                                     detail.at("request") == body.value("request", Text{}) &&
-                                     detail.at("attempt") == body.value("attempt", Id{});
-                if (targeted && !current) {
-                    r = {409, "attempt is no longer current"};
-                } else if (std::ranges::find(detail.at("actions"), Json(name)) != detail.at("actions").end()) {
-                    const auto at = std::time(nullptr);
-                    s.put(AttemptAction{*i.attempt_id, Action::Retry, at, login});
-                    WaveEvent retry{.at = at, .kind = WaveKind::Retry, .started_by = login, .repeated_attempt_id = i.attempt_id};
-                    i.pending_event_id = recordEvent(s, retry);
+                const auto* a = i.attempt_id ? &s.base.rows<Attempt>().at(*i.attempt_id) : nullptr;
+                if (exact && (!a || a->number != body.at("attempt") || body.at("request") != a->document->operation)) {
+                    r = refused(409, "stale_attempt", "attempt is no longer current");
+                } else if (!a) {
+                    r = guarded ? refused(409, "canceled_intent_changed", "No current attempt.")
+                                : refused(400, name == "retry" ? "not_retryable" : "not_rebuildable", "No current attempt.");
+                } else if (auto event = accept(itemDecision(s, *s.base.byId.at(id)), *a, exact)) {
+                    i.pending_event_id = event;
                     reset(s, i, s.pass() + 1);
                     s.put(i);
-                    r = {};
                 }
             }
         }
+
         return r;
     }
     Json itemHistory(const State& state, const Text& name, bool owner) {
@@ -1766,11 +2006,11 @@ namespace coreci {
             Changes current(state);
             bool retryable = false;
             if (owner) {
-                const auto detail = itemView(current, node);
-                retryable = detail.value("retryable", false);
-                result["actions"] = detail.at("actions");
-                if (detail.contains("state_change")) {
-                    result["state_change"] = detail.at("state_change");
+                const auto decision = itemDecision(current, *node);
+                retryable = decision.retry.empty();
+                decision.project(result, true);
+                if (decision.head) {
+                    result["state_change"] = decision.head;
                 }
                 auto& dependencies = result["dependencies"] = Json::array();
                 for (const auto* dependency : node->dependencies) {
@@ -1881,6 +2121,7 @@ namespace coreci {
             }
             return points;
         }
+
     } // namespace
     Json repositoryPage(const State& state, const Text& name) {
         Changes s(state);
@@ -1900,7 +2141,7 @@ namespace coreci {
             previous = {{"actions", Json::object()}, {"failures", Json::object()}};
             std::ranges::copy(state.byId | std::views::keys, std::inserter(candidates, candidates.end()));
         } else {
-            if (!changes->delta<WaveChange>().empty()) {
+            if (!changes->delta<WaveChange>().empty() || !changes->delta<Target>().empty() || !changes->delta<Repository>().empty()) {
                 std::ranges::copy(state.byId | std::views::keys, std::inserter(candidates, candidates.end()));
             }
             for (const auto& pair : changes->delta<PendingParent>() | std::views::keys) {

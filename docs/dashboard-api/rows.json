@@ -1,0 +1,1186 @@
+{
+  "control": {
+    "key": [
+      "name"
+    ],
+    "fields": {
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "integer"
+      },
+      "epoch": {
+        "type": "string"
+      }
+    }
+  },
+  "repositories": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "name": {
+        "type": "string"
+      },
+      "branch": {
+        "type": "string"
+      },
+      "ci_commit": {
+        "type": "string"
+      },
+      "ci_tree": {
+        "type": "string"
+      },
+      "declaration": {
+        "type": "json",
+        "nullable": true
+      },
+      "propagation_paused": {
+        "type": "boolean"
+      }
+    }
+  },
+  "packages": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "name": {
+        "type": "string"
+      },
+      "repository_id": {
+        "type": "integer64",
+        "references": "repositories.id"
+      }
+    }
+  },
+  "targets": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "name": {
+        "type": "string"
+      },
+      "environment": {
+        "type": "json",
+        "nullable": true
+      }
+    }
+  },
+  "releases": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "package_id": {
+        "type": "integer64",
+        "references": "packages.id"
+      },
+      "version": {
+        "type": "string"
+      },
+      "source_commit": {
+        "type": "string"
+      },
+      "declaration": {
+        "type": "json",
+        "nullable": true
+      },
+      "admitted_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "admitted_by": {
+        "type": "string",
+        "nullable": true
+      },
+      "check_number": {
+        "type": "integer64"
+      }
+    }
+  },
+  "passes": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "opened_at": {
+        "type": "integer64"
+      },
+      "scanned": {
+        "type": "boolean"
+      }
+    }
+  },
+  "documents": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "operation": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "build",
+          "publish",
+          "restore"
+        ]
+      }
+    }
+  },
+  "wave_events": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "admission",
+          "catalog or registration change",
+          "publication repair",
+          "retry",
+          "restore",
+          "automatic rebuild enabled"
+        ]
+      },
+      "catalog_commit": {
+        "type": "string",
+        "nullable": true
+      },
+      "release_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "releases.id"
+      },
+      "publication_document_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "documents.id"
+      },
+      "started_by": {
+        "type": "string",
+        "nullable": true
+      },
+      "repeated_attempt_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "attempts.id"
+      },
+      "restore_document_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "documents.id"
+      },
+      "requested_action": {
+        "type": "string",
+        "enum": [
+          "retry",
+          "rebuild"
+        ],
+        "nullable": true
+      },
+      "settled_at": {
+        "type": "integer64",
+        "nullable": true
+      }
+    }
+  },
+  "wave_event_targets": {
+    "key": [
+      "event_id",
+      "target_id"
+    ],
+    "fields": {
+      "event_id": {
+        "type": "integer64",
+        "references": "wave_events.id"
+      },
+      "target_id": {
+        "type": "integer64",
+        "references": "targets.id"
+      }
+    }
+  },
+  "wave_event_registrations": {
+    "key": [
+      "event_id",
+      "repository_id"
+    ],
+    "fields": {
+      "event_id": {
+        "type": "integer64",
+        "references": "wave_events.id"
+      },
+      "repository_id": {
+        "type": "integer64",
+        "references": "repositories.id"
+      },
+      "registered": {
+        "type": "boolean"
+      }
+    }
+  },
+  "attempts": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "document_id": {
+        "type": "integer64",
+        "references": "documents.id"
+      },
+      "number": {
+        "type": "integer"
+      },
+      "run_state": {
+        "type": "string",
+        "enum": [
+          "dispatched",
+          "claimed",
+          "completed",
+          "superseded"
+        ]
+      },
+      "dispatch_state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "sent"
+        ]
+      },
+      "run_id": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "claimed_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "completed_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "dispatched_at": {
+        "type": "integer64"
+      },
+      "poll_at": {
+        "type": "integer64"
+      },
+      "retry_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "dispatch_failures": {
+        "type": "integer"
+      },
+      "uncertain": {
+        "type": "boolean"
+      },
+      "cancel_requested": {
+        "type": "boolean"
+      },
+      "cancel_sent": {
+        "type": "boolean"
+      },
+      "settled": {
+        "type": "boolean"
+      },
+      "conclusion": {
+        "type": "string",
+        "nullable": true
+      },
+      "outcome": {
+        "type": "string",
+        "enum": [
+          "built",
+          "failed",
+          "published",
+          "restored"
+        ],
+        "nullable": true
+      },
+      "reason": {
+        "type": "string"
+      },
+      "report_digest": {
+        "type": "string",
+        "nullable": true
+      },
+      "artifact_id": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "artifact_digest": {
+        "type": "string",
+        "nullable": true
+      },
+      "event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      },
+      "final_pass": {
+        "type": "integer64",
+        "nullable": true
+      }
+    }
+  },
+  "attempt_timings": {
+    "key": [
+      "attempt_id",
+      "name"
+    ],
+    "fields": {
+      "attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      },
+      "name": {
+        "type": "string"
+      },
+      "seconds": {
+        "type": "integer64"
+      }
+    }
+  },
+  "artifact_splits": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      },
+      "file": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "arch": {
+        "type": "string"
+      },
+      "sha256": {
+        "type": "string"
+      },
+      "runtime_dependencies": {
+        "type": "json"
+      },
+      "provides": {
+        "type": "json"
+      }
+    }
+  },
+  "revision_seeds": {
+    "key": [
+      "package",
+      "version",
+      "target"
+    ],
+    "fields": {
+      "package": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "next_revision": {
+        "type": "integer64"
+      }
+    }
+  },
+  "items": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "release_id": {
+        "type": "integer64",
+        "references": "releases.id"
+      },
+      "target_id": {
+        "type": "integer64",
+        "references": "targets.id"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "enrolled",
+          "processing",
+          "built",
+          "published",
+          "failed"
+        ]
+      },
+      "disposition": {
+        "type": "string",
+        "enum": [
+          "",
+          "queued",
+          "blocked",
+          "unsupported",
+          "publication failed"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "eligible": {
+        "type": "integer64"
+      },
+      "selected_revision": {
+        "type": "integer64"
+      },
+      "next_revision": {
+        "type": "integer64"
+      },
+      "identity": {
+        "type": "string",
+        "nullable": true
+      },
+      "attempt_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "attempts.id"
+      },
+      "enrolled_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "pending_event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      }
+    }
+  },
+  "requests": {
+    "key": [
+      "document_id"
+    ],
+    "fields": {
+      "document_id": {
+        "type": "integer64",
+        "references": "documents.id"
+      },
+      "item_id": {
+        "type": "integer64",
+        "references": "items.id"
+      },
+      "revision": {
+        "type": "integer64"
+      },
+      "identity": {
+        "type": "string"
+      },
+      "path_prefix": {
+        "type": "string"
+      },
+      "family": {
+        "type": "string"
+      },
+      "registered": {
+        "type": "boolean"
+      }
+    }
+  },
+  "publications": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "document_id": {
+        "type": "integer64",
+        "references": "documents.id"
+      },
+      "resulting_commit": {
+        "type": "string",
+        "nullable": true
+      },
+      "settled_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "predecessor": {
+        "type": "string",
+        "nullable": true
+      },
+      "rotate_point": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "active",
+          "retry",
+          "published",
+          "failed",
+          "ineligible"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "pending_event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      }
+    }
+  },
+  "rollback_points": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "name": {
+        "type": "string"
+      },
+      "publication_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "publications.id"
+      },
+      "target_commit": {
+        "type": "string"
+      }
+    }
+  },
+  "restores": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "document_id": {
+        "type": "integer64",
+        "references": "documents.id"
+      },
+      "point_id": {
+        "type": "integer64",
+        "references": "rollback_points.id"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "active",
+          "restored",
+          "failed",
+          "canceled"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      }
+    }
+  },
+  "outputs": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "request_id": {
+        "type": "integer64",
+        "references": "requests.document_id"
+      },
+      "artifact_attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      },
+      "published_at": {
+        "type": "integer64"
+      },
+      "effective": {
+        "type": "boolean"
+      }
+    }
+  },
+  "edges": {
+    "key": [
+      "consumer_id",
+      "producer_id"
+    ],
+    "fields": {
+      "consumer_id": {
+        "type": "integer64",
+        "references": "items.id"
+      },
+      "producer_id": {
+        "type": "integer64",
+        "references": "items.id"
+      }
+    }
+  },
+  "frozen_bindings": {
+    "key": [
+      "request_id",
+      "output_id"
+    ],
+    "fields": {
+      "request_id": {
+        "type": "integer64",
+        "references": "requests.document_id"
+      },
+      "output_id": {
+        "type": "integer64",
+        "references": "outputs.id"
+      },
+      "position": {
+        "type": "integer"
+      }
+    }
+  },
+  "inventory": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "output_id": {
+        "type": "integer64",
+        "references": "outputs.id"
+      },
+      "path": {
+        "type": "string"
+      },
+      "split_id": {
+        "type": "integer64",
+        "references": "artifact_splits.id"
+      },
+      "served_sha256": {
+        "type": "string"
+      }
+    }
+  },
+  "publication_items": {
+    "key": [
+      "publication_id",
+      "position"
+    ],
+    "fields": {
+      "publication_id": {
+        "type": "integer64",
+        "references": "publications.id"
+      },
+      "position": {
+        "type": "integer"
+      },
+      "attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      },
+      "result": {
+        "type": "string",
+        "enum": [
+          "published",
+          "rejected"
+        ],
+        "nullable": true
+      },
+      "failure": {
+        "type": "string",
+        "nullable": true
+      },
+      "reason": {
+        "type": "string",
+        "nullable": true
+      },
+      "first_publication": {
+        "type": "boolean",
+        "nullable": true
+      }
+    }
+  },
+  "publication_retirements": {
+    "key": [
+      "publication_id",
+      "output_id"
+    ],
+    "fields": {
+      "publication_id": {
+        "type": "integer64",
+        "references": "publications.id"
+      },
+      "output_id": {
+        "type": "integer64",
+        "references": "outputs.id"
+      }
+    }
+  },
+  "retention_marks": {
+    "key": [
+      "output_id"
+    ],
+    "fields": {
+      "output_id": {
+        "type": "integer64",
+        "references": "outputs.id"
+      },
+      "publication_id": {
+        "type": "integer64",
+        "references": "publications.id"
+      }
+    }
+  },
+  "rollback_members": {
+    "key": [
+      "point_id",
+      "output_id"
+    ],
+    "fields": {
+      "point_id": {
+        "type": "integer64",
+        "references": "rollback_points.id"
+      },
+      "output_id": {
+        "type": "integer64",
+        "references": "outputs.id"
+      }
+    }
+  },
+  "dispatch_changes": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "changed_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "changed_by": {
+        "type": "string"
+      },
+      "paused": {
+        "type": "boolean"
+      },
+      "restore_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "restores.id"
+      }
+    }
+  },
+  "attempt_actions": {
+    "key": [
+      "attempt_id",
+      "action"
+    ],
+    "fields": {
+      "attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "retry",
+          "acknowledge"
+        ]
+      },
+      "acted_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "acted_by": {
+        "type": "string",
+        "nullable": true
+      }
+    }
+  },
+  "availability_changes": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "output_id": {
+        "type": "integer64",
+        "references": "outputs.id"
+      },
+      "at": {
+        "type": "integer64"
+      },
+      "available": {
+        "type": "boolean"
+      },
+      "publication_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "publications.id"
+      },
+      "restore_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "restores.id"
+      },
+      "attempt_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "attempts.id"
+      }
+    }
+  },
+  "item_state_changes": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "item_id": {
+        "type": "integer64",
+        "references": "items.id"
+      },
+      "at": {
+        "type": "integer64"
+      },
+      "state": {
+        "type": "string"
+      },
+      "disposition": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "attempt_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "attempts.id"
+      },
+      "blocker_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "items.id"
+      },
+      "blocking_subject": {
+        "type": "json",
+        "nullable": true
+      },
+      "event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      },
+      "reason_code": {
+        "type": "string",
+        "nullable": true
+      }
+    }
+  },
+  "writer_state_changes": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "document_id": {
+        "type": "integer64",
+        "references": "documents.id"
+      },
+      "at": {
+        "type": "integer64"
+      },
+      "state": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      },
+      "attempt_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "attempts.id"
+      }
+    }
+  },
+  "prerequisite_selections": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "item_id": {
+        "type": "integer64",
+        "references": "items.id"
+      },
+      "prerequisite": {
+        "type": "string"
+      },
+      "producer_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "items.id"
+      },
+      "output_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "outputs.id"
+      },
+      "bound_at": {
+        "type": "integer64"
+      },
+      "event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      }
+    }
+  },
+  "state_acknowledgements": {
+    "key": [
+      "state_change_id"
+    ],
+    "fields": {
+      "state_change_id": {
+        "type": "integer64",
+        "references": "item_state_changes.id"
+      },
+      "acknowledged_at": {
+        "type": "integer64",
+        "nullable": true
+      },
+      "acknowledged_by": {
+        "type": "string",
+        "nullable": true
+      }
+    }
+  },
+  "attempt_parents": {
+    "key": [
+      "attempt_id",
+      "parent_attempt_id"
+    ],
+    "fields": {
+      "attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      },
+      "parent_attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      }
+    }
+  },
+  "item_pending_parents": {
+    "key": [
+      "item_id",
+      "parent_attempt_id"
+    ],
+    "fields": {
+      "item_id": {
+        "type": "integer64",
+        "references": "items.id"
+      },
+      "parent_attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      }
+    }
+  },
+  "pass_events": {
+    "key": [
+      "pass_id",
+      "event_id"
+    ],
+    "fields": {
+      "pass_id": {
+        "type": "integer64",
+        "references": "passes.id"
+      },
+      "event_id": {
+        "type": "integer64",
+        "references": "wave_events.id"
+      }
+    }
+  },
+  "item_state_change_parents": {
+    "key": [
+      "state_change_id",
+      "parent_attempt_id"
+    ],
+    "fields": {
+      "state_change_id": {
+        "type": "integer64",
+        "references": "item_state_changes.id"
+      },
+      "parent_attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      }
+    }
+  },
+  "prerequisite_selection_parents": {
+    "key": [
+      "selection_id",
+      "parent_attempt_id"
+    ],
+    "fields": {
+      "selection_id": {
+        "type": "integer64",
+        "references": "prerequisite_selections.id"
+      },
+      "parent_attempt_id": {
+        "type": "integer64",
+        "references": "attempts.id"
+      }
+    }
+  },
+  "disabled_rebuilds": {
+    "key": [
+      "consumer_id",
+      "provider_id"
+    ],
+    "fields": {
+      "consumer_id": {
+        "type": "integer64",
+        "references": "repositories.id"
+      },
+      "provider_id": {
+        "type": "integer64",
+        "references": "repositories.id"
+      }
+    }
+  },
+  "wave_changes": {
+    "key": [
+      "event_id",
+      "sequence"
+    ],
+    "fields": {
+      "event_id": {
+        "type": "integer64",
+        "references": "wave_events.id"
+      },
+      "sequence": {
+        "type": "integer64"
+      },
+      "changed_at": {
+        "type": "integer64"
+      },
+      "changed_by": {
+        "type": "string"
+      },
+      "dispatch": {
+        "type": "string",
+        "enum": [
+          "active",
+          "paused",
+          "canceled"
+        ]
+      },
+      "next_attempt": {
+        "type": "integer64"
+      }
+    }
+  },
+  "rebuild_setting_changes": {
+    "key": [
+      "id"
+    ],
+    "fields": {
+      "id": {
+        "type": "integer64"
+      },
+      "provider_id": {
+        "type": "integer64",
+        "references": "repositories.id"
+      },
+      "consumer_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "repositories.id"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "changed_by": {
+        "type": "string"
+      },
+      "changed_at": {
+        "type": "integer64"
+      },
+      "event_id": {
+        "type": "integer64",
+        "nullable": true,
+        "references": "wave_events.id"
+      }
+    }
+  }
+}

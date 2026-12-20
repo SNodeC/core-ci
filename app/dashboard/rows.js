@@ -1,18 +1,30 @@
 "use strict";
 
+// Preserve the original decimal token when JavaScript would round a numeric identity.
+const parseWire=text=>JSON.parse(text,(_,value,context)=>
+    typeof value==="number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? context.source : value);
+const routeId=value=>/^\d+$/.test(value) && BigInt(value)>BigInt(Number.MAX_SAFE_INTEGER) ? value : Number(value);
+const byId=(a,b)=>BigInt(a.id)<BigInt(b.id) ? -1 : a.id===b.id ? 0 : 1;
+const commandBody=body=>JSON.stringify(body,(name,value)=>
+    ["wave","expected_sequence","state_change","attempt","expected_canceled_event_id"].includes(name) &&
+    typeof value==="string" && /^\d+$/.test(value) ? JSON.rawJSON(value) : value);
+
 // The daemon's schema supplies keys. Pieces fill historical columns; committed rows win.
 class DashboardRows {
     constructor(snapshot) {
         this.keys=snapshot.keys;
         this.tables=Object.fromEntries(Object.keys(this.keys).map(name=>[name,new Map()]));
+        this.removed=new Set();
         this.apply(snapshot.rows);
     }
     apply(tables,historical=false) {
         for (const [table,changes] of Object.entries(tables || {})) {
             for (const [parts,columns] of changes) {
                 const key=parts.length===1 ? parts[0] : JSON.stringify(parts), rows=this.tables[table];
-                if (columns===null) { rows.delete(key); }
-                else {
+                const identity=table+"/"+key;
+                if (columns===null) { rows.delete(key); this.removed.add(identity); }
+                else if (!historical || !this.removed.has(identity)) {
+                    if (!historical) { this.removed.delete(identity); }
                     const prior=rows.get(key), row=prior || Object.fromEntries(this.keys[table].map((name,i)=>[name,parts[i]]));
                     rows.set(key,historical ? {...columns,...row} : {...row,...columns});
                 }
@@ -43,7 +55,7 @@ class DashboardRows {
                 run:a.run_id ? "https://github.com/"+model.workflow_repository+"/actions/runs/"+a.run_id : null});
         }
         for (const b of builds.values()) {
-            b.changes.sort((a,c)=>a.id-c.id);
+            b.changes.sort(byId);
             b.tries.sort((a,c)=>a.number-c.number);
             const change=b.changes.at(-1), a=attempts.get(b.attempt_id);
             if (!["paused","canceled"].includes(b.stage) && change?.disposition==="waiting") { b.stage="waiting"; }
@@ -58,13 +70,22 @@ class DashboardRows {
             .sort((a,b)=>a.position-b.position).map(r=>({...r,attempt:attempts.get(r.attempt_id),build:builds.get(directory.get(r.attempt_id)?.item_id ?? t.requests.get(t.attempts.get(r.attempt_id)?.document_id)?.item_id)}))}));
         const slots=[...attempts.values()].filter(a=>["dispatched","claimed"].includes(a.run_state))
             .map(a=>({...a,build:builds.get(t.requests.get(a.document_id)?.item_id),since:a.claimed_at ?? a.dispatched_at}));
-        const dispatch=[...t.dispatch_changes.values()].sort((a,b)=>a.id-b.id).at(-1);
+        const dispatch=[...t.dispatch_changes.values()].sort(byId).at(-1);
+        const actors=new Map(), repeats=new Map();
+        for (const w of Object.values(model.waves || {})) {
+            if (w.kind==="restore" && w.restore_id!=null) {
+                actors.set(w.restore_id,actors.has(w.restore_id) ? null : w.started_by);
+            }
+            const prior=repeats.get(w.repeated_attempt_id);
+            if (w.repeated_attempt_id && (!prior || byId(prior,w)<0)) { repeats.set(w.repeated_attempt_id,w); }
+        }
+        const operator=r=>r?.restore_id!=null || r?.changed_by==="restore" ? actors.get(r.restore_id) : r?.changed_by;
         model.paused=Boolean(dispatch?.paused);
         const targets=[...t.targets.values()].sort(({environment:a},{environment:b})=>sortName.compare(a?.distribution,b?.distribution) ||
             sortName.compare(b?.release,a?.release) || sortName.compare(a?.arch,b?.arch));
         const rank=new Map(targets.map((t,i)=>[t.id,i])), title=r=>r.declaration?.title || r.name;
         const ordered=[...builds.values()].sort((a,b)=>sortName.compare(a.package,b.package) || sortName.compare(b.version,a.version) || rank.get(a.target_id)-rank.get(b.target_id));
-        return {items:builds,builds:ordered,releases:[...releases.values()],attempts,publications,slots,dispatch,directory,
+        return {items:builds,builds:ordered,releases:[...releases.values()],attempts,publications,slots,dispatch,directory,operator,repeats,
             waves:Object.values(model.waves || {}),targets,repositories:[...t.repositories.values()].sort((a,b)=>sortName.compare(title(a),title(b)))};
     }
 }

@@ -1014,9 +1014,9 @@ def check_wave_upgrade(build):
             sql(f"ALTER TABLE {table} DROP FOREIGN KEY `{key}`, DROP COLUMN {field}")
         sql("ALTER TABLE wave_events DROP FOREIGN KEY fk_wave_repeated_attempt; "
             "ALTER TABLE attempts DROP COLUMN final_pass; "
-            "DROP TABLE wave_changes,wave_event_targets,wave_event_registrations; DROP TABLE wave_events; UPDATE control SET version=24")
+            "DROP TABLE rebuild_setting_changes,wave_changes,wave_event_targets,wave_event_registrations; DROP TABLE wave_events; UPDATE control SET version=24")
         fx.restart()
-        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert eventually(lambda: fx.status()["discovery_ready"]), daemon_log(fx.work / "daemon.log")[-2200:]
         assert sql("SELECT epoch FROM control WHERE version=30") == epoch
         assert sql("SELECT event_id FROM attempts") == "NULL"
         assert sql("SELECT COUNT(*) FROM wave_events") == "0"
@@ -1093,7 +1093,7 @@ def check_rerun(build):
             stream = Stream(fx)
             try:
                 legacy = stream.next()[2]
-                assert legacy["rows"]["dispatch_changes"] == [[[1],{"changed_at": None,"changed_by":"unavailable","paused":True}]]
+                assert legacy["rows"]["dispatch_changes"] == [[[1],{"changed_at": None,"changed_by":"unavailable","paused":True,"restore_id":None}]]
             finally:
                 stream.close()
             item = before[0]["id"]

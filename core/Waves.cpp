@@ -23,8 +23,12 @@ namespace coreci {
     }
     Origins publicationOrigin(const State& state, Id publisher, Id build) {
         const auto& actor = state.rows<Attempt>().at(publisher);
-        Origins result{actor.event_id, {}};
         const bool first = actor.document->publication->itemsByAttempt.at(build)->first_publication == true;
+        return entryOrigin(state, {actor.event_id, actor.parents}, build, first);
+    }
+
+    Origins entryOrigin(const State& state, const Origins& actor, Id build, bool first) {
+        Origins result{actor.event, {}};
         if (first) {
             result.parents.insert(build);
         }
@@ -115,8 +119,8 @@ namespace coreci {
             result.insert(*origin.event);
         }
         for (Id id : origin.parents) {
-            const auto& a = state.rows<Attempt>().at(id);
-            const auto* pub = a.document->publication;
+            const auto at = state.rows<Attempt>().find(id);
+            const auto* pub = at == state.rows<Attempt>().end() ? nullptr : at->second.document->publication;
             const auto member = item && pub ? std::ranges::find_if(pub->plan,
                                                                    [&](const auto* b) {
                                                                        return b->document->request->item_id == item;
@@ -154,19 +158,128 @@ namespace coreci {
                                 : attempts.at(output.artifact_attempt_id);
         return result;
     }
+    Origins Changes::outstanding(const Item& item) const {
+        auto origin = pending(item.id);
+        const bool enrolled = item.state == ItemState::Enrolled && item.disposition != Disposition::Unsupported;
+        const bool built = item.state == ItemState::Built;
+        if (!(enrolled || built || item.state == ItemState::Processing)) {
+            origin.event.reset();
+        }
+        if (!((enrolled && !item.pending_event_id) || built || item.state == ItemState::Published)) {
+            origin.parents.clear();
+        }
+
+        return origin;
+    }
+
+    void Changes::finality(Time at, bool loading) {
+        const auto touch = [&](Id id) -> Work& {
+            const auto prior = base.rows<WaveEvent>().find(id);
+
+            return work.try_emplace(id, prior == base.rows<WaveEvent>().end() ? Work{} : prior->second.work).first->second;
+        };
+        auto visit = [&]<class R>(const Edits<R>& edits, auto account) {
+            if (loading) {
+                for (const auto& [id, row] : base.rows<R>()) {
+                    account(row, 1);
+                }
+            } else {
+                for (const auto& [id, edit] : edits) {
+                    if (const auto old = base.rows<R>().find(id); old != base.rows<R>().end()) {
+                        account(old->second, -1);
+                    }
+                    account(*edit.row, 1);
+                }
+            }
+        };
+
+        for (const auto& [id, edit] : delta<WaveEvent>()) {
+            touch(id);
+        }
+        for (const auto& [key, edit] : delta<WaveChange>()) {
+            touch(key.first);
+        }
+        visit(delta<Attempt>(), [&](const Attempt& a, int sign) {
+            const bool scan = a.final_pass && (*a.final_pass > base.pass() || !base.get<Pass>(*a.final_pass).scanned);
+            if (!a.settled || scan) {
+                for (Id root : waves.roots(a.id)) {
+                    touch(root).executing += sign;
+                    if (scan && sign > 0 && (loading || !base.rows<Attempt>().contains(a.id) || !base.get<Attempt>(a.id).final_pass)) {
+                        scans.emplace_back(*a.final_pass, root);
+                    }
+                }
+            }
+        });
+        if (!delta<Pass>().empty()) {
+            for (auto [pass, root] : base.finalScans) {
+                if (const auto* row = find<Pass>(pass); row && row->scanned) {
+                    --touch(root).executing;
+                }
+            }
+        }
+
+        const Changes committed(base);
+        auto items = delta<Item>() | std::views::keys;
+        std::set<Id> changed(items.begin(), items.end());
+        for (const auto& [key, edit] : delta<PendingParent>()) {
+            changed.insert(key.first);
+        }
+        const auto accountItem = [&](const Changes& view, const Item& item, int sign) {
+            for (Id root : waves.cause(view.outstanding(item), item.id)) {
+                touch(root).pending += sign;
+            }
+        };
+        if (loading) {
+            for (const auto& node : base.nodes) {
+                accountItem(*this, node->item, 1);
+            }
+        }
+        for (Id id : changed) {
+            if (const auto* old = committed.find<Item>(id)) {
+                accountItem(committed, *old, -1);
+            }
+            accountItem(*this, get<Item>(id), 1);
+        }
+        visit(delta<Publication>(), [&](const Publication& p, int sign) {
+            if (p.pending_event_id) {
+                touch(*p.pending_event_id).pending += sign;
+            }
+        });
+        visit(delta<Restore>(), [&](const Restore& r, int sign) {
+            if (r.status == RestoreStatus::Waiting || r.status == RestoreStatus::Active) {
+                const auto doc = base.rows<Document>().find(r.document_id);
+                const auto* event = doc == base.rows<Document>().end() ? find<WaveEvent>(*actor.event) : doc->second.restoreEvent;
+                if (event) {
+                    touch(event->id).executing += sign;
+                }
+            }
+        });
+
+        if (!loading) {
+            for (const auto& [id, total] : work) {
+                auto event = get<WaveEvent>(id);
+                const auto prior = base.rows<WaveEvent>().find(id);
+                const auto* old = waves.change(id);
+                const auto* change = find<WaveChange>({id, old ? old->sequence + 1 : 1});
+                if (!event.settled_at && !total.running(change ? change : old) &&
+                    (prior == base.rows<WaveEvent>().end() || prior->second.work.running(old))) {
+                    event.settled_at = at;
+                    put(event);
+                }
+            }
+        }
+    }
+
     Waves::Waves(const State& state)
         : WaveRoots(state) {
         const Changes committed(state);
         for (const auto& [id, event] : state.rows<WaveEvent>()) {
             const auto* control = change(id);
+            events[id].running = event.work.running(control);
             events[id].last = control ? std::optional{std::max(event.at.value_or(control->changed_at), control->changed_at)} : event.at;
             const auto* document = event.repeated_attempt_id   ? state.rows<Attempt>().at(*event.repeated_attempt_id).document
                                    : event.restore_document_id ? &state.rows<Document>().at(*event.restore_document_id)
                                                                : nullptr;
-            if (document && document->restore &&
-                (document->restore->status == RestoreStatus::Waiting || document->restore->status == RestoreStatus::Active)) {
-                events[id].running = true;
-            }
             if (document && document->request) {
                 events[id].items.insert(document->request->item_id);
             } else if (document && document->publication) {
@@ -186,10 +299,8 @@ namespace coreci {
                 auto& wave = events.at(root);
                 wave.attempts.insert(id);
                 wave.last = std::max(wave.last.value_or(a.dispatched_at), a.completed_at.value_or(a.dispatched_at));
-                wave.running |= !a.settled;
                 if (a.final_pass) {
                     passes[*a.final_pass].insert(root);
-                    wave.running |= *a.final_pass > state.pass() || !state.get<Pass>(*a.final_pass).scanned;
                 }
                 if (request) {
                     wave.items.insert(request->item_id);
@@ -221,26 +332,14 @@ namespace coreci {
             const auto& item = node->item;
             const bool enrolled = item.state == ItemState::Enrolled && item.disposition != Disposition::Unsupported;
             const bool built = item.state == ItemState::Built;
-            auto origin = committed.pending(item.id);
-            if (!(enrolled || built || item.state == ItemState::Processing)) {
-                origin.event.reset();
-            }
-            if (!((enrolled && !item.pending_event_id) || built || item.state == ItemState::Published)) {
-                origin.parents.clear();
-            }
+            auto origin = committed.outstanding(item);
             for (Id root : cause(origin, item.id)) {
                 const auto* control = change(root);
                 if (control && control->dispatch == WaveDispatch::Paused && (enrolled || built) &&
                     policy(origin, item.id) != WaveDispatch::Active) {
                     ++events.at(root).held;
                 }
-                events.at(root).running |= !control || control->dispatch != WaveDispatch::Canceled;
                 events.at(root).items.insert(item.id);
-            }
-        }
-        for (const auto& [id, p] : state.rows<Publication>()) {
-            if (p.pending_event_id && policy({p.pending_event_id, {}}) != WaveDispatch::Canceled) {
-                events.at(*p.pending_event_id).running = true;
             }
         }
     }
@@ -281,6 +380,8 @@ namespace coreci {
             if (wave.running) {
                 row["state_changes"] = wave.stateChanges;
             }
+            row["settled_at"] = event.settled_at ? Json(*event.settled_at) : Json(nullptr);
+            row["requested_action"] = event.requested_action ? Json(label(*event.requested_action)) : Json(nullptr);
             row["at"] = event.at ? Json(*event.at) : Json(nullptr);
             row["release_id"] = event.release_id ? Json(*event.release_id) : Json(nullptr);
             row["started_by"] = event.started_by ? Json(*event.started_by) : Json(nullptr);
@@ -293,6 +394,7 @@ namespace coreci {
             const auto* point = restored ? &state.get<Point>(restored->point_id) : nullptr;
             row["restored_to_publication_id"] = point && point->publication_id ? Json(*point->publication_id) : Json(nullptr);
             if (restored) {
+                row["restore_id"] = restored->id;
                 row["restore_status"] = label(restored->status);
             }
             row["restored_to_point"] = point ? Json(point->name) : Json(nullptr);
@@ -316,13 +418,9 @@ namespace coreci {
                                        {"parents", a.parents},
                                        {"publishes", publishers}});
             auto& summary = result["tries"].back();
-            if (a.outcome) {
-                summary["outcome"] = label(*a.outcome);
-            }
             if (const auto* publication = a.document->publication) {
                 summary["publication_id"] = publication->id;
                 summary["dispatched_at"] = a.dispatched_at;
-                summary["publication_status"] = label(publication->status);
             }
         }
         if (state.lastWriter) {

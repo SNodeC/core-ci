@@ -10,6 +10,7 @@ ATTRS = (rf"(?: CHARACTER SET utf8mb4 COLLATE utf8mb4_bin)?(?: AUTO_INCREMENT)?"
          rf"(?: PRIMARY KEY| NOT NULL)?(?: UNIQUE)?(?: DEFAULT (?:[01]|FALSE|''|\(UUID\(\)\)))?"
          rf"(?: REFERENCES {IDENT}\({IDENT}\))?(?: CHECK \(next_revision > 0\))?")
 ROWS = {
+    "rebuild_setting_changes": "RebuildSettingChange",
     "disabled_rebuilds": "DisabledRebuild", "wave_changes": "WaveChange",
     "control": "Control", "dispatch_changes": "DispatchChange", "repositories": "Repository", "packages": "Package", "targets": "Target",
     "attempt_parents": "AttemptParent", "item_pending_parents": "PendingParent", "pass_events": "PassEvent",
@@ -23,7 +24,7 @@ ROWS = {
     "edges": "Edge", "outputs": "Output", "frozen_bindings": "Binding", "inventory": "Inventory", "publication_items": "PlanItem",
     "publication_retirements": "Retirement", "retention_marks": "Mark", "rollback_members": "Member",
 }
-ENUMS = {"dispatch": "WaveDispatch", "result": "PublicationItemResult", "action": "Action","state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
+ENUMS = {"requested_action": "RequestedAction", "dispatch": "WaveDispatch", "result": "PublicationItemResult", "action": "Action","state": "ItemState", "disposition": "Disposition", "dispatch_state": "Dispatch", "run_state": "RunState", "kind": "Kind", "outcome": "Outcome"}
 CPP = {"BIGINT UNSIGNED": "std::uint64_t", "BIGINT": "std::int64_t", "INT UNSIGNED": "std::uint32_t", "INT": "std::int32_t",
        "TEXT": "std::string", "LONGTEXT": "std::string", "BOOLEAN": "bool", "JSON": "nlohmann::json"}
 

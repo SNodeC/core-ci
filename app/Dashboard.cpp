@@ -27,6 +27,9 @@ namespace coreci::app {
             return hex(bytes, sizeof(bytes));
         }
         void result(const Req& req, const Dashboard::Res& res, int status, const std::string& message, Json data = {}) {
+            if ((status == 400 || status == 404) && !data.contains("code")) {
+                data["code"] = status == 400 ? "invalid_input" : "not_found";
+            }
             data["message"] = message;
             data["error"] = status >= 400;
             res->status(status).set("Cache-Control", "no-store");
@@ -261,19 +264,23 @@ namespace coreci::app {
         });
         router.all(assetPath, auth, method);
 
+        router.head("/api/dashboard/:resource/:name", auth, method);
         router.get("/api/dashboard/:resource/:name", auth, [this](const Req& req, const Res& res) {
             if (const auto state = queue.state()) {
-                const auto name = github::decodePath(req->param("name")).value_or("");
+                const auto name = github::decodePath(req->path.substr(req->path.rfind('/') + 1));
                 const auto resource = req->param("resource");
-                const Json detail = resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, name)}}
-                                    : resource == "items"    ? itemHistory(*state, name, true)
-                                                             : Json();
-                res->status(detail.is_null() ? 404 : 200).set("Cache-Control", "no-store");
+                const Json detail = !name                      ? Json()
+                                    : resource == "repository" ? Json{{"version", version}, {"items", repositoryPage(*state, *name)}}
+                                    : resource == "items"      ? itemHistory(*state, *name, true)
+                                                               : Json();
+                res->status(!name ? 400 : detail.is_null() ? 404 : 200).set("Cache-Control", "no-store");
                 json(req, res, detail);
             } else {
                 answer(req, res, 503, "unavailable");
             }
         });
+        router.all("/api/dashboard/:resource/:name", auth, method);
+        router.head("/api/dispatch-changes", auth, method);
         router.get("/api/dispatch-changes", auth, [this](const Req& req, const Res& res) {
             if (const auto state = queue.state()) {
                 res->set("Cache-Control", "no-store");
@@ -284,6 +291,7 @@ namespace coreci::app {
         });
         router.all("/api/dispatch-changes", auth, method);
         for (const Text entity : {"waves", "tries", "builds", "publications"}) {
+            router.head("/api/" + entity + "/:id", auth, method);
             router.get("/api/" + entity + "/:id", auth, [this, entity](const Req& req, const Res& res) {
                 Id id{};
                 const auto value = req->param("id");
@@ -315,22 +323,25 @@ namespace coreci::app {
                     if (rows.is_null()) {
                         res->status(404);
                         rows = {{"message", "Identity not found"}};
+                    } else {
+                        decisions(rows, *state, entity, id);
                     }
-                    const auto body = rows.dump();
+                    const auto body = encoding.encode(rows.dump(), true);
                     const bool immutable = entity == "waves" && rows.contains("rows");
-                    const auto tag = "\"" + sha256(body + encoding.encoding) + "\"";
+                    const auto tag = "\"" + sha256(body) + "\"";
                     if (immutable) {
                         res->set("ETag", tag).set("Cache-Control", "private, max-age=31536000, immutable");
                     }
                     if (immutable && req->get("If-None-Match") == tag) {
                         res->status(304).end();
                     } else {
-                        res->send(encoding.encode(body, true));
+                        res->send(body);
                     }
                 }
             });
             router.all("/api/" + entity + "/:id", auth, method);
         }
+        router.head("/events", auth, method);
         router.get("/events", auth, [this](const Req& req, const Res& res) {
             removeClosedStreams();
             if (streams.size() >= 64) {
@@ -376,9 +387,13 @@ namespace coreci::app {
             if (!contentType(req, "application/json")) {
                 result(req, res, 400, "invalid content type");
             } else if (operation == "reconcile") {
-                reload([req, res](bool loaded) {
-                    result(req, res, loaded ? 200 : 503, loaded ? "Reconciled" : "Reconciliation failed");
-                });
+                if (Json::parse(req->body.begin(), req->body.end(), nullptr, false).is_object()) {
+                    reload([req, res](bool loaded) {
+                        result(req, res, loaded ? 200 : 503, loaded ? "Reconciled" : "Reconciliation failed");
+                    });
+                } else {
+                    result(req, res, 400, "Invalid reconcile request.");
+                }
             } else {
                 try {
                     const auto body = Json::parse(std::string(req->body.begin(), req->body.end()));
@@ -484,6 +499,12 @@ namespace coreci::app {
                            {"version", version},
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
+                model["timing_seconds"] = {{"batch", opts.batch},
+                                           {"unclaimed", opts.queue},
+                                           {"execution", opts.execution},
+                                           {"writer_grace", opts.grace},
+                                           {"poll", opts.poll},
+                                           {"retention", retentionWindow}};
                 model["last_build_seconds"] = Json::object();
                 for (const auto& [key, duration] : state->lastBuildDuration) {
                     model["last_build_seconds"][state->get<Package>(key.first).name + "/" + state->get<Target>(key.second).name] =

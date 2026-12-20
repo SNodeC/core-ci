@@ -80,6 +80,7 @@ namespace coreci::mariadb {
                                                          {StateParent::table, 26},
                                                          {SelectionParent::table, 26},
                                                          {DisabledRebuild::table, 27},
+                                                         {RebuildSettingChange::table, 30},
                                                          {WaveChange::table, 30}};
         std::size_t known = 0;
         bool valid = true;
@@ -109,7 +110,9 @@ namespace coreci::mariadb {
                                 });
                             };
                             if (initiallyPaused) {
-                                execute("INSERT INTO dispatch_changes VALUES (1,UNIX_TIMESTAMP(),'configuration',1)", initialize);
+                                execute("INSERT INTO dispatch_changes (id,changed_at,changed_by,paused) VALUES "
+                                        "(1,UNIX_TIMESTAMP(),'configuration',1)",
+                                        initialize);
                             } else {
                                 initialize();
                             }
@@ -140,6 +143,10 @@ namespace coreci::mariadb {
                 load(done);
             });
         };
+        const auto controls = schema.find("CREATE TABLE IF NOT EXISTS wave_changes");
+        auto previous = [this, controls](std::size_t start, auto next) {
+            createSchema(start, next, controls);
+        };
         if (!present.contains(WaveEvent::table) && hasTables(18) &&
             (version == "18" || version == "19" || version == "20" || version == "21" || version == "22" || version == "23" ||
              version == "24")) {
@@ -163,7 +170,8 @@ namespace coreci::mariadb {
                         if (row) {
                             needsSeed = Text(row[0]) == "1";
                         } else if (needsSeed) {
-                            execute("INSERT INTO dispatch_changes SELECT 1,paused_at,COALESCE(paused_by,'unavailable'),paused FROM control "
+                            execute("INSERT INTO dispatch_changes (id,changed_at,changed_by,paused) SELECT "
+                                    "1,paused_at,COALESCE(paused_by,'unavailable'),paused FROM control "
                                     "WHERE paused",
                                     finish);
                         } else {
@@ -172,9 +180,9 @@ namespace coreci::mariadb {
                     },
                     unavailable);
             };
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS dispatch_changes"), seed);
+            previous(schema.find("CREATE TABLE IF NOT EXISTS dispatch_changes"), seed);
         } else if (version == "19" && present.contains(DispatchChange::table)) {
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS attempt_actions"), [this, advance] {
+            previous(schema.find("CREATE TABLE IF NOT EXISTS attempt_actions"), [this, advance] {
                 execute(
                     "ALTER TABLE releases ADD COLUMN IF NOT EXISTS admitted_at BIGINT, ADD COLUMN IF NOT EXISTS admitted_by VARCHAR(255)",
                     [this, advance] {
@@ -198,14 +206,14 @@ namespace coreci::mariadb {
             });
         } else if (version == "20" && present.contains(DispatchChange::table) && present.contains(AttemptAction::table) &&
                    present.contains(AvailabilityChange::table)) {
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS item_state_changes"), [this, advance] {
+            previous(schema.find("CREATE TABLE IF NOT EXISTS item_state_changes"), [this, advance] {
                 execute("INSERT INTO item_state_changes (item_id,at,state,disposition,reason,attempt_id) "
                         "SELECT id,UNIX_TIMESTAMP(),state,disposition,reason,attempt_id FROM items "
                         "WHERE NOT EXISTS (SELECT 1 FROM item_state_changes WHERE item_id=items.id)",
                         advance);
             });
         } else if (version == "21" && hasTables(21)) {
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS writer_state_changes"), [this, advance] {
+            previous(schema.find("CREATE TABLE IF NOT EXISTS writer_state_changes"), [this, advance] {
                 execute("INSERT INTO writer_state_changes (id,document_id,at,state,reason) "
                         "SELECT (SELECT COALESCE(MAX(id),0) FROM item_state_changes) + ROW_NUMBER() OVER (ORDER BY document_id),"
                         "document_id,UNIX_TIMESTAMP(),status,reason FROM (SELECT document_id,status,reason FROM publications "
@@ -214,10 +222,10 @@ namespace coreci::mariadb {
                         advance);
             });
         } else if (version == "22") {
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS prerequisite_selections"), advance);
+            previous(schema.find("CREATE TABLE IF NOT EXISTS prerequisite_selections"), advance);
         } else if (version == "23") {
-            execute("ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS blocking_subject JSON", [this, advance] {
-                createSchema(schema.find("CREATE TABLE IF NOT EXISTS state_acknowledgements"), [this, advance] {
+            execute("ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS blocking_subject JSON", [this, advance, previous] {
+                previous(schema.find("CREATE TABLE IF NOT EXISTS state_acknowledgements"), [this, advance] {
                     execute("INSERT INTO state_acknowledgements (state_change_id,acknowledged_at,acknowledged_by) "
                             "SELECT h.id,a.acted_at,a.acted_by FROM items i JOIN attempt_actions a ON a.attempt_id=i.attempt_id "
                             "JOIN item_state_changes h ON h.item_id=i.id AND h.attempt_id=i.attempt_id "
@@ -266,11 +274,28 @@ namespace coreci::mariadb {
                 "ADD UNIQUE INDEX IF NOT EXISTS package_version_check (package_id,version,check_number), DROP INDEX IF EXISTS package_id",
                 advance);
         } else if (version == "29" && hasTables(29)) {
-            createSchema(schema.find("CREATE TABLE IF NOT EXISTS wave_changes"), [this, advance] {
-                execute("ALTER TABLE restores MODIFY status ENUM('waiting','active','restored','failed','canceled') NOT NULL", advance);
+            createSchema(controls, [this, advance] {
+                execute("BEGIN NOT ATOMIC "
+                        "ALTER TABLE restores MODIFY status ENUM('waiting','active','restored','failed','canceled') NOT NULL; "
+                        "ALTER TABLE item_state_changes ADD COLUMN IF NOT EXISTS reason_code VARCHAR(64); "
+                        "ALTER TABLE dispatch_changes ADD COLUMN IF NOT EXISTS restore_id BIGINT UNSIGNED; "
+                        "IF NOT EXISTS(SELECT 1 FROM information_schema.key_column_usage WHERE table_schema=DATABASE() AND "
+                        "table_name='dispatch_changes' AND column_name='restore_id' AND referenced_table_name='restores') THEN "
+                        "ALTER TABLE dispatch_changes ADD FOREIGN KEY (restore_id) REFERENCES restores(id); END IF; "
+                        "ALTER TABLE wave_events ADD COLUMN IF NOT EXISTS requested_action ENUM('retry','rebuild'), "
+                        "ADD COLUMN IF NOT EXISTS settled_at BIGINT; "
+                        "IF EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND "
+                        "table_name='wave_events' AND index_name='repeated_attempt_id' AND non_unique=0) THEN "
+                        "ALTER TABLE wave_events ADD INDEX IF NOT EXISTS repeated_attempt (repeated_attempt_id); "
+                        "ALTER TABLE wave_events DROP INDEX repeated_attempt_id; END IF; END",
+                        [this, advance] {
+                            verifySchema(advance);
+                        });
             });
-        } else if (version == "30" && present.size() == persistence::tables().size()) {
-            read(std::make_shared<State>(), 0, done);
+        } else if (version == "30" && hasTables(30) && present.size() == persistence::tables().size()) {
+            verifySchema([this, done] {
+                read(std::make_shared<State>(), 0, done);
+            });
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
@@ -278,12 +303,46 @@ namespace coreci::mariadb {
         }
     }
 
+    void MariaDBStateStore::verifySchema(std::function<void()> done) {
+        execute("IF (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND "
+                "((table_name='wave_changes' AND is_nullable='NO' AND (column_name IN "
+                "('event_id','sequence','changed_at','changed_by','next_attempt') "
+                "OR (column_name='dispatch' AND column_type='enum(''active'',''paused'',''canceled'')'))) "
+                "OR (table_name='dispatch_changes' AND column_name='restore_id' AND is_nullable='YES') "
+                "OR (table_name='rebuild_setting_changes' AND column_name IN "
+                "('id','provider_id','consumer_id','enabled','changed_by','changed_at','event_id') AND "
+                "(is_nullable='YES')=(column_name IN ('consumer_id','event_id'))) "
+                "OR (table_name='item_state_changes' AND column_name='reason_code' AND is_nullable='YES') "
+                "OR (table_name='wave_events' AND is_nullable='YES' AND ((column_name='requested_action' AND "
+                "column_type='enum(''retry'',''rebuild'')') "
+                "OR (column_name='settled_at' AND data_type='bigint'))) "
+                "OR (table_name='restores' AND column_name='status' AND column_type LIKE '%canceled%')))<>18 "
+                "OR (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name='PRIMARY' AND "
+                "(table_name,column_name,seq_in_index) IN (('wave_changes','event_id',1),('wave_changes','sequence',2),"
+                "('rebuild_setting_changes','id',1)))<>3 "
+                "OR (SELECT COUNT(DISTINCT table_name,column_name,referenced_table_name) FROM information_schema.key_column_usage "
+                "WHERE table_schema=DATABASE() AND referenced_column_name='id' AND "
+                "(table_name,column_name,referenced_table_name) IN (('wave_events','repeated_attempt_id','attempts'),"
+                "('wave_events','restore_document_id','documents'),('dispatch_changes','restore_id','restores'),"
+                "('rebuild_setting_changes','provider_id','repositories'),('rebuild_setting_changes','consumer_id','repositories'),"
+                "('rebuild_setting_changes','event_id','wave_events'),('wave_changes','event_id','wave_events')))<>7 "
+                "OR (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wave_events' "
+                "AND non_unique=0 AND column_name='restore_document_id')<>1 "
+                "OR EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wave_events' "
+                "AND non_unique=0 AND column_name='repeated_attempt_id') "
+                "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete schema 30'; END IF",
+                done);
+    }
+
     void MariaDBStateStore::upgradeWaves(std::size_t step, std::function<void()> done) {
         static const std::vector<Text> statements{
             "ALTER TABLE wave_events MODIFY at BIGINT, MODIFY kind ENUM('admission','catalog or registration change','publication "
-            "repair','retry','restore') NOT NULL, ADD COLUMN IF NOT EXISTS started_by VARCHAR(255), ADD COLUMN IF NOT EXISTS "
-            "repeated_attempt_id BIGINT UNSIGNED UNIQUE, ADD COLUMN IF NOT EXISTS restore_document_id BIGINT UNSIGNED UNIQUE REFERENCES "
-            "documents(id)",
+            "repair','retry','restore') NOT NULL, ADD COLUMN IF NOT EXISTS started_by VARCHAR(255), "
+            "ADD COLUMN IF NOT EXISTS repeated_attempt_id BIGINT UNSIGNED, ADD COLUMN IF NOT EXISTS restore_document_id BIGINT UNSIGNED",
+            "IF NOT EXISTS(SELECT 1 FROM information_schema.key_column_usage WHERE table_schema=DATABASE() AND "
+            "table_name='wave_events' AND column_name='restore_document_id' AND referenced_table_name='documents') THEN "
+            "ALTER TABLE wave_events ADD UNIQUE INDEX IF NOT EXISTS restore_document_id(restore_document_id), "
+            "ADD FOREIGN KEY (restore_document_id) REFERENCES documents(id); END IF",
             "ALTER TABLE attempts ADD COLUMN IF NOT EXISTS event_id BIGINT UNSIGNED REFERENCES wave_events(id), ADD COLUMN IF NOT EXISTS "
             "final_pass BIGINT UNSIGNED",
             "ALTER TABLE publications ADD COLUMN IF NOT EXISTS pending_event_id BIGINT UNSIGNED REFERENCES wave_events(id)",
@@ -369,7 +428,7 @@ namespace coreci::mariadb {
                 upgradeWaves(step + 1, done);
             });
         } else {
-            createSchema(schema.find("ALTER TABLE wave_events"), done);
+            createSchema(schema.find("ALTER TABLE wave_events"), done, schema.find("CREATE TABLE IF NOT EXISTS disabled_rebuilds"));
         }
     }
 

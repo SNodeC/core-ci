@@ -53,8 +53,9 @@ CREATE TABLE IF NOT EXISTS wave_events (
     kind ENUM('admission','catalog or registration change','publication repair','retry','restore','automatic rebuild enabled') NOT NULL,
     catalog_commit CHAR(40), release_id BIGINT UNSIGNED REFERENCES releases(id),
     publication_document_id BIGINT UNSIGNED REFERENCES documents(id),
-    started_by VARCHAR(255), repeated_attempt_id BIGINT UNSIGNED UNIQUE,
-    restore_document_id BIGINT UNSIGNED UNIQUE REFERENCES documents(id)
+    started_by VARCHAR(255), repeated_attempt_id BIGINT UNSIGNED,
+    restore_document_id BIGINT UNSIGNED UNIQUE REFERENCES documents(id),
+    requested_action ENUM('retry','rebuild'), settled_at BIGINT
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS wave_event_targets (
@@ -210,7 +211,8 @@ CREATE TABLE IF NOT EXISTS rollback_members (
 
 CREATE TABLE IF NOT EXISTS dispatch_changes (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    changed_at BIGINT, changed_by VARCHAR(255) NOT NULL, paused BOOLEAN NOT NULL
+    changed_at BIGINT, changed_by VARCHAR(255) NOT NULL, paused BOOLEAN NOT NULL,
+    restore_id BIGINT UNSIGNED REFERENCES restores(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS attempt_actions (
@@ -235,7 +237,7 @@ CREATE TABLE IF NOT EXISTS item_state_changes (
     at BIGINT NOT NULL, state VARCHAR(20) NOT NULL, disposition VARCHAR(32) NOT NULL, reason TEXT NOT NULL,
     attempt_id BIGINT UNSIGNED REFERENCES attempts(id), blocker_id BIGINT UNSIGNED REFERENCES items(id),
     blocking_subject JSON, event_id BIGINT UNSIGNED REFERENCES wave_events(id),
-    INDEX (item_id,id)
+    reason_code VARCHAR(64), INDEX (item_id,id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS writer_state_changes (
@@ -304,4 +306,12 @@ CREATE TABLE IF NOT EXISTS wave_changes (
     changed_at BIGINT NOT NULL, changed_by VARCHAR(255) NOT NULL,
     dispatch ENUM('active','paused','canceled') NOT NULL, next_attempt BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (event_id,sequence)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS rebuild_setting_changes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    provider_id BIGINT UNSIGNED NOT NULL REFERENCES repositories(id),
+    consumer_id BIGINT UNSIGNED REFERENCES repositories(id),
+    enabled BOOLEAN NOT NULL, changed_by VARCHAR(255) NOT NULL, changed_at BIGINT NOT NULL,
+    event_id BIGINT UNSIGNED REFERENCES wave_events(id)
 ) ENGINE=InnoDB;

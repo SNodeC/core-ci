@@ -211,6 +211,15 @@ def check(build):
         assert eventually(lambda: fx.status()['discovery_ready'])
         assert fx.request('/').status == 200
         restored = snapshot(fx)
+        assert restored['keys']['rebuild_setting_changes'] == ['id']
+        consumer, provider = restored['dependencies'][0]
+        audit = restored['rows']['rebuild_setting_changes']
+        assert len(audit) == 2
+        for index, (pk, row) in enumerate(audit):
+            assert pk == [index+1]
+            assert row == dict(provider_id=provider,consumer_id=None if index else consumer,enabled=False,
+                               changed_by='owner',changed_at=row['changed_at'],event_id=None)
+            assert type(row['changed_at']) is int
         assert restored['rows']['disabled_rebuilds'] == [[restored['dependencies'][0], {}]]
         assert sql("SELECT name FROM repositories WHERE propagation_paused") == 'owner/a'
         count = int(sql('SELECT COUNT(*) FROM outputs'))
@@ -235,6 +244,9 @@ def check(build):
         event, = refreshed['waves'].keys() - settled.keys()
         assert refreshed['waves'][event]['kind'] == 'automatic rebuild enabled'
         assert refreshed['waves'][event]['started_by'] == 'owner'
+        audit = refreshed['rows']['rebuild_setting_changes']
+        assert len(audit) == 4
+        assert [(a['consumer_id'],a['enabled'],a['event_id']) for _,a in audit[2:]] == [(consumer,True,None),(None,True,int(event))]
         assert int(sql('SELECT COUNT(*) FROM outputs')) == count + 2
 
 

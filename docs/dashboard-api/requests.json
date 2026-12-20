@@ -1,0 +1,1157 @@
+{
+  "description": "Anonymized local exchanges. Each file has its own identity and time scope. Authentication material and transport framing are excluded.",
+  "streams": [
+    {
+      "file": "live.sse",
+      "method": "GET",
+      "path": "/events",
+      "headers": {
+        "Accept": "text/event-stream"
+      },
+      "status": 200,
+      "first": "r1:8",
+      "last": "r1:18"
+    },
+    {
+      "file": "resume.sse",
+      "method": "GET",
+      "path": "/events",
+      "headers": {
+        "Accept": "text/event-stream",
+        "Last-Event-ID": "r1:8"
+      },
+      "status": 200,
+      "first": "r1:9",
+      "last": "r1:18",
+      "caught_up": "r1:18"
+    }
+  ],
+  "reads": [
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/builds/1",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/builds/999",
+      "status": 404,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/dashboard/items/a%2F1.0.0%2Ft1",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/dashboard/repository/absent",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/dispatch-changes",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/publications/999",
+      "status": 404,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/tries/1",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/tries/999",
+      "status": 404,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/v1/items/a%2F1.0.0%2Ft1",
+      "status": 200,
+      "access": "public",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/v1/status.json",
+      "status": 200,
+      "access": "public",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/waves/2?representation=2",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "build.json",
+      "method": "GET",
+      "path": "/api/waves/999",
+      "status": 404,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "mixed.json",
+      "method": "GET",
+      "path": "/api/publications/1",
+      "status": 200,
+      "access": "operator",
+      "content_type": "application/json"
+    },
+    {
+      "file": "mixed.json",
+      "method": "GET",
+      "path": "/api/v1/badge/a/t1.svg",
+      "status": 200,
+      "access": "public",
+      "content_type": "image/svg+xml"
+    }
+  ],
+  "commands": [
+    {
+      "file": "build.json",
+      "position": 0,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "paused",
+        "expected_sequence": 0,
+        "wave": 2
+      },
+      "status": 200
+    },
+    {
+      "file": "build.json",
+      "position": 1,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "active",
+        "expected_sequence": 0,
+        "wave": 2
+      },
+      "status": 409
+    },
+    {
+      "file": "build.json",
+      "position": 2,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "pause",
+        "wave": 2
+      },
+      "status": 400
+    },
+    {
+      "file": "build.json",
+      "position": 3,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "paused",
+        "wave": 999
+      },
+      "status": 404
+    },
+    {
+      "file": "build.json",
+      "position": 4,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "active",
+        "expected_sequence": 1,
+        "wave": 2
+      },
+      "status": 200
+    },
+    {
+      "file": "build.json",
+      "position": 5,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000001.1"
+      },
+      "status": 400
+    },
+    {
+      "file": "build.json",
+      "position": 6,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "attempt": 2,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000001.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "build.json",
+      "position": 7,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "body": {
+        "item": "a/1.0.0/t1",
+        "state_change": 3
+      },
+      "status": 409
+    },
+    {
+      "file": "build.json",
+      "position": 8,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "body": {
+        "item": "a/1.0.0/t1",
+        "state_change": 4
+      },
+      "status": 200
+    },
+    {
+      "file": "build.json",
+      "position": 9,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": true
+      },
+      "status": 200
+    },
+    {
+      "file": "build.json",
+      "position": 10,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000001.1"
+      },
+      "status": 200
+    },
+    {
+      "file": "mixed.json",
+      "position": 0,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000002.3"
+      },
+      "status": 400
+    },
+    {
+      "file": "restore.json",
+      "position": 0,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/restore",
+      "body": {
+        "target": "p.00000000-0000-4000-8000-000000000004.2"
+      },
+      "status": 200
+    },
+    {
+      "file": "restore.json",
+      "position": 1,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": false
+      },
+      "status": 200
+    },
+    {
+      "file": "restore.json",
+      "position": 2,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/restore",
+      "body": {
+        "target": "p.00000000-0000-4000-8000-000000000004.2"
+      },
+      "status": 200
+    },
+    {
+      "file": "restore.json",
+      "position": 3,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/restore",
+      "body": {
+        "target": "p.00000000-0000-4000-8000-000000000004.2"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 0,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": true
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 1,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/reconcile",
+      "body": {},
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 2,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/admit-tag",
+      "body": {
+        "repo": "owner/a",
+        "tag": "v1.0.0"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 3,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/admit-tag",
+      "body": {
+        "repo": "owner/b",
+        "tag": "v1.0.0"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 4,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/downstream-rebuilds",
+      "body": {
+        "enabled": false,
+        "provider": "owner/a"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 5,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/downstream-rebuilds",
+      "body": {
+        "enabled": false,
+        "provider": "owner/a"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 6,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/automatic-rebuild",
+      "body": {
+        "enabled": false,
+        "provider": "owner/a",
+        "repo": "owner/b"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 7,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/automatic-rebuild",
+      "body": {
+        "enabled": false,
+        "provider": "owner/a",
+        "repo": "owner/b"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 8,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/downstream-rebuilds",
+      "body": {
+        "enabled": true,
+        "provider": "owner/a"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 9,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/downstream-rebuilds",
+      "body": {
+        "enabled": true,
+        "provider": "owner/a"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 10,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/automatic-rebuild",
+      "body": {
+        "enabled": true,
+        "provider": "owner/a",
+        "repo": "owner/b"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 11,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/automatic-rebuild",
+      "body": {
+        "enabled": true,
+        "provider": "owner/a",
+        "repo": "owner/b"
+      },
+      "status": 200
+    },
+    {
+      "file": "settings.json",
+      "position": 12,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/automatic-rebuild",
+      "body": {
+        "enabled": true,
+        "provider": "owner/b",
+        "repo": "owner/a"
+      },
+      "status": 400
+    },
+    {
+      "file": "settings.json",
+      "position": 13,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/restore",
+      "body": {
+        "target": "absent"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 0,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": true
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 1,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "body": {
+        "item": "a/1.0.0/t1",
+        "state_change": 7
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 2,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "body": {
+        "item": "a/1.0.0/t1",
+        "state_change": 7
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 3,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "body": {
+        "items": [
+          {
+            "item": "a/1.0.0/t1",
+            "state_change": 7
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 4,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "item": "a/1.0.0/t1"
+      },
+      "status": 400
+    },
+    {
+      "file": "terminal.json",
+      "position": 5,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 400
+    },
+    {
+      "file": "terminal.json",
+      "position": 6,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 0,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 400
+    },
+    {
+      "file": "terminal.json",
+      "position": 7,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 999,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 8,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 9,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 400
+    },
+    {
+      "file": "terminal.json",
+      "position": 10,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "canceled",
+        "wave": 3
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 11,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "item": "a/1.0.0/t1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 12,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "expected_canceled_event_id": 3,
+        "item": "a/1.0.0/t1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 13,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 3,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 14,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 15,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 3,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 16,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 3,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 17,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "canceled",
+        "wave": 4
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 18,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "item": "a/1.0.0/t1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 19,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "expected_canceled_event_id": 4,
+        "item": "a/1.0.0/t1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 20,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 4,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 21,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 3,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 22,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 4,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 23,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "expected_canceled_event_id": 3,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "terminal.json",
+      "position": 24,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": false
+      },
+      "status": 200
+    },
+    {
+      "file": "terminal.json",
+      "position": 25,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/rebuild",
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000006.1"
+      },
+      "status": 409
+    },
+    {
+      "file": "writer.json",
+      "position": 0,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": true
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 1,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 0,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 400
+    },
+    {
+      "file": "writer.json",
+      "position": 2,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 999,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 409
+    },
+    {
+      "file": "writer.json",
+      "position": 3,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 4,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 400
+    },
+    {
+      "file": "writer.json",
+      "position": 5,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "canceled",
+        "wave": 3
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 6,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": false
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 7,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": true
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 8,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 409
+    },
+    {
+      "file": "writer.json",
+      "position": 9,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 10,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 409
+    },
+    {
+      "file": "writer.json",
+      "position": 11,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "body": {
+        "dispatch": "canceled",
+        "wave": 4
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 12,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": false
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 13,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": true
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 14,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 409
+    },
+    {
+      "file": "writer.json",
+      "position": 15,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 409
+    },
+    {
+      "file": "writer.json",
+      "position": 16,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 4,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 17,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "body": {
+        "paused": false
+      },
+      "status": 200
+    },
+    {
+      "file": "writer.json",
+      "position": 18,
+      "access": "operator",
+      "content_type": "application/json",
+      "method": "POST",
+      "path": "/api/retry",
+      "body": {
+        "expected_canceled_event_id": 5,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "status": 409
+    }
+  ],
+  "histories": [
+    {
+      "file": "late.json",
+      "path": "/events",
+      "method": "GET",
+      "initial": "r7:2",
+      "fixed": "r7:15",
+      "last": "r7:18"
+    },
+    {
+      "file": "shared.json",
+      "path": "/events",
+      "method": "GET",
+      "initial": "r8:101",
+      "fixed": "r8:101",
+      "last": "r8:107"
+    }
+  ],
+  "regression": {
+    "file": "retirement.ndjson",
+    "records": 17,
+    "format": "one GET, snapshot or POST exchange per line",
+    "subscription": "separate GET /events snapshots across two daemon runs"
+  }
+}

@@ -1,0 +1,3764 @@
+{
+  "fixed_version": 101,
+  "patches": [
+    {
+      "generated_at": 1797776729,
+      "rows": {
+        "wave_changes": [
+          [
+            [
+              7,
+              1
+            ],
+            {
+              "changed_at": 1797776729,
+              "changed_by": "Fixture",
+              "dispatch": "canceled",
+              "next_attempt": 14
+            }
+          ]
+        ]
+      },
+      "version": 102,
+      "waves": {
+        "7": {
+          "at": 1797776703,
+          "attempts": [
+            8,
+            10,
+            11,
+            12,
+            13
+          ],
+          "catalog_commit": null,
+          "changed_at": 1797776729,
+          "changed_by": "Fixture",
+          "dispatch": "canceled",
+          "held": 0,
+          "id": 7,
+          "items": [
+            3,
+            4,
+            5,
+            6
+          ],
+          "kind": "admission",
+          "last": 1797776729,
+          "publication_id": null,
+          "release_id": 6,
+          "repeated_attempt_id": null,
+          "repositories": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "requested_action": null,
+          "restored_to_point": null,
+          "restored_to_publication_id": null,
+          "running": true,
+          "sequence": 1,
+          "settled_at": null,
+          "started_by": null,
+          "state_changes": [
+            33,
+            34,
+            35,
+            39,
+            43,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52
+          ]
+        }
+      }
+    },
+    {
+      "actions": {
+        "3": [
+          "retry"
+        ]
+      },
+      "failures": {
+        "3": {
+          "attention": false,
+          "superseded_by": ""
+        }
+      },
+      "generated_at": 1797776729,
+      "rows": {
+        "wave_changes": [
+          [
+            [
+              8,
+              1
+            ],
+            {
+              "changed_at": 1797776729,
+              "changed_by": "Fixture",
+              "dispatch": "canceled",
+              "next_attempt": 14
+            }
+          ]
+        ]
+      },
+      "version": 103,
+      "waves": {
+        "8": {
+          "at": 1797776703,
+          "attempts": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "catalog_commit": null,
+          "changed_at": 1797776729,
+          "changed_by": "Fixture",
+          "dispatch": "canceled",
+          "held": 0,
+          "id": 8,
+          "items": [
+            3,
+            4,
+            5,
+            7
+          ],
+          "kind": "admission",
+          "last": 1797776729,
+          "publication_id": null,
+          "release_id": 7,
+          "repeated_attempt_id": null,
+          "repositories": [
+            2,
+            3,
+            4,
+            5
+          ],
+          "requested_action": null,
+          "restored_to_point": null,
+          "restored_to_publication_id": null,
+          "running": true,
+          "sequence": 1,
+          "settled_at": null,
+          "started_by": null,
+          "state_changes": [
+            36,
+            37,
+            38,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52
+          ]
+        }
+      }
+    },
+    {
+      "generated_at": 1797776729,
+      "rows": {
+        "attempts": [
+          [
+            [
+              13
+            ],
+            {
+              "claimed_at": 1797776729,
+              "run_state": "claimed"
+            }
+          ]
+        ]
+      },
+      "version": 104
+    },
+    {
+      "actions": {
+        "5": [
+          "retry"
+        ]
+      },
+      "failures": {
+        "5": {
+          "attention": false,
+          "superseded_by": ""
+        }
+      },
+      "generated_at": 1797776729,
+      "rows": {
+        "attempts": [
+          [
+            [
+              13
+            ],
+            {
+              "completed_at": 1797776729,
+              "final_pass": 20,
+              "outcome": "failed",
+              "reason": "sample",
+              "report_digest": "898f22a0b6a51b63f330c64a8b285b39ad37c31a62b1e07a9492d7377a178c34",
+              "run_state": "completed",
+              "settled": true
+            }
+          ]
+        ],
+        "item_state_change_parents": [
+          [
+            [
+              53,
+              13
+            ],
+            {}
+          ]
+        ],
+        "item_state_changes": [
+          [
+            [
+              53
+            ],
+            {
+              "at": 1797776729,
+              "attempt_id": 13,
+              "blocker_id": null,
+              "blocking_subject": null,
+              "disposition": "",
+              "event_id": null,
+              "item_id": 5,
+              "reason": "sample",
+              "reason_code": null,
+              "state": "failed"
+            }
+          ]
+        ],
+        "items": [
+          [
+            [
+              5
+            ],
+            {
+              "eligible": 20,
+              "reason": "sample",
+              "state": "failed"
+            }
+          ]
+        ]
+      },
+      "version": 105,
+      "waves": {
+        "7": {
+          "at": 1797776703,
+          "attempts": [
+            8,
+            10,
+            11,
+            12,
+            13
+          ],
+          "catalog_commit": null,
+          "changed_at": 1797776729,
+          "changed_by": "Fixture",
+          "dispatch": "canceled",
+          "held": 0,
+          "id": 7,
+          "items": [
+            3,
+            4,
+            5,
+            6
+          ],
+          "kind": "admission",
+          "last": 1797776729,
+          "publication_id": null,
+          "release_id": 6,
+          "repeated_attempt_id": null,
+          "repositories": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "requested_action": null,
+          "restored_to_point": null,
+          "restored_to_publication_id": null,
+          "running": true,
+          "sequence": 1,
+          "settled_at": null,
+          "started_by": null,
+          "state_changes": [
+            33,
+            34,
+            35,
+            39,
+            43,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53
+          ]
+        },
+        "8": {
+          "at": 1797776703,
+          "attempts": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "catalog_commit": null,
+          "changed_at": 1797776729,
+          "changed_by": "Fixture",
+          "dispatch": "canceled",
+          "held": 0,
+          "id": 8,
+          "items": [
+            3,
+            4,
+            5,
+            7
+          ],
+          "kind": "admission",
+          "last": 1797776729,
+          "publication_id": null,
+          "release_id": 7,
+          "repeated_attempt_id": null,
+          "repositories": [
+            2,
+            3,
+            4,
+            5
+          ],
+          "requested_action": null,
+          "restored_to_point": null,
+          "restored_to_publication_id": null,
+          "running": true,
+          "sequence": 1,
+          "settled_at": null,
+          "started_by": null,
+          "state_changes": [
+            36,
+            37,
+            38,
+            40,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53
+          ]
+        }
+      }
+    },
+    {
+      "generated_at": 1797776729,
+      "rows": {
+        "passes": [
+          [
+            [
+              20
+            ],
+            {
+              "opened_at": 1797776729,
+              "scanned": false
+            }
+          ]
+        ]
+      },
+      "version": 106
+    },
+    {
+      "generated_at": 1797776729,
+      "rows": {
+        "passes": [
+          [
+            [
+              20
+            ],
+            {
+              "scanned": true
+            }
+          ]
+        ],
+        "wave_events": [
+          [
+            [
+              7
+            ],
+            {
+              "settled_at": 1797776729
+            }
+          ],
+          [
+            [
+              8
+            ],
+            {
+              "settled_at": 1797776729
+            }
+          ]
+        ]
+      },
+      "version": 107,
+      "waves": {
+        "7": {
+          "at": 1797776703,
+          "attempts": [
+            8,
+            10,
+            11,
+            12,
+            13
+          ],
+          "catalog_commit": null,
+          "changed_at": 1797776729,
+          "changed_by": "Fixture",
+          "dispatch": "canceled",
+          "held": 0,
+          "id": 7,
+          "items": [
+            3,
+            4,
+            5,
+            6
+          ],
+          "kind": "admission",
+          "last": 1797776729,
+          "publication_id": null,
+          "release_id": 6,
+          "repeated_attempt_id": null,
+          "repositories": [
+            1,
+            3,
+            4,
+            5
+          ],
+          "requested_action": null,
+          "restored_to_point": null,
+          "restored_to_publication_id": null,
+          "running": false,
+          "sequence": 1,
+          "settled_at": 1797776729,
+          "started_by": null
+        },
+        "8": {
+          "at": 1797776703,
+          "attempts": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "catalog_commit": null,
+          "changed_at": 1797776729,
+          "changed_by": "Fixture",
+          "dispatch": "canceled",
+          "held": 0,
+          "id": 8,
+          "items": [
+            3,
+            4,
+            5,
+            7
+          ],
+          "kind": "admission",
+          "last": 1797776729,
+          "publication_id": null,
+          "release_id": 7,
+          "repeated_attempt_id": null,
+          "repositories": [
+            2,
+            3,
+            4,
+            5
+          ],
+          "requested_action": null,
+          "restored_to_point": null,
+          "restored_to_publication_id": null,
+          "running": false,
+          "sequence": 1,
+          "settled_at": 1797776729,
+          "started_by": null
+        }
+      }
+    }
+  ],
+  "snapshot": {
+    "actions": {
+      "1": [
+        "rebuild"
+      ],
+      "2": [
+        "rebuild"
+      ],
+      "3": [
+        "retry",
+        "acknowledge"
+      ],
+      "4": [
+        "retry"
+      ],
+      "6": [
+        "rebuild"
+      ],
+      "7": [
+        "rebuild"
+      ]
+    },
+    "capacity": 5,
+    "current_publication": 3,
+    "daemon_started_at": 1797776649,
+    "daemon_version": "2.4.0",
+    "dependencies": [
+      [
+        3,
+        1
+      ],
+      [
+        3,
+        2
+      ],
+      [
+        4,
+        1
+      ],
+      [
+        4,
+        2
+      ],
+      [
+        5,
+        1
+      ],
+      [
+        5,
+        2
+      ]
+    ],
+    "discovery_ready": true,
+    "email": "same@example.invalid",
+    "failures": {
+      "3": {
+        "attention": true,
+        "superseded_by": ""
+      },
+      "4": {
+        "attention": false,
+        "superseded_by": ""
+      }
+    },
+    "generated_at": 1797776729,
+    "keys": {
+      "artifact_splits": [
+        "id"
+      ],
+      "attempt_actions": [
+        "attempt_id",
+        "action"
+      ],
+      "attempt_parents": [
+        "attempt_id",
+        "parent_attempt_id"
+      ],
+      "attempt_timings": [
+        "attempt_id",
+        "name"
+      ],
+      "attempts": [
+        "id"
+      ],
+      "availability_changes": [
+        "id"
+      ],
+      "control": [
+        "name"
+      ],
+      "disabled_rebuilds": [
+        "consumer_id",
+        "provider_id"
+      ],
+      "dispatch_changes": [
+        "id"
+      ],
+      "documents": [
+        "id"
+      ],
+      "edges": [
+        "consumer_id",
+        "producer_id"
+      ],
+      "frozen_bindings": [
+        "request_id",
+        "output_id"
+      ],
+      "inventory": [
+        "id"
+      ],
+      "item_pending_parents": [
+        "item_id",
+        "parent_attempt_id"
+      ],
+      "item_state_change_parents": [
+        "state_change_id",
+        "parent_attempt_id"
+      ],
+      "item_state_changes": [
+        "id"
+      ],
+      "items": [
+        "id"
+      ],
+      "outputs": [
+        "id"
+      ],
+      "packages": [
+        "id"
+      ],
+      "pass_events": [
+        "pass_id",
+        "event_id"
+      ],
+      "passes": [
+        "id"
+      ],
+      "prerequisite_selection_parents": [
+        "selection_id",
+        "parent_attempt_id"
+      ],
+      "prerequisite_selections": [
+        "id"
+      ],
+      "publication_items": [
+        "publication_id",
+        "position"
+      ],
+      "publication_retirements": [
+        "publication_id",
+        "output_id"
+      ],
+      "publications": [
+        "id"
+      ],
+      "rebuild_setting_changes": [
+        "id"
+      ],
+      "releases": [
+        "id"
+      ],
+      "repositories": [
+        "id"
+      ],
+      "requests": [
+        "document_id"
+      ],
+      "restores": [
+        "id"
+      ],
+      "retention_marks": [
+        "output_id"
+      ],
+      "revision_seeds": [
+        "package",
+        "version",
+        "target"
+      ],
+      "rollback_members": [
+        "point_id",
+        "output_id"
+      ],
+      "rollback_points": [
+        "id"
+      ],
+      "state_acknowledgements": [
+        "state_change_id"
+      ],
+      "targets": [
+        "id"
+      ],
+      "wave_changes": [
+        "event_id",
+        "sequence"
+      ],
+      "wave_event_registrations": [
+        "event_id",
+        "repository_id"
+      ],
+      "wave_event_targets": [
+        "event_id",
+        "target_id"
+      ],
+      "wave_events": [
+        "id"
+      ],
+      "writer_state_changes": [
+        "id"
+      ]
+    },
+    "last_build_seconds": {
+      "a/t1": 0,
+      "b/t1": 0,
+      "c/t1": 0,
+      "d/t1": 0,
+      "e/t1": 0
+    },
+    "load_error": "",
+    "output_waves": {
+      "1": [
+        2
+      ],
+      "2": [
+        3
+      ],
+      "3": [
+        4
+      ],
+      "4": [
+        5
+      ],
+      "5": [
+        6
+      ],
+      "6": [
+        7
+      ],
+      "7": [
+        8
+      ]
+    },
+    "publication_ids": [
+      1,
+      2,
+      3
+    ],
+    "retained_points": [
+      1,
+      2,
+      3
+    ],
+    "rows": {
+      "artifact_splits": [
+        [
+          [
+            6
+          ],
+          {
+            "arch": "test",
+            "attempt_id": 8,
+            "file": "a.deb",
+            "name": "a",
+            "provides": [],
+            "runtime_dependencies": [],
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "version": "2.0.0-1~stable"
+          }
+        ],
+        [
+          [
+            7
+          ],
+          {
+            "arch": "test",
+            "attempt_id": 9,
+            "file": "b.deb",
+            "name": "b",
+            "provides": [],
+            "runtime_dependencies": [],
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "version": "2.0.0-1~stable"
+          }
+        ]
+      ],
+      "attempt_parents": [
+        [
+          [
+            11,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            11,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            12,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            12,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            13,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            13,
+            9
+          ],
+          {}
+        ]
+      ],
+      "attempts": [
+        [
+          [
+            1
+          ],
+          {
+            "artifact_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifact_id": 5,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776652,
+            "completed_at": 1797776652,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776651,
+            "document_id": 1,
+            "event_id": 2,
+            "final_pass": 6,
+            "number": 1,
+            "outcome": "built",
+            "poll_at": 1797777551,
+            "reason": "",
+            "report_digest": "a47c1ab3be0fe079bca178491b1209000131bc931f2f5cbfad310f0b81e4eea4",
+            "retry_at": null,
+            "run_id": 100,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "artifact_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifact_id": 5,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776652,
+            "completed_at": 1797776652,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776651,
+            "document_id": 2,
+            "event_id": 3,
+            "final_pass": 7,
+            "number": 1,
+            "outcome": "built",
+            "poll_at": 1797777551,
+            "reason": "",
+            "report_digest": "342eb8c3b6217ce742f1b2033e3330016997d544e3307a760343554f46822b84",
+            "retry_at": null,
+            "run_id": 101,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            8
+          ],
+          {
+            "artifact_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifact_id": 5,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776703,
+            "completed_at": 1797776703,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776703,
+            "document_id": 8,
+            "event_id": 7,
+            "final_pass": 15,
+            "number": 1,
+            "outcome": "built",
+            "poll_at": 1797777603,
+            "reason": "",
+            "report_digest": "4c5d72b23e6bb21a5446eecf8843199ced0c98dc5866cc3ec2595b130fd9cc41",
+            "retry_at": null,
+            "run_id": 107,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            9
+          ],
+          {
+            "artifact_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifact_id": 5,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776703,
+            "completed_at": 1797776703,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776703,
+            "document_id": 9,
+            "event_id": 8,
+            "final_pass": 16,
+            "number": 1,
+            "outcome": "built",
+            "poll_at": 1797777603,
+            "reason": "",
+            "report_digest": "978a93a4a3f6135a82fdbd52f0e619c2cc40204b5f51993f559c9572d2146b3f",
+            "retry_at": null,
+            "run_id": 108,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            10
+          ],
+          {
+            "artifact_digest": null,
+            "artifact_id": null,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776728,
+            "completed_at": 1797776728,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776728,
+            "document_id": 10,
+            "event_id": null,
+            "final_pass": 17,
+            "number": 1,
+            "outcome": "published",
+            "poll_at": 1797777628,
+            "reason": "",
+            "report_digest": "c260ab13b47becc6e05aeda89df1b7a71bc600ee40161ca514786e9164d0eda3",
+            "retry_at": null,
+            "run_id": 109,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            11
+          ],
+          {
+            "artifact_digest": null,
+            "artifact_id": null,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776728,
+            "completed_at": 1797776728,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776728,
+            "document_id": 11,
+            "event_id": null,
+            "final_pass": 18,
+            "number": 1,
+            "outcome": "failed",
+            "poll_at": 1797777628,
+            "reason": "sample",
+            "report_digest": "e3f5e03a348db50c754c4809540dce092e44c3d76de3385f1345331d33c421b5",
+            "retry_at": null,
+            "run_id": 110,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            12
+          ],
+          {
+            "artifact_digest": null,
+            "artifact_id": null,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776728,
+            "completed_at": 1797776728,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776728,
+            "document_id": 12,
+            "event_id": null,
+            "final_pass": 19,
+            "number": 1,
+            "outcome": "failed",
+            "poll_at": 1797777628,
+            "reason": "sample",
+            "report_digest": "5efc0b3914e77e8c57cf493202e0c44a42c8aa74d119f4ce7ac32f868fcc381d",
+            "retry_at": null,
+            "run_id": 111,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            13
+          ],
+          {
+            "artifact_digest": null,
+            "artifact_id": null,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": null,
+            "completed_at": null,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776728,
+            "document_id": 13,
+            "event_id": null,
+            "final_pass": null,
+            "number": 1,
+            "outcome": null,
+            "poll_at": 1797777628,
+            "reason": "",
+            "report_digest": null,
+            "retry_at": null,
+            "run_id": 112,
+            "run_state": "dispatched",
+            "settled": false,
+            "uncertain": false
+          }
+        ]
+      ],
+      "availability_changes": [
+        [
+          [
+            1
+          ],
+          {
+            "at": 1797776677,
+            "attempt_id": 3,
+            "available": true,
+            "output_id": 1,
+            "publication_id": 1,
+            "restore_id": null
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "at": 1797776677,
+            "attempt_id": 3,
+            "available": true,
+            "output_id": 2,
+            "publication_id": 1,
+            "restore_id": null
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 7,
+            "available": true,
+            "output_id": 3,
+            "publication_id": 2,
+            "restore_id": null
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 7,
+            "available": true,
+            "output_id": 4,
+            "publication_id": 2,
+            "restore_id": null
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 7,
+            "available": true,
+            "output_id": 5,
+            "publication_id": 2,
+            "restore_id": null
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 10,
+            "available": true,
+            "output_id": 6,
+            "publication_id": 3,
+            "restore_id": null
+          }
+        ],
+        [
+          [
+            7
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 10,
+            "available": true,
+            "output_id": 7,
+            "publication_id": 3,
+            "restore_id": null
+          }
+        ]
+      ],
+      "control": [
+        [
+          [
+            "scheduler"
+          ],
+          {
+            "epoch": "00000000-0000-4000-8000-000000000008",
+            "version": 30
+          }
+        ]
+      ],
+      "documents": [
+        [
+          [
+            1
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.1"
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.2"
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.4"
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.5"
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.6"
+          }
+        ],
+        [
+          [
+            8
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.8"
+          }
+        ],
+        [
+          [
+            9
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.9"
+          }
+        ],
+        [
+          [
+            10
+          ],
+          {
+            "kind": "publish",
+            "operation": "p.00000000-0000-4000-8000-000000000008.10"
+          }
+        ],
+        [
+          [
+            11
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.11"
+          }
+        ],
+        [
+          [
+            12
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.12"
+          }
+        ],
+        [
+          [
+            13
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000008.13"
+          }
+        ]
+      ],
+      "edges": [
+        [
+          [
+            3,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            6
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            7
+          ],
+          {}
+        ],
+        [
+          [
+            4,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            4,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            4,
+            6
+          ],
+          {}
+        ],
+        [
+          [
+            4,
+            7
+          ],
+          {}
+        ],
+        [
+          [
+            5,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            5,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            5,
+            6
+          ],
+          {}
+        ],
+        [
+          [
+            5,
+            7
+          ],
+          {}
+        ]
+      ],
+      "frozen_bindings": [
+        [
+          [
+            11,
+            6
+          ],
+          {
+            "position": 0
+          }
+        ],
+        [
+          [
+            11,
+            7
+          ],
+          {
+            "position": 1
+          }
+        ],
+        [
+          [
+            12,
+            6
+          ],
+          {
+            "position": 0
+          }
+        ],
+        [
+          [
+            12,
+            7
+          ],
+          {
+            "position": 1
+          }
+        ],
+        [
+          [
+            13,
+            6
+          ],
+          {
+            "position": 0
+          }
+        ],
+        [
+          [
+            13,
+            7
+          ],
+          {
+            "position": 1
+          }
+        ]
+      ],
+      "inventory": [
+        [
+          [
+            6
+          ],
+          {
+            "output_id": 6,
+            "path": "apt/test/pool/main/a/t1/a.deb",
+            "served_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "split_id": 6
+          }
+        ],
+        [
+          [
+            7
+          ],
+          {
+            "output_id": 7,
+            "path": "apt/test/pool/main/b/t1/b.deb",
+            "served_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "split_id": 7
+          }
+        ]
+      ],
+      "item_state_change_parents": [
+        [
+          [
+            17,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            18,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            35,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            38,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            39,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            40,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            43,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            44,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            45,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            45,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            46,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            46,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            47,
+            8
+          ],
+          {}
+        ],
+        [
+          [
+            47,
+            9
+          ],
+          {}
+        ],
+        [
+          [
+            48,
+            11
+          ],
+          {}
+        ],
+        [
+          [
+            49,
+            12
+          ],
+          {}
+        ],
+        [
+          [
+            50,
+            13
+          ],
+          {}
+        ],
+        [
+          [
+            51,
+            11
+          ],
+          {}
+        ],
+        [
+          [
+            52,
+            12
+          ],
+          {}
+        ]
+      ],
+      "item_state_changes": [
+        [
+          [
+            17
+          ],
+          {
+            "at": 1797776677,
+            "attempt_id": 1,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 1,
+            "reason": "published",
+            "reason_code": null,
+            "state": "published"
+          }
+        ],
+        [
+          [
+            18
+          ],
+          {
+            "at": 1797776677,
+            "attempt_id": 2,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 2,
+            "reason": "published",
+            "reason_code": null,
+            "state": "published"
+          }
+        ],
+        [
+          [
+            33
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": null,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": 7,
+            "item_id": 6,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            34
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": null,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "queued",
+            "event_id": 7,
+            "item_id": 6,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            35
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 8,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 6,
+            "reason": "",
+            "reason_code": null,
+            "state": "processing"
+          }
+        ],
+        [
+          [
+            36
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": null,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": 8,
+            "item_id": 7,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            37
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": null,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "queued",
+            "event_id": 8,
+            "item_id": 7,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            38
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 9,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 7,
+            "reason": "",
+            "reason_code": null,
+            "state": "processing"
+          }
+        ],
+        [
+          [
+            39
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 8,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 6,
+            "reason": "",
+            "reason_code": null,
+            "state": "built"
+          }
+        ],
+        [
+          [
+            40
+          ],
+          {
+            "at": 1797776703,
+            "attempt_id": 9,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 7,
+            "reason": "",
+            "reason_code": null,
+            "state": "built"
+          }
+        ],
+        [
+          [
+            43
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 8,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 6,
+            "reason": "published",
+            "reason_code": null,
+            "state": "published"
+          }
+        ],
+        [
+          [
+            44
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 9,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 7,
+            "reason": "published",
+            "reason_code": null,
+            "state": "published"
+          }
+        ],
+        [
+          [
+            45
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 4,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "queued",
+            "event_id": null,
+            "item_id": 3,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            46
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 5,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "queued",
+            "event_id": null,
+            "item_id": 4,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            47
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 6,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "queued",
+            "event_id": null,
+            "item_id": 5,
+            "reason": "",
+            "reason_code": null,
+            "state": "enrolled"
+          }
+        ],
+        [
+          [
+            48
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 11,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 3,
+            "reason": "",
+            "reason_code": null,
+            "state": "processing"
+          }
+        ],
+        [
+          [
+            49
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 12,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 4,
+            "reason": "",
+            "reason_code": null,
+            "state": "processing"
+          }
+        ],
+        [
+          [
+            50
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 13,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 5,
+            "reason": "",
+            "reason_code": null,
+            "state": "processing"
+          }
+        ],
+        [
+          [
+            51
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 11,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 3,
+            "reason": "sample",
+            "reason_code": null,
+            "state": "failed"
+          }
+        ],
+        [
+          [
+            52
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 12,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": null,
+            "item_id": 4,
+            "reason": "sample",
+            "reason_code": null,
+            "state": "failed"
+          }
+        ]
+      ],
+      "items": [
+        [
+          [
+            1
+          ],
+          {
+            "attempt_id": 1,
+            "disposition": "",
+            "eligible": 8,
+            "enrolled_at": 1797776651,
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "next_revision": 2,
+            "pending_event_id": null,
+            "reason": "published",
+            "release_id": 1,
+            "selected_revision": 1,
+            "state": "published",
+            "target_id": 1
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "attempt_id": 2,
+            "disposition": "",
+            "eligible": 8,
+            "enrolled_at": 1797776651,
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "next_revision": 2,
+            "pending_event_id": null,
+            "reason": "published",
+            "release_id": 2,
+            "selected_revision": 1,
+            "state": "published",
+            "target_id": 1
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "attempt_id": 11,
+            "disposition": "",
+            "eligible": 18,
+            "enrolled_at": 1797776651,
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "next_revision": 3,
+            "pending_event_id": null,
+            "reason": "sample",
+            "release_id": 3,
+            "selected_revision": 2,
+            "state": "failed",
+            "target_id": 1
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "attempt_id": 12,
+            "disposition": "",
+            "eligible": 19,
+            "enrolled_at": 1797776652,
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "next_revision": 3,
+            "pending_event_id": null,
+            "reason": "sample",
+            "release_id": 4,
+            "selected_revision": 2,
+            "state": "failed",
+            "target_id": 1
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "attempt_id": 13,
+            "disposition": "",
+            "eligible": 12,
+            "enrolled_at": 1797776652,
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "next_revision": 3,
+            "pending_event_id": null,
+            "reason": "",
+            "release_id": 5,
+            "selected_revision": 2,
+            "state": "processing",
+            "target_id": 1
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "attempt_id": 8,
+            "disposition": "",
+            "eligible": 17,
+            "enrolled_at": 1797776703,
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "next_revision": 2,
+            "pending_event_id": null,
+            "reason": "published",
+            "release_id": 6,
+            "selected_revision": 1,
+            "state": "published",
+            "target_id": 1
+          }
+        ],
+        [
+          [
+            7
+          ],
+          {
+            "attempt_id": 9,
+            "disposition": "",
+            "eligible": 17,
+            "enrolled_at": 1797776703,
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "next_revision": 2,
+            "pending_event_id": null,
+            "reason": "published",
+            "release_id": 7,
+            "selected_revision": 1,
+            "state": "published",
+            "target_id": 1
+          }
+        ]
+      ],
+      "outputs": [
+        [
+          [
+            1
+          ],
+          {
+            "artifact_attempt_id": 1,
+            "effective": true,
+            "published_at": 1797776677,
+            "request_id": 1
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "artifact_attempt_id": 2,
+            "effective": true,
+            "published_at": 1797776677,
+            "request_id": 2
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "artifact_attempt_id": 4,
+            "effective": true,
+            "published_at": 1797776703,
+            "request_id": 4
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "artifact_attempt_id": 5,
+            "effective": true,
+            "published_at": 1797776703,
+            "request_id": 5
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "artifact_attempt_id": 6,
+            "effective": true,
+            "published_at": 1797776703,
+            "request_id": 6
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "artifact_attempt_id": 8,
+            "effective": true,
+            "published_at": 1797776728,
+            "request_id": 8
+          }
+        ],
+        [
+          [
+            7
+          ],
+          {
+            "artifact_attempt_id": 9,
+            "effective": true,
+            "published_at": 1797776728,
+            "request_id": 9
+          }
+        ]
+      ],
+      "packages": [
+        [
+          [
+            1
+          ],
+          {
+            "name": "a",
+            "repository_id": 1
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "name": "b",
+            "repository_id": 2
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "name": "c",
+            "repository_id": 3
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "name": "d",
+            "repository_id": 4
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "name": "e",
+            "repository_id": 5
+          }
+        ]
+      ],
+      "pass_events": [
+        [
+          [
+            13,
+            7
+          ],
+          {}
+        ],
+        [
+          [
+            14,
+            8
+          ],
+          {}
+        ]
+      ],
+      "passes": [
+        [
+          [
+            13
+          ],
+          {
+            "opened_at": 1797776703,
+            "scanned": true
+          }
+        ],
+        [
+          [
+            14
+          ],
+          {
+            "opened_at": 1797776703,
+            "scanned": true
+          }
+        ],
+        [
+          [
+            15
+          ],
+          {
+            "opened_at": 1797776703,
+            "scanned": true
+          }
+        ],
+        [
+          [
+            16
+          ],
+          {
+            "opened_at": 1797776703,
+            "scanned": true
+          }
+        ],
+        [
+          [
+            17
+          ],
+          {
+            "opened_at": 1797776728,
+            "scanned": true
+          }
+        ],
+        [
+          [
+            18
+          ],
+          {
+            "opened_at": 1797776728,
+            "scanned": true
+          }
+        ],
+        [
+          [
+            19
+          ],
+          {
+            "opened_at": 1797776728,
+            "scanned": true
+          }
+        ]
+      ],
+      "prerequisite_selection_parents": [
+        [
+          [
+            7,
+            4
+          ],
+          {}
+        ],
+        [
+          [
+            8,
+            4
+          ],
+          {}
+        ],
+        [
+          [
+            9,
+            5
+          ],
+          {}
+        ],
+        [
+          [
+            10,
+            5
+          ],
+          {}
+        ],
+        [
+          [
+            11,
+            6
+          ],
+          {}
+        ],
+        [
+          [
+            12,
+            6
+          ],
+          {}
+        ]
+      ],
+      "prerequisite_selections": [
+        [
+          [
+            7
+          ],
+          {
+            "bound_at": 1797776677,
+            "event_id": null,
+            "item_id": 3,
+            "output_id": null,
+            "prerequisite": "a",
+            "producer_id": null
+          }
+        ],
+        [
+          [
+            8
+          ],
+          {
+            "bound_at": 1797776677,
+            "event_id": null,
+            "item_id": 3,
+            "output_id": null,
+            "prerequisite": "b",
+            "producer_id": null
+          }
+        ],
+        [
+          [
+            9
+          ],
+          {
+            "bound_at": 1797776677,
+            "event_id": null,
+            "item_id": 4,
+            "output_id": null,
+            "prerequisite": "a",
+            "producer_id": null
+          }
+        ],
+        [
+          [
+            10
+          ],
+          {
+            "bound_at": 1797776677,
+            "event_id": null,
+            "item_id": 4,
+            "output_id": null,
+            "prerequisite": "b",
+            "producer_id": null
+          }
+        ],
+        [
+          [
+            11
+          ],
+          {
+            "bound_at": 1797776677,
+            "event_id": null,
+            "item_id": 5,
+            "output_id": null,
+            "prerequisite": "a",
+            "producer_id": null
+          }
+        ],
+        [
+          [
+            12
+          ],
+          {
+            "bound_at": 1797776677,
+            "event_id": null,
+            "item_id": 5,
+            "output_id": null,
+            "prerequisite": "b",
+            "producer_id": null
+          }
+        ]
+      ],
+      "publication_items": [
+        [
+          [
+            3,
+            0
+          ],
+          {
+            "attempt_id": 8,
+            "failure": "",
+            "first_publication": true,
+            "reason": "",
+            "result": "published"
+          }
+        ],
+        [
+          [
+            3,
+            1
+          ],
+          {
+            "attempt_id": 9,
+            "failure": "",
+            "first_publication": true,
+            "reason": "",
+            "result": "published"
+          }
+        ]
+      ],
+      "publications": [
+        [
+          [
+            3
+          ],
+          {
+            "document_id": 10,
+            "pending_event_id": null,
+            "predecessor": "p.00000000-0000-4000-8000-000000000008.7",
+            "reason": "",
+            "resulting_commit": "2928cc4fbaba302840603c9cbfd16b55b3acc6b7",
+            "rotate_point": null,
+            "settled_at": 1797776728,
+            "status": "published"
+          }
+        ]
+      ],
+      "releases": [
+        [
+          [
+            1
+          ],
+          {
+            "admitted_at": 1797776651,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "a",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "a",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 1,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0.0"
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "admitted_at": 1797776651,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "b",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "b",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 2,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0.0"
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "admitted_at": 1797776651,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [
+                {
+                  "package": "a",
+                  "version": ">=0.0.0"
+                },
+                {
+                  "package": "b",
+                  "version": ">=0.0.0"
+                }
+              ],
+              "package": "c",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "c",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 3,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0.0"
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "admitted_at": 1797776652,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [
+                {
+                  "package": "a",
+                  "version": ">=0.0.0"
+                },
+                {
+                  "package": "b",
+                  "version": ">=0.0.0"
+                }
+              ],
+              "package": "d",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "d",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 4,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0.0"
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "admitted_at": 1797776652,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [
+                {
+                  "package": "a",
+                  "version": ">=0.0.0"
+                },
+                {
+                  "package": "b",
+                  "version": ">=0.0.0"
+                }
+              ],
+              "package": "e",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "e",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 5,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0.0"
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "admitted_at": 1797776703,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "a",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "a",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 1,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2.0.0"
+          }
+        ],
+        [
+          [
+            7
+          ],
+          {
+            "admitted_at": 1797776703,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "b",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "b",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 2,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "2.0.0"
+          }
+        ]
+      ],
+      "repositories": [
+        [
+          [
+            1
+          ],
+          {
+            "branch": "main",
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ci_tree": "dddddddddddddddddddddddddddddddddddddddd",
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "a",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "a",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "name": "owner/a",
+            "propagation_paused": false
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "branch": "main",
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ci_tree": "dddddddddddddddddddddddddddddddddddddddd",
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "b",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "b",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "name": "owner/b",
+            "propagation_paused": false
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "branch": "main",
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ci_tree": "dddddddddddddddddddddddddddddddddddddddd",
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [
+                {
+                  "package": "a",
+                  "version": ">=0.0.0"
+                },
+                {
+                  "package": "b",
+                  "version": ">=0.0.0"
+                }
+              ],
+              "package": "c",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "c",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "name": "owner/c",
+            "propagation_paused": false
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "branch": "main",
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ci_tree": "dddddddddddddddddddddddddddddddddddddddd",
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [
+                {
+                  "package": "a",
+                  "version": ">=0.0.0"
+                },
+                {
+                  "package": "b",
+                  "version": ">=0.0.0"
+                }
+              ],
+              "package": "d",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "d",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "name": "owner/d",
+            "propagation_paused": false
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "branch": "main",
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ci_tree": "dddddddddddddddddddddddddddddddddddddddd",
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [
+                {
+                  "package": "a",
+                  "version": ">=0.0.0"
+                },
+                {
+                  "package": "b",
+                  "version": ">=0.0.0"
+                }
+              ],
+              "package": "e",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "e",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "name": "owner/e",
+            "propagation_paused": false
+          }
+        ]
+      ],
+      "requests": [
+        [
+          [
+            1
+          ],
+          {
+            "family": "deb",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "item_id": 1,
+            "path_prefix": "apt/test/pool/main/a/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "family": "deb",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "item_id": 2,
+            "path_prefix": "apt/test/pool/main/b/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            4
+          ],
+          {
+            "family": "deb",
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "item_id": 3,
+            "path_prefix": "apt/test/pool/main/c/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            5
+          ],
+          {
+            "family": "deb",
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "item_id": 4,
+            "path_prefix": "apt/test/pool/main/d/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "family": "deb",
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "item_id": 5,
+            "path_prefix": "apt/test/pool/main/e/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            8
+          ],
+          {
+            "family": "deb",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "item_id": 6,
+            "path_prefix": "apt/test/pool/main/a/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            9
+          ],
+          {
+            "family": "deb",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "item_id": 7,
+            "path_prefix": "apt/test/pool/main/b/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ],
+        [
+          [
+            11
+          ],
+          {
+            "family": "deb",
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "item_id": 3,
+            "path_prefix": "apt/test/pool/main/c/t1/",
+            "registered": false,
+            "revision": 2
+          }
+        ],
+        [
+          [
+            12
+          ],
+          {
+            "family": "deb",
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "item_id": 4,
+            "path_prefix": "apt/test/pool/main/d/t1/",
+            "registered": false,
+            "revision": 2
+          }
+        ],
+        [
+          [
+            13
+          ],
+          {
+            "family": "deb",
+            "identity": "38f6e21b0e1d2d8ca903c671f97ebdeedf654d6808fb037d9b3622947ca246bf",
+            "item_id": 5,
+            "path_prefix": "apt/test/pool/main/e/t1/",
+            "registered": false,
+            "revision": 2
+          }
+        ]
+      ],
+      "rollback_members": [
+        [
+          [
+            1,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            1,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            2,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            2,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            2,
+            3
+          ],
+          {}
+        ],
+        [
+          [
+            2,
+            4
+          ],
+          {}
+        ],
+        [
+          [
+            2,
+            5
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            1
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            2
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            3
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            4
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            5
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            6
+          ],
+          {}
+        ],
+        [
+          [
+            3,
+            7
+          ],
+          {}
+        ]
+      ],
+      "rollback_points": [
+        [
+          [
+            1
+          ],
+          {
+            "name": "p.00000000-0000-4000-8000-000000000008.3",
+            "publication_id": 1,
+            "target_commit": "7a47fe1dddd0fd2aeb90f60a7382a02a5b9d2f1e"
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "name": "p.00000000-0000-4000-8000-000000000008.7",
+            "publication_id": 2,
+            "target_commit": "92b5b057d4cf23560843e33be07b716ace25103d"
+          }
+        ],
+        [
+          [
+            3
+          ],
+          {
+            "name": "p.00000000-0000-4000-8000-000000000008.10",
+            "publication_id": 3,
+            "target_commit": "2928cc4fbaba302840603c9cbfd16b55b3acc6b7"
+          }
+        ]
+      ],
+      "state_acknowledgements": [
+        [
+          [
+            52
+          ],
+          {
+            "acknowledged_at": 1797776729,
+            "acknowledged_by": "owner"
+          }
+        ]
+      ],
+      "targets": [
+        [
+          [
+            1
+          ],
+          {
+            "environment": {
+              "arch": "test",
+              "codename": "stable",
+              "distribution": "test",
+              "emulated": false,
+              "family": "deb",
+              "id": "t1",
+              "image": "fixture:test",
+              "platform": "linux/amd64",
+              "release": "stable",
+              "runner": "fixture-native"
+            },
+            "name": "t1"
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "environment": {
+              "arch": "test",
+              "codename": "stable",
+              "distribution": "test",
+              "emulated": false,
+              "family": "deb",
+              "id": "t2",
+              "image": "fixture:test",
+              "platform": "linux/amd64",
+              "release": "stable",
+              "runner": "fixture-native"
+            },
+            "name": "t2"
+          }
+        ]
+      ],
+      "wave_events": [
+        [
+          [
+            7
+          ],
+          {
+            "at": 1797776703,
+            "catalog_commit": null,
+            "kind": "admission",
+            "publication_document_id": null,
+            "release_id": 6,
+            "repeated_attempt_id": null,
+            "requested_action": null,
+            "restore_document_id": null,
+            "settled_at": null,
+            "started_by": null
+          }
+        ],
+        [
+          [
+            8
+          ],
+          {
+            "at": 1797776703,
+            "catalog_commit": null,
+            "kind": "admission",
+            "publication_document_id": null,
+            "release_id": 7,
+            "repeated_attempt_id": null,
+            "requested_action": null,
+            "restore_document_id": null,
+            "settled_at": null,
+            "started_by": null
+          }
+        ]
+      ],
+      "writer_state_changes": [
+        [
+          [
+            41
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 10,
+            "document_id": 10,
+            "event_id": null,
+            "reason": "",
+            "state": "active"
+          }
+        ],
+        [
+          [
+            42
+          ],
+          {
+            "at": 1797776728,
+            "attempt_id": 10,
+            "document_id": 10,
+            "event_id": null,
+            "reason": "",
+            "state": "published"
+          }
+        ]
+      ]
+    },
+    "run": "r8",
+    "timing_seconds": {
+      "batch": 20,
+      "execution": 1800,
+      "poll": 900,
+      "retention": 604800,
+      "unclaimed": 900,
+      "writer_grace": 2
+    },
+    "tries": [
+      {
+        "document_id": 1,
+        "event_id": 2,
+        "id": 1,
+        "item_id": 1,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          2
+        ]
+      },
+      {
+        "document_id": 2,
+        "event_id": 3,
+        "id": 2,
+        "item_id": 2,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          3
+        ]
+      },
+      {
+        "dispatched_at": 1797776677,
+        "document_id": 3,
+        "event_id": null,
+        "id": 3,
+        "item_id": null,
+        "kind": "publish",
+        "number": 1,
+        "parents": [],
+        "publication_id": 1,
+        "publishes": [
+          1,
+          2
+        ],
+        "waves": [
+          2,
+          3
+        ]
+      },
+      {
+        "document_id": 4,
+        "event_id": 4,
+        "id": 4,
+        "item_id": 3,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          4
+        ]
+      },
+      {
+        "document_id": 5,
+        "event_id": 5,
+        "id": 5,
+        "item_id": 4,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          5
+        ]
+      },
+      {
+        "document_id": 6,
+        "event_id": 6,
+        "id": 6,
+        "item_id": 5,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          6
+        ]
+      },
+      {
+        "dispatched_at": 1797776703,
+        "document_id": 7,
+        "event_id": null,
+        "id": 7,
+        "item_id": null,
+        "kind": "publish",
+        "number": 1,
+        "parents": [],
+        "publication_id": 2,
+        "publishes": [
+          4,
+          5,
+          6
+        ],
+        "waves": [
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "document_id": 8,
+        "event_id": 7,
+        "id": 8,
+        "item_id": 6,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          7
+        ]
+      },
+      {
+        "document_id": 9,
+        "event_id": 8,
+        "id": 9,
+        "item_id": 7,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          8
+        ]
+      },
+      {
+        "dispatched_at": 1797776728,
+        "document_id": 10,
+        "event_id": null,
+        "id": 10,
+        "item_id": null,
+        "kind": "publish",
+        "number": 1,
+        "parents": [],
+        "publication_id": 3,
+        "publishes": [
+          8,
+          9
+        ],
+        "waves": [
+          7,
+          8
+        ]
+      },
+      {
+        "document_id": 11,
+        "event_id": null,
+        "id": 11,
+        "item_id": 3,
+        "kind": "build",
+        "number": 2,
+        "parents": [
+          8,
+          9
+        ],
+        "publishes": [],
+        "waves": [
+          7,
+          8
+        ]
+      },
+      {
+        "document_id": 12,
+        "event_id": null,
+        "id": 12,
+        "item_id": 4,
+        "kind": "build",
+        "number": 2,
+        "parents": [
+          8,
+          9
+        ],
+        "publishes": [],
+        "waves": [
+          7,
+          8
+        ]
+      },
+      {
+        "document_id": 13,
+        "event_id": null,
+        "id": 13,
+        "item_id": 5,
+        "kind": "build",
+        "number": 2,
+        "parents": [
+          8,
+          9
+        ],
+        "publishes": [],
+        "waves": [
+          7,
+          8
+        ]
+      }
+    ],
+    "version": 101,
+    "waves": {
+      "1": {
+        "at": 1797776651,
+        "attempts": [],
+        "catalog_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": 1,
+        "items": [],
+        "kind": "catalog or registration change",
+        "last": 1797776651,
+        "publication_id": null,
+        "release_id": null,
+        "repeated_attempt_id": null,
+        "repositories": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776651,
+        "started_by": null
+      },
+      "2": {
+        "at": 1797776651,
+        "attempts": [
+          1,
+          3
+        ],
+        "catalog_commit": null,
+        "id": 2,
+        "items": [
+          1
+        ],
+        "kind": "admission",
+        "last": 1797776677,
+        "publication_id": null,
+        "release_id": 1,
+        "repeated_attempt_id": null,
+        "repositories": [
+          1
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776677,
+        "started_by": null
+      },
+      "3": {
+        "at": 1797776651,
+        "attempts": [
+          2,
+          3
+        ],
+        "catalog_commit": null,
+        "id": 3,
+        "items": [
+          2
+        ],
+        "kind": "admission",
+        "last": 1797776677,
+        "publication_id": null,
+        "release_id": 2,
+        "repeated_attempt_id": null,
+        "repositories": [
+          2
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776677,
+        "started_by": null
+      },
+      "4": {
+        "at": 1797776651,
+        "attempts": [
+          4,
+          7
+        ],
+        "catalog_commit": null,
+        "id": 4,
+        "items": [
+          3
+        ],
+        "kind": "admission",
+        "last": 1797776703,
+        "publication_id": null,
+        "release_id": 3,
+        "repeated_attempt_id": null,
+        "repositories": [
+          3
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776703,
+        "started_by": null
+      },
+      "5": {
+        "at": 1797776652,
+        "attempts": [
+          5,
+          7
+        ],
+        "catalog_commit": null,
+        "id": 5,
+        "items": [
+          4
+        ],
+        "kind": "admission",
+        "last": 1797776703,
+        "publication_id": null,
+        "release_id": 4,
+        "repeated_attempt_id": null,
+        "repositories": [
+          4
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776703,
+        "started_by": null
+      },
+      "6": {
+        "at": 1797776652,
+        "attempts": [
+          6,
+          7
+        ],
+        "catalog_commit": null,
+        "id": 6,
+        "items": [
+          5
+        ],
+        "kind": "admission",
+        "last": 1797776703,
+        "publication_id": null,
+        "release_id": 5,
+        "repeated_attempt_id": null,
+        "repositories": [
+          5
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776703,
+        "started_by": null
+      },
+      "7": {
+        "at": 1797776703,
+        "attempts": [
+          8,
+          10,
+          11,
+          12,
+          13
+        ],
+        "catalog_commit": null,
+        "id": 7,
+        "items": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "kind": "admission",
+        "last": 1797776728,
+        "publication_id": null,
+        "release_id": 6,
+        "repeated_attempt_id": null,
+        "repositories": [
+          1,
+          3,
+          4,
+          5
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": true,
+        "settled_at": null,
+        "started_by": null,
+        "state_changes": [
+          33,
+          34,
+          35,
+          39,
+          43,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52
+        ]
+      },
+      "8": {
+        "at": 1797776703,
+        "attempts": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "catalog_commit": null,
+        "id": 8,
+        "items": [
+          3,
+          4,
+          5,
+          7
+        ],
+        "kind": "admission",
+        "last": 1797776728,
+        "publication_id": null,
+        "release_id": 7,
+        "repeated_attempt_id": null,
+        "repositories": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": true,
+        "settled_at": null,
+        "started_by": null,
+        "state_changes": [
+          36,
+          37,
+          38,
+          40,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52
+        ]
+      }
+    },
+    "workflow_repository": "Fixture/Workflows"
+  }
+}

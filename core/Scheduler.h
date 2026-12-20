@@ -34,6 +34,7 @@ namespace coreci {
     Json view(const State& state, const Options& options, Time now = std::time(nullptr));
     Json namedTimings(const State& state, Id attempt);
     Json ownerView(const State&, const Changes* changes, Json& previous);
+    void decisions(Json&, const State&, const Text& entity, Id id);
     Json repositoryPage(const State& state, const Text& name);
     Json itemHistory(const State& state, const std::string& id, bool owner = false);
     struct Wave {
@@ -42,6 +43,7 @@ namespace coreci {
         std::size_t held{};
         std::optional<Time> last;
     };
+    Origins entryOrigin(const State&, const Origins&, Id, bool);
     Origins publicationOrigin(const State&, Id publisher, Id build);
     struct Waves : WaveRoots {
         explicit Waves(const State&);

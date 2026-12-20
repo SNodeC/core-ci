@@ -39,7 +39,10 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
                 }
             }
             if (tab && message.method==="Page.windowOpen") { tab.windowRequest=p; }
-            if (tab && message.method==="Network.requestWillBeSent") { tab.requests.set(p.requestId,{url:p.request.url,bytes:0,decodedBytes:0}); }
+            if (tab && message.method==="Network.requestWillBeSent") {
+                tab.requests.set(p.requestId,{method:p.request.method,url:p.request.url,bytes:0,decodedBytes:0});
+                if (p.request.method==="POST") { tab.posts.push(new URL(p.request.url).pathname); }
+            }
             if (tab && message.method==="Network.loadingFailed") {
                 const r=tab.requests.get(p.requestId);
                 if (report.liveNetworkFailures && (r?.url.includes("/api/") || r?.url.includes("/events"))) {
@@ -49,6 +52,7 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
                 }
             }
             if (tab && message.method==="Network.responseReceived") {
+                if (tab.requests.get(p.requestId)?.method==="POST") { tab.postStatus=p.response.status; }
                 Object.assign(tab.requests.get(p.requestId) || {},{cached:p.response.fromDiskCache || p.response.fromPrefetchCache,headers:p.response.headers,encoding:p.response.headers["Content-Encoding"] || p.response.headers["content-encoding"]});
             }
             if (tab && message.method==="Network.requestServedFromCache") { const r=tab.requests.get(p.requestId); if (r) { r.cached=true; } }
@@ -62,6 +66,8 @@ chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
                     command("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:type+"; charset=utf-8"}],body},tab.sid);
                 }
                 tab.paused=p.requestId;
+                tab.intercepted=p.request;
+                tab.interceptedStatus=p.responseStatusCode;
                 if (p.request.url.endsWith('/api/restore')) { tab.submitted=JSON.parse(p.request.postData).target; }
             }
             if (message.method==="Runtime.exceptionThrown") { report.errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); }
@@ -87,7 +93,7 @@ async function waitFor(tab,expression) {
 }
 async function attach(targetId,width) {
     const {sessionId:sid}=await command("Target.attachToTarget",{targetId,flatten:true});
-    const tab={sid,targetId,width,requests:new Map()}; tabs.set(sid,tab);
+    const tab={sid,targetId,width,requests:new Map(),posts:[]}; tabs.set(sid,tab);
     for (const method of ["Page.enable","Runtime.enable","Network.enable"]) { await command(method,{},sid); }
     await command("Emulation.setDeviceMetricsOverride",{width,height:700,deviceScaleFactor:1,mobile:false},sid);
     await command("Emulation.setFocusEmulationEnabled",{enabled:true},sid);
@@ -747,12 +753,16 @@ async function operatorChecks(tab) {
     await click(tab,'.failure-group>label input');
     await click(tab,'.selection summary');
     await check('!document.querySelector(".consequence") && document.querySelectorAll(".selection a").length===3 && [...document.querySelectorAll(".selection a")].every(a=>a.checkVisibility() && a.innerText.includes("state №"))',"review selected states even when blocked targets are collapsed");
+    const ackCount=()=>tab.posts.filter(p=>p==="/api/acknowledge").length;
+    const beforeAck=ackCount();
     await click(tab,'#selection-tools [data-key="acknowledge"] button');
     await waitFor(tab,'$("attention").hidden && $("toast").innerText.includes("3 acknowledged")');
     await click(tab,'#toast button');
     await check('$("hlText").textContent==="Acknowledged problems" && $("hlRest").textContent.includes("3 acknowledged") && $("hl").matches(".wait") && !$("hl").matches(".ok,.act") && $("kpi").innerText.match(/Failed\\s*1/) && $("kpi").innerText.match(/Blocked\\s*2/) && document.querySelectorAll(".pipeline .acknowledged").length>=3',"acknowledgement leaves failed and blocked counts, without claiming success or requiring action");
     await capture(tab,'acknowledged-group');
     await checkRows(tab,"acknowledged");
+    assert.equal(ackCount()-beforeAck,1,"one outgoing POST per acknowledgement");
+    report.acknowledgmentPosts=ackCount()-beforeAck;
     await check('$("running").innerText.includes("blocked") && !$("running").querySelector(".blocked")',"acknowledged blocks remain visible without red alerts in running waves");
     await route(tab,'#/build/f/1.0.0/t1');
     await check('$("hlRest").innerText.includes("Failed") && $("content").innerText.includes("Acknowledged") && $("content").innerText.includes("owner") && $("hl").matches(".wait") && document.querySelector(".try-result .failed.acknowledged")','acknowledged failure remains failed');
@@ -1023,6 +1033,31 @@ try {
         await compare({tab,openGuide,closeGuide,command,evaluate,route,capture,click,checkRows,routes:makeRoutes(),screenshots,benchmark});
         if (report.rowMeasurements) { await writeFile(join(screenshots,"geometry.json"),JSON.stringify(report.rowMeasurements,null,2)+"\n"); }
         assert.deepEqual(report.errors,[]);
+    } else if (mode==="commands") {
+        const tab=await open("#/",1024);
+        const matrix=JSON.parse(await readFile(liveWaveId,"utf8"));
+        const {verify}=await import("./commands.mjs");
+        await verify(tab,matrix,{command,evaluate,waitFor});
+        assert.deepEqual(report.errors,[]);
+    } else if (mode==="lost-ack") {
+        const tab=await open("#/",1024);
+        const selector='#attRows [data-key="acknowledge"] button';
+        await waitFor(tab,'document.querySelector('+JSON.stringify(selector)+')?.disabled===false');
+        await command("Fetch.enable",{patterns:[{urlPattern:"*/api/acknowledge",requestStage:"Response"}]},tab.sid);
+        await click(tab,selector);
+        const limit=Date.now()+10000;
+        while (!tab.paused && Date.now()<limit) { await delay(20); }
+        assert.equal(tab.interceptedStatus,200);
+        await command("Fetch.failRequest",{requestId:tab.paused,errorReason:"ConnectionClosed"},tab.sid);
+        await command("Fetch.disable",{},tab.sid);
+        await waitFor(tab,'$("toast").innerText.includes("Outcome unknown") && pageHistory.builds[0].acknowledged');
+        await evaluate(tab,'connect(snapshot.run+":"+snapshot.version)');
+        await waitFor(tab,'events.readyState===1 && pageHistory.builds[0].acknowledged');
+        await command("Page.reload",{},tab.sid);
+        await waitFor(tab,'typeof pageHistory!=="undefined" && pageHistory?.builds[0]?.acknowledged');
+        assert.equal(tab.posts.filter(p=>p==="/api/acknowledge").length,1);
+        assert.deepEqual(report.errors,[]);
+        console.log("One user action, one outgoing acknowledgment POST, response discarded after 200, committed state recovered");
     } else if (mode==='wave-controls') {
         const first=await open('#/wave/'+waveId,1440), second=await open('#/wave/'+waveId,768);
         const button=state=>'#acts [data-key="'+state+'"] button';
@@ -1072,7 +1107,7 @@ try {
         await evaluate(controller,'window.scrollTo(0,document.documentElement.scrollHeight)');
         const before=controller.requests.size;
         if (page==='wave') {
-            await command('Fetch.enable',{patterns:[{urlPattern:'*/api/waves/'+waveId,requestStage:'Request'}]},controller.sid);
+            await command('Fetch.enable',{patterns:[{urlPattern:'*/api/waves/'+waveId+'?representation=2',requestStage:'Request'}]},controller.sid);
             await evaluate(controller,`location.hash=${JSON.stringify(hash)}`);
             const deadline=Date.now()+15000;
             while (!controller.paused && Date.now()<deadline) { await delay(10); }
@@ -1133,7 +1168,7 @@ try {
     if (mode!=="measure") { await trackCheck(controller); await eventNavigation(); await operatorChecks(controller); await touchChecks(); await scaleChecks(); }
     const cached=await open('#/wave/'+waveId,1440);
     await delay(100);
-    const waveRequests=[...cached.requests.values()].filter(r=>r.url.endsWith('/api/waves/'+waveId));
+    const waveRequests=[...cached.requests.values()].filter(r=>r.url.endsWith('/api/waves/'+waveId+'?representation=2'));
     assert(waveRequests.length && waveRequests.every(r=>r.cached && r.bytes===0),JSON.stringify(waveRequests));
     report.cache=waveRequests;
     const view='[location.href,Timeline.time(),Timeline.playback(),$("hlRest").textContent,$("kpi").textContent,$("content").innerText,$("lanes").innerText]';

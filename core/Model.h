@@ -59,7 +59,6 @@ namespace coreci {
     using Edits = std::map<Key<R>, Edit<R>>;
     template <template <class> class T>
     using Relations = std::tuple<T<Control>,
-                                 T<DispatchChange>,
                                  T<Repository>,
                                  T<DisabledRebuild>,
                                  T<Package>,
@@ -81,6 +80,8 @@ namespace coreci {
                                  T<Publication>,
                                  T<Point>,
                                  T<Restore>,
+                                 T<DispatchChange>,
+                                 T<RebuildSettingChange>,
                                  T<Output>,
                                  T<Binding>,
                                  T<Inventory>,
@@ -131,7 +132,8 @@ namespace coreci {
         Unregistered,
         Range,
         Conflict,
-        NoProducer
+        NoProducer,
+        MissingRegistration
     };
     struct Pick {
         Disposition disposition = Disposition::Queued;
@@ -139,6 +141,7 @@ namespace coreci {
         Id blocker{};
         std::optional<Json> subject{};
         std::string_view reason() const;
+        Text code() const;
     };
     struct Node;
     template <class R>
@@ -204,13 +207,22 @@ namespace coreci {
         std::vector<const Stored<Output>*> retirements;
         const Point* rotates{};
     };
+    struct Work {
+        int executing{}, pending{};
+        bool running(const WaveChange* policy) const {
+            return executing || (pending && (!policy || policy->dispatch != WaveDispatch::Canceled));
+        }
+    };
     template <>
     struct Stored<WaveEvent> : WaveEvent {
-        std::set<Id> attempts;
+        Work work;
     };
     template <>
     struct Stored<Attempt> : Attempt {
         std::set<Id> parents, children;
+        Id firstRepeat{};
+        const WaveEvent* repeat{};
+        const PlanItem* entry{};
         std::vector<const Stored<Artifact>*> artifacts;
         const Stored<Document>* document{};
     };
@@ -294,6 +306,7 @@ namespace coreci {
         mutable Planning plan;
         std::map<Pair, std::pair<Time, Time>> lastBuildDuration; // completion time and duration by package and target
         std::set<Id> open, writers;
+        std::vector<Pair> finalScans;
         std::vector<const Point*> retained;
         std::multiset<std::span<const Stored<Output>* const>, decltype(std::ranges::lexicographical_compare)> failedRetirements;
         std::set<std::pair<Time, Id>> ages;
@@ -410,6 +423,7 @@ namespace coreci {
         std::map<Id, std::map<Text, Pair>> selections;
         std::map<Id, std::pair<bool, Id>> waits;
         std::map<Id, std::optional<Json>> subjects;
+        std::map<Id, Text> classifications;
         bool recovered, graphChanged = false;
         Origins actor;
         Origins cause(Id item) const;
@@ -596,5 +610,9 @@ namespace coreci {
         void graph();
         void recordItemState(Id id, Time at, bool selectionChanged = false);
         void finish(Time at);
+        std::map<Id, Work> work;
+        std::vector<Pair> scans;
+        void finality(Time at, bool loading = false);
+        Origins outstanding(const Item& item) const;
     };
 } // namespace coreci

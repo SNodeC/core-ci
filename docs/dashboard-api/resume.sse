@@ -1,0 +1,43 @@
+event: patch
+data: {"generated_at":1797775904,"rows":{"wave_changes":[[[2,1],{"changed_at":1797775904,"changed_by":"Fixture","dispatch":"paused","next_attempt":2}]]},"version":9,"waves":{"2":{"at":1797775904,"attempts":[1],"catalog_commit":null,"changed_at":1797775904,"changed_by":"Fixture","dispatch":"paused","held":0,"id":2,"items":[1],"kind":"admission","last":1797775904,"publication_id":null,"release_id":1,"repeated_attempt_id":null,"repositories":[1],"requested_action":null,"restored_to_point":null,"restored_to_publication_id":null,"running":true,"sequence":1,"settled_at":null,"started_by":null,"state_changes":[1,2,3]}}}
+id: r1:9
+
+event: patch
+data: {"generated_at":1797775905,"rows":{"wave_changes":[[[2,2],{"changed_at":1797775905,"changed_by":"Fixture","dispatch":"active","next_attempt":2}]]},"version":10,"waves":{"2":{"at":1797775904,"attempts":[1],"catalog_commit":null,"changed_at":1797775905,"changed_by":"Fixture","dispatch":"active","held":0,"id":2,"items":[1],"kind":"admission","last":1797775905,"publication_id":null,"release_id":1,"repeated_attempt_id":null,"repositories":[1],"requested_action":null,"restored_to_point":null,"restored_to_publication_id":null,"running":true,"sequence":2,"settled_at":null,"started_by":null,"state_changes":[1,2,3]}}}
+id: r1:10
+
+event: patch
+data: {"actions":{"1":["retry","acknowledge"]},"failures":{"1":{"attention":true,"superseded_by":""}},"generated_at":1797775905,"rows":{"attempts":[[[1],{"completed_at":1797775905,"final_pass":2,"outcome":"failed","reason":"synthetic diagnostic","report_digest":"7bb37a6e5248bfc17678e368b2071916e8a0272471dcb01b50cbbcf40ce69d48","run_state":"completed","settled":true}]],"item_state_change_parents":[[[4,1],{}]],"item_state_changes":[[[4],{"at":1797775905,"attempt_id":1,"blocker_id":null,"blocking_subject":null,"disposition":"","event_id":null,"item_id":1,"reason":"synthetic diagnostic","reason_code":null,"state":"failed"}]],"items":[[[1],{"eligible":2,"reason":"synthetic diagnostic","state":"failed"}]]},"version":11,"waves":{"2":{"at":1797775904,"attempts":[1],"catalog_commit":null,"changed_at":1797775905,"changed_by":"Fixture","dispatch":"active","held":0,"id":2,"items":[1],"kind":"admission","last":1797775905,"publication_id":null,"release_id":1,"repeated_attempt_id":null,"repositories":[1],"requested_action":null,"restored_to_point":null,"restored_to_publication_id":null,"running":true,"sequence":2,"settled_at":null,"started_by":null,"state_changes":[1,2,3,4]}}}
+id: r1:11
+
+event: patch
+data: {"generated_at":1797775905,"rows":{"passes":[[[2],{"opened_at":1797775905,"scanned":false}]]},"version":12}
+id: r1:12
+
+event: patch
+data: {"generated_at":1797775905,"rows":{"passes":[[[2],{"scanned":true}]],"wave_events":[[[2],{"settled_at":1797775905}]]},"version":13,"waves":{"2":{"at":1797775904,"attempts":[1],"catalog_commit":null,"changed_at":1797775905,"changed_by":"Fixture","dispatch":"active","held":0,"id":2,"items":[1],"kind":"admission","last":1797775905,"publication_id":null,"release_id":1,"repeated_attempt_id":null,"repositories":[1],"requested_action":null,"restored_to_point":null,"restored_to_publication_id":null,"running":false,"sequence":2,"settled_at":1797775905,"started_by":null}}}
+id: r1:13
+
+event: patch
+data: {"actions":{"1":["retry"]},"failures":{"1":{"attention":false,"superseded_by":""}},"generated_at":1797775906,"rows":{"state_acknowledgements":[[[4],{"acknowledged_at":1797775906,"acknowledged_by":"owner"}]]},"version":14}
+id: r1:14
+
+event: patch
+data: {"generated_at":1797775906,"rows":{"dispatch_changes":[[[1],{"changed_at":1797775906,"changed_by":"Fixture","paused":true,"restore_id":null}]]},"version":15}
+id: r1:15
+
+event: patch
+data: {"actions":{"1":[]},"failures":{"1":null},"generated_at":1797775906,"rows":{"attempt_actions":[[[1,"retry"],{"acted_at":1797775906,"acted_by":"owner"}]],"item_state_changes":[[[5],{"at":1797775906,"attempt_id":1,"blocker_id":null,"blocking_subject":null,"disposition":"","event_id":3,"item_id":1,"reason":"","reason_code":null,"state":"enrolled"}]],"items":[[[1],{"eligible":3,"pending_event_id":3,"reason":"","state":"enrolled"}]],"wave_events":[[[3],{"at":1797775906,"catalog_commit":null,"kind":"retry","publication_document_id":null,"release_id":null,"repeated_attempt_id":1,"requested_action":"retry","restore_document_id":null,"settled_at":null,"started_by":"owner"}]]},"version":16,"waves":{"3":{"at":1797775906,"attempts":[],"catalog_commit":null,"id":3,"items":[1],"kind":"retry","last":1797775906,"publication_id":null,"release_id":null,"repeated_attempt_id":1,"repositories":[1],"requested_action":"retry","restored_to_point":null,"restored_to_publication_id":null,"running":true,"settled_at":null,"started_by":"owner","state_changes":[5]}}}
+id: r1:16
+
+event: patch
+data: {"generated_at":1797775906,"rows":{"pass_events":[[[3,3],{}]],"passes":[[[3],{"opened_at":1797775906,"scanned":false}]]},"version":17}
+id: r1:17
+
+event: patch
+data: {"generated_at":1797775906,"rows":{"item_state_changes":[[[6],{"at":1797775906,"attempt_id":1,"blocker_id":null,"blocking_subject":null,"disposition":"queued","event_id":3,"item_id":1,"reason":"","reason_code":null,"state":"enrolled"}]],"items":[[[1],{"disposition":"queued"}]],"passes":[[[3],{"scanned":true}]]},"version":18,"waves":{"3":{"at":1797775906,"attempts":[],"catalog_commit":null,"id":3,"items":[1],"kind":"retry","last":1797775906,"publication_id":null,"release_id":null,"repeated_attempt_id":1,"repositories":[1],"requested_action":"retry","restored_to_point":null,"restored_to_publication_id":null,"running":true,"settled_at":null,"started_by":"owner","state_changes":[5,6]}}}
+id: r1:18
+
+event: caught-up
+data: "r1:18"
+

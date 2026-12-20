@@ -56,9 +56,29 @@ namespace coreci {
                                              "dependency lacks openwrt_register",
                                              "range unsatisfiable or target missing",
                                              "closure conflict",
-                                             "no producer in range"};
+                                             "no producer in range",
+                                             "target missing"};
         return text[static_cast<unsigned>(cause)];
     }
+    Text Pick::code() const {
+        constexpr const char* codes[] = {"",
+                                         "waiting_for_prerequisite",
+                                         "target_missing",
+                                         "outside_declaration_range",
+                                         "no_deb_hook",
+                                         "no_rpm_hook",
+                                         "no_ipk_hook",
+                                         "no_apk_hook",
+                                         "prerequisite_failed",
+                                         "missing_openwrt_register",
+                                         "range_or_target_unavailable",
+                                         "closure_conflict",
+                                         "no_producer_in_range",
+                                         "target_or_registration_missing"};
+
+        return codes[static_cast<unsigned>(cause)];
+    }
+
     Node::Node(const Item& i, const Package& p, const Version& v, const Declaration& decl)
         : item(i)
         , package(p)
@@ -70,7 +90,7 @@ namespace coreci {
         const auto family = target.environment ? target.environment->at("family").get<std::string_view>() : std::string_view{};
         openwrt = family == "apk" || family == "ipk";
         if (!registered || declaration.package.empty() || !target.environment) {
-            support = {Disposition::Blocked, Cause::Missing};
+            support = {Disposition::Blocked, Cause::MissingRegistration};
         } else if (!declaration.releases.contains(version)) {
             support = {Disposition::Unsupported, Cause::OutsideRange};
         } else if (std::ranges::find(declaration.targets, target.name) == declaration.targets.end()) {
@@ -95,6 +115,16 @@ namespace coreci {
     }
     namespace {
         void attach(State& s, const WaveEvent& event) {
+            if (event.repeated_attempt_id) {
+                auto& attempt = s.object<Attempt>(*event.repeated_attempt_id);
+                if (!attempt.firstRepeat || event.id < attempt.firstRepeat) {
+                    attempt.firstRepeat = event.id;
+                }
+                auto& prior = attempt.repeat;
+                if (!prior || prior->id < event.id) {
+                    prior = &event;
+                }
+            }
             if (event.restore_document_id) {
                 s.object<Document>(*event.restore_document_id).restoreEvent = &s.get<WaveEvent>(event.id);
             }
@@ -125,14 +155,6 @@ namespace coreci {
             }
         }
         void index(State& s, const Attempt& a, bool add) {
-            if (a.event_id) {
-                auto& members = s.object<WaveEvent>(*a.event_id).attempts;
-                if (add) {
-                    members.insert(a.id);
-                } else {
-                    members.erase(a.id);
-                }
-            }
             if (add) {
                 if (a.final_pass) {
                     s.lastEligible = std::max(s.lastEligible, *a.final_pass);
@@ -268,6 +290,7 @@ namespace coreci {
         }
         void attach(State& s, const PlanItem& r) {
             s.object<Publication>(r.publication_id).itemsByAttempt[r.attempt_id] = &s.get<PlanItem>(r.key());
+            s.object<Attempt>(r.attempt_id).entry = &r;
             auto& items = s.object<Publication>(r.publication_id).plan;
             items.resize(std::max(items.size(), std::size_t(r.position) + 1));
             items[r.position] = &s.object<Attempt>(r.attempt_id);
@@ -354,6 +377,9 @@ namespace coreci {
                 failedRetirements.insert(pub.retirements);
             }
         }
+        Changes initial(*this);
+        initial.finality(0, true);
+        initial.apply(*this);
         for (const auto& n : nodes) {
             checkRetry(*n);
         }
@@ -514,6 +540,7 @@ namespace coreci {
         for (const auto& [id, selectionChanged] : touched) {
             recordItemState(id, at, selectionChanged);
         }
+        finality(at);
     }
     void Changes::recordItemState(Id id, Time at, bool selectionChanged) {
         const auto& item = get<Item>(id);
@@ -533,11 +560,17 @@ namespace coreci {
         const auto subject = subjects.contains(id)                 ? subjects.at(id)
                              : last && last->reason == item.reason ? last->blocking_subject
                                                                    : std::nullopt;
+        std::optional<Text> code;
+        if (classifications.contains(id)) {
+            code = classifications.at(id);
+        } else if (last && last->reason == item.reason && last->state == label(item.state) && last->disposition == disposition) {
+            code = last->reason_code;
+        }
         const auto origin = cause(id);
         const bool revisionChanged = prior && prior->item.selected_revision != item.selected_revision;
         if (!last || selectionChanged || revisionChanged || last->blocking_subject != subject || last->state != label(item.state) ||
             last->disposition != disposition || last->reason != item.reason || last->attempt_id != item.attempt_id ||
-            last->blocker_id != dependency ||
+            last->blocker_id != dependency || (last->reason_code && code != last->reason_code) ||
             (!staged && (last->event_id != origin.event || parents<StateParent>(last->id) != origin.parents))) {
             put(ItemStateChange{std::max(next<ItemStateChange>(), next<WriterStateChange>()),
                                 id,
@@ -548,7 +581,8 @@ namespace coreci {
                                 item.attempt_id,
                                 dependency,
                                 subject,
-                                origin.event});
+                                origin.event,
+                                code});
             parents<StateParent>(next<ItemStateChange>() - 1, origin.parents);
         }
     }
@@ -591,6 +625,15 @@ namespace coreci {
             auto& n = *state.byId.at(id);
             std::tie(n.waiting, n.blocker) = value;
         }
+        for (const auto& [id, total] : work) {
+            state.object<WaveEvent>(id).work = total;
+        }
+        if (!delta<Pass>().empty()) {
+            std::erase_if(state.finalScans, [&](Pair entry) {
+                return entry.first <= state.pass() && state.get<Pass>(entry.first).scanned;
+            });
+        }
+        state.finalScans.insert(state.finalScans.end(), scans.begin(), scans.end());
         state.recovered = recovered;
     }
     void Changes::graph() {
@@ -699,6 +742,9 @@ namespace coreci {
                             visits.at(member).stacked = false;
                             const auto& item = get<Item>(member);
                             if (cycle || item.reason == "cycle") {
+                                if (cycle) {
+                                    classifications[member] = "dependency_cycle";
+                                }
                                 subjects[member] = cycle ? std::optional<Json>(members) : std::nullopt;
                                 auto update = item;
                                 update.disposition = cycle ? Disposition::Blocked : Disposition::None;

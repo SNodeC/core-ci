@@ -98,7 +98,7 @@ namespace coreci::app {
     }
     inline void answer(const Req& req, const Res& res, int code, const std::string& text) {
         HttpEncoding encoding(req, res);
-        res->status(code).set("Content-Type", "text/plain").send(encoding.encode(text, true));
+        res->status(code).set("Cache-Control", "no-store").set("Content-Type", "text/plain").send(encoding.encode(text, true));
     }
     inline void method(const Req& req, const Res& res) {
         answer(req, res, 405, "method not allowed");

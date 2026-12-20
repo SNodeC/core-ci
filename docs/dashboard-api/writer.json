@@ -1,0 +1,1092 @@
+{
+  "after": {
+    "actions": {
+      "1": [
+        "rebuild"
+      ]
+    },
+    "capacity": 5,
+    "current_publication": 1,
+    "daemon_started_at": 1797776598,
+    "daemon_version": "2.4.0",
+    "dependencies": [],
+    "discovery_ready": true,
+    "email": "same@example.invalid",
+    "failures": {},
+    "generated_at": 1797776605,
+    "keys": {
+      "artifact_splits": [
+        "id"
+      ],
+      "attempt_actions": [
+        "attempt_id",
+        "action"
+      ],
+      "attempt_parents": [
+        "attempt_id",
+        "parent_attempt_id"
+      ],
+      "attempt_timings": [
+        "attempt_id",
+        "name"
+      ],
+      "attempts": [
+        "id"
+      ],
+      "availability_changes": [
+        "id"
+      ],
+      "control": [
+        "name"
+      ],
+      "disabled_rebuilds": [
+        "consumer_id",
+        "provider_id"
+      ],
+      "dispatch_changes": [
+        "id"
+      ],
+      "documents": [
+        "id"
+      ],
+      "edges": [
+        "consumer_id",
+        "producer_id"
+      ],
+      "frozen_bindings": [
+        "request_id",
+        "output_id"
+      ],
+      "inventory": [
+        "id"
+      ],
+      "item_pending_parents": [
+        "item_id",
+        "parent_attempt_id"
+      ],
+      "item_state_change_parents": [
+        "state_change_id",
+        "parent_attempt_id"
+      ],
+      "item_state_changes": [
+        "id"
+      ],
+      "items": [
+        "id"
+      ],
+      "outputs": [
+        "id"
+      ],
+      "packages": [
+        "id"
+      ],
+      "pass_events": [
+        "pass_id",
+        "event_id"
+      ],
+      "passes": [
+        "id"
+      ],
+      "prerequisite_selection_parents": [
+        "selection_id",
+        "parent_attempt_id"
+      ],
+      "prerequisite_selections": [
+        "id"
+      ],
+      "publication_items": [
+        "publication_id",
+        "position"
+      ],
+      "publication_retirements": [
+        "publication_id",
+        "output_id"
+      ],
+      "publications": [
+        "id"
+      ],
+      "rebuild_setting_changes": [
+        "id"
+      ],
+      "releases": [
+        "id"
+      ],
+      "repositories": [
+        "id"
+      ],
+      "requests": [
+        "document_id"
+      ],
+      "restores": [
+        "id"
+      ],
+      "retention_marks": [
+        "output_id"
+      ],
+      "revision_seeds": [
+        "package",
+        "version",
+        "target"
+      ],
+      "rollback_members": [
+        "point_id",
+        "output_id"
+      ],
+      "rollback_points": [
+        "id"
+      ],
+      "state_acknowledgements": [
+        "state_change_id"
+      ],
+      "targets": [
+        "id"
+      ],
+      "wave_changes": [
+        "event_id",
+        "sequence"
+      ],
+      "wave_event_registrations": [
+        "event_id",
+        "repository_id"
+      ],
+      "wave_event_targets": [
+        "event_id",
+        "target_id"
+      ],
+      "wave_events": [
+        "id"
+      ],
+      "writer_state_changes": [
+        "id"
+      ]
+    },
+    "last_build_seconds": {
+      "a/t1": 0
+    },
+    "load_error": "",
+    "output_waves": {
+      "1": [
+        2,
+        5
+      ]
+    },
+    "publication_ids": [
+      1
+    ],
+    "retained_points": [
+      1
+    ],
+    "rows": {
+      "attempts": [
+        [
+          [
+            1
+          ],
+          {
+            "artifact_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "artifact_id": 5,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797775981,
+            "completed_at": 1797775981,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797775981,
+            "document_id": 1,
+            "event_id": 2,
+            "final_pass": 2,
+            "number": 1,
+            "outcome": "built",
+            "poll_at": 1797776881,
+            "reason": "",
+            "report_digest": "a47c1ab3be0fe079bca178491b1209000131bc931f2f5cbfad310f0b81e4eea4",
+            "retry_at": null,
+            "run_id": 100,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ],
+        [
+          [
+            6
+          ],
+          {
+            "artifact_digest": null,
+            "artifact_id": null,
+            "cancel_requested": false,
+            "cancel_sent": false,
+            "claimed_at": 1797776605,
+            "completed_at": 1797776605,
+            "conclusion": null,
+            "dispatch_failures": 0,
+            "dispatch_state": "sent",
+            "dispatched_at": 1797776604,
+            "document_id": 2,
+            "event_id": 5,
+            "final_pass": 3,
+            "number": 5,
+            "outcome": "published",
+            "poll_at": 1797777505,
+            "reason": "",
+            "report_digest": "fb59d6581658388796f4d8e565d7fdb1946b96bb43548d8376dc2cc8a9823187",
+            "retry_at": null,
+            "run_id": 105,
+            "run_state": "completed",
+            "settled": true,
+            "uncertain": false
+          }
+        ]
+      ],
+      "availability_changes": [
+        [
+          [
+            1
+          ],
+          {
+            "at": 1797776605,
+            "attempt_id": 6,
+            "available": true,
+            "output_id": 1,
+            "publication_id": 1,
+            "restore_id": null
+          }
+        ]
+      ],
+      "control": [
+        [
+          [
+            "scheduler"
+          ],
+          {
+            "epoch": "00000000-0000-4000-8000-000000000005",
+            "version": 30
+          }
+        ]
+      ],
+      "dispatch_changes": [
+        [
+          [
+            6
+          ],
+          {
+            "changed_at": 1797776604,
+            "changed_by": "Fixture",
+            "paused": false,
+            "restore_id": null
+          }
+        ]
+      ],
+      "documents": [
+        [
+          [
+            1
+          ],
+          {
+            "kind": "build",
+            "operation": "b.00000000-0000-4000-8000-000000000005.1"
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "kind": "publish",
+            "operation": "p.00000000-0000-4000-8000-000000000005.2"
+          }
+        ]
+      ],
+      "item_state_change_parents": [
+        [
+          [
+            16,
+            1
+          ],
+          {}
+        ]
+      ],
+      "item_state_changes": [
+        [
+          [
+            16
+          ],
+          {
+            "at": 1797776605,
+            "attempt_id": 1,
+            "blocker_id": null,
+            "blocking_subject": null,
+            "disposition": "",
+            "event_id": 5,
+            "item_id": 1,
+            "reason": "published",
+            "reason_code": null,
+            "state": "published"
+          }
+        ]
+      ],
+      "items": [
+        [
+          [
+            1
+          ],
+          {
+            "attempt_id": 1,
+            "disposition": "",
+            "eligible": 3,
+            "enrolled_at": 1797775981,
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "next_revision": 2,
+            "pending_event_id": null,
+            "reason": "published",
+            "release_id": 1,
+            "selected_revision": 1,
+            "state": "published",
+            "target_id": 1
+          }
+        ]
+      ],
+      "outputs": [
+        [
+          [
+            1
+          ],
+          {
+            "artifact_attempt_id": 1,
+            "effective": true,
+            "published_at": 1797776605,
+            "request_id": 1
+          }
+        ]
+      ],
+      "packages": [
+        [
+          [
+            1
+          ],
+          {
+            "name": "a",
+            "repository_id": 1
+          }
+        ]
+      ],
+      "passes": [
+        [
+          [
+            3
+          ],
+          {
+            "opened_at": 1797776605,
+            "scanned": true
+          }
+        ]
+      ],
+      "publication_items": [
+        [
+          [
+            1,
+            0
+          ],
+          {
+            "attempt_id": 1,
+            "failure": "",
+            "first_publication": true,
+            "reason": "",
+            "result": "published"
+          }
+        ]
+      ],
+      "publications": [
+        [
+          [
+            1
+          ],
+          {
+            "document_id": 2,
+            "pending_event_id": null,
+            "predecessor": null,
+            "reason": "sample",
+            "resulting_commit": "76b06f13ec4547c8f106c3ac4411348e4cb42a6c",
+            "rotate_point": null,
+            "settled_at": 1797776605,
+            "status": "published"
+          }
+        ]
+      ],
+      "releases": [
+        [
+          [
+            1
+          ],
+          {
+            "admitted_at": 1797775981,
+            "admitted_by": "webhook",
+            "check_number": 0,
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "a",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "a",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "package_id": 1,
+            "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "version": "1.0.0"
+          }
+        ]
+      ],
+      "repositories": [
+        [
+          [
+            1
+          ],
+          {
+            "branch": "main",
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ci_tree": "dddddddddddddddddddddddddddddddddddddddd",
+            "declaration": {
+              "branch": "main",
+              "build": {
+                "deb": "ci/deb.sh",
+                "rpm": "ci/rpm.sh"
+              },
+              "build_dependencies": {
+                "deb": [],
+                "openwrt": [],
+                "rpm": []
+              },
+              "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "depends_on": [],
+              "package": "a",
+              "releases": ">=1,<9",
+              "schema": 2,
+              "targets": [
+                "t1"
+              ],
+              "title": "a",
+              "tree": "dddddddddddddddddddddddddddddddddddddddd"
+            },
+            "name": "owner/a",
+            "propagation_paused": false
+          }
+        ]
+      ],
+      "requests": [
+        [
+          [
+            1
+          ],
+          {
+            "family": "deb",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "item_id": 1,
+            "path_prefix": "apt/test/pool/main/a/t1/",
+            "registered": false,
+            "revision": 1
+          }
+        ]
+      ],
+      "rollback_members": [
+        [
+          [
+            1,
+            1
+          ],
+          {}
+        ]
+      ],
+      "rollback_points": [
+        [
+          [
+            1
+          ],
+          {
+            "name": "p.00000000-0000-4000-8000-000000000005.2",
+            "publication_id": 1,
+            "target_commit": "76b06f13ec4547c8f106c3ac4411348e4cb42a6c"
+          }
+        ]
+      ],
+      "targets": [
+        [
+          [
+            1
+          ],
+          {
+            "environment": {
+              "arch": "test",
+              "codename": "stable",
+              "distribution": "test",
+              "emulated": false,
+              "family": "deb",
+              "id": "t1",
+              "image": "fixture:test",
+              "platform": "linux/amd64",
+              "release": "stable",
+              "runner": "fixture-native"
+            },
+            "name": "t1"
+          }
+        ],
+        [
+          [
+            2
+          ],
+          {
+            "environment": {
+              "arch": "test",
+              "codename": "stable",
+              "distribution": "test",
+              "emulated": false,
+              "family": "deb",
+              "id": "t2",
+              "image": "fixture:test",
+              "platform": "linux/amd64",
+              "release": "stable",
+              "runner": "fixture-native"
+            },
+            "name": "t2"
+          }
+        ]
+      ],
+      "writer_state_changes": [
+        [
+          [
+            15
+          ],
+          {
+            "at": 1797776605,
+            "attempt_id": 6,
+            "document_id": 2,
+            "event_id": null,
+            "reason": "sample",
+            "state": "published"
+          }
+        ]
+      ]
+    },
+    "run": "r5",
+    "timing_seconds": {
+      "batch": 0,
+      "execution": 120,
+      "poll": 900,
+      "retention": 604800,
+      "unclaimed": 120,
+      "writer_grace": 2
+    },
+    "tries": [
+      {
+        "document_id": 1,
+        "event_id": 2,
+        "id": 1,
+        "item_id": 1,
+        "kind": "build",
+        "number": 1,
+        "parents": [],
+        "publishes": [],
+        "waves": [
+          2
+        ]
+      },
+      {
+        "dispatched_at": 1797775981,
+        "document_id": 2,
+        "event_id": null,
+        "id": 2,
+        "item_id": null,
+        "kind": "publish",
+        "number": 1,
+        "parents": [],
+        "publication_id": 1,
+        "publishes": [
+          1
+        ],
+        "waves": [
+          2
+        ]
+      },
+      {
+        "dispatched_at": 1797776044,
+        "document_id": 2,
+        "event_id": null,
+        "id": 3,
+        "item_id": null,
+        "kind": "publish",
+        "number": 2,
+        "parents": [
+          2
+        ],
+        "publication_id": 1,
+        "publishes": [
+          1
+        ],
+        "waves": [
+          2
+        ]
+      },
+      {
+        "dispatched_at": 1797776167,
+        "document_id": 2,
+        "event_id": null,
+        "id": 4,
+        "item_id": null,
+        "kind": "publish",
+        "number": 3,
+        "parents": [
+          3
+        ],
+        "publication_id": 1,
+        "publishes": [
+          1
+        ],
+        "waves": [
+          2
+        ]
+      },
+      {
+        "dispatched_at": 1797776350,
+        "document_id": 2,
+        "event_id": null,
+        "id": 5,
+        "item_id": null,
+        "kind": "publish",
+        "number": 4,
+        "parents": [
+          4
+        ],
+        "publication_id": 1,
+        "publishes": [
+          1
+        ],
+        "waves": [
+          2
+        ]
+      },
+      {
+        "dispatched_at": 1797776604,
+        "document_id": 2,
+        "event_id": 5,
+        "id": 6,
+        "item_id": null,
+        "kind": "publish",
+        "number": 5,
+        "parents": [],
+        "publication_id": 1,
+        "publishes": [
+          1
+        ],
+        "waves": [
+          2,
+          5
+        ]
+      }
+    ],
+    "version": 13,
+    "waves": {
+      "1": {
+        "at": 1797775980,
+        "attempts": [],
+        "catalog_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "id": 1,
+        "items": [],
+        "kind": "catalog or registration change",
+        "last": 1797775980,
+        "publication_id": null,
+        "release_id": null,
+        "repeated_attempt_id": null,
+        "repositories": [
+          1
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797775980,
+        "started_by": null
+      },
+      "2": {
+        "at": 1797775981,
+        "attempts": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "catalog_commit": null,
+        "id": 2,
+        "items": [
+          1
+        ],
+        "kind": "admission",
+        "last": 1797776605,
+        "publication_id": null,
+        "release_id": 1,
+        "repeated_attempt_id": null,
+        "repositories": [
+          1
+        ],
+        "requested_action": null,
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776605,
+        "started_by": null
+      },
+      "3": {
+        "at": 1797776594,
+        "attempts": [],
+        "catalog_commit": null,
+        "changed_at": 1797776594,
+        "changed_by": "Fixture",
+        "dispatch": "canceled",
+        "held": 0,
+        "id": 3,
+        "items": [
+          1
+        ],
+        "kind": "retry",
+        "last": 1797776594,
+        "publication_id": null,
+        "release_id": null,
+        "repeated_attempt_id": 5,
+        "repositories": [
+          1
+        ],
+        "requested_action": "retry",
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "sequence": 1,
+        "settled_at": 1797776594,
+        "started_by": "owner"
+      },
+      "4": {
+        "at": 1797776598,
+        "attempts": [],
+        "catalog_commit": null,
+        "changed_at": 1797776598,
+        "changed_by": "Fixture",
+        "dispatch": "canceled",
+        "held": 0,
+        "id": 4,
+        "items": [
+          1
+        ],
+        "kind": "retry",
+        "last": 1797776598,
+        "publication_id": null,
+        "release_id": null,
+        "repeated_attempt_id": 5,
+        "repositories": [
+          1
+        ],
+        "requested_action": "retry",
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "sequence": 1,
+        "settled_at": 1797776598,
+        "started_by": "owner"
+      },
+      "5": {
+        "at": 1797776604,
+        "attempts": [
+          6
+        ],
+        "catalog_commit": null,
+        "id": 5,
+        "items": [
+          1
+        ],
+        "kind": "retry",
+        "last": 1797776605,
+        "publication_id": null,
+        "release_id": null,
+        "repeated_attempt_id": 5,
+        "repositories": [
+          1
+        ],
+        "requested_action": "retry",
+        "restored_to_point": null,
+        "restored_to_publication_id": null,
+        "running": false,
+        "settled_at": 1797776605,
+        "started_by": "owner"
+      }
+    },
+    "workflow_repository": "Fixture/Workflows"
+  },
+  "commands": [
+    {
+      "body": {
+        "paused": true
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 0,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "invalid_input",
+        "error": true,
+        "message": "Invalid command or intent identity."
+      },
+      "status": 400
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 999,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "canceled_intent_changed",
+        "error": true,
+        "message": "Review the canceled intent before repeating."
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "error": false,
+        "message": "",
+        "plan_disposition": "retry"
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "not_failed",
+        "error": true,
+        "message": "Action is unavailable for this target."
+      },
+      "status": 400
+    },
+    {
+      "body": {
+        "dispatch": "canceled",
+        "wave": 3
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "dispatch": "canceled",
+        "error": false,
+        "message": "Wave canceled.",
+        "sequence": 1
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "paused": false
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "paused": true
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "canceled_intent_changed",
+        "error": true,
+        "message": "Review the canceled intent before repeating."
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "error": false,
+        "message": "",
+        "plan_disposition": "retry"
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "canceled_intent_changed",
+        "error": true,
+        "message": "Review the canceled intent before repeating."
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "dispatch": "canceled",
+        "wave": 4
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "dispatch": "canceled",
+        "error": false,
+        "message": "Wave canceled.",
+        "sequence": 1
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "paused": false
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "paused": true
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "canceled_intent_changed",
+        "error": true,
+        "message": "Review the canceled intent before repeating."
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 3,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "canceled_intent_changed",
+        "error": true,
+        "message": "Review the canceled intent before repeating."
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 4,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "error": false,
+        "message": "",
+        "plan_disposition": "retry"
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "paused": false
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "expected_canceled_event_id": 5,
+        "publication": "p.00000000-0000-4000-8000-000000000005.2"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "canceled_intent_changed",
+        "error": true,
+        "message": "Review the canceled intent before repeating."
+      },
+      "status": 409
+    }
+  ]
+}

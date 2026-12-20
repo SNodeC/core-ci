@@ -1,0 +1,1143 @@
+{
+  "commands": [
+    {
+      "body": {
+        "dispatch": "paused",
+        "expected_sequence": 0,
+        "wave": 2
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "dispatch": "paused",
+        "error": false,
+        "message": "Wave paused.",
+        "sequence": 1
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "dispatch": "active",
+        "expected_sequence": 0,
+        "wave": 2
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "code": "stale_sequence",
+        "dispatch": "paused",
+        "error": true,
+        "message": "Wave changed. Review the current policy.",
+        "sequence": 1
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "dispatch": "pause",
+        "wave": 2
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "code": "invalid_input",
+        "error": true,
+        "message": "invalid transition details"
+      },
+      "status": 400
+    },
+    {
+      "body": {
+        "dispatch": "paused",
+        "wave": 999
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "code": "not_found",
+        "error": true,
+        "message": "Wave not found."
+      },
+      "status": 404
+    },
+    {
+      "body": {
+        "dispatch": "active",
+        "expected_sequence": 1,
+        "wave": 2
+      },
+      "method": "POST",
+      "path": "/api/wave-dispatch",
+      "response": {
+        "dispatch": "active",
+        "error": false,
+        "message": "Wave continued.",
+        "sequence": 2
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000001.1"
+      },
+      "method": "POST",
+      "path": "/api/rebuild",
+      "response": {
+        "code": "not_rebuildable",
+        "error": true,
+        "message": "Action is unavailable for this target."
+      },
+      "status": 400
+    },
+    {
+      "body": {
+        "attempt": 2,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000001.1"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "stale_attempt",
+        "error": true,
+        "message": "attempt is no longer current"
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "item": "a/1.0.0/t1",
+        "state_change": 3
+      },
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "response": {
+        "code": "state_changed",
+        "error": true,
+        "message": "failure is no longer current"
+      },
+      "status": 409
+    },
+    {
+      "body": {
+        "item": "a/1.0.0/t1",
+        "state_change": 4
+      },
+      "method": "POST",
+      "path": "/api/acknowledge",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "paused": true
+      },
+      "method": "POST",
+      "path": "/api/dispatch-paused",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    },
+    {
+      "body": {
+        "attempt": 1,
+        "item": "a/1.0.0/t1",
+        "request": "b.00000000-0000-4000-8000-000000000001.1"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "error": false,
+        "message": ""
+      },
+      "status": 200
+    }
+  ],
+  "reads": {
+    "/api/builds/1": {
+      "response": {
+        "actions": [
+          "retry",
+          "acknowledge"
+        ],
+        "keys": {
+          "artifact_splits": [
+            "id"
+          ],
+          "attempt_actions": [
+            "attempt_id",
+            "action"
+          ],
+          "attempt_parents": [
+            "attempt_id",
+            "parent_attempt_id"
+          ],
+          "attempt_timings": [
+            "attempt_id",
+            "name"
+          ],
+          "attempts": [
+            "id"
+          ],
+          "availability_changes": [
+            "id"
+          ],
+          "control": [
+            "name"
+          ],
+          "disabled_rebuilds": [
+            "consumer_id",
+            "provider_id"
+          ],
+          "dispatch_changes": [
+            "id"
+          ],
+          "documents": [
+            "id"
+          ],
+          "edges": [
+            "consumer_id",
+            "producer_id"
+          ],
+          "frozen_bindings": [
+            "request_id",
+            "output_id"
+          ],
+          "inventory": [
+            "id"
+          ],
+          "item_pending_parents": [
+            "item_id",
+            "parent_attempt_id"
+          ],
+          "item_state_change_parents": [
+            "state_change_id",
+            "parent_attempt_id"
+          ],
+          "item_state_changes": [
+            "id"
+          ],
+          "items": [
+            "id"
+          ],
+          "outputs": [
+            "id"
+          ],
+          "packages": [
+            "id"
+          ],
+          "pass_events": [
+            "pass_id",
+            "event_id"
+          ],
+          "passes": [
+            "id"
+          ],
+          "prerequisite_selection_parents": [
+            "selection_id",
+            "parent_attempt_id"
+          ],
+          "prerequisite_selections": [
+            "id"
+          ],
+          "publication_items": [
+            "publication_id",
+            "position"
+          ],
+          "publication_retirements": [
+            "publication_id",
+            "output_id"
+          ],
+          "publications": [
+            "id"
+          ],
+          "rebuild_setting_changes": [
+            "id"
+          ],
+          "releases": [
+            "id"
+          ],
+          "repositories": [
+            "id"
+          ],
+          "requests": [
+            "document_id"
+          ],
+          "restores": [
+            "id"
+          ],
+          "retention_marks": [
+            "output_id"
+          ],
+          "revision_seeds": [
+            "package",
+            "version",
+            "target"
+          ],
+          "rollback_members": [
+            "point_id",
+            "output_id"
+          ],
+          "rollback_points": [
+            "id"
+          ],
+          "state_acknowledgements": [
+            "state_change_id"
+          ],
+          "targets": [
+            "id"
+          ],
+          "wave_changes": [
+            "event_id",
+            "sequence"
+          ],
+          "wave_event_registrations": [
+            "event_id",
+            "repository_id"
+          ],
+          "wave_event_targets": [
+            "event_id",
+            "target_id"
+          ],
+          "wave_events": [
+            "id"
+          ],
+          "writer_state_changes": [
+            "id"
+          ]
+        },
+        "refusals": {
+          "rebuild": {
+            "code": "not_rebuildable"
+          }
+        },
+        "rows": {
+          "attempts": [
+            [
+              [
+                1
+              ],
+              {
+                "artifact_digest": null,
+                "artifact_id": null,
+                "cancel_requested": false,
+                "cancel_sent": false,
+                "claimed_at": 1797775904,
+                "completed_at": 1797775905,
+                "conclusion": null,
+                "dispatch_failures": 0,
+                "dispatch_state": "sent",
+                "dispatched_at": 1797775904,
+                "document_id": 1,
+                "event_id": 2,
+                "final_pass": 2,
+                "number": 1,
+                "outcome": "failed",
+                "poll_at": 1797776804,
+                "reason": "synthetic diagnostic",
+                "report_digest": "7bb37a6e5248bfc17678e368b2071916e8a0272471dcb01b50cbbcf40ce69d48",
+                "retry_at": null,
+                "run_id": 100,
+                "run_state": "completed",
+                "settled": true,
+                "uncertain": false
+              }
+            ]
+          ],
+          "documents": [
+            [
+              [
+                1
+              ],
+              {
+                "kind": "build",
+                "operation": "b.00000000-0000-4000-8000-000000000001.1"
+              }
+            ]
+          ],
+          "requests": [
+            [
+              [
+                1
+              ],
+              {
+                "family": "deb",
+                "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+                "item_id": 1,
+                "path_prefix": "apt/test/pool/main/a/t1/",
+                "registered": false,
+                "revision": 1
+              }
+            ]
+          ]
+        }
+      },
+      "status": 200
+    },
+    "/api/builds/999": {
+      "response": {
+        "message": "Identity not found"
+      },
+      "status": 404
+    },
+    "/api/dashboard/items/a%2F1.0.0%2Ft1": {
+      "response": {
+        "actions": [
+          "retry",
+          "acknowledge"
+        ],
+        "attempts": [
+          {
+            "acknowledged": false,
+            "actions": [
+              "retry"
+            ],
+            "attempt": 1,
+            "bindings": [],
+            "ci_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "outcome": "failed",
+            "reason": "synthetic diagnostic",
+            "request": "b.00000000-0000-4000-8000-000000000001.1",
+            "revision": 1,
+            "run": 100,
+            "run_state": "completed",
+            "timings": {
+              "claimed_at": 1797775904,
+              "completed_at": 1797775905,
+              "dispatched_at": 1797775904
+            }
+          }
+        ],
+        "dependencies": [],
+        "dependents": [],
+        "entries": [],
+        "refusals": {
+          "rebuild": {
+            "code": "not_rebuildable"
+          }
+        },
+        "state_change": 4
+      },
+      "status": 200
+    },
+    "/api/dashboard/repository/absent": {
+      "response": {
+        "items": [],
+        "version": 13
+      },
+      "status": 200
+    },
+    "/api/dispatch-changes": {
+      "response": {
+        "keys": {
+          "dispatch_changes": [
+            "id"
+          ]
+        },
+        "rows": {
+          "dispatch_changes": [
+            [
+              [
+                1
+              ],
+              {
+                "changed_at": 1797775906,
+                "changed_by": "Fixture",
+                "paused": true,
+                "restore_id": null
+              }
+            ]
+          ]
+        }
+      },
+      "status": 200
+    },
+    "/api/publications/999": {
+      "response": {
+        "message": "Identity not found"
+      },
+      "status": 404
+    },
+    "/api/tries/1": {
+      "response": {
+        "actions": [
+          "retry"
+        ],
+        "keys": {
+          "artifact_splits": [
+            "id"
+          ],
+          "attempt_actions": [
+            "attempt_id",
+            "action"
+          ],
+          "attempt_parents": [
+            "attempt_id",
+            "parent_attempt_id"
+          ],
+          "attempt_timings": [
+            "attempt_id",
+            "name"
+          ],
+          "attempts": [
+            "id"
+          ],
+          "availability_changes": [
+            "id"
+          ],
+          "control": [
+            "name"
+          ],
+          "disabled_rebuilds": [
+            "consumer_id",
+            "provider_id"
+          ],
+          "dispatch_changes": [
+            "id"
+          ],
+          "documents": [
+            "id"
+          ],
+          "edges": [
+            "consumer_id",
+            "producer_id"
+          ],
+          "frozen_bindings": [
+            "request_id",
+            "output_id"
+          ],
+          "inventory": [
+            "id"
+          ],
+          "item_pending_parents": [
+            "item_id",
+            "parent_attempt_id"
+          ],
+          "item_state_change_parents": [
+            "state_change_id",
+            "parent_attempt_id"
+          ],
+          "item_state_changes": [
+            "id"
+          ],
+          "items": [
+            "id"
+          ],
+          "outputs": [
+            "id"
+          ],
+          "packages": [
+            "id"
+          ],
+          "pass_events": [
+            "pass_id",
+            "event_id"
+          ],
+          "passes": [
+            "id"
+          ],
+          "prerequisite_selection_parents": [
+            "selection_id",
+            "parent_attempt_id"
+          ],
+          "prerequisite_selections": [
+            "id"
+          ],
+          "publication_items": [
+            "publication_id",
+            "position"
+          ],
+          "publication_retirements": [
+            "publication_id",
+            "output_id"
+          ],
+          "publications": [
+            "id"
+          ],
+          "rebuild_setting_changes": [
+            "id"
+          ],
+          "releases": [
+            "id"
+          ],
+          "repositories": [
+            "id"
+          ],
+          "requests": [
+            "document_id"
+          ],
+          "restores": [
+            "id"
+          ],
+          "retention_marks": [
+            "output_id"
+          ],
+          "revision_seeds": [
+            "package",
+            "version",
+            "target"
+          ],
+          "rollback_members": [
+            "point_id",
+            "output_id"
+          ],
+          "rollback_points": [
+            "id"
+          ],
+          "state_acknowledgements": [
+            "state_change_id"
+          ],
+          "targets": [
+            "id"
+          ],
+          "wave_changes": [
+            "event_id",
+            "sequence"
+          ],
+          "wave_event_registrations": [
+            "event_id",
+            "repository_id"
+          ],
+          "wave_event_targets": [
+            "event_id",
+            "target_id"
+          ],
+          "wave_events": [
+            "id"
+          ],
+          "writer_state_changes": [
+            "id"
+          ]
+        },
+        "refusals": {},
+        "rows": {
+          "attempts": [
+            [
+              [
+                1
+              ],
+              {
+                "artifact_digest": null,
+                "artifact_id": null,
+                "cancel_requested": false,
+                "cancel_sent": false,
+                "claimed_at": 1797775904,
+                "completed_at": 1797775905,
+                "conclusion": null,
+                "dispatch_failures": 0,
+                "dispatch_state": "sent",
+                "dispatched_at": 1797775904,
+                "document_id": 1,
+                "event_id": 2,
+                "final_pass": 2,
+                "number": 1,
+                "outcome": "failed",
+                "poll_at": 1797776804,
+                "reason": "synthetic diagnostic",
+                "report_digest": "7bb37a6e5248bfc17678e368b2071916e8a0272471dcb01b50cbbcf40ce69d48",
+                "retry_at": null,
+                "run_id": 100,
+                "run_state": "completed",
+                "settled": true,
+                "uncertain": false
+              }
+            ]
+          ],
+          "documents": [
+            [
+              [
+                1
+              ],
+              {
+                "kind": "build",
+                "operation": "b.00000000-0000-4000-8000-000000000001.1"
+              }
+            ]
+          ],
+          "requests": [
+            [
+              [
+                1
+              ],
+              {
+                "family": "deb",
+                "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+                "item_id": 1,
+                "path_prefix": "apt/test/pool/main/a/t1/",
+                "registered": false,
+                "revision": 1
+              }
+            ]
+          ]
+        }
+      },
+      "status": 200
+    },
+    "/api/tries/999": {
+      "response": {
+        "message": "Identity not found"
+      },
+      "status": 404
+    },
+    "/api/v1/items/a%2F1.0.0%2Ft1": {
+      "response": {
+        "attempts": [
+          {
+            "acknowledged": false,
+            "attempt": 1,
+            "bindings": [],
+            "outcome": "failed",
+            "reason": "synthetic diagnostic",
+            "revision": 1,
+            "run": 100,
+            "run_state": "completed",
+            "timings": {
+              "claimed_at": 1797775904,
+              "completed_at": 1797775905
+            }
+          }
+        ],
+        "entries": []
+      },
+      "status": 200
+    },
+    "/api/v1/status.json": {
+      "response": {
+        "discovery_ready": true,
+        "dispatch_gate": "open",
+        "generated_at": 1797775905,
+        "items": [
+          {
+            "acknowledged": false,
+            "attempt": 1,
+            "attention": true,
+            "check_number": 0,
+            "condition": "",
+            "eligible": 2,
+            "finished_at": 1797775905,
+            "id": "a/1.0.0/t1",
+            "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+            "order": 1,
+            "package": "a",
+            "reason": "synthetic diagnostic",
+            "repo": "owner/a",
+            "request": "b.00000000-0000-4000-8000-000000000001.1",
+            "retryable": true,
+            "revision": 1,
+            "run": 100,
+            "stage": "failed",
+            "state": "failed",
+            "state_change": 4,
+            "target": "t1",
+            "version": "1.0.0"
+          }
+        ],
+        "pass": 2,
+        "paused": false,
+        "publication_awaiting_report": null,
+        "publication_next": false,
+        "publications": [],
+        "ready": [],
+        "reservations": {
+          "publication": 0,
+          "queued": 0,
+          "running": 0,
+          "slots": 5
+        },
+        "restores": {},
+        "rollback_points": [],
+        "slots": [],
+        "workflow_repository": "Fixture/Workflows"
+      },
+      "status": 200
+    },
+    "/api/waves/2?representation=2": {
+      "response": {
+        "keys": {
+          "artifact_splits": [
+            "id"
+          ],
+          "attempt_actions": [
+            "attempt_id",
+            "action"
+          ],
+          "attempt_parents": [
+            "attempt_id",
+            "parent_attempt_id"
+          ],
+          "attempt_timings": [
+            "attempt_id",
+            "name"
+          ],
+          "attempts": [
+            "id"
+          ],
+          "availability_changes": [
+            "id"
+          ],
+          "control": [
+            "name"
+          ],
+          "disabled_rebuilds": [
+            "consumer_id",
+            "provider_id"
+          ],
+          "dispatch_changes": [
+            "id"
+          ],
+          "documents": [
+            "id"
+          ],
+          "edges": [
+            "consumer_id",
+            "producer_id"
+          ],
+          "frozen_bindings": [
+            "request_id",
+            "output_id"
+          ],
+          "inventory": [
+            "id"
+          ],
+          "item_pending_parents": [
+            "item_id",
+            "parent_attempt_id"
+          ],
+          "item_state_change_parents": [
+            "state_change_id",
+            "parent_attempt_id"
+          ],
+          "item_state_changes": [
+            "id"
+          ],
+          "items": [
+            "id"
+          ],
+          "outputs": [
+            "id"
+          ],
+          "packages": [
+            "id"
+          ],
+          "pass_events": [
+            "pass_id",
+            "event_id"
+          ],
+          "passes": [
+            "id"
+          ],
+          "prerequisite_selection_parents": [
+            "selection_id",
+            "parent_attempt_id"
+          ],
+          "prerequisite_selections": [
+            "id"
+          ],
+          "publication_items": [
+            "publication_id",
+            "position"
+          ],
+          "publication_retirements": [
+            "publication_id",
+            "output_id"
+          ],
+          "publications": [
+            "id"
+          ],
+          "rebuild_setting_changes": [
+            "id"
+          ],
+          "releases": [
+            "id"
+          ],
+          "repositories": [
+            "id"
+          ],
+          "requests": [
+            "document_id"
+          ],
+          "restores": [
+            "id"
+          ],
+          "retention_marks": [
+            "output_id"
+          ],
+          "revision_seeds": [
+            "package",
+            "version",
+            "target"
+          ],
+          "rollback_members": [
+            "point_id",
+            "output_id"
+          ],
+          "rollback_points": [
+            "id"
+          ],
+          "state_acknowledgements": [
+            "state_change_id"
+          ],
+          "targets": [
+            "id"
+          ],
+          "wave_changes": [
+            "event_id",
+            "sequence"
+          ],
+          "wave_event_registrations": [
+            "event_id",
+            "repository_id"
+          ],
+          "wave_event_targets": [
+            "event_id",
+            "target_id"
+          ],
+          "wave_events": [
+            "id"
+          ],
+          "writer_state_changes": [
+            "id"
+          ]
+        },
+        "rows": {
+          "attempts": [
+            [
+              [
+                1
+              ],
+              {
+                "artifact_digest": null,
+                "artifact_id": null,
+                "cancel_requested": false,
+                "cancel_sent": false,
+                "claimed_at": 1797775904,
+                "completed_at": 1797775905,
+                "conclusion": null,
+                "dispatch_failures": 0,
+                "dispatch_state": "sent",
+                "dispatched_at": 1797775904,
+                "document_id": 1,
+                "event_id": 2,
+                "final_pass": 2,
+                "number": 1,
+                "outcome": "failed",
+                "poll_at": 1797776804,
+                "reason": "synthetic diagnostic",
+                "report_digest": "7bb37a6e5248bfc17678e368b2071916e8a0272471dcb01b50cbbcf40ce69d48",
+                "retry_at": null,
+                "run_id": 100,
+                "run_state": "completed",
+                "settled": true,
+                "uncertain": false
+              }
+            ]
+          ],
+          "documents": [
+            [
+              [
+                1
+              ],
+              {
+                "kind": "build",
+                "operation": "b.00000000-0000-4000-8000-000000000001.1"
+              }
+            ]
+          ],
+          "item_state_change_parents": [
+            [
+              [
+                3,
+                1
+              ],
+              {}
+            ],
+            [
+              [
+                4,
+                1
+              ],
+              {}
+            ]
+          ],
+          "item_state_changes": [
+            [
+              [
+                1
+              ],
+              {
+                "at": 1797775904,
+                "attempt_id": null,
+                "blocker_id": null,
+                "blocking_subject": null,
+                "disposition": "",
+                "event_id": 2,
+                "item_id": 1,
+                "reason": "",
+                "reason_code": null,
+                "state": "enrolled"
+              }
+            ],
+            [
+              [
+                2
+              ],
+              {
+                "at": 1797775904,
+                "attempt_id": null,
+                "blocker_id": null,
+                "blocking_subject": null,
+                "disposition": "queued",
+                "event_id": 2,
+                "item_id": 1,
+                "reason": "",
+                "reason_code": null,
+                "state": "enrolled"
+              }
+            ],
+            [
+              [
+                3
+              ],
+              {
+                "at": 1797775904,
+                "attempt_id": 1,
+                "blocker_id": null,
+                "blocking_subject": null,
+                "disposition": "",
+                "event_id": null,
+                "item_id": 1,
+                "reason": "",
+                "reason_code": null,
+                "state": "processing"
+              }
+            ],
+            [
+              [
+                4
+              ],
+              {
+                "at": 1797775905,
+                "attempt_id": 1,
+                "blocker_id": null,
+                "blocking_subject": null,
+                "disposition": "",
+                "event_id": null,
+                "item_id": 1,
+                "reason": "synthetic diagnostic",
+                "reason_code": null,
+                "state": "failed"
+              }
+            ]
+          ],
+          "pass_events": [
+            [
+              [
+                1,
+                2
+              ],
+              {}
+            ]
+          ],
+          "passes": [
+            [
+              [
+                1
+              ],
+              {
+                "opened_at": 1797775904,
+                "scanned": true
+              }
+            ],
+            [
+              [
+                2
+              ],
+              {
+                "opened_at": 1797775905,
+                "scanned": true
+              }
+            ]
+          ],
+          "requests": [
+            [
+              [
+                1
+              ],
+              {
+                "family": "deb",
+                "identity": "9550d09ac381a6868c3d0ee7f81f6741c0f99fbb2626dea26afab1e4193181a1",
+                "item_id": 1,
+                "path_prefix": "apt/test/pool/main/a/t1/",
+                "registered": false,
+                "revision": 1
+              }
+            ]
+          ],
+          "wave_changes": [
+            [
+              [
+                2,
+                1
+              ],
+              {
+                "changed_at": 1797775904,
+                "changed_by": "Fixture",
+                "dispatch": "paused",
+                "next_attempt": 2
+              }
+            ],
+            [
+              [
+                2,
+                2
+              ],
+              {
+                "changed_at": 1797775905,
+                "changed_by": "Fixture",
+                "dispatch": "active",
+                "next_attempt": 2
+              }
+            ]
+          ],
+          "wave_events": [
+            [
+              [
+                2
+              ],
+              {
+                "at": 1797775904,
+                "catalog_commit": null,
+                "kind": "admission",
+                "publication_document_id": null,
+                "release_id": 1,
+                "repeated_attempt_id": null,
+                "requested_action": null,
+                "restore_document_id": null,
+                "settled_at": 1797775905,
+                "started_by": null
+              }
+            ]
+          ]
+        }
+      },
+      "status": 200
+    },
+    "/api/waves/999": {
+      "response": {
+        "message": "Identity not found"
+      },
+      "status": 404
+    }
+  },
+  "last_event_id": "r1:8"
+}

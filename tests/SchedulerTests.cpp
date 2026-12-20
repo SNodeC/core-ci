@@ -32,7 +32,48 @@ namespace {
         std::map<Id, Text> immutablePieces;
         void verifyWaves() {
             const Waves waves(state);
+            // Independent, deliberately exhaustive oracle over the installed relations.
+            std::set<Id> open;
+            const Changes view(state);
+            for (const auto& [id, attempt] : state.rows<Attempt>()) {
+                if (!attempt.settled ||
+                    (attempt.final_pass && (*attempt.final_pass > state.pass() || !state.get<Pass>(*attempt.final_pass).scanned))) {
+                    const auto& roots = waves.roots(id);
+                    open.insert(roots.begin(), roots.end());
+                }
+            }
+            for (const auto& [id, item] : state.rows<Item>()) {
+                const bool enrolled = item.state == ItemState::Enrolled && item.disposition != Disposition::Unsupported;
+                auto causes = view.pending(id);
+                if (!enrolled && item.state != ItemState::Built && item.state != ItemState::Processing) {
+                    causes.event.reset();
+                }
+                if ((!enrolled || item.pending_event_id) && item.state != ItemState::Built && item.state != ItemState::Published) {
+                    causes.parents.clear();
+                }
+                for (Id root : waves.cause(causes, id)) {
+                    const auto* change = waves.change(root);
+                    if (!change || change->dispatch != WaveDispatch::Canceled) {
+                        open.insert(root);
+                    }
+                }
+            }
+            for (const auto& [id, p] : state.rows<Publication>()) {
+                if (p.pending_event_id && waves.policy({p.pending_event_id, {}}) != WaveDispatch::Canceled) {
+                    open.insert(*p.pending_event_id);
+                }
+            }
             for (const auto& [id, wave] : waves.events) {
+                const auto& event = state.get<WaveEvent>(id);
+                if (event.restore_document_id) {
+                    const auto status = state.rows<Document>().at(*event.restore_document_id).restore->status;
+                    if (status == RestoreStatus::Waiting || status == RestoreStatus::Active) {
+                        open.insert(id);
+                    }
+                }
+
+                CHECK_EQ(wave.running, open.contains(id));
+                CHECK_EQ(event.settled_at.has_value(), !wave.running);
                 if (auto old = immutablePieces.find(id); old != immutablePieces.end()) {
                     CHECK(!wave.running);
                     CHECK_EQ(persistence::rowSnapshot(state, waves, id).dump(), old->second);
@@ -1307,6 +1348,110 @@ namespace {
         CHECK(changed.contains("outputs"));
         CHECK_EQ(s.state.rows<Output>().at(changed.at("outputs").back().at(0).at(0)).request->node->version.text(), "2.0.0");
     }
+    void quietClosure() {
+        Scenario s(1, 0);
+        s.add("a", {});
+        s.load();
+        const auto id = *s.state.get<Attempt>(1).event_id;
+        s.claim(1);
+        s.apply([&](Changes& tx) {
+            return s.scheduler.observed(tx, 1, {{"id", 101}, {"status", "completed"}, {"conclusion", "cancelled"}}, s.now);
+        });
+        auto step = [&] {
+            s.apply([&](Changes& tx) {
+                return s.scheduler.turn(tx, s.now);
+            });
+        };
+        s.now += 3;
+        step();
+        const auto last = Waves(s.state).events.at(id).last;
+        CHECK(!s.state.get<WaveEvent>(id).settled_at);
+        {
+            Changes abandoned(s.state);
+            CHECK_EQ(s.scheduler.turn(abandoned, s.now).code, 200);
+            abandoned.finish(s.now);
+            CHECK_EQ(*abandoned.get<WaveEvent>(id).settled_at, s.now);
+        }
+
+        CHECK(!s.state.get<WaveEvent>(id).settled_at);
+        CHECK(Waves(s.state).events.at(id).running);
+        s.now += 33;
+        step();
+        CHECK_EQ(*s.state.get<WaveEvent>(id).settled_at, s.now);
+        CHECK_EQ(Waves(s.state).events.at(id).last, last);
+        s.now += 15;
+        s.turn();
+        CHECK_EQ(*s.state.get<WaveEvent>(id).settled_at, s.now - 15);
+    }
+
+    void sharedHandoff(const Text& left, const Text& right, bool sent) {
+        Scenario s(3, 10);
+        s.add("a", {});
+        s.add("b", {});
+        s.add("c", {"a", "b"});
+        s.load();
+        s.drain();
+        for (const Text repo : {"example/a", "example/b"}) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, repo, "v2.0.0", Text(40, 'c'));
+                      }).code,
+                     200);
+        }
+        s.turn();
+        const auto a = *s.state.open.begin(), b = *s.state.open.rbegin();
+        const auto first = *s.state.get<Attempt>(a).event_id, second = *s.state.get<Attempt>(b).event_id;
+        s.build(a);
+        s.build(b);
+        s.now += 11;
+        s.turn();
+        s.publish(s.state.writerRun);
+        CHECK_EQ(s.state.open.size(), 1U);
+        const auto shared = *s.state.open.begin();
+        CHECK_EQ(Waves(s.state).roots(shared), (std::set<Id>{first, second}));
+        auto handoff = [&] {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.handoff(tx, shared);
+                })
+                .code;
+        };
+        if (sent) {
+            CHECK_EQ(handoff(), 200);
+        }
+        auto control = [&](Id id, const Text& dispatch) {
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.action(tx, "wave-dispatch", {{"wave", id}, {"dispatch", dispatch}}, "actor");
+                      }).code,
+                     200);
+        };
+        control(first, left);
+        control(second, right);
+        const bool active = left == "active" || right == "active";
+        if (!sent) {
+            CHECK_EQ(handoff(), active ? 200 : 409);
+        }
+        // Observe the withdrawal commit itself, before the next planning pass.
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.turn(tx, s.now);
+                  }).code,
+                 200);
+        CHECK_EQ(s.state.slots, sent || active ? 1U : 0U);
+        if (sent || active) {
+            CHECK(!s.state.get<Attempt>(shared).cancel_requested);
+            CHECK_EQ(s.state.get<Attempt>(shared).dispatch_state, Dispatch::Sent);
+            s.claim(shared);
+            s.report(shared, {{"outcome", "failed"}, {"reason", "late"}});
+            const auto view = coreci::view(s.state, s.options);
+            const auto& items = view.at("items");
+            const auto consumer = std::ranges::find_if(items, [](const auto& item) {
+                return item.at("package") == "c";
+            });
+            CHECK_EQ(consumer->at("attention"), left != "canceled" || right != "canceled");
+        } else {
+            CHECK_EQ(s.state.get<Attempt>(shared).run_state, RunState::Superseded);
+        }
+    }
+
     void unsentBuildYieldsSlot() {
         Scenario s(1, 0);
         s.add("a", {});
@@ -1983,7 +2128,11 @@ namespace {
         s.build(3);
         s.publish(4, "pkg", "artifact-unavailable");
         CHECK_EQ(s.state.rows<Attempt>().size(), 4U);
-        s.now = *s.state.get<Attempt>(3).retry_at;
+        s.now = *s.state.get<Attempt>(3).retry_at - 1;
+        s.turn();
+        CHECK_EQ(s.state.rows<Attempt>().size(), 4U);
+
+        ++s.now;
         s.turn();
         s.publish(5, "pkg", "artifact-invalid");
         CHECK_EQ(s.state.rows<Item>().begin()->second.state, ItemState::Failed);
@@ -2070,10 +2219,28 @@ int main() {
     }
     const auto top = repositoryPage(conflict.state, "example/top").at(0);
     CHECK_EQ(top.at("reason"), "closure conflict");
+    CHECK_EQ(conflict.state.get<ItemStateChange>(top.at("state_change")).reason_code.value(), "closure_conflict");
     const auto subject = conflict.state.get<ItemStateChange>(top.at("state_change")).blocking_subject.value();
     CHECK_EQ(subject.size(), 2U);
     for (Id output : subject) {
         CHECK_EQ(conflict.state.rows<Output>().at(output).request->node->package.name, "common");
+    }
+
+    const Id low = subject.at(0), high = subject.at(1);
+    CHECK(low < high);
+    Scenario pair(2, 0);
+    for (Id id = 1; id <= high; ++id) {
+        std::vector<Text> dependencies;
+        if (id == low || id == high) {
+            dependencies.push_back("p" + std::to_string(id == low ? high : low));
+        }
+        pair.add("p" + std::to_string(id), dependencies);
+    }
+    pair.load();
+    for (Id member : {low, high}) {
+        const auto& change = *pair.state.byId.at(member)->history.back();
+        CHECK_EQ(change.reason_code.value(), "dependency_cycle");
+        CHECK_EQ(change.blocking_subject.value(), subject);
     }
 
     Scenario registration(2, 0);
@@ -2092,6 +2259,7 @@ int main() {
         if (node->package.name != "library") {
             const auto& fact = *node->history.back();
             CHECK_EQ(fact.reason, "dependency lacks openwrt_register");
+            CHECK_EQ(fact.reason_code.value(), "missing_openwrt_register");
             CHECK_EQ(registration.state.byId.at(*fact.blocker_id)->package.name, "library");
         }
     }
@@ -2111,6 +2279,7 @@ int main() {
             CHECK_EQ(component.state.byId.at(*fact.blocker_id)->package.name, "a");
         } else {
             CHECK_EQ(fact.reason, "cycle");
+            CHECK_EQ(fact.reason_code.value(), "dependency_cycle");
             CHECK_EQ(fact.blocking_subject.value().size(), 4U);
             representatives.insert(fact.blocking_subject.value());
         }
@@ -2160,6 +2329,13 @@ int main() {
     replacementPublication();
     newerPublicationSupersedesBlockedItem();
     unsentBuildYieldsSlot();
+    quietClosure();
+    for (const Text left : {"active", "paused", "canceled"}) {
+        for (const Text right : {"active", "paused", "canceled"}) {
+            sharedHandoff(left, right, false);
+            sharedHandoff(left, right, true);
+        }
+    }
     waveReservationControls("paused");
     waveReservationControls("canceled");
     canceledUnreportedWriter(false);

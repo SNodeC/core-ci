@@ -113,10 +113,12 @@ namespace coreci::app {
         router.head(itemPath, method);
         router.get(itemPath, [&state](const Req& req, const Res& res) {
             if (const auto facts = state.state()) {
-                const auto id = github::decodePath(req->param("id"));
+                const auto id = github::decodePath(req->path.substr(req->path.rfind('/') + 1));
                 const auto history = id ? itemHistory(*facts, *id) : Json();
                 res->set("Cache-Control", "no-store");
-                if (history.is_null()) {
+                if (!id) {
+                    answer(req, res, 400, "invalid item key");
+                } else if (history.is_null()) {
                     answer(req, res, 404, "not found");
                 } else {
                     json(req, res, history);
@@ -134,11 +136,11 @@ namespace coreci::app {
             std::string message = "unavailable";
             if (const auto facts = state.state()) {
                 message = "unknown";
-                unsigned order = 0;
+                Id order = 0;
                 const auto model = view(*facts, state.scheduler().options());
                 for (const auto& item : model.at("items")) {
-                    if (item.at("package") == package && item.at("target") == target && item.at("order").get<unsigned>() >= order) {
-                        order = item.at("order").get<unsigned>();
+                    if (item.at("package") == package && item.at("target") == target && item.at("order").get<Id>() >= order) {
+                        order = item.at("order").get<Id>();
                         message = item.at("state").get<std::string>();
                         if (item.value("condition", "") != "") {
                             message = item.at("condition").get<std::string>();

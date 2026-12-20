@@ -1,0 +1,323 @@
+{
+  "commands": [
+    {
+      "body": {
+        "publication": "p.00000000-0000-4000-8000-000000000002.3"
+      },
+      "method": "POST",
+      "path": "/api/retry",
+      "response": {
+        "code": "not_failed",
+        "error": true,
+        "message": "Action is unavailable for this target."
+      },
+      "status": 400
+    }
+  ],
+  "reads": {
+    "/api/publications/1": {
+      "response": {
+        "actions": [],
+        "keys": {
+          "artifact_splits": [
+            "id"
+          ],
+          "attempt_actions": [
+            "attempt_id",
+            "action"
+          ],
+          "attempt_parents": [
+            "attempt_id",
+            "parent_attempt_id"
+          ],
+          "attempt_timings": [
+            "attempt_id",
+            "name"
+          ],
+          "attempts": [
+            "id"
+          ],
+          "availability_changes": [
+            "id"
+          ],
+          "control": [
+            "name"
+          ],
+          "disabled_rebuilds": [
+            "consumer_id",
+            "provider_id"
+          ],
+          "dispatch_changes": [
+            "id"
+          ],
+          "documents": [
+            "id"
+          ],
+          "edges": [
+            "consumer_id",
+            "producer_id"
+          ],
+          "frozen_bindings": [
+            "request_id",
+            "output_id"
+          ],
+          "inventory": [
+            "id"
+          ],
+          "item_pending_parents": [
+            "item_id",
+            "parent_attempt_id"
+          ],
+          "item_state_change_parents": [
+            "state_change_id",
+            "parent_attempt_id"
+          ],
+          "item_state_changes": [
+            "id"
+          ],
+          "items": [
+            "id"
+          ],
+          "outputs": [
+            "id"
+          ],
+          "packages": [
+            "id"
+          ],
+          "pass_events": [
+            "pass_id",
+            "event_id"
+          ],
+          "passes": [
+            "id"
+          ],
+          "prerequisite_selection_parents": [
+            "selection_id",
+            "parent_attempt_id"
+          ],
+          "prerequisite_selections": [
+            "id"
+          ],
+          "publication_items": [
+            "publication_id",
+            "position"
+          ],
+          "publication_retirements": [
+            "publication_id",
+            "output_id"
+          ],
+          "publications": [
+            "id"
+          ],
+          "rebuild_setting_changes": [
+            "id"
+          ],
+          "releases": [
+            "id"
+          ],
+          "repositories": [
+            "id"
+          ],
+          "requests": [
+            "document_id"
+          ],
+          "restores": [
+            "id"
+          ],
+          "retention_marks": [
+            "output_id"
+          ],
+          "revision_seeds": [
+            "package",
+            "version",
+            "target"
+          ],
+          "rollback_members": [
+            "point_id",
+            "output_id"
+          ],
+          "rollback_points": [
+            "id"
+          ],
+          "state_acknowledgements": [
+            "state_change_id"
+          ],
+          "targets": [
+            "id"
+          ],
+          "wave_changes": [
+            "event_id",
+            "sequence"
+          ],
+          "wave_event_registrations": [
+            "event_id",
+            "repository_id"
+          ],
+          "wave_event_targets": [
+            "event_id",
+            "target_id"
+          ],
+          "wave_events": [
+            "id"
+          ],
+          "writer_state_changes": [
+            "id"
+          ]
+        },
+        "refusals": {
+          "retry": {
+            "code": "not_failed"
+          }
+        },
+        "restore": {
+          "allowed": true,
+          "point_id": 1
+        },
+        "rows": {
+          "attempts": [
+            [
+              [
+                3
+              ],
+              {
+                "artifact_digest": null,
+                "artifact_id": null,
+                "cancel_requested": false,
+                "cancel_sent": false,
+                "claimed_at": 1797775950,
+                "completed_at": 1797775950,
+                "conclusion": null,
+                "dispatch_failures": 0,
+                "dispatch_state": "sent",
+                "dispatched_at": 1797775950,
+                "document_id": 3,
+                "event_id": null,
+                "final_pass": 5,
+                "number": 1,
+                "outcome": "published",
+                "poll_at": 1797776850,
+                "reason": "",
+                "report_digest": "092e5b45fbe5c4ea00ece0dadd93288bb6ce935f69a0d53a71f948d54892d547",
+                "retry_at": null,
+                "run_id": 102,
+                "run_state": "completed",
+                "settled": true,
+                "uncertain": false
+              }
+            ]
+          ],
+          "documents": [
+            [
+              [
+                3
+              ],
+              {
+                "kind": "publish",
+                "operation": "p.00000000-0000-4000-8000-000000000002.3"
+              }
+            ]
+          ],
+          "publication_items": [
+            [
+              [
+                1,
+                0
+              ],
+              {
+                "attempt_id": 1,
+                "failure": "artifact-invalid",
+                "first_publication": true,
+                "reason": "synthetic",
+                "result": "rejected"
+              }
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              {
+                "attempt_id": 2,
+                "failure": "",
+                "first_publication": true,
+                "reason": "",
+                "result": "published"
+              }
+            ]
+          ],
+          "publications": [
+            [
+              [
+                1
+              ],
+              {
+                "document_id": 3,
+                "pending_event_id": null,
+                "predecessor": null,
+                "reason": "",
+                "resulting_commit": "db645008b199c83413b80567a4899ed37f85e8fa",
+                "rotate_point": null,
+                "settled_at": 1797775950,
+                "status": "published"
+              }
+            ]
+          ],
+          "rollback_members": [
+            [
+              [
+                1,
+                1
+              ],
+              {}
+            ]
+          ],
+          "rollback_points": [
+            [
+              [
+                1
+              ],
+              {
+                "name": "p.00000000-0000-4000-8000-000000000002.3",
+                "publication_id": 1,
+                "target_commit": "db645008b199c83413b80567a4899ed37f85e8fa"
+              }
+            ]
+          ],
+          "writer_state_changes": [
+            [
+              [
+                9
+              ],
+              {
+                "at": 1797775950,
+                "attempt_id": 3,
+                "document_id": 3,
+                "event_id": null,
+                "reason": "",
+                "state": "active"
+              }
+            ],
+            [
+              [
+                10
+              ],
+              {
+                "at": 1797775950,
+                "attempt_id": 3,
+                "document_id": 3,
+                "event_id": null,
+                "reason": "",
+                "state": "published"
+              }
+            ]
+          ]
+        }
+      },
+      "status": 200
+    },
+    "/api/v1/badge/a/t1.svg": {
+      "response": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"62\" height=\"20\" role=\"img\"><title>a: failed</title><rect width=\"16\" height=\"20\" fill=\"#555\"/><rect x=\"16\" width=\"46\" height=\"20\" fill=\"#6e7781\"/><g fill=\"white\" font-family=\"Verdana,DejaVu Sans,sans-serif\" font-size=\"11\" text-anchor=\"middle\"><text x=\"8\" y=\"14\">a</text><text x=\"39\" y=\"14\">failed</text></g></svg>",
+      "status": 200
+    }
+  }
+}
