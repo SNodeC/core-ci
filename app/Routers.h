@@ -9,5 +9,5 @@ namespace coreci::app {
     express::Router webhookRouter(persistence::StateSession& state,
                                   const github::DeclarationFile& registry,
                                   const std::string& secret,
-                                  std::function<void(std::function<void(bool)>)> reload);
+                                  std::function<void(persistence::StateSession::Reply)> reload);
 } // namespace coreci::app

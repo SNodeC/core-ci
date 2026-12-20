@@ -8,10 +8,13 @@ namespace coreci::github {
     };
     std::variant<DeclarationFile, Error> registryFile(const std::string& value);
 
+    bool repository(const std::string& value);
+
     using Fetch = std::function<void(std::string path, bool raw, Completion)>;
     void loadDeclarations(const DeclarationFile& registry,
                           const std::string& catalogPath,
                           const Url& base,
                           Fetch fetch,
-                          std::function<void(std::variant<LoadedDeclarations, Error>)> done);
+                          std::function<void(std::variant<LoadedDeclarations, Error>)> done,
+                          std::string selected = {});
 } // namespace coreci::github

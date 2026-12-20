@@ -85,17 +85,14 @@ namespace coreci {
         Text catalogCommit;
         Json catalog = Json::object(), declarations = Json::object(), releases = Json::array();
     };
-    struct AdmissionSources {
-        Text scan = "reconcile";
-        std::map<std::pair<Text, Text>, Text> tags;
-    };
     class Scheduler {
     public:
         explicit Scheduler(Options options);
         const Options& options() const;
         Result
         admit(Changes&, const std::string& repo, const std::string& tag, const std::string& commit, const Text& source = "reconcile") const;
-        Result declarations(Changes&, const LoadedDeclarations& loaded, const AdmissionSources& sources = {}) const;
+        Result
+        declarations(Changes&, const LoadedDeclarations& loaded, const Text& source = "reconcile", const Text& selectedTag = {}) const;
         Result action(Changes&, const std::string& action, const Json& body, const Text& login = {}) const;
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;

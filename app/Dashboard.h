@@ -18,7 +18,7 @@ namespace coreci::app {
                   Time startedAt,
                   std::string assetDirectory,
                   persistence::StateSession& queue,
-                  std::function<void(std::function<void(bool)>)> reload,
+                  std::function<void(persistence::StateSession::Reply)> reload,
                   std::function<void(const Json&, const Text&, persistence::StateSession::Reply)> admit);
         ~Dashboard();
         static bool assetsAvailable(const std::string& directory);
@@ -59,7 +59,7 @@ namespace coreci::app {
         const Time startedAt;
         std::string assetDirectory;
         persistence::StateSession& queue;
-        std::function<void(std::function<void(bool)>)> reload;
+        std::function<void(persistence::StateSession::Reply)> reload;
         std::function<void(const Json&, const Text&, persistence::StateSession::Reply)> admit;
         std::vector<std::shared_ptr<Stream>> streams;
         core::timer::Timer heartbeat, authentication;

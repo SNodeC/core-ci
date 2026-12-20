@@ -9,7 +9,7 @@ namespace coreci::app {
     express::Router webhookRouter(persistence::StateSession& state,
                                   const github::DeclarationFile& registry,
                                   const std::string& secret,
-                                  std::function<void(std::function<void(bool)>)> reload) {
+                                  std::function<void(persistence::StateSession::Reply)> reload) {
         express::Router router;
         auto deliveries = std::make_shared<std::deque<std::string>>();
         router.post(
@@ -53,7 +53,8 @@ namespace coreci::app {
                         if (!registryPush && !facts) {
                             answer(req, res, 503, "unavailable");
                         } else if (registryPush || sourcePush) {
-                            reload([deliveries, delivery, req, res, registryPush](bool success) {
+                            reload([deliveries, delivery, req, res, registryPush](const Result& outcome) {
+                                const bool success = outcome.code == 200;
                                 if (success) {
                                     deliveries->push_back(delivery);
                                     if (deliveries->size() > 1000) {

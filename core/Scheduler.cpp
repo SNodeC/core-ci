@@ -191,7 +191,7 @@ namespace coreci {
         }
         return r;
     }
-    Result Scheduler::declarations(Changes& s, const LoadedDeclarations& loaded, const AdmissionSources& sources) const {
+    Result Scheduler::declarations(Changes& s, const LoadedDeclarations& loaded, const Text& source, const Text& selectedTag) const {
         Result result;
         WaveEvent catalogChange{
             .at = std::time(nullptr), .kind = WaveKind::CatalogOrRegistrationChange, .catalog_commit = loaded.catalogCommit};
@@ -218,20 +218,35 @@ namespace coreci {
             }
         }
         for (const auto& [name, id] : std::get<Unique<Repository>>(s.base.catalog)) {
-            if (!loaded.declarations.contains(name) && s.get<Repository>(id).declaration) {
+            if (selectedTag.empty() && !loaded.declarations.contains(name) && s.get<Repository>(id).declaration) {
                 auto repo = s.get<Repository>(id);
                 repo.declaration.reset();
                 s.put(repo);
                 s.put(WaveRegistration{recordEvent(s, catalogChange), id, false});
             }
         }
+        const auto enrollTargets = [&](Id pkg) {
+            if (!targets.empty()) {
+                s.group<Release>(pkg, [&](const Release& release) {
+                    enroll(s, release.id, s.declaration(release.id), catalogChange);
+                });
+            }
+        };
+        if (!selectedTag.empty() && !targets.empty()) {
+            for (const auto& [id, repo] : s.base.rows<Repository>()) {
+                if (repo.declaration && !loaded.declarations.contains(repo.name)) {
+                    enrollTargets(s.lookup<Package>(repo.declaration->at("package")));
+                }
+            }
+        }
         for (const auto& [name, data] : loaded.declarations.items()) {
             auto id = s.lookup<Repository>(name);
-            if (!id || !s.get<Repository>(id).declaration || s.get<Repository>(id).ci_tree != str(data, "tree")) {
+            const auto* prior = s.find<Repository>(id);
+            if (!prior || !prior->declaration || prior->ci_tree != str(data, "tree") ||
+                (!selectedTag.empty() && prior->ci_commit != str(data, "ci_commit"))) {
                 if (!id) {
                     id = s.next<Repository>();
                 }
-                const auto* prior = s.find<Repository>(id);
                 if (!prior || !prior->declaration) {
                     s.put(WaveRegistration{recordEvent(s, catalogChange), id, true});
                 }
@@ -247,26 +262,24 @@ namespace coreci {
                 result.details = {{"code", "package_already_owned"}};
             }
             const auto highest = s.highestRelease(pkg);
-            if (!targets.empty()) {
-                s.group<Release>(pkg, [&](const Release& release) {
-                    enroll(s, release.id, s.declaration(release.id), catalogChange);
-                });
-            }
+            enrollTargets(pkg);
             std::vector<const Json*> tags;
             for (const auto& tag : loaded.releases) {
-                if (tag.at("repo") == name && buildTag(str(tag, "tag"))) {
+                if (tag.at("repo") == name && (selectedTag.empty() ? buildTag(str(tag, "tag")) : tag.at("tag") == selectedTag)) {
                     tags.push_back(&tag);
                 }
             }
             std::ranges::sort(tags, {}, [](const auto* tag) {
                 return Version::parse(str(*tag, "tag"));
             });
+            if (!selectedTag.empty() && tags.empty()) {
+                result = {404, "Tag not found"};
+            }
             for (auto* tag : tags) {
                 const auto& tagName = str(*tag, "tag");
-                if (tagName.starts_with("check/") || (!highest && tag == tags.back()) || (highest && Version::parse(tagName) >= highest)) {
-                    const auto source = sources.tags.find({name, tagName});
-                    auto admitted =
-                        admit(s, name, tagName, str(*tag, "commit"), source == sources.tags.end() ? sources.scan : source->second);
+                if (!selectedTag.empty() || tagName.starts_with("check/") || (!highest && tag == tags.back()) ||
+                    (highest && Version::parse(tagName) >= highest)) {
+                    auto admitted = admit(s, name, tagName, str(*tag, "commit"), source);
                     if (admitted.code != 200) {
                         result = admitted;
                     }

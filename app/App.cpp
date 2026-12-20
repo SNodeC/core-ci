@@ -498,7 +498,7 @@ namespace coreci::app {
                 });
                 server.use(apiRouter(*queue, callbackSecret));
                 server.use(webhookRouter(*queue, registryDefinition, webhookSecret, [this](auto done) {
-                    pendingAdmissions.scan = "webhook";
+                    scanSource = "webhook";
                     reload(std::move(done));
                 }));
                 dashboard->routes(server);
@@ -506,19 +506,19 @@ namespace coreci::app {
                     answer(req, res, 404, "not found");
                 });
             }
-            void finishLoad(bool success, const std::string& reason) {
-                dashboard->failed(success ? "" : reason);
-                loading = false;
-                if (reloadPending) {
-                    reloadPending = false;
-                    reload();
-                } else {
-                    for (const auto& reply : std::exchange(loadReplies, {})) {
-                        reply(success);
-                    }
-                }
+            void discover(Text repo, std::function<void(std::variant<LoadedDeclarations, gh::Error>)> done) {
+                gh::loadDeclarations(
+                    registryDefinition,
+                    config.get("target-catalog"),
+                    *base,
+                    [this](Text path, bool raw, auto complete) {
+                        github->request(std::move(path), std::move(complete), {}, raw);
+                    },
+                    std::move(done),
+                    std::move(repo));
             }
-            void reload(std::function<void(bool)> done = {}) {
+
+            void reload(ps::StateSession::Reply done = {}) {
                 if (done) {
                     loadReplies.push_back(std::move(done));
                 }
@@ -526,60 +526,63 @@ namespace coreci::app {
                     reloadPending = true;
                 } else {
                     loading = true;
-                    gh::loadDeclarations(
-                        registryDefinition,
-                        config.get("target-catalog"),
-                        *base,
-                        [this](std::string path, bool raw, auto done) {
-                            github->request(std::move(path), std::move(done), {}, raw);
-                        },
-                        [this, sources = std::exchange(pendingAdmissions, {})](auto result) {
-                            if (const auto* problem = std::get_if<gh::Error>(&result)) {
-                                std::cerr << problem->reason << '\n';
-                                finishLoad(false, problem->reason);
-                            } else {
-                                auto loaded = std::get<LoadedDeclarations>(std::move(result));
-                                discovered = loaded.releases;
-                                queue->enqueue(
-                                    [this, loaded = std::move(loaded), sources = std::move(sources)](auto& state) {
-                                        return queue->scheduler().declarations(state, loaded, sources);
-                                    },
-                                    [this](const auto& outcome) {
-                                        finishLoad(outcome.code == 200, outcome.text);
-                                    });
-                            }
-                        });
+                    auto finish = [this, replies = std::exchange(loadReplies, {})](const Result& outcome) {
+                        dashboard->failed(outcome.code == 200 ? "" : outcome.text);
+                        for (const auto& reply : replies) {
+                            reply(outcome);
+                        }
+                        loading = false;
+                        if (std::exchange(reloadPending, false)) {
+                            reload();
+                        }
+                    };
+                    discover({}, [this, source = std::exchange(scanSource, "reconcile"), finish = std::move(finish)](auto result) {
+                        if (const auto* problem = std::get_if<gh::Error>(&result)) {
+                            std::cerr << problem->reason << '\n';
+                            finish({503, problem->reason});
+                        } else {
+                            queue->enqueue(
+                                [this, loaded = std::get<LoadedDeclarations>(std::move(result)), source](auto& state) {
+                                    return queue->scheduler().declarations(state, loaded, source);
+                                },
+                                finish);
+                        }
+                    });
                 }
             }
 
             void admit(const Json& body, const Text& subject, ps::StateSession::Reply done) {
-                const auto repo = body.at("repo").get<std::string>();
-                const auto tag = body.at("tag").get<std::string>();
-                pendingAdmissions.tags.try_emplace({repo, tag}, subject);
-                reload([this, repo, tag, subject, done = std::move(done)](bool loaded) {
-                    const auto release = std::ranges::find_if(discovered, [&](const auto& value) {
-                        return value.at("repo") == repo && value.at("tag") == tag;
+                const auto repo = body.at("repo").get<Text>();
+                const auto tag = body.at("tag").get<Text>();
+                if (!gh::repository(repo) || !tag.starts_with("v") || !buildTag(tag)) {
+                    done({400, "Invalid repository or stable tag"});
+                } else {
+                    discover(repo, [this, tag, subject, done = std::move(done)](auto result) {
+                        if (const auto* error = std::get_if<gh::Error>(&result)) {
+                            done({503, error->reason});
+                        } else {
+                            auto loaded = std::get<LoadedDeclarations>(std::move(result));
+                            if (loaded.declarations.empty()) {
+                                done({404, "Repository is not registered"});
+                            } else {
+                                queue->enqueue(
+                                    [this, loaded = std::move(loaded), tag, subject](Changes& state) {
+                                        return queue->scheduler().declarations(state, loaded, subject, tag);
+                                    },
+                                    done);
+                            }
+                        }
                     });
-                    if (!loaded || release == discovered.end()) {
-                        done({loaded ? 404 : 503, "tag unavailable"});
-                    } else {
-                        const auto commit = release->at("commit").get<std::string>();
-                        queue->enqueue(
-                            [this, repo, tag, commit, subject](auto& state) {
-                                return queue->scheduler().admit(state, repo, tag, commit, subject);
-                            },
-                            done);
-                    }
-                });
+                }
             }
 
             gh::DeclarationFile registryDefinition;
-            AdmissionSources pendingAdmissions;
+            Text scanSource = "reconcile";
             bool loading = false, reloadPending = false;
             Server server;
             express::legacy::in::WebApp redirect{"coreci-redirect"};
             std::unique_ptr<Dashboard> dashboard;
-            std::vector<std::function<void(bool)>> loadReplies;
+            std::vector<ps::StateSession::Reply> loadReplies;
             Config config;
             std::string webhookSecret, callbackSecret, databasePassword;
             std::optional<gh::Url> base;
@@ -590,7 +593,6 @@ namespace coreci::app {
             std::set<Id> busy;
             std::map<Id, Time> recovering;
             std::string remote;
-            Json discovered = Json::array();
             std::unique_ptr<core::timer::Timer> retry, reconcileTimer;
             std::optional<core::timer::Timer> ticks;
             Time scheduled = std::numeric_limits<Time>::max();

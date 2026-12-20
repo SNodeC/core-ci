@@ -68,7 +68,7 @@ namespace coreci::app {
                          Time startedAt,
                          std::string assetDirectory,
                          persistence::StateSession& queue,
-                         std::function<void(std::function<void(bool)>)> reload,
+                         std::function<void(persistence::StateSession::Reply)> reload,
                          std::function<void(const Json&, const Text&, persistence::StateSession::Reply)> admit)
         : client(std::move(client))
         , users(std::move(users))
@@ -388,8 +388,8 @@ namespace coreci::app {
                 result(req, res, 400, "invalid content type");
             } else if (operation == "reconcile") {
                 if (Json::parse(req->body.begin(), req->body.end(), nullptr, false).is_object()) {
-                    reload([req, res](bool loaded) {
-                        result(req, res, loaded ? 200 : 503, loaded ? "Reconciled" : "Reconciliation failed");
+                    reload([req, res](const Result& outcome) {
+                        result(req, res, outcome.code == 200 ? 200 : 503, outcome.code == 200 ? "Reconciled" : outcome.text);
                     });
                 } else {
                     result(req, res, 400, "Invalid reconcile request.");
