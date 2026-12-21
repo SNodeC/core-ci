@@ -457,7 +457,7 @@ async function checkTag(tab) {
     const link='.checkList a[href="#release/'+release+'"]';
     assert(await evaluate(tab,"document.querySelector("+JSON.stringify(link)+").innerText.includes('Check')"));
     await click(tab,link);
-    await waitFor(tab,"page==='release' && id==="+release+" && document.querySelectorAll('[data-spot]').length===40");
+    await waitFor(tab,"page==='release' && id==="+release+" && document.querySelectorAll('[data-spot]').length===40 && rlist(H('releases',id)).filter(i=>stage(i)==='Unsupported').length===39");
     assert.equal(await evaluate(tab,"rlist(H('releases',id)).filter(i=>stage(i)==='Unsupported').length"),39);
     await click(tab,'[data-spot="'+build+'"]');
     await waitFor(tab,"page==='build' && id==="+build+" && client.details.has('builds/'+id)");
@@ -541,9 +541,6 @@ async function live(controller,cached,routes,build) {
                 reason:("Signing failed for the live publication layout check.\n").repeat(1+cycle%4)});
             console.log("SIM_RUN_COMPLETED "+writer.run_id);
             await observe("H('attempts',"+writer.id+")?.outcome==='failed'");
-            // Finish reads still feeding a view before advancing writer settlement.
-            await Promise.all([...tabs.values()].map(t=>waitFor(t,
-                ready+" && !requestedFrame && ![...client.readCache.values(),...historical.values()].some(e=>e.pending)")));
             console.log("SIM_ADVANCE "+Math.min(900,60*writer.number));
         }
         await delay(700);
