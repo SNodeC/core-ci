@@ -231,6 +231,13 @@ if(CORECI_WITH_SNODEC)
             COMMAND ${NODE_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard/contract.mjs
         )
+        add_test(
+            NAME Y_API_forecast
+            COMMAND
+                ${NODE_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard/forecast.mjs
+                $<TARGET_FILE:SchedulerTests>
+        )
         if(CHROME_BROWSER)
             list(APPEND api_cases loss)
             add_test(

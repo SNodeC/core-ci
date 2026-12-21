@@ -56,7 +56,7 @@ function waveProgress(w){
   description:response?(w.settled_at!=null?'Causally recorded item states at settlement':'Last causally recorded states · settlement time unavailable'):historical.get(key)?.status?'Historical read unavailable':'Historical piece not loaded'}
 }
 
-const frozenIds=(d,a)=>filter(d,'frozen_bindings','request_id',a.document_id).sort(by('position')).map(b=>b.output_id);
+const frozenIds=(d,a)=>planRows(d.frozen_bindings,a.document_id,'request_id').toSorted(by('position')).map(b=>b.output_id);
 
 function beginPlayback(){
  const w=M.waves[id];if(!w){return;}

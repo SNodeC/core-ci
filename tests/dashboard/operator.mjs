@@ -543,7 +543,7 @@ if(directory) {
             }
         });
     }
-    for(const [n,pattern] of [[1,/unresolved/i],[100,/Try #/],[520,/Rejected entries<\/dt><dd>0/],[528,/retirement.only/i]]) {
+    for(const [n,pattern] of [[1,/Not recorded/],[100,/Try #/],[520,/Rejected entries<\/dt><dd>0/],[528,/retirement.only/i]]) {
         await scenario("B1 detail "+n,()=>{
             const s=structuredClone(snapshot);
             const detail=read("publications"+n);
@@ -552,7 +552,12 @@ if(directory) {
             }
             deliver("snapshot",s);
             piece("/api/publications/"+n,detail);
-            assert.match(run("page='publication';id="+n+";ensurePage();bind();publication()"),pattern);
+            const html=run("page='publication';id="+n+";ensurePage();bind();publication()");
+            assert.match(html,pattern);
+            if(n===1||n===100){
+                assert.equal(html.split("Not recorded").length-1,n===1?3:24);
+                assert.match(html,/Rejected entries<\/dt><dd>Unknown/);
+            }
         });
     }
     for(const n of [3087,2293]) {
@@ -635,6 +640,21 @@ await scenario("Only meaningful attempt changes rebuild dependencies, lazy Overv
     assert.notEqual(run("dependencies()"),before);
     loadGraph();
     assert.equal(causes(3),"1,2");
+    assert.deepEqual(requests,[]);
+});
+
+await scenario("Each reciprocal direction retains its own output, revision and gate",()=>{
+    loadGraph([[1,2],[2,1]],[]);
+    change({disabled_rebuilds:[[[1,2],{}]] ,requests:[[[2],{revision:8}]]});
+    for(const html of ["neighborhood(H('items',1))","inspector(H('items',1))"]){
+        const body=run(html);
+        assert.equal(body.split('href="#build/2"').length-1,1);
+        assert.match(body,/Input → #1 · Declared · Selected output #2 · Bound r8 · Propagation disabled/);
+        assert.match(body,/#1 → Consumer · Declared · Selected output #1 · Bound r1 · Compatible · Propagation enabled/);
+    }
+    const card=run("id=1;releasePage()");
+    assert.match(card,/Selected output #2 · Bound r8 · Propagation disabled/);
+    assert.match(card,/Selected output #1 · Bound r1 · Compatible/);
     assert.deepEqual(requests,[]);
 });
 

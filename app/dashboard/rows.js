@@ -121,7 +121,7 @@ function install(type,e,token){
     for(const a of v){
      if(!Object.hasOwn(directory,a.id)){directory[a.id]=a;added.push(a)}
     }
-    next.tries=next.tries.concat(added)
+    if(added.length){next.tries=next.tries.concat(added)}
   }else if(k==='publication_ids'){next[k]=uniq([...next[k],...v]);}
   else if(k!=='keys'||snapshot){next[k]=v}
  }
@@ -328,24 +328,18 @@ async function exchange(method,path,payload){
 }
 
 function readPath(path){
-    const immutable=path.startsWith('/api/waves/');
-    const cache=immutable?historical:client.readCache;
+    const cache=path.startsWith('/api/waves/')?historical:client.readCache;
     const key=client.generation+'/'+client.m.run+':'+path;
-    let result=cache.get(key);
-    if(!result&&!reasonOffline()){
-        result={pending:true,path};
-        cache.set(key,result);
-        const load=result;
+    const load=cache.get(key)||{path,pending:true};
+    if(!cache.has(key)&&!reasonOffline()){
+        cache.set(key,load);
         load.ready=exchange('GET',path).then(reply=>{
-            if(reply.status===200&&typeof reply.data==='object'&&reply.data!==null){
-                if(/^\/api\/(builds|tries|publications|waves|dispatch-changes)\b/.test(path)){
-                    validateRows(reply.data,reply.data.keys);
-                    for(const [table,parts] of Object.entries(reply.data.keys)){
-                        if(json(client.m.keys[table])!==json(parts)){throw Error('Unexpected scope key')}
-                    }
-                }
-            }else{
+            if(reply.status!==200||!reply.data||typeof reply.data!=='object'){
                 delete reply.data;
+            }else if(/^\/api\/(builds|tries|publications|waves|dispatch-changes)\b/.test(path)){
+                validateRows(reply.data,reply.data.keys);
+                const matches=([table,parts])=>json(client.m.keys[table])===json(parts);
+                if(!Object.entries(reply.data.keys).every(matches)){throw Error('Unexpected scope key')}
             }
             Object.assign(load,reply);
         }).catch(()=>{
@@ -361,7 +355,7 @@ function readPath(path){
         });
     }
 
-    return result||{status:0};
+    return cache.get(key)||{status:0};
 }
 
 function readHistory(kind,id){
@@ -370,18 +364,13 @@ function readHistory(kind,id){
 }
 
 function hydrate(kind,id){
- const r=readHistory(kind,id);
- if(!r.data||r.status!==200){return;}
- if(client.details.has(kind+'/'+id)){return r.data;}
- const e=r.data;
- if(!mergeScope(e)){return;}
- const {rows:_,...meta}=e;
- if(meta.expected_canceled_event_id!=null){meta.expected_canceled_event_id=idValue(meta.expected_canceled_event_id);}
- client.details.set(kind+'/'+id,meta);return e
-}
-
-function detailFor(kind,id){
- return client.details.get(kind+'/'+id)||hydrate(kind,id)
+ const key=kind+'/'+id,load=readHistory(kind,id);
+ if(!client.details.has(key)&&load.status===200&&load.data&&mergeScope(load.data)){
+  const {rows:_,...meta}=load.data;
+  if(meta.expected_canceled_event_id!=null){meta.expected_canceled_event_id=idValue(meta.expected_canceled_event_id);}
+  client.details.set(key,meta)
+ }
+ return client.details.get(key)
 }
 
 function ensurePage(){

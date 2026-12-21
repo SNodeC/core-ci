@@ -290,7 +290,7 @@ function repository(){
 
 let dependencyView;
 function dependencies(){
- const inputs=[!playback&&!reasonOffline(),M.dependencies,M.waves,M.failures,D.packages,D.edges,D.releases,D.items,D.outputs,D.requests,
+ const inputs=[!playback&&!reasonOffline(),M.dependencies,M.waves,M.failures,M.tries,D.packages,D.edges,D.releases,D.items,D.outputs,D.requests,
   D.frozen_bindings,D.prerequisite_selections,D.retention_marks,D.repositories,D.disabled_rebuilds,D.item_pending_parents];
  if(!inputs.every((v,k)=>dependencyView?.inputs[k]===v)){
   const queue=[],pairs=new Set(M.dependencies.map(([c,p])=>c+'/'+p));
@@ -313,7 +313,7 @@ function dependencies(){
     if(kind==='bound'){current.bound=value}
     if(!p.r.check_number&&(kind!=='candidate'||available(D,p.o))&&(!current.version||cmp(p.r.version,current.version)>0)){current.version=p.r.version}
     c.requirements.set(p.key,current);
-    const relation=c.uses.get(p)||{};
+    const relation=c.uses.get(p)||{c,p,known:!!D.disabled_rebuilds&&H('repositories',p.repository)?.propagation_paused!=null&&pairs.has(c.repository+'/'+p.repository)};
     relation[kind]=value;
     c.uses.set(p,relation);
     p.users.set(c,relation)
@@ -326,26 +326,28 @@ function dependencies(){
   }
   for(const b of R('frozen_bindings')){
    const c=nodes.get(H('requests',b.request_id)?.item_id),q=H('requests',H('outputs',b.output_id)?.request_id);
-   if(c?.q?.document_id===b.request_id&&q){link(c,nodes.get(q.item_id),'bound',q)}
+   if(c?.q?.document_id===b.request_id&&q){link(c,nodes.get(q.item_id),'bound',{document_id:q.document_id,item_id:q.item_id,revision:q.revision,output_id:b.output_id})}
   }
   for(const {source,via,depth} of queue){
    for(const [c,e] of via.users){
-    const {bound,version}=c.requirements.get(via.key);
-    const reason=!e.candidate?'Historical input':c.r.check_number?'Initial Check only':
-     !enabled(D,c.repository,via.repository)?'Propagation disabled':c.i.state!=='published'?title(c.i.state):
-     !D.disabled_rebuilds||H('repositories',via.repository).propagation_paused==null||!pairs.has(c.repository+'/'+via.repository)?'Permission unknown':
-     !bound?.revision||c.q?.item_id!==c.i.id||c.o?.effective==null?'Unknown input or output':
-     !available(D,c.o)?'Unavailable':winners.get(c.key)!==c?'Outside current recipient':
-     ['apk','ipk'].includes(via.q.family)&&!via.q.registered?'Registration unavailable':
-     version&&cmp(version,via.r.version)>0||!depth&&bound.item_id===via.i.id&&bound.revision>=via.q.revision?'No newer binding':'';
-    e.reason=reason;
-    if(!reason&&!c.causes.has(source)){
-     const step={source,via,depth:depth+1,parents:new Set()};
-     c.causes.set(source,step);
-     source.affected.push(c);
-     queue.push({...step,via:c})
+    if(e.candidate){
+     const {bound,version}=c.requirements.get(via.key);
+     const reason=c.r.check_number?'Initial Check only':
+      !enabled(D,c.repository,via.repository)?'Propagation disabled':c.i.state!=='published'?title(c.i.state):
+      !e.known?'Permission unknown':
+      !bound?.revision||c.q?.item_id!==c.i.id||c.o?.effective==null?'Unknown input or output':
+      !available(D,c.o)?'Unavailable':winners.get(c.key)!==c?'Outside current recipient':
+      ['apk','ipk'].includes(via.q.family)&&!via.q.registered?'Registration unavailable':
+      version&&cmp(version,via.r.version)>0||!depth&&bound.item_id===via.i.id&&bound.revision>=via.q.revision?'No newer binding':'';
+     e.reason=reason;
+     if(!reason&&!c.causes.has(source)){
+      const step={source,via,depth:depth+1,parents:new Set()};
+      c.causes.set(source,step);
+      source.affected.push(c);
+      queue.push({...step,via:c})
+     }
+     if(!reason&&c.causes.get(source).depth===depth+1){c.causes.get(source).parents.add(via)}
     }
-    if(!reason&&c.causes.get(source).depth===depth+1){c.causes.get(source).parents.add(via)}
    }
   }
   dependencyView={inputs,nodes}
@@ -354,27 +356,36 @@ function dependencies(){
 }
 
 function forecast(i,origins){
- const causes=dependencies().get(i.id)?.causes;
+ const node=dependencies().get(i.id),causes=node?.causes;
  const paths=causes?[...causes.values()].filter(s=>!origins||origins.has(s.source.i.id)):[];
+ const uncertain=paths.length&&[...node.uses].some(([p,e])=>e.candidate&&e.bound&&p!==paths[0].via&&p.i.state!=='published');
  return paths.length?'Potential rebuild if '+paths.slice(0,3).map(({source,via,depth})=>
-  lName(source.r)+' publishes for '+brief(targ(D,i))+(depth===1?' (direct)':' via '+lName(via.r)+' ('+depth+' steps)')).join(' or ')+(paths.length>3?' or '+(paths.length-3)+' more':''):''
+  lName(source.r)+' publishes for '+brief(targ(D,i))+(depth===1?' (direct)':' via '+lName(via.r)+' ('+depth+' steps)')).join(' or ')+(paths.length>3?' or '+(paths.length-3)+' more':'')+(uncertain?' · Other inputs unresolved':''):''
+}
+
+const declaration=(c,p)=>c.declaration?.depends_on?.find(d=>d.package===pkg(D,p).name);
+function relationship({c,p,bound,selected,candidate,reason,known},focus){
+ const direct=declaration(c.r,p.r),indirect=bound&&!direct&&!candidate&&c.r.declaration?.depends_on;
+ const via=indirect&&[...c.uses].find(([n,e])=>e.bound&&declaration(c.r,n.r)&&H('frozen_bindings',e.bound.document_id,bound.output_id));
+ const direction=!focus?'':c===focus?'Input → #'+c.i.id:'#'+p.i.id+' → Consumer';
+ const policy=p.r.check_number?'Check excluded as provider':!candidate?p.o?.effective===false?'Historical input':'Compatibility unknown':
+  !enabled(D,c.repository,p.repository)?'Propagation disabled':reason||(!known?'Permission unknown':'Compatible · Propagation enabled');
+ const binding=bound?'Bound r'+bound.revision:'';
+ return indirect?(focus===p?'Indirect consumer · ':'Indirect input · ')+binding+(via?' via '+lName(via[0].r):' · intermediate unknown'):
+  [direction,direct?'Declared':'',selected?'Selected output #'+selected:'',binding,policy].filter(Boolean).join(' · ')
 }
 
 function neighborhood(i,compact=false){
- const n=dependencies().get(i.id),links=new Map([...n.uses,...n.users]),limit=compact?4:12;
+ const n=dependencies().get(i.id),links=Map.groupBy([...n.uses,...n.users],([other])=>other),limit=compact?4:12;
  const missing=n.r.declaration?.depends_on?.filter(d=>![...n.uses].some(([p,e])=>e.candidate&&pkg(D,p.r).name===d.package))||[];
- const priority=e=>e.bound||e.selected?2:e.reason!=null?1:0;
- const ordered=[...links].sort(([,a],[,b])=>priority(b)-priority(a));
- const body=list(ordered.slice(0,limit),([other,e])=>{
-  const input=n.uses.has(other),[c,p]=input?[n,other]:[other,n];
-  const policy=p.r.check_number?'Check excluded as provider':!enabled(D,c.repository,p.repository)?'Propagation disabled':!e.candidate?'Historical input':'';
-  const kind=[e.selected?'Selected output #'+e.selected:'',e.bound?'Bound r'+e.bound.revision:'',e.reason||policy].filter(Boolean).join(' · ');
-  const target=rlink(other.r)+' '+ilink(other.i,'#'+other.i.id);
-  const branch=input?'Input '+target+' → #'+i.id:'#'+i.id+' → Consumer '+target;
-  return '<div class="'+(e.bound||e.selected?'recorded':'')+'">'+branch+small(esc(kind||'Compatible only'))+'</div>'
+ const priority=p=>Math.max(...links.get(p).map(([,e])=>e.bound||e.selected?2:e.reason!=null?1:0));
+ const shown=[...links.keys()].sort((a,b)=>priority(b)-priority(a)).slice(0,limit);
+ const body=list(shown,other=>{
+  const directions=list(links.get(other),([,e])=>small(esc(relationship(e,n))));
+  return '<div class="'+(priority(other)===2?'recorded':'')+'">'+rlink(other.r)+' '+ilink(other.i,'#'+other.i.id)+directions+'</div>'
  });
  return '<div class="chain" data-key="chain-'+i.id+'">'+strong('Build #'+i.id+' · '+stage(i))+' · '+targetLabel(targ(D,i))+small(esc(forecast(i)))+body+
-  (links.size>limit?small((links.size-limit)+' more neighbours'):'')+small(missing.length?missing.length+' inputs unknown':'')+downstream(n.affected,[i],new Set(ordered.slice(0,limit).map(([p])=>p)))+'</div>'
+  (links.size>limit?small((links.size-limit)+' more neighbours'):'')+small(missing.length?missing.length+' inputs unknown':'')+downstream(n.affected,[i],new Set(shown))+'</div>'
 }
 
 function downstream(items,sources,shown=new Set()){
@@ -397,9 +408,10 @@ function impact(r,down,relations=releaseRelations(r)){
  const groups=down?relations.dependent:relations.depending;
  const entries=[...groups.keys()].map(k=>H('releases',k)).sort((a,b)=>lName(a).localeCompare(lName(b)));
  let body=list(entries,o=>{
-  const count=kind=>groups.get(o.id).filter(([,e])=>e[kind]).length;
-  const [c,p]=down?[o,r]:[r,o],range=c.declaration?.depends_on?.find(d=>d.package===pkg(D,p).name)?.version;
-  return row('rel-'+o.id,subline(rlink(o),esc(range)),stableProgress(o),'<span class="muted">'+count('selected')+' selected · '+count('bound')+' bound</span>')
+  const links=groups.get(o.id),count=kind=>links.filter(([,e])=>e[kind]).length;
+  const [c,p]=down?[o,r]:[r,o],range=declaration(c,p)?.version;
+  const evidence=uniq(links.map(([,e])=>relationship(e,down&&!range?e.p:null)));
+  return row('rel-'+o.id,subline(rlink(o),esc(range)),stableProgress(o),subline(count('selected')+' selected · '+count('bound')+' bound',esc(evidence.slice(0,3).join(' / ')+(evidence.length>3?' …':''))))
  });
  if(!down){for(const dep of r.declaration?.depends_on||[]){
   if(entries.some(e=>pkg(D,e).name===dep.package)){continue;}
@@ -533,7 +545,7 @@ function writerLog(p){
 
 function publication(){
  let p=H('publications',id),facts=publicationFacts(p),ls=facts.entries,points=Fx('rollback_points','publication_id',id);
- const decision=detailFor('publications',id),retry=decision?.actions?.includes('retry'),guard=decision?.expected_canceled_event_id;
+ const decision=hydrate('publications',id),retry=decision?.actions?.includes('retry'),guard=decision?.expected_canceled_event_id;
  return head('Publication #'+p.id+' '+writerBadge(p.status||'not loaded'),doc(D,p)?.operation,action('Retry publication','pubretry:'+id+':'+writerAttempt(id)+':'+encodeURIComponent(json({publication:doc(D,p)?.operation,guard:guard??0})),'btn',retry?'':refusal(decision?.refusals?.retry?.code)),crumbs(homeLink(),pubLink()))+
  (writerInfo(p)?notice(writerInfo(p)):'')+
  section('commit','Feed commit',def([['Predecessor',p.predecessor?code(p.predecessor):'Unknown'],['Resulting commit',p.resulting_commit?code(p.resulting_commit):'Unresolved'],['Settled',p.settled_at?tm(p.settled_at):['active','retry'].includes(p.status)?'Pending':'Unknown'],['Rotation point',p.rotate_point],['Rollback point',points.map(pointLink).join(' · ')],['Plan',facts.label],['Rejected entries',facts.rejected??'Unknown']]))+
@@ -581,7 +593,7 @@ function points(){
 function comparison(p){
  const ids=Fx('rollback_members','point_id',p.id).map(x=>x.output_id),members=new Set(ids);
  const add=ids.filter(x=>H('outputs',x)?.effective===false),remove=R('outputs').filter(o=>o.effective&&!members.has(o.id));
- const restore=p.publication_id?detailFor('publications',p.publication_id)?.restore:null;
+ const restore=p.publication_id?hydrate('publications',p.publication_id)?.restore:null;
  const complete=completePoint(p,ids),why=!M.retained_points.includes(p.id)?refusal('ineligible_rollback_point'):
   R('restores').some(x=>['active','waiting'].includes(x.status))?refusal('restore_pending'):rotationOwner(D,p.id)?refusal('rotation_in_progress'):
   p.publication_id&&(!restore||!same(restore.point_id,p.id))?'Point decision unavailable.':restore&&!restore.allowed?refusal(restore.code):'';
@@ -1528,10 +1540,10 @@ async function repeat(k,n,attempt,selected){
  await scope.ready;
  if(intent===modal){
   if(client.m!==M){bind()}
-  const detail=detailFor(kind,key),a=H('attempts',attempt),guard=detail?.expected_canceled_event_id;
+  const detail=hydrate(kind,key),a=H('attempts',attempt),guard=detail?.expected_canceled_event_id;
   const target=writer?{publication:doc(D,H('publications',n))?.operation}:{item:H('items',n)&&itemKey(D,H('items',n)),request:doc(D,a)?.operation,attempt:a?.number};
   const check=()=>{
-   const d=detailFor(kind,key),row=H('attempts',attempt);
+   const d=hydrate(kind,key),row=H('attempts',attempt);
    const stillExact=writer?doc(D,H('publications',n))?.operation===target.publication:
     doc(D,row)?.operation===target.request&&same(row?.number,target.attempt)&&H('items',n)&&itemKey(D,H('items',n))===target.item;
    return !stillExact||!current()?'Selected attempt or offer changed. Choose again.':!d?.actions?.includes(verb)?refusal(d?.refusals?.[verb]?.code):

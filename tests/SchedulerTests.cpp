@@ -2872,9 +2872,156 @@ namespace {
         CHECK_EQ(*s.state.get<Item>(1).attempt_id, 6U);
         CHECK_EQ(s.state.rows<Output>().size(), 4U);
     }
+
+    // Export only committed reader inputs. The client test compares its saved
+    // forecasts with later reservations and frozen requests, one writer at a time.
+    void forecastCases() {
+        const auto snapshot = [](const Scenario& s) {
+            Json rows;
+            ownerView(s.state, nullptr, rows);
+            rows.update(persistence::rowSnapshot(s.state, Waves(s.state)));
+            rows.update(
+                {{"run", "fixture"}, {"version", 1}, {"generated_at", s.now}, {"discovery_ready", true}, {"capacity", s.options.slots}});
+
+            return rows;
+        };
+        Json cases;
+        for (const Text name : {"poll",
+                                "chain",
+                                "long",
+                                "diamond",
+                                "unequal",
+                                "failed",
+                                "pair",
+                                "provider",
+                                "version",
+                                "older",
+                                "shared",
+                                "checks",
+                                "targets",
+                                "mutual",
+                                "apk",
+                                "ipk"}) {
+            Scenario s(12, 0);
+            s.add("aaa", name == "mutual" ? std::vector<Text>{"bbb"} : std::vector<Text>{});
+            s.add("bbb", {"aaa"});
+            if (name == "ipk" || name == "apk") {
+                s.target["family"] = name;
+                for (auto& declaration : s.declarations) {
+                    declaration["build"]["openwrt"] = "ci/openwrt.sh";
+                }
+                s.declarations["example/bbb"]["build"]["openwrt_register"] = "ci/register.sh";
+            } else if (name == "targets") {
+                for (auto& declaration : s.declarations) {
+                    declaration["targets"].push_back("other");
+                }
+            } else if (name == "shared") {
+                s.add("xxx", {});
+                s.add("ccc", {"bbb", "xxx"});
+            } else if (name == "diamond" || name == "failed" || name == "unequal") {
+                s.add("ccc", {"aaa"});
+                if (name == "unequal") {
+                    s.add("ddd", {"ccc"});
+                }
+                s.add("eee", {"bbb", name == "unequal" ? "ddd" : "ccc"});
+            } else if (name == "long") {
+                Text prior = "bbb";
+                for (int k = 0; k < 8; ++k) {
+                    const auto next = "lib" + std::to_string(k);
+                    s.add(next, {prior});
+                    prior = next;
+                }
+            } else if (name == "chain" || name == "poll" || name == "pair" || name == "provider") {
+                s.add("ccc", {"bbb"});
+            }
+
+            if (name == "targets") {
+                auto other = s.target;
+                other["id"] = "other";
+                CHECK_EQ(s.apply([&](Changes& tx) {
+                              return s.scheduler.declarations(
+                                  tx, {Text(40, 'a'), {{"native", s.target}, {"other", other}}, s.declarations, s.tags});
+                          }).code,
+                         200);
+                s.turn();
+            } else {
+                s.load();
+            }
+
+            auto& series = cases[name];
+            if (name == "mutual" || name == "apk" || name == "ipk") {
+                series.push_back(snapshot(s));
+            } else {
+                s.drain();
+                if (!s.state.open.empty()) {
+                    s.drain();
+                }
+                CHECK(s.state.open.empty());
+                if (name == "pair") {
+                    commandFixture(s, "automatic-rebuild", {{"repo", "example/bbb"}, {"provider", "example/aaa"}, {"enabled", false}});
+                } else if (name == "provider") {
+                    commandFixture(s, "downstream-rebuilds", {{"provider", "example/aaa"}, {"enabled", false}});
+                } else if (name == "older") {
+                    admitFixture(s, "bbb", "v2.0.0", 'e');
+                    s.drain();
+                } else if (name == "checks") {
+                    legacy(s, "bbb", "2.0.0", false);
+                    admitFixture(s, "bbb", "check/v3.0.0", 'f');
+                    s.drain();
+                }
+
+                if (name == "version") {
+                    admitFixture(s, "aaa", "v2.0.0", 'c');
+                } else {
+                    commandFixture(s, "rebuild", {{"item", "aaa/1.0.0/native"}});
+                }
+                if (name == "shared") {
+                    commandFixture(s, "rebuild", {{"item", "xxx/1.0.0/native"}});
+                }
+                if (name == "poll") {
+                    const Id aid = *s.state.open.begin();
+                    s.claim(aid);
+                    const auto observe = [&] {
+                        s.now += 15;
+                        CHECK_EQ(s.apply([&](Changes& tx) {
+                                      return s.scheduler.observed(tx, aid, {{"id", aid + 100}, {"status", "in_progress"}}, s.now);
+                                  }).code,
+                                 200);
+                    };
+                    observe();
+                    cases["polling"] = snapshot(s);
+                    Json changes = Json::object();
+                    s.changedRows = &changes;
+                    observe();
+                    s.changedRows = nullptr;
+                    cases["observation"] = changes;
+                    s.report(aid, {{"outcome", "failed"}, {"reason", "compile"}});
+                    commandFixture(s, "retry", {{"item", "aaa/1.0.0/native"}});
+                }
+                series.push_back(snapshot(s));
+                for (unsigned pass = 0; pass < 40 && !s.state.open.empty(); ++pass) {
+                    const Id id = *s.state.open.begin();
+                    const auto& doc = *s.state.rows<Attempt>().at(id).document;
+                    if (doc.request) {
+                        if (name == "failed" && doc.request->item_id == 2) {
+                            s.claim(id);
+                            s.report(id, {{"outcome", "failed"}, {"reason", "compile"}});
+                        } else {
+                            s.build(id);
+                        }
+                    } else {
+                        s.publish(id);
+                    }
+                    series.push_back(snapshot(s));
+                }
+                CHECK(s.state.open.empty());
+            }
+        }
+        std::cout << cases.dump() << std::endl;
+    }
 } // namespace
 
-int main() {
+int schedulerTests() {
     restoreExpiry();
     unsettledLegacyWriter();
     for (bool earlier : {false, true}) {
@@ -3144,4 +3291,16 @@ int main() {
     artifactFailures();
     changedTargetDuringBuild();
     return checkResult();
+}
+
+int main(int argc, char** argv) {
+    int result = 0;
+    if (argc == 2 && std::string_view(argv[1]) == "--forecast") {
+        forecastCases();
+        result = checkResult();
+    } else {
+        result = schedulerTests();
+    }
+
+    return result;
 }

@@ -366,21 +366,24 @@ try {
         await check("matrix keyboard order "+width,"document.activeElement.matches('a,button,[tabindex]')");
         await evaluate(cell(3)+".focus()");
         await wait("!$('#tip').hidden&&$('#tip').textContent.includes('via Bravo')");
+        await evaluate("window.pollIndex=dependencies()");
+        await update(2,{attempts:[[[5],{poll_at:123817}]]});
+        await check("installed poll reuses graph and open description "+width,"H('attempts',5).poll_at===123817&&dependencies()===pollIndex&&$('#tip').textContent.includes('via Bravo')");
         const boxes=await position();
         await check("deduplicated forecast count "+width,"$('.releaseGrid .published').ariaLabel.includes('Potential rebuilds 2')");
         await check("actual green and conditional "+width,cell(2)+".matches('.green')&&"+
             cell(3)+".matches('.green')&&"+cell(3)+".ariaLabel.includes('Potential rebuild if Alpha v1.0.1')");
         await evaluate("getSelection().selectAllChildren($('h1'))");
-        await update(2,{items:[[[1],{state:"failed",reason:"failed"}]]});
+        await update(3,{items:[[[1],{state:"failed",reason:"failed"}]],attempts:[[[5],{poll_at:123818,outcome:"failed"}]]});
         await check("held commit clears both forecasts "+width,"pendingView&&getSelection().toString().length>0&&!"+
             overlay(2)+"&&!"+overlay(3)+"&&"+cell(2)+".matches('.green')&&"+cell(3)+".matches('.green')&&"+cell(1)+".matches('.red')");
         await check("focus and visible hint updated "+width,"document.activeElement==="+cell(3)+
             "&&!$('#tip').hidden&&!$('#tip').textContent.includes('Potential')&&!document.querySelector('main [aria-label*=\"Potential rebuild\"]')");
         assert.deepEqual(await position(),boxes);
-        await update(3,{items:[[[1],{state:"processing",attempt_id:9}]],attempts:[[[9],{run_state:"claimed",document_id:5,claimed_at:15}]]},
+        await update(4,{items:[[[1],{state:"processing",attempt_id:9}]],attempts:[[[9],{run_state:"claimed",document_id:5,claimed_at:15}]]},
             {tries:[{...example.tries[0],id:9,number:2,document_id:5,waves:[1]}]});
         await check("retry observed during hold "+width,"pendingView&&"+overlay(2)+"&&"+overlay(3)+"&&$('#tip').textContent.includes('via Bravo')");
-        await update(4,{disabled_rebuilds:[[[3,2],{}]]});
+        await update(5,{disabled_rebuilds:[[[3,2],{}]]});
         await check("direct pair disabled "+width,"!!"+overlay(2)+"&&!"+overlay(3)+"&&!$('#tip').textContent.includes('Potential')");
         await evaluate("getSelection().removeAllRanges();document.activeElement.blur();render(false,true)");
         await check("no graph overflow "+width,"document.documentElement.scrollWidth<=innerWidth");
@@ -393,6 +396,17 @@ try {
         await check("surviving independent route "+width,"!"+overlay(2)+"&&!!"+overlay(3)+"&&!"+cell(3)+".ariaLabel.includes('Alpha')&&"+cell(3)+".ariaLabel.includes('Extra')");
         await update(3,{items:[[[4],{state:"failed"}]]});
         await check("last cause removed "+width,"!"+overlay(3));
+        projection([[1,2],[2,1]],[]);
+        await wait("M.version===1&&D.edges.size===2&&!requestedFrame");
+        await check("bounded reciprocal directions "+width,`(()=>{
+            const scoped=document.createElement("section");
+            scoped.innerHTML=neighborhood(H("items",1));
+            $("main").append(scoped);
+            const ok=scoped.innerText.includes("Input → #1")&&scoped.innerText.includes("#1 → Consumer")&&
+                scoped.querySelectorAll('a[href="#build/2"]').length===1&&scoped.scrollWidth<=scoped.clientWidth;
+            scoped.remove();
+            return ok
+        })()`);
         projection();
         await wait("M.version===1&&!!"+overlay(3));
         await check("build context and inspector "+width,`(()=>{
