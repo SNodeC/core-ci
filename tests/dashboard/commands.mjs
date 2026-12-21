@@ -4,8 +4,9 @@ import {setTimeout as delay} from "node:timers/promises";
 
 export async function verify(tab,matrix,{command,evaluate,waitFor}) {
     const send=(method,params={})=>command(method,params,tab.sid);
-    const ready='typeof events!=="undefined" && events?.readyState===1 && snapshot?.discovery_ready && staleAt===null && !loading';
-    const wave=await evaluate(tab,"pageHistory.waves.find(w=>!w.running).id");
+    const ready='document.readyState==="complete"&&typeof M!=="undefined"&&M?.discovery_ready&&transport==="live"&&M===client.m&&!pendingCommand';
+    await waitFor(tab,ready);
+    const wave=await evaluate(tab,"Ws.find(w=>!w.running).id");
     const path="/api/waves/"+wave, current=path+"?representation=2";
     const sizes=[];
     for (const url of [path,path,current,current]) {
@@ -21,14 +22,25 @@ export async function verify(tab,matrix,{command,evaluate,waitFor}) {
 
     for (const [key,body] of matrix) {
         if (key==="wave-dispatch") {
-            body.wave=await evaluate(tab,'pageHistory.waves.find(w=>w.requested_action==="retry" && w.running).id');
+            body.wave=await evaluate(tab,'Ws.find(w=>w.requested_action==="retry" && w.running).id');
         }
         const path="/api/"+key, action=JSON.stringify({key,body,scopes:[key],text:key});
         for (const failure of ["timeout","conflict","redirect","authentication","loss"]) {
+            console.log("submitting",key,failure);
             const start=tab.posts.length;
             tab.paused=null; tab.postStatus=null;
             await send("Fetch.enable",{patterns:[{urlPattern:"*"+path,requestStage:failure==="loss"?"Response":"Request"}]});
-            const submission=evaluate(tab,"submit("+action+")",true);
+            const submission=evaluate(tab,`(()=>{
+                const {key,body}=${action};
+                if(key==='admit-tag'){
+                    admit();
+                    $('#repository').value=body.repo;
+                    $('#tag').value=body.tag;
+                }else{
+                    confirmAction(key,key,body,'test');
+                }
+                return send();
+            })()`,true);
             const end=Date.now()+12000;
             while (!tab.paused && Date.now()<end) { await delay(15); }
             assert(tab.paused,key+" "+failure);
@@ -55,14 +67,16 @@ export async function verify(tab,matrix,{command,evaluate,waitFor}) {
             if (failure==="authentication") {
                 assert.equal(tab.postStatus,401);
             } else {
-                assert(await evaluate(tab,'$("toast").innerText.includes("Outcome unknown")'));
+                assert(await evaluate(tab,'$("#toast").innerText.includes("Outcome unknown")'));
+                await waitFor(tab,ready+"&&!requestedFrame");
             }
             // Reload after reauthentication or a changed commit, then repeat a real snapshot.
             const time=await evaluate(tab,"performance.timeOrigin");
             await send("Page.reload");
-            await delay(75);
             await waitFor(tab,'performance.timeOrigin!=='+time+' && '+ready);
-            await evaluate(tab,'receive({type:"snapshot",data:'+JSON.stringify(tab.snapshotJSON)+'}); connect(snapshot.run+":"+snapshot.version)');
+            await evaluate(tab,"window.prior=client.generation;connect(true);void 0");
+            await waitFor(tab,"client.generation>prior&&"+ready);
+            await evaluate(tab,"connect();void 0");
             await waitFor(tab,ready);
             assert.deepEqual(tab.posts.slice(start),[path],failure+" "+key);
             console.log("browser",key,failure,tab.posts.length-start,"automatic=0");

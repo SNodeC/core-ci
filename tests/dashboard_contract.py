@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent / 'dashboard'))
 from database import database, eventually
 from fixture import fixture
-from scheduler_http import finish_build, publication_fields
+from scheduler_http import finish_build, publication_fields, sse_clock
 from waves_history import snapshot
 
 
@@ -438,7 +438,8 @@ def upgrade(build):
     # The released review fixture differs from the 29 DDL by wave_changes and the canceled restore enum.
     # Only use a disposable private fixture. Capture real old bytes before reconstructing 29.
     previous = Path(os.environ["CORECI_TEST_PREVIOUS_BUILD"])
-    with local(previous) as fx:
+    # Migration uses real time. Never preload the previous build's clock into the new daemon.
+    with local(previous, clock=False) as fx:
         assert fx.webhook("owner/a") == 200
         run, task = fx.dispatches.get(timeout=12)
         who = dict(attempt=1,run_id=run,run_attempt=1)
@@ -526,7 +527,7 @@ def precision(build):
         assert ids==[high,high+1] and data['waves'][str(high+1)]['id']==high+1
         rows=Path(__file__).parents[1]/'app/dashboard/rows.js'
         def post(verb,wire):
-            script=rows.read_text()+"\nprocess.stdout.write(commandBody(parseWire(process.argv[1])));"
+            script=rows.read_text()+"\nprocess.stdout.write(json(parseWire(process.argv[1])));"
             body=subprocess.check_output(['node','-e',script,json.dumps(wire)])
             assert json.loads(body)==wire
             response=fx.request('/api/'+verb,body,{'Content-Type':'application/json','Origin':fx.app})
@@ -899,13 +900,15 @@ def loss(build):
 
 
 def mixed(build):
-    with local(build, names='ab', clock=True, **{'batch-delay':'30'}) as fx:
+    with local(build, names='ab', clock=True, **{'batch-delay':'30'}) as fx, sse_clock(fx) as (freeze, wall):
+        freeze()
         for name in ('a', 'b'):
             assert fx.webhook('owner/' + name) == 200
             finish_build(fx, *fx.dispatches.get(timeout=12))
-        fx.advance(29)
+        assert fx.sql("SELECT COUNT(DISTINCT completed_at) FROM attempts") == '1'
+        freeze(wall + 29_000_000_000)
         assert not fx.status()['publications']
-        fx.advance(1)
+        freeze(wall + 30_000_000_000)
         run, pub = fx.dispatches.get(timeout=12)
         report = publication_fields(fx, pub, run)
         result = json.loads(report['result'])

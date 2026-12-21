@@ -87,10 +87,9 @@ Owner amendment: the dashboard offers Retry and Acknowledge beside a failed buil
 Acknowledging the current problem state follows the state-record rule below. Retry and dependency blocking retain their meanings. A
 newer published version of the same package on the same target automatically
 clears the older failure from attention. The server projects attention once for failed,
-blocked and publication-failed items. The Failed links and Needs attention
-use that field. A newer built version alone leaves attention open. History retains the failure, its
-acknowledgement and its frozen inputs under Built with. Link each open failure directly to its build page. Show the stream connection
-status and last update time in the header.
+blocked and publication-failed items. Attention uses that field. A newer built
+version alone leaves attention open. History retains the failure, acknowledgement
+and frozen inputs. Link open failures to builds. Show stream status and update time.
 Known routes reject unsupported methods with 405. Unknown identified resources return 404. Repository lookup is a collection search and returns 200 with an empty items array when no repository matches. Match each public or authenticated item key as one path segment, decode percent escapes exactly once across the entire request path and compare decoded identity bytes exactly. Hexadecimal digits are case-insensitive. A literal plus remains a plus. A malformed escape in the matched segment returns 400. Never decode a second time. Preserve no-store for dynamic responses, except the specified immutable settled pieces, and return 503 while authoritative state is unavailable.
 Retain the optional HTTP 308 redirect to the configured HTTPS origin.
 
@@ -129,71 +128,48 @@ Project passes, per-repository queues, waiting items, reservations, the writer,
 restore status, reasons, versions, revisions, bindings, run links and measured
 timings. Public status and badges use the same committed facts.
 
-Owner amendment (8 December 2026): The dashboard uses one visual language around
-a Timeline. Where earlier dashboard text in this SPEC prescribes presentation,
-this amendment takes precedence; the state names and state colors stay. It
-supersedes the earlier owner requirement that the dashboard stay pixel-identical
-to the previous core-ci dashboard. Every page keeps all of its information; the
-layout amendment below decides its order. The overview, repository, release and build pages show a Timeline
-below at full width: the scope's entity as root (the overview: every release in
-its window) and the builds it triggered downstream, consumers whose requests
-bound its outputs, transitively, plus unpicked consumers the scheduler would bind
-to it. Views: an interactive release dependency graph (zoom, move, fit,
-collapsible repositories) with readiness per target, runner lanes with the
-writer, and a release x target matrix. Finished scopes play back from committed
-facts with step forward/back, run mode, speed and time-axis zoom; active scopes
-open live and follow the existing patches. Every attempt, including failed ones
-and retries, stays visible. The overview and repository pages select their
-window: active and last 7 days (default), all, or since a point in time to the
-second. Window, visible range, cursor and view state are part of the URL.
-GET /api/dashboard/timeline/{scope} serves the history from the committed
-in-memory state. Record every fact: releases.admitted_at and admitted_by,
+Owner amendment (approved dashboard handoff, revision 15)
+The handoff dashboard/index.html with SHA-256
+680cd7aaf4bb442377d6ab0b5da36dc7269d0368cc8cd0ef06b6f6c13989e245
+governs presentation and interaction, including the bundled visual assets and
+the handoff card inventory where consistent with that HTML. Use only its pages
+and controls. Keep the emulator separate. Production consumes the existing
+committed REST and SSE contract. The backend alone owns decisions and mutations.
+
+Use one navigation with Overview, Repositories, Distributions, Waves, Executions,
+Publications, Attention and Controls, the live badges and the seven-color key.
+Preserve the sidebar preference, transient menu below 1280 px, keyboard and
+pointer interaction, Escape dismissal and focus restoration. Preserve browser
+Back and Forward, visit-specific scroll, filters, disclosures, matrices, inspector,
+paused playback cursor and still-valid selections. Anchor live updates to the
+viewport, pointer and focus. Maintain the handoff layout at desktop and 390 px.
+
+Pair Repositories and Distributions on Overview with aligned progress tracks.
+Link the six summary headings. Keep Stable and Checks distinct. Show versions on
+the repository page and link exact targets to builds from the release and
+distribution matrices. Use the handoff build inspector and detail cards.
+Keep execution slots fixed in size and wrap them. On Executions and Waves place
+the full-width summary above paired lists that stack on narrow screens. Count
+shared items once. Use current states for live progress and immutable causal
+evidence for settled progress. Label legacy last-recorded states and preserve
+unknowns. Playback is read-only. Keep operational history and details accessible.
+
+Record releases.admitted_at and admitted_by,
 items.enrolled_at, and attempt_actions (retry, acknowledge) with time and
 operator. Acknowledgements that existed before attempt_actions keep an unknown
 time and operator, displayed as "unavailable".
-Use the committed stream, immutable wave pieces and the existing scoped build, try, publication and dispatch-history reads for playback. This supersedes the earlier timeline-route requirement. Playback uses UTC epoch seconds. Preserve unknown baselines and unresolved ties. Use recorded causal order when available. Keep a fixed historical cursor independent of later live ingestion. Never infer a cross-table order or a send time from unrelated identities or equal timestamps.
+Use the committed stream, immutable wave pieces and the existing scoped build, try, publication and dispatch-history reads for playback. Playback uses UTC epoch seconds. Preserve unknown baselines and unresolved ties. Use recorded causal order when available. Keep a fixed historical cursor independent of later live ingestion. Never infer a cross-table order or a send time from unrelated identities or equal timestamps.
 
-Owner amendment (8 December 2026, layout): The page must not jump. Live updates
-change the affected rows and cells in place and keep scroll positions, the row under
-the pointer and keyboard focus. Every section has a reserved height and scrolls
-inside itself; no section is shown or hidden depending on its content, and empty
-states keep their space. A section grows only when configuration changes (a
-repository added, slots changed) and only up to its maximum height; live state never
-changes a size. Elements of stable height precede elements whose height changes,
-and counts use fixed-width columns.
-Owner amendment (10 December 2026, full lists): The release grid, Needs attention and
-What holds the wave up show all their rows when the page loads or is navigated to.
-After that, live updates may shrink these sections when rows leave, but never expand
-them: rows added beyond the current height scroll inside the section until the next
-load or navigation.
-Owner amendment (8 December 2026, page template): Every page uses one template whose
-positions answer the same question for the page's entity: (1) headline: entity,
-state and the actions on that entity; (2) measures: counts per state, on a build page
-its timings; clicking a state filters the grid; (3) what is wrong; (4) relations:
-what it depends on and what depends on it, with the dependency graph; (5) time
-control and grid; (6) the entity's own recorded facts; (7) runner lanes. A position
-appears only on pages where it has content of its own. Every fact has one home page;
-elsewhere it appears at most as a short reference with a link. Actions sit next to
-the headline of the entity they act on: Pause and Reconcile on the overview, Admit
-tag on the repository page, Retry and Acknowledge on the build page and in the
-overview's attention list, Restore on the publication page. The state filter
-replaces the lists filtered by state. Repository rows summarise all their versions
-in the window as one bar in pipeline order (published, to publish, building,
-queued, waiting, blocked, failed) and expand to release rows with one cell per
-target; progress is shown as counts, the breakdown on hover. The time control shows
-Live while following the current state and the playback factor (x1 to x10000,
-remembered per page for the browser session) during playback; playback that
-reaches the present returns to Live. Every change of an item's state or
-disposition is recorded in item_state_changes in the commit that makes it; the
-Timeline reads the state at any time from these records.
+Every change of an item's state or disposition is recorded in item_state_changes
+in the commit that makes it. Playback reads the state from these records.
 Owner amendment (9 December 2026, complete event stream): Every committed fact
 reaches every dashboard subscriber. Each patch carries the committed row changes of
 every table in commit order, projected generically from the generated row bindings,
 so new tables and columns are included without further code; a patch never resends
 unchanged rows. Only an explicit deny list stays out of the stream: the signed
 execution document and other secrets stay on the workflow claim path. The browser
-builds its views from the rows. The snapshot carries the current state and the
-selected window; older history comes from the scoped endpoint.
+builds its views from the rows. The snapshot carries current state. Earlier
+history comes from the existing scoped reads and immutable wave pieces.
 Preserve primary-key order and sparse column semantics. Merge supplied columns, clear explicit nullable values, insert a key-only relation with an empty column object and delete a row on a null row payload. Replace a changed wave summary as a whole. Append each try identity only once. The try directory carries stable identity and linkage. Omit outcome and publication_status from it only after cold and warm histories have demonstrated correct failure counts and publication statuses without fetching every historical try or wave. Unknown evidence cannot establish a zero count. Read mutable results from attempts.outcome and publications.status by identity, loading scoped evidence on demand. A late historical read cannot reverse a current value, clear or deletion. Preserve numeric identity precision through emitted commands. Expose runtime timing_seconds with batch, unclaimed, execution, writer_grace, poll and retention in seconds. Replace the object on an effective change.
 Owner amendment (9 December 2026, selections, resume and acknowledgement): Before
 take-on the scheduler records each prerequisite's selected producer and output in
@@ -206,27 +182,18 @@ Acknowledgment is bound to the exact current item_state_changes record. A new ac
 is a failed or cancelled producer, or the recorded blocking reason with its subject:
 no producer in range for a prerequisite, target missing, the members of a cycle, a
 closure conflict, or a dependency lacking openwrt_register. Items blocked through a
-blocked prerequisite join that prerequisite's root. Acknowledged items leave What is
-wrong and keep their state and count, marked as acknowledged. Existing attempt
+blocked prerequisite join that prerequisite's root. Acknowledged items leave open
+attention and keep their state and count, marked as acknowledged. Existing attempt
 acknowledgements remain recorded and visible in history; an upgrade turns an
 acknowledgement of an item's current failed attempt into an acknowledgement of its
 current state record with the same time and operator.
 Retain the latest state record and applicable acknowledgment evidence for each failure. Preserve actual failures caused only by canceled waves with attention false, and account for independent active causes. Keep nonproblem paused and canceled stage markers distinct. A null failure entry removes the issue. Record a nullable reason_code at an authoritative classified transition. Preserve the original diagnostic, typed blocking subject and unknown older evidence.
-Owner amendment (10 December 2026, local time and Timeline track): The dashboard
-shows every time in the browser's local time zone and names that zone; the time control
-and its inputs use it too. MariaDB, the stream, the REST endpoints and shared URLs keep
-UTC epoch seconds. The Timeline track spans from the start of the recorded history to
-the end of the shown history and stretches and shrinks with a scroll-zoom bar: dragging
-its thumb scrolls, dragging its ends zooms. The plain vertical wheel scrolls the page;
-horizontal swipes and Shift+wheel scroll the track; pinch and Ctrl or Cmd+wheel zoom
-around the pointer; click-drag pans; a click sets the cursor; double-click or Shift+Z
-fits the whole history; End returns to Live. The track marks where recorded build-state
-history starts; before it, counts read unknown and never count as failed or waiting.
-Owner amendment (10 December 2026, acknowledging several builds): What is wrong
-supports selecting items like a file browser: a checkbox per item and per root group,
-click to select one, Ctrl or Cmd+click to toggle, Shift+click for a range, select all and
-none. Acknowledge selected applies eligible exact selections in one commit, counts exact current duplicates as satisfied without rewriting them, and reports changed or newly unavailable selections in skipped. Live updates keep
-the selection; items that leave the list leave the selection.
+Show times in the browser's local time zone and name the zone. MariaDB, the
+stream, REST endpoints and shared URLs keep UTC epoch seconds. Before recorded
+build-state history starts, counts remain unknown.
+Show the exact selection before bulk acknowledgement.
+Acknowledge selected applies eligible exact selections in one commit, counts exact current duplicates as satisfied without rewriting them, and reports changed or newly unavailable selections in skipped. Live updates keep
+the selection only while the same state records remain eligible.
 Owner amendment (10 December 2026, waves): Take-on records each request's cause:
 the event that started it (a release admission, a catalog or target change, or a
 publication that rejected a served artifact or found an ever-published artifact
@@ -234,8 +201,7 @@ expired, forcing a new revision), or a refresh, for which frozen_bindings marks 
 it. A wave is one starting event plus every request caused by it transitively through
 triggering outputs. Waves may overlap; a build shared by several waves belongs to each
 and counts once in combined totals. Requests recorded before this amendment have an
-unknown cause. The Timeline track opens on the current wave, or on the most recent
-wave when the runners are idle.
+unknown cause.
 Each starting event records its kind explicitly. A catalog or registration change
 records the catalog revision it was read from (the Packages commit) and which
 targets or repository registrations changed, so every wave names its exact cause.
@@ -275,33 +241,6 @@ later work cannot reactivate it. Cover shared causes, handoff races, publication
 restore, restart, attention, history and live browser controls in focused tests.
 Use POST /api/wave-dispatch with wave and dispatch. The values are active, paused and canceled. Key wave_changes by event_id and per-wave sequence. Use dispatch, changed_by and changed_at on that relation. The changed summary includes those fields, sequence and held alongside running. Before the first change omit that group and interpret current policy as active at sequence zero. Preserve next_attempt as the allocation boundary.
 Accept optional expected_sequence as a nonnegative integer. Authenticate, authorize and validate input and wave identity first. For this command, a canceled or settled wave is closed even when a canceled wave is still draining and running is true. A matching desired value succeeds with 200 and no transition, including a stale same-value request, initial active and a repeat on a closed wave. A different value on a closed wave returns 409 wave_closed. A different value with a stale supplied sequence returns 409 stale_sequence. Otherwise commit one change and increment sequence once. Both 200 and these 409 results include error, useful message, committed dispatch and sequence. A state conflict also includes code.
-Every page shows one entity in the same positions, ordered by what the operator needs
-first: headline and actions; measures; content, the entity's children live at their
-latest wave and try; what is wrong; history, a list of identities; relations, where
-dependencies and dependents appear as links with their state, never as their
-matrices; runner lanes; details, collapsed. A position without content of its own
-does not appear. The owner's mockup is the visual specification of every page. Overview: repositories,
-expandable to one summary row per version; history lists running waves first, then
-settled ones. Repository: the versions by targets matrix; history lists the waves
-that touched it. Release: its targets and its waves. Build: its tries, each with its
-wave. Wave: its cause, the tree of builds it caused across repositories, its
-subwaves and retry waves, and the only time control, playing back the wave's
-lifetime with the scroll-zoom track and its input mapping. Publication: the published
-builds, earlier publications and restores. Runner lanes appear on the overview and
-the wave page. Addresses name identities (repository, release, build and try, wave,
-publication); only a wave's playback position is a time. This replaces the window
-selection, the snapshot's selected window and the scoped history endpoint, the time
-control and grid on every page, the track spanning the whole history and opening on
-a wave span, and the release grid on the overview; the full-lists rule applies to the
-remaining lists and the repository matrix.
-Owner amendment (11 December 2026, growing sections, interim): Until the owner
-decides otherwise, grids, lists and every other section with dynamic content show all
-their rows and grow and shrink with their content, at load and during live updates; no
-section has a maximum height or scrolls inside itself. This suspends the reserved
-heights and internal scrolling of the layout amendment and the full-lists rule. Live
-updates still keep scroll position, the row under the pointer and keyboard focus, using
-scroll anchoring so content above the viewport changing height does not move what the
-operator sees.
 Owner amendment (11 December 2026, restores and publication membership): A restore is
 an operator starting event like a retry (kind restore, with operator and the
 publication it restores to); it starts its own wave, which owns the restore attempt
@@ -312,38 +251,11 @@ it publishes for the first time, or the restore that made it republish. Republis
 a build never adds rows to that build's settled wave.
 Each accepted operator build retry, rebuild or publication retry creates its own wave of kind retry with the authenticated actor, time, requested_action and repeated_attempt_id. Store the requested verb as retry or rebuild. Several events may repeat one attempt. Preserve its foreign key and the unique restore-document relationship. Keep only the original attempt_actions marker for a given attempt and action. Attribute that marker only to its original proven retry event. Retain historical attempt acknowledgments separately.
 After cancellation before take-on, permit a deliberate repeat only for the same proven eligible target with no replacement or independently pending intent. This includes the Y5 recovery rebuild as well as ordinary build retry, rebuild and publication retry. For an eligible ambiguous repeat expose the top-level positive integer expected_canceled_event_id on authenticated item and build details, applicable build retry on try detail, or publication retry on publication detail. Omit it otherwise. Require its value on the repeat and atomically compare it with the latest applicable accepted starting event. That event must still be canceled before take-on. For builds revalidate item, request operation, operation-local attempt and requested action. For publications revalidate the operation, its current writer attempt and requested action. Reject absent required, stale or inapplicable evidence with 409 canceled_intent_changed and no work. Preserve ordinary first submissions. At most one competing repeat may create an event. Never silently add fresh evidence to a replayed command. An item-only command cannot bypass the repeat check. If the applicable cancellation cannot be established, deny the repeat. The dashboard must never automatically resend a command.
-Owner amendment (13 December 2026, grouped dashboard collections): Complete access
-supersedes complete default rendering wherever earlier amendments required every row
-to be shown. At every level show the summary, operational exceptions and meaningful
-groups first. Disclose individual records on demand without limits. Use flat rows
-for independent active jobs or direct comparison only. Keep shared context only
-where it applies to the whole group. Keep comparable summary rows equally compact
-and aligned. Sections grow and shrink freely. Live changes and playback preserve
-explicit disclosure choices, viewport, pointer and focus. A new actionable problem
-remains visible and directly reachable even when its group is closed.
-Overview keeps expandable repository summaries, active waves and occupied lanes.
-Collapsed repository rows summarize the full release matrix for current work,
-including retries, or the latest attempted release when idle. Keep a failed
-latest release visible. Expanded rows summarize all versions and list each
-version. Keep earlier actionable problems reachable in the attention list.
-Repository compares versions by grouped target columns. Release leads with
-outstanding work and distribution matrices of releases by architecture. Distinguish
-absent combinations from unsupported targets. Build leads with the selected try,
-then grouped timing, frozen producers and package details. Wave retains the actual
-causal paths, shared work and publication intermediates at the selected instant,
-summarizing completed branches and target groups. Publication groups its own plans,
-results and retirements separately from feed availability. Group relations by
-identity and blocked consequences under their causes. Show the exact selection
-before bulk acknowledgement. Keep settled history closed initially at every width.
-All target, try, wave, publication and recorded detail identities remain accessible.
-Owner amendment (13 December 2026, integrated guide): One discreet Help control
-in the shared header opens one modeless, locally bundled guide at the current
-page's chapter. The complete guide is internally hyperlinked and includes
-interactive explanations of core-ci concepts and operations. Keep teaching
-material inside the guide. Its navigation and scroll are independent of the
-dashboard. It never blocks dashboard interaction, live updates or playback.
-A change of dashboard page, entity or Try closes it. Moving within the same
-Wave's timeline does not. Illustrations never act on or change real data.
+Group blocked consequences under their causes. Keep all target, try, wave,
+publication and recorded detail identities accessible. Distinguish absent
+combinations from unsupported targets. Preserve causal paths, shared work and
+publication intermediates at the selected instant. Keep publication plans,
+results and retirements distinct from feed availability.
 Owner amendment (dashboard-wide, operator perspective first)
 Start with the user's purpose, questions and next decision. Show the facts needed
 to act or investigate first, at the level of detail the user expects. Group by
@@ -352,41 +264,13 @@ and interaction by how well they help new and experienced operators monitor,
 learn, troubleshoot and reconstruct events. Measurements support that judgement.
 Preserve correctness, security, architecture and the approved source ceiling.
 
-This replaces the rule that dashboard navigation closes Help.
-One discreet application-wide Help control in the shared header opens the integrated
-modeless User Guide at the chapter corresponding to the current dashboard page.
-Once opened, the guide remains open and retains its content, reading position,
-internal history and window geometry independently of dashboard navigation.
-Activating Help again explicitly navigates the guide to the chapter corresponding
-to the current dashboard page. Guide navigation never changes dashboard navigation.
-The guide does not obstruct operational interaction, interrupt live updates or
-interrupt playback. All teaching material remains inside the guide, and all
-illustrative interactions remain isolated from production state.
-Only explicit Close dismisses the reader. A contextual jump keeps the prior
-reading position reachable through guide Back. Avoid duplicate destinations.
-
-Across the dashboard and guide, comparable rows share columns. Progress tracks
+Across the dashboard, comparable rows share columns. Progress tracks
 start and end at the same positions and have equal widths. Only the fill varies.
 Right-align tabular numbers in dedicated columns. Vertically centre labels,
 values, indicators, tracks and controls. Keep disclosure positions and compact
 default row heights consistent. Live changes in digit counts never shift tracks
 or neighbouring columns. Adapt the collection as a whole on small screens.
 Expanded details grow freely. Preserve all other accepted invariants.
-
-Owner amendment (independent User Guide and target matrices)
-This supersedes any earlier requirement to embed Help in the dashboard.
-The single Help control requests a separate top-level browser window for
-the User Guide. The browser may open a tab instead. Reuse that same window
-or tab on subsequent activations. Only explicit Help activation takes the
-reader to the current dashboard chapter. Preserve the independent reading
-history, position, examples and window geometry across dashboard navigation,
-live updates and playback. The reader remains usable if the dashboard closes.
-
-Show navigation and reading side by side where space permits. On narrow
-screens let the reader switch between them without losing their place.
-Explain relationships and consequences with graphics and interactive
-educational simulations. Keep examples local and isolated from real state.
-The guide makes no scheduler API requests and opens no event stream.
 
 Across comparable target matrices, align corresponding columns and centre
 each heading over its status squares. Use consistent square dimensions,
@@ -543,12 +427,11 @@ Y5 Identity, revisions, retry.
    restart or restore.
  - For an explicit operator rebuild of an exactly targeted current built attempt whose accepted publication entry was terminally rejected under Y8, allocate one fresh revision and one immutable build request at first committed take-on, even if product identity is unchanged. An accepted intent alone consumes no revision. Cancellation before that take-on creates no replacement request. Preserve the original built attempt, request, rejection, ancestry, prior revisions and successful siblings. Recheck the retained evidence and current eligibility for a guarded repeat even when the item is now enrolled. Only eventual take-on advances the shared high-water mark once. Ordinary retries of the replacement follow the existing identity rule.
  - Owner amendment (Y5, automatic rebuilds per direct dependency).
-   On the consumer's Depends on list show one Automatic rebuild checkbox per
-   direct provider, including direct requirements pinned by admitted releases.
-   Keep Used by read-only. On each provider repository page show one
-   Trigger downstream rebuilds checkbox, enabled by default. Persist its
-   setting across discovery and restarts. A provider pause preserves each
-   consumer choice and shows Paused by provider beside that choice.
+   In Automatic rebuilds show one setting per direct consumer-provider pair,
+   including direct requirements pinned by admitted releases. Keep Used by
+   read-only. Show one downstream trigger setting per provider, enabled by
+   default. Persist it across discovery and restarts. A provider pause preserves
+   each consumer choice and shows the provider inhibition beside that choice.
    The authenticated owner sets the desired value
    idempotently. Persist one disabled consumer-provider pair in MariaDB across
    versions and targets. Absence means enabled. Show committed state through
@@ -716,9 +599,6 @@ Apply patches locally and render the affected parts. Group builds by catalog
 distribution, release and architecture. Use distribution_labels for display,
 falling back to the catalog ID. Show producer impact on the build page. Keep historical detail scoped and on demand.
 Send daemon release and start time in the snapshot; elapsed time advances locally.
-Overview, filtered views and repository pages scroll their activity inside the
-viewport, keeping the header and service footer visible. Reserve the scrollbar
-gutter so switching between long and short lists does not shift the layout.
 Use Waiting → Queued → Building → To publish → Published, followed by Failed. Waiting
 means a dependency is unpublished. Queued builds can start when a slot is free.
 Building covers a reserved build until its accepted final report. In the same
@@ -732,37 +612,17 @@ Publication and restore release execution reservations with their accepted final
 reports; successful reports settle their writer fences in that commit.
 Without a report, writer recovery follows Y11. To publish means the checked
 build awaits publication. Published means available in the feed.
-The desktop-first dashboard uses compact tables, 13px text, tabular numbers and thin rules.
-Every page has its own URL. The core-ci logo links home. The overview status line links
-to the lifecycle lists and dispatch history. Show Needs attention only for open failures,
-with direct build links. List every repository alphabetically, one row per latest release,
-with linked repository and release, published/total progress and linked counts by state.
-Alongside it show occupied/total slots, running builds, current and next publication.
-The repository page links its releases. The release page groups targets by distribution
-with a build link for each architecture. Filtered lists support state and release.
-The Publication page shows the current frozen plan and the next eligible builds.
-The overview and lists use short labels and counts. Keep narrow windows usable.
-Use Building #257de0, To publish #e89a00, Failed #d9363e with text, Published
-#2f8f5b, Queued #8996a0 and a hollow Waiting ring #b3bec4.
-
-The build page explains the current state, next event and known timing. Waiting
-identifies the first unpublished dependency selected by the scheduler. Queued shows
-scheduler position and the earliest future slot estimated from elapsed time and
-last successful durations. Show “next slot any moment” if every known finish is
-overdue and all running builds have history. Building shows runner wait before claim,
-then elapsed time and the last successful duration when known. Distinguish the
-running publication's plan from the next publication. Include failure or blocking
-reason, dependencies, build record and server-declared Retry and Acknowledge actions.
-The attempt table shows number, dispatch, claim and finish times, outcome and GitHub run.
-The GitHub run supplies runner details.
+Use the presentation in §6. Link identities and distinguish the running
+publication from the next publication. Expose measured timing, failure or
+blocking reason, dependencies, build and attempt history, run identity and
+server-declared actions. The GitHub run supplies runner details.
 
 Record each actual global pause or resume once in append-only dispatch_changes with id, changed_at, changed_by, paused and nullable restore_id referencing restores.id. The newest row determines dispatch state. A restore-triggered pause records “restore” in changed_by and links the initiating restore in the same commit. A direct operator change records the operator and no restore link. Admission during an existing pause makes no new transition and preserves the earlier provenance. Preserve all historical values and unknown links. For a known restore expose its restore_id on the corresponding wave directory entry using the existing document relationship. Resolve the linked initiating operator by matching restore_id to that entry and reading started_by. A missing or ambiguous match or missing actor stays unknown. Never infer a historical link from time, point or marker alone. Seed one row only when schema 18 control is paused, preserving available
 provenance and displaying “unavailable” for missing values. An enabled system starts with
 empty history. Remove the old pause fields in both cases. Reject
 schemas 13–17 before any write with “upgrade through core-ci v2.0.6 first”.
-While paused, show “Dispatch paused since <time> by <operator>”. Link the full history
-from the status line. Mark disconnected data stale and show “Reconnecting…” until a
-fresh event. Serve the styles from the dashboard CSS file. Preserve session
+Show dispatch pause time, operator and history. Mark disconnected data stale
+until synchronized again. Serve the styles from the dashboard CSS file. Preserve session
 revalidation, expiry and idle keep-alives. At Gate 1 compare one-tab CPU under
 load, SSE bytes per minute and the ten hottest functions in GitHubSim.
 

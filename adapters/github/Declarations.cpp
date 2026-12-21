@@ -89,6 +89,7 @@ namespace coreci::github {
         }
 
         struct Load : std::enable_shared_from_this<Load> {
+            std::shared_ptr<Observation> reads;
             DeclarationFile file;
             Text catalogPath, selected;
             Url base;
@@ -125,6 +126,10 @@ namespace coreci::github {
                     require(repository(canonical) && folded(canonical) == folded(name) && !branch.empty() && branch.size() <= 255 &&
                                 branch.find_first_of("\r\n\0") == Text::npos,
                             "invalid repository response");
+                    // Order the HEAD reads, not the later content and tag callbacks.
+                    auto& observation = *self->reads;
+                    auto& order = self->loaded.catalogCommit.empty() ? observation.registry : observation.sources[canonical];
+                    order = ++observation.sequence;
                     self->get(canonical,
                               "/repos/" + canonical + "/commits/" + escape(branch),
                               false,
@@ -261,9 +266,11 @@ namespace coreci::github {
                           const std::string& catalogPath,
                           const Url& base,
                           Fetch fetch,
+                          std::shared_ptr<Observation> reads,
                           std::function<void(std::variant<LoadedDeclarations, Error>)> done,
                           std::string selected) {
         auto load = std::make_shared<Load>();
+        load->reads = std::move(reads);
         load->selected = std::move(selected);
         load->file = registry;
         load->catalogPath = catalogPath;
