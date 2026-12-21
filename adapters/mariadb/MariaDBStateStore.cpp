@@ -327,31 +327,44 @@ namespace coreci::mariadb {
     }
 
     void MariaDBStateStore::verifySchema(std::function<void()> done) {
-        const Text columns = " FROM information_schema.columns WHERE table_schema=DATABASE() "
-                             "AND NOT (table_name='releases' AND column_name='verification_only')";
-        // Earlier ADD COLUMN IF NOT EXISTS migrations could declare an identical reference twice.
-        const Text references = " FROM (SELECT DISTINCT table_name,column_name,referenced_table_schema,referenced_table_name,"
-                                "referenced_column_name FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "
-                                "AND referenced_table_name IS NOT NULL) AS bindings";
-        const Text keys = " FROM (SELECT table_name,IF(index_name='PRIMARY','PRIMARY KEY','UNIQUE') AS kind,"
-                          "GROUP_CONCAT(column_name ORDER BY seq_in_index) AS fields FROM information_schema.statistics "
-                          "WHERE table_schema=DATABASE() AND non_unique=0 GROUP BY table_name,index_name) AS declared_keys";
-        execute("IF (SELECT COUNT(*)" + columns + ")<>" + std::to_string(expectedColumns) + " OR EXISTS(SELECT 1" + columns +
-                    " AND (table_name,column_name,CASE WHEN table_name='items' AND column_name='state' THEN 'state' "
+        // A distinct set of the expected size with no foreign members is the expected set.
+        const auto differs = [](unsigned size, const Text& expected, const Text& fields, const Text& source) {
+            return "(SELECT COUNT(*)<>" + std::to_string(size) + " OR SUM(IF((" + fields + ") IN (" + expected + "),0,1))>0" + source + ")";
+        };
+        const Text columns =
+            differs(expectedColumns,
+                    schemaColumns,
+                    "table_name,column_name,CASE WHEN table_name='items' AND column_name='state' THEN 'state' "
                     "WHEN data_type IN ('int','bigint') THEN CONCAT(data_type,IF(column_type LIKE '% unsigned',' unsigned','')) "
-                    "ELSE column_type END,is_nullable,IFNULL(NULLIF(column_default,'NULL'),'-'),extra) NOT IN (" +
-                    schemaColumns +
-                    "))"
-                    " OR (SELECT COUNT(*)" +
-                    references + ")<>" + std::to_string(expectedReferences) + " OR EXISTS(SELECT 1" + references +
-                    " WHERE referenced_table_schema<>DATABASE() OR (table_name,column_name,referenced_table_name,referenced_column_name) "
-                    "NOT IN (" +
-                    schemaReferences +
-                    "))"
-                    " OR (SELECT COUNT(*)" +
-                    keys + ")<>" + std::to_string(expectedKeys) + " OR EXISTS(SELECT 1" + keys +
-                    " WHERE (table_name,kind,fields) NOT IN (" + schemaKeys +
-                    "))"
+                    "ELSE column_type END,is_nullable,IFNULL(NULLIF(column_default,'NULL'),'-'),extra",
+                    " FROM information_schema.columns WHERE table_schema=DATABASE() "
+                    "AND NOT (table_name='releases' AND column_name='verification_only')");
+        const Text references =
+            differs(expectedReferences,
+                    schemaReferences,
+                    "t,src,dst,fields,upd,del",
+                    " FROM (SELECT DISTINCT k.table_name t,"
+                    "GROUP_CONCAT(column_name ORDER BY ordinal_position) src,"
+                    "IF(referenced_table_schema=DATABASE(),k.referenced_table_name,NULL) dst,"
+                    "GROUP_CONCAT(referenced_column_name ORDER BY ordinal_position) fields,"
+                    "REPLACE(update_rule,'NO ACTION','RESTRICT') upd,REPLACE(delete_rule,'NO ACTION','RESTRICT') del "
+                    "FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r "
+                    "USING(constraint_schema,table_name,constraint_name) WHERE k.table_schema=DATABASE() "
+                    "GROUP BY k.table_name,constraint_name,referenced_table_schema,k.referenced_table_name,update_rule,delete_rule) fk");
+        const Text keys = differs(
+            expectedKeys,
+            schemaKeys,
+            "table_name,kind,fields",
+            " FROM (SELECT DISTINCT table_name,IF(index_name='PRIMARY','PRIMARY KEY','UNIQUE') kind,"
+            "GROUP_CONCAT(CONCAT(column_name,IFNULL(CONCAT('(',sub_part,')'),'')) ORDER BY seq_in_index) fields "
+            "FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0 GROUP BY table_name,index_name) idx");
+        const Text checks = differs(expectedChecks,
+                                    schemaChecks,
+                                    "table_name,clause",
+                                    " FROM (SELECT DISTINCT table_name,REPLACE(REPLACE(LOWER(check_clause),'`',''),' ','') clause "
+                                    "FROM information_schema.check_constraints WHERE constraint_schema=DATABASE()) guards");
+
+        execute("IF " + columns + " OR " + references + " OR " + keys + " OR " + checks +
                     " OR EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND engine<>'InnoDB') "
                     "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete schema 30'; END IF",
                 done);

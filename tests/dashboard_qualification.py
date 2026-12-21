@@ -993,20 +993,54 @@ def verification_retry(build):
 
 def unknown_shape(build):
     original = "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed') NOT NULL"
-    for damage in ("ALTER TABLE items MODIFY state ENUM('enrolled','failed') NOT NULL",
-                   "ALTER TABLE attempts MODIFY reason VARCHAR(99) NOT NULL",
-                   "ALTER TABLE packages DROP INDEX name",
-                   "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN DEFAULT NULL"):
+    # Equal count is insufficient when a duplicate masks another distinct key.
+    extra = "ALTER TABLE publication_items ADD CONSTRAINT historical FOREIGN KEY (attempt_id) REFERENCES attempts(id)"
+    duplicate = "ALTER TABLE packages ADD UNIQUE also_name(name)"
+    seed = "ALTER TABLE revision_seeds MODIFY next_revision BIGINT UNSIGNED NOT NULL"
+    for version, damage in (
+        (30, "ALTER TABLE items MODIFY state ENUM('enrolled','failed') NOT NULL"),
+        (30, "ALTER TABLE attempts MODIFY reason VARCHAR(99) NOT NULL"),
+        (30, "ALTER TABLE packages DROP INDEX name"),
+        (30, "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN DEFAULT NULL"),
+
+        (30, extra + " ON UPDATE CASCADE"),
+        (30, "ALTER TABLE publication_items DROP FOREIGN KEY publication_items_ibfk_2; " + extra + " ON DELETE CASCADE"),
+        (30, "ALTER TABLE documents DROP INDEX operation, ADD UNIQUE (operation(12))"),
+        (30, "ALTER TABLE documents DROP INDEX operation; " + duplicate),
+        (30, seed),
+        (30, seed + " CHECK (next_revision >= 0)"),
+        (30, "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT FALSE; " + seed),
+        (30, "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT TRUE"),
+        (29, "ALTER TABLE documents DROP INDEX operation, ADD UNIQUE (operation(7))"),
+        (31, "ALTER TABLE revision_seeds ADD CONSTRAINT extra CHECK (next_revision > 1)"),
+        (31, "ALTER TABLE publication_items ADD FOREIGN KEY (attempt_id,publication_id) REFERENCES attempts(id,document_id)"),
+    ):
         with local(build) as fx:
             fx.process.terminate()
             fx.process.wait(timeout=10)
-            fx.sql("UPDATE control SET version=30; ALTER TABLE releases DROP COLUMN verification_only; " + original + "; " + damage)
+            if version != 31:
+                fx.sql(f"UPDATE control SET version={version}; ALTER TABLE releases DROP COLUMN verification_only; " + original)
+            if "attempt_id,publication_id" in damage:
+                fx.sql("ALTER TABLE attempts ADD INDEX paired(id,document_id)")
+            fx.sql(damage)
             before = fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items")
             fx.restart()
             assert eventually(lambda: "MariaDB error 1644" in (fx.work/"daemon.log").read_text()), damage
-            assert fx.sql("SELECT version FROM control")=="30"
-            assert fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items")==before
+            assert fx.sql("SELECT version FROM control") == str(version)
+            assert fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items") == before
             assert fx.dispatches.empty()
+
+    with local(build) as fx:
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        fx.sql("UPDATE control SET version=30; ALTER TABLE releases DROP COLUMN verification_only; " + original +
+               "; " + extra + "; " + duplicate + "; ALTER TABLE revision_seeds ADD CONSTRAINT same_rule CHECK (next_revision>0)")
+        for _ in range(2):
+            restart(fx)
+            assert fx.sql("SELECT version FROM control") == "31"
+        assert fx.webhook("owner/a") == 200
+        finish_build(fx, *fx.dispatches.get(timeout=12))
+        published(fx, *fx.dispatches.get(timeout=12))
 
 
 if __name__ == '__main__':

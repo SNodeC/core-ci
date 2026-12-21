@@ -21,3 +21,8 @@ for original, change in (("ci_tree CHAR(40)", "ci_tree BINARY(20)"),
         pass
     else:
         raise AssertionError(change)
+
+without_guard = generate(sql.replace(" CHECK (next_revision > 0)", ""))
+assert without_guard != header
+assert "('revision_seeds','next_revision>0')" in header
+assert "('publication_items','attempt_id','attempts','id','RESTRICT','RESTRICT')" in header

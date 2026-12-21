@@ -36,7 +36,7 @@ def generate(sql):
     if statements.pop():
         raise ValueError("missing final semicolon")
     deferred = rf"ALTER TABLE {IDENT} ADD FOREIGN KEY IF NOT EXISTS {IDENT} \({IDENT}\) REFERENCES {IDENT}\({IDENT}\)"
-    shape, indexes = [], []
+    shape, indexes, checks = [], [], []
     references = re.findall(r"ALTER TABLE (\w+) ADD FOREIGN KEY IF NOT EXISTS \w+ \((\w+)\) REFERENCES (\w+)\((\w+)\)", sql)
     for statement in (s for s in statements if not re.fullmatch(deferred, " ".join(s.split()))):
         table = re.fullmatch(rf"CREATE TABLE IF NOT EXISTS ({IDENT}) \((.*)\) ENGINE=InnoDB", " ".join(statement.split()))
@@ -71,6 +71,11 @@ def generate(sql):
                 ref = re.search(r" REFERENCES (\w+)\((\w+)\)", attrs)
                 if ref:
                     references.append((name, field, *ref.groups()))
+
+                if kind == "JSON":
+                    checks.append((name, f"json_valid({field})"))
+                if " CHECK " in attrs:
+                    checks.append((name, attrs.split(" CHECK (")[1][:-1].replace(" ", "")))
 
                 if field != "verification_only":
                     nullable = "NO" if "NOT NULL" in attrs or field in primary else "YES"
@@ -111,7 +116,9 @@ def generate(sql):
                    f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]
 
     # Keep migration checks bound to the same parsed definitions as the reader.
-    for relation, tuples in (("Columns", shape), ("Keys", indexes), ("References", references)):
+    references = [(*fields, "RESTRICT", "RESTRICT") for fields in references]
+    for relation, tuples in (("Columns", shape), ("Keys", indexes), ("References", references), ("Checks", checks)):
+        tuples = list(dict.fromkeys(tuples))
         literals = ["(" + ",".join("'" + part.replace("'", "''") + "'" for part in row) + ")" for row in tuples]
         result += [f"inline constexpr unsigned expected{relation} = {len(tuples)};",
                    f'inline constexpr char schema{relation}[] = R"sql(' + ",\n".join(literals) + ')sql";']
