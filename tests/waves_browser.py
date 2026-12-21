@@ -22,10 +22,9 @@ from scheduler_http import finish_build, publication_fields, native_inventory
 def check(build, screenshots):
     with database() as (_, cli, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, virtual_clock="wall", coreci_options={'github_slots': '8', 'batch-delay': '0',
-                'queue-deadline': '600', 'execution-deadline': '600', 'reconcile-interval': '86400'}) as fx:
-        # Only the writer's wall deadlines need advancing. Keep the stream revalidation
-        # interval on real monotonic time across the browser minute. Keep periodic
-        # discovery and token renewal outside the interval for the live Retry click.
+                'queue-deadline': '600', 'execution-deadline': '600', 'reconcile-interval': '86400', 'run-poll': '86400'}) as fx:
+        # Advance writer deadlines only after the browser drains HTTP work. Keep
+        # periodic discovery, polling and token expiry outside the live Retry interval.
         # Reconciliation, failed discovery and expiry have independent coverage.
         fx.token_lifetime = 86_400
         targets = fx.catalog['targets']
@@ -135,6 +134,16 @@ def check(build, screenshots):
             print(line, end='', flush=True)
             if line.startswith('SIM_CHECK_TAG'):
                 assert fx.webhook('owner/a', 'check/v2.0.0') == 200
+            elif line.startswith('SIM_DISCOVERY_FAILURE'):
+                source = fx.sources['owner/a']
+                version = source['releases']
+                source['releases'] = 'BAD'
+                try:
+                    assert fx.post('/api/reconcile', {})[0] == 503
+                finally:
+                    source['releases'] = version
+            elif line.startswith('SIM_DISCOVERY_RECOVERY'):
+                assert fx.post('/api/reconcile', {})[0] == 200
             elif line.startswith('SIM_RUN_STARTED '):
                 fx.runs[int(line.split()[1])].update(status='in_progress')
             elif line.startswith('SIM_ADVANCE '):

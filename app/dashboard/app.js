@@ -1094,7 +1094,7 @@ function sync(old,src){
 
 function template(el,html){let c=el.cloneNode(false);c.innerHTML=html;return c}
 
-function stable(el,proposed){
+function stable(el,proposed,banner){
  let focus=document.activeElement,under=clickX>=0?document.elementFromPoint(clickX,clickY):null;
  if(dialog.open||window.getSelection()?.toString()){return false;}
  let scrollers=[...el.querySelectorAll('.paneScroll,.docCol,pre,.tracks,.catalogStack')].filter(s=>s.scrollTop||s.scrollLeft);
@@ -1120,7 +1120,7 @@ function stable(el,proposed){
   let b=s.getBoundingClientRect();tests.push([...s.querySelectorAll('[data-key]')].find(x=>{let r=x.getBoundingClientRect();return r.top>=b.top&&r.top<b.bottom&&r.height>0}));
   return copy.scrollTop===s.scrollTop&&copy.scrollLeft===s.scrollLeft
  });
- let stable=unmoved&&tests.filter(Boolean).every(x=>{let y=corresponding(x);if(!y){return false;}
+ let stable=$('#banner').isEqualNode(banner)&&unmoved&&tests.filter(Boolean).every(x=>{let y=corresponding(x);if(!y){return false;}
  let a=x.getBoundingClientRect(),b=y.getBoundingClientRect();return Math.abs(a.top-b.top)<.6&&Math.abs(a.left-b.left)<.6});
  if(scrollY>0&&box.bottom>=innerHeight-100&&proposed.getBoundingClientRect().bottom<box.bottom-1&&document.documentElement.scrollHeight-scrollY-innerHeight<box.height-proposed.getBoundingClientRect().height){stable=false;}
  proposed.remove();proposed.removeAttribute('style');return stable
@@ -1177,14 +1177,14 @@ function render(force=false,manual=false){
  if(reads.some(r=>!r.pending&&r.status!==200)){warning+=notice('Some details are unavailable. '+route('connection','Connection','textlink'),'warn')}
  if(M.load_error){warning+=notice(esc(discoveryLabel())+' · '+route('controls','Controls','textlink'),'warn');}
  main.setAttribute('aria-busy',String(reads.some(r=>r.pending)));
- let tmp=template(main,html);
+ let tmp=template(main,html),nextBanner=template(banner,warning);
  if(page!=='home'&&deskView()){arrange(tmp);}
- if(!force&&!manual&&!stable(main,tmp)){pendingView=true;$('#defer').hidden=false;return}
+ if(!force&&!manual&&!stable(main,tmp,nextBanner)){pendingView=true;$('#defer').hidden=false;return}
  pendingView=false;$('#defer').hidden=true;
  if(force){main.replaceChildren(...tmp.childNodes);}else {sync(main,tmp);}
  sync(head,template(head,shell()));const nav=$('#primaryNavigation');
  sync(nav,template(nav,'<nav aria-label="Main navigation">'+navPanel()+'</nav>'+progressLegend()));
- updateNavigation();sync(footer,template(footer,foot()));sync(banner,template(banner,warning));
+ updateNavigation();sync(footer,template(footer,foot()));sync(banner,nextBanner);
  observeWaveBars(main);
  if(!force&&scrollY!==scroll){window.scrollTo(0,scroll);}
  if(!force&&$('#tip')&&!$('#tip').hidden){let current=(tipFocused?document.activeElement:document.elementFromPoint(clickX,clickY))?.closest('[data-tip]');if(current){if(current.matches('[data-spot]')){paintTip(current);}else {$('#tip').textContent=current.dataset.tip}}else {hideTip()}}

@@ -485,6 +485,16 @@ async function live(controller,cached,routes,build) {
         await sampleAll();
     };
 
+    console.log("SIM_DISCOVERY_FAILURE");
+    await observe("!!M.load_error");
+    await applyChanges(controller);
+    assert(await evaluate(controller,"$('#banner').innerText.includes('Repository discovery failed')"));
+    console.log("SIM_DISCOVERY_RECOVERY");
+    await observe("!M.load_error");
+    await applyChanges(controller);
+    assert(await evaluate(controller,"!$('#banner').innerText.includes('Repository discovery failed')"));
+    assert(report.layout.every(r=>r.maxShift===0 && r.focusKept && r.pointerKept),JSON.stringify(report.layout));
+
     await route(controller,"#controls");
     report.liveNetworkFailures=[];
     const end=Date.now()+60000;
@@ -541,6 +551,13 @@ async function live(controller,cached,routes,build) {
                 reason:("Signing failed for the live publication layout check.\n").repeat(1+cycle%4)});
             console.log("SIM_RUN_COMPLETED "+writer.run_id);
             await observe("H('attempts',"+writer.id+")?.outcome==='failed'");
+            // Leave no scoped GET or render spanning the synthetic wall-clock jump.
+            await Promise.all([...tabs.values()].map(t=>waitFor(t,
+                ready+" && !requestedFrame && ![...client.readCache.values(),...historical.values()].some(e=>e.pending)")));
+            const reading=()=>[...tabs.values()].some(t=>[...t.requests.values()].some(r=>!r.finished && r.url.includes("/api/")));
+            const deadline=Date.now()+15000;
+            while (reading() && Date.now()<deadline) { await delay(10); }
+            assert(!reading());
             console.log("SIM_ADVANCE "+Math.min(900,60*writer.number));
         }
         await delay(700);
