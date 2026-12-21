@@ -20,7 +20,7 @@ from database import database, eventually
 
 
 def rendered(model):
-    script = Path(__file__).parent / "dashboard/read_rows.cjs"
+    script = Path(__file__).parent / "dashboard/read_rows.mjs"
     return json.loads(subprocess.check_output(["node", script], input=json.dumps(model), text=True))
 
 
@@ -266,7 +266,7 @@ def check_listener_recovery(build):
                 blocker.listen()
                 port = blocker.getsockname()[1]
                 if https:
-                    fx.app = 'https://localhost:' + str(port)
+                    fx.app = f'https://127.0.0.1:{port}'
                     fx.settings['coreci']['callback-base-url'] = fx.app
                 else:
                     fx.redirect_port = port
@@ -303,7 +303,7 @@ def check_dashboard(build):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options=options) as fx:
         fx.ready()
-        assert b'id="dbody"' in fx.request("/").read()
+        assert fx.request("/").read() == (assets / "index.html").read_bytes()
         assert fx.request("/style.css").headers.get_content_type() == "text/css"
         assert fx.request("/app.js").headers.get_content_type() == "application/javascript"
         assert fx.webhook("owner/a") == fx.webhook("owner/b") == 200
@@ -619,7 +619,7 @@ def check_dashboard_guidance(build):
         assert fx.webhook('owner/a', 'v1.3.0') == 200
         assert eventually(lambda: len(fx.status()['ready']) == 2)
         model = snapshot(fx)
-        queued = sorted((i for i in model['items'].values() if i['stage'] == 'queued'), key=lambda i: (i['release_id'],i['item_id']))
+        queued = sorted((i for i in model['items'].values() if i['stage'] == 'Queued'), key=lambda i: (i['release_id'],i['item_id']))
         assert [i['id'] for i in queued] == ['a/1.2.0/t1', 'a/1.3.0/t1']
         pending = next((first for first in model['slots'] if first and first['item'] == 'a/1.1.0/t1'))
         assert pending['stage'] == 'queued_on_github' and pending['previous_seconds'] >= previous_duration
@@ -663,9 +663,9 @@ def check_dashboard_guidance(build):
         assert eventually(lambda: any((i['stage'] == 'blocked' for i in fx.status()['items'])))
         model = snapshot(fx)
         rows = {i['id']: i for i in model['items'].values()}
-        slot = next(first for first in model['publications'] if first['completed_at'] is None)
+        slot = next(first for first in model['publications'] if first['settled_at'] is None)
         assert [entry['item'] for entry in slot['plan']] == ['a/1.0.0/t1']
-        assert rows['b/1.0.0/t1']['stage'] == 'built'
+        assert rows['b/1.0.0/t1']['stage'] == 'Built'
         assert rows['c/1.0.0/t1']['blocker'] == 'a/1.0.0/t1'
         assert rows['d/1.0.0/t1']['reason'] == 'Package tests failed'
         assert rows['e/1.0.0/t1']['blocker'] == 'd/1.0.0/t1'
@@ -1133,7 +1133,7 @@ def check_rerun(build):
                 assert stream.readline().strip() == b"event: snapshot"
                 snapshot = json.loads(stream.readline().removeprefix(b"data: "))
                 failure = next(row for row in rendered(snapshot)["items"].values() if row["id"] == item)
-                assert failure["stage"] == "failed" and failure["acknowledged"] and not failure["attention"]
+                assert failure["stage"] == "Failed" and failure["acknowledged"] and not failure["attention"]
             history = json.loads(fx.request("/api/v1/items/" + quote(item, safe=""), browser=False).read())
             assert len(history["attempts"]) == 1 and not history["attempts"][0]["acknowledged"]
             assert len(fx.dispatch_posts) == 1

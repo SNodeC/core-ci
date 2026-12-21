@@ -2,7 +2,7 @@
 
 Start with the question your change raises. Can a new subscriber reconstruct
 a running Wave? Can an operator follow a failed Try without losing their
-place in Help? Does a repository with hundreds of releases still open
+selection after navigating back? Does a repository with hundreds of releases still open
 quickly? Each needs a different check.
 
 | Question | Use | Evidence |
@@ -10,7 +10,7 @@ quickly? Each needs a different check.
 | Did the scheduling rules change? | [Standalone tests](../../README.md#try-the-scheduler-locally) | Scheduler assertions, package upgrade policy with stubbed commands and SQL row generation |
 | Do callbacks, history and live updates agree? | Full daemon tests with GitHubSim | CTest logs, database comparisons and signed HTTP exchanges |
 | Can an operator work through a live update? | `Y_WavesBrowser` | Native input, screenshots, transfers and a minute of anchor measurements |
-| Can a retained history be reconstructed and inspected? | [Private restore](#reconstruct-a-retained-history) | Column coverage, payload sizes, browser walk and guide checks |
+| Can a retained history be reconstructed and inspected? | [Private restore](#reconstruct-a-retained-history) | Column coverage, payload sizes, browser walk and cache checks |
 | Did grouping change what a user sees or waits for? | [Revision comparison](#compare-dashboard-revisions) | Matched screenshots, geometry, visibility and rendering times |
 
 **First checkout?** Run the [standalone build](../../README.md#try-the-scheduler-locally)
@@ -18,13 +18,11 @@ first. Expect `SchedulerTests`, `Package_Upgrade` and `Y_SchemaRows`. You can
 work on the scheduler without preparing a database, IDP, browser or GitHub
 App. Continue below for the daemon and browser checks.
 
-![The three standalone tests are part of the eight run by the package hook. Full builds with Chrome add 35 integration tests. Run Release twice and Debug with ASan and UBSan once.](../../docs/figures/test-scope.svg)
-
-*The counts overlap. A passing package build covers eight of the 43 checks at this revision.*
-
-For a completed example, start with the [final window qualification](../../docs/dashboard/measurements/guide-window/README.md).
-The [illustrated labs](../../docs/dashboard/measurements/guide-labs/README.md)
-show what the interactions should teach. The [operator review](../../docs/dashboard/measurements/operator-first/README.md)
+The [test scope figure](../../docs/figures/test-scope.svg),
+[window qualification](../../docs/dashboard/measurements/guide-window/README.md) and
+[illustrated labs](../../docs/dashboard/measurements/guide-labs/README.md)
+document earlier revisions. The current dashboard uses the approved handoff
+navigation and cards. The [operator review](../../docs/dashboard/measurements/operator-first/README.md)
 explains the before-and-after measurements. Keep your results separate
 from those historical runs.
 
@@ -92,11 +90,10 @@ For a quick prerequisite check, inspect the reported compiler, Python
 interpreter and package locations, then run `ctest --test-dir "$release" -N -LE mariadb`.
 Expect eight checks. This lists tests without running them.
 
-At this revision expect **43 tests in each full build**, including
-`Y_WavesHistory` and `Y_WavesBrowser`. If the browser test is absent,
-correct discovery and configure again. A green run with 42 registered
-checks can miss the entire live browser test. The native packaging hook
-deliberately selects just the eight checks outside the `mariadb` label.
+With all dependencies and the previous API build configured, expect **85 tests**.
+Check the registration list for `Y_Discovery_order`, `Y_Discovery_tls`,
+`Y_WavesHistory`, `Y_WaveControlsBrowser` and `Y_WavesBrowser`. Correct
+dependency discovery and configure again if an expected check is absent.
 
 ## Run the qualification
 
@@ -130,11 +127,12 @@ request in a log can’t hide subsequent diagnostic lines.
 
 [The source gate](../slim_source.py) checks the source tree and unstripped
 daemon symbols. `--gate-1` enforces the ceiling. Count C++, headers, JS,
-HTML including Help, CSS and Python including the row generator under
+HTML, CSS and Python including the row generator under
 `core/`, `persistence/`, `adapters/` and `app/`, then add the DDL once.
-The approved ceiling is **10,731**. Every guide illustration and lab is
-part of those files. Only the font and its licence are exempt in the dashboard
-directory. Report the 803 generated binding lines and test changes separately.
+The physical ceiling is **11,614**. Count nonblank lines in those same
+files against the separate **11,323** limit. Only the font and its licence
+are exempt in the dashboard directory. Report the 859 generated binding
+lines and test changes separately.
 The gate here covers core-ci. Cross-repository checks in the specification
 require their own evidence. This revision has no local workflow files.
 
@@ -180,8 +178,11 @@ On Wave, compare Previous and Next with keyboard stepping in both
 directions. Equal timestamps share a position. Check runner claims,
 completion, acknowledgements and retry handoffs between the boundaries.
 At Wave end, check the recorded state before returning to Live. The live
-run also keeps a historical cursor and a guide reading position open
-while new work commits.
+run keeps a historical cursor open while new work commits. The driver
+waits for the reported attempt, rendering and scoped reads before each
+scheduler clock jump. Stream revalidation keeps its monotonic clock. Inspect the
+failed requests, active streams, focus, pointer and layout samples across
+all 18 live views. The operator explicitly applies deferred changes.
 
 **Design study.** [reference.py](reference.py) renders the
 [illustrative reference](../../docs/dashboard/entity-pages-reference.html)
@@ -237,28 +238,19 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
 
 ### Check the retained browser run
 
-- In `browser-measurements.json`, check zero additional data bytes when
-  navigating among already loaded current entities. Opening an uncached
-  settled Wave can fetch a piece. The cached load must transfer zero bytes.
-  Compare full frames when measuring a stream that stays open.
-- [guide.mjs](guide.mjs) opens Help from all six pages. The driver attaches
-  to the new top-level browser target. In `guideWindows`, compare the requested
-  1100 × 800 size with the browser’s choice of window or tab. Repeated Help
-  activation must reuse the same document. The test checks all 25 chapters, internal
-  links, search, lab outcomes, reduced motion and local history. Dashboard routes,
-  Try changes and browser Back/Forward must leave the open reader in place.
-  Help explicitly jumps to the new context. Guide Back restores the
-  previous reading position. Check that examples leave real state untouched
-  and guide navigation generates zero requests. Static document and asset
-  loads are separate from API traffic. Check that the guide receives no
-  snapshot, starts no event stream and still works after the dashboard closes.
-- [collections.mjs](collections.mjs) records `collections.json` and
-  `selection.json`. Read `matrices.json` for the center of each column across
-  separate expanded matrices, the heading and square offsets, dimensions,
-  spacing and row heights. The largest deviation must stay within one CSS
-  pixel, including across 900 and 901 px. The [2.3.1 example](wave6.json) replays recorded
-  timestamps in an isolated tab. Enlarged collections and failure selections
-  use browser projections. Keep synthetic identities out of daemon requests.
+- Inspect scoped GET paths and bytes in `browser-measurements.json`.
+  Uncached history can load on navigation. A warm settled Wave must
+  transfer zero bytes. Check the gzip stream separately from these reads.
+- [collections.mjs](collections.mjs) records route, width, target identities,
+  track edges and rendered cells in `collections.json`. Check the 900 and
+  901 px matrices as well as the desktop, tablet and phone layouts. The
+  largest deviation within each set of tracks or cells must stay within
+  one CSS pixel. Inspect overflow independently.
+- The live scenario also covers search and mobile navigation, Escape focus,
+  selection history, touch input, frozen build inputs, restores, provider
+  changes and the stable and check release lists. Compare the writer rows
+  with the directory after a new attempt arrives. The reader contract
+  exercises a publication read that reaches the client before its SSE insert.
 
 ## Compare dashboard revisions
 
@@ -275,28 +267,15 @@ do
 done
 ```
 
-Compare `comparison.json` for pre-grouping main, grouping, the first
-guide and the working revision, respectively. Benchmark mode replaces the
-normal retained browser walk. It freezes the stream and times rendering
-with data already loaded. Compare these costs separately from network,
-discovery and reconstruction.
-
-- **Visibility** counts elements with rendered boxes, including those
-  below the fold. A matrix row and its cells may both count. Compare
-  content and page heights, visible groups, direct target cells and hidden
-  elements. Check that a user can still find the exceptional target.
-- **Cost** includes initial rendering, repeated updates with layout and
-  disclosure latency. Compare the same route and width. Heap readings
-  include previously loaded data for the tab. The 60- and 360-repository
-  projections test growth in cardinality, without equivalent growth in
-  independent histories.
-- **Alignment** uses rendered coordinates. Compare track starts, ends and
-  widths, label and number edges, disclosure positions, heights and
-  vertical centers within each collection. The working run adds
-  `geometry.json`, `interaction.json` and `digits.json`. Check the changes
-  from 9 to 10, 99 to 100 and 999 to 1000 against the one CSS pixel tolerance.
-  Inspect light and dark screenshots for lost meaning even when every
-  measurement passes.
+The historical runs use the corresponding page layouts and freeze their
+streams. The working run uses the current routes on a quiet fixture. In
+`comparison.json`, compare page heights, visible records, group counts,
+target cells and track alignment at matching widths. Rendering costs
+include layout after an initial render, five updates and opening and closing
+a disclosure where available. Heap readings include previously loaded data.
+Keep network and reconstruction costs separate. The 60- and 360-repository
+probes add rows only during a synchronous render and restore the original
+model before leaving the page. These rows have no independent histories.
 
 Record the exact revision and tool versions with each result. Note whether
 the evidence came from GitHubSim, the retained database, a recorded replay

@@ -46,6 +46,7 @@ if(CMAKE_FORMAT)
          ${CMAKE_SOURCE_DIR}/cmake/*.cmake ${CMAKE_SOURCE_DIR}/ci/*.cmake
          ${CMAKE_SOURCE_DIR}/*.cmake.in
     )
+    list(FILTER CMAKELISTS_TXT_FILES EXCLUDE REGEX "/json-schema-validator/")
     add_custom_command(
         OUTPUT format-cmds
         APPEND

@@ -152,7 +152,7 @@ class Provider(BaseHTTPRequestHandler):
                 self.respond(400, dict(error='invalid_grant'))
             else:
                 now = state.now()
-                claims = dict(iss=state.api, aud='coreci-test', sub=data['subject'], sid='session-' + data['subject'],
+                claims = dict(iss=state.idp, aud='coreci-test', sub=data['subject'], sid='session-' + data['subject'],
                               email='same@example.invalid', username=state.usernames.get(data['subject'], 'Fixture'), scope=['openid', 'profile', 'email'],
                               exp=now + state.token_lifetime, iat=now, nbf=now, mfa_verified=True)
                 def sign(kind):
@@ -271,10 +271,13 @@ class Fixture:
         self.api_port = self.server.server_port
         self.app_port, self.redirect_port = https.getsockname()[1], redirect.getsockname()[1]
         self.api = 'https://localhost:' + str(self.api_port)
-        self.app = 'https://localhost:' + str(self.app_port)
+        # Both browser endpoints listen on IPv4. localhost may select an unrelated ::1 listener.
+        self.idp = f'https://127.0.0.1:{self.api_port}'
+        self.app = f'https://127.0.0.1:{self.app_port}'
+        names = 'DNS:localhost' if wrong_host else 'DNS:localhost,IP:127.0.0.1'
         self.cert, self.key_path = self.work / 'fixture.crt', self.work / 'fixture.key'
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
-                        '-addext', 'subjectAltName=DNS:localhost', '-keyout', self.key_path, '-out', self.cert],
+                        '-addext', f'subjectAltName={names}', '-keyout', self.key_path, '-out', self.cert],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.key = serialization.load_pem_private_key(self.key_path.read_bytes(), password=None)
         self.public = self.work / 'idp-public.pem'
@@ -330,7 +333,7 @@ class Fixture:
                 'db-host': self.env['CORECI_TEST_DB_HOST'], 'db-port': self.env.get('CORECI_TEST_DB_PORT', '0'),
                 'db-user': self.env['CORECI_TEST_DB_USER'], 'db-name': self.env['CORECI_TEST_DB_NAME'],
                 'callback-base-url': self.app, 'github-api-url': self.api.replace('localhost', '127.0.0.1') if wrong_host else self.api,
-                'github-ca-cert': str(self.cert), 'idp-base-url': self.api, 'idp-client-id': 'coreci-test',
+                'github-ca-cert': str(self.cert), 'idp-base-url': self.idp, 'idp-client-id': 'coreci-test',
                 'idp-public-key-path': str(self.public), 'dashboard-users': 'owner',
                 'dashboard-assets': str(Path(__file__).resolve().parents[2] / 'app/dashboard'), 'batch-delay': '1',
                 'queue-deadline': str(wave_deadline), 'execution-deadline': str(wave_deadline), 'callback-grace': '2',

@@ -1,91 +1,401 @@
-"use strict";
+'use strict';
+// Numeric projections and decimal row IDs share an exact in-memory identity.
+const idValue=x=>{
+ if(typeof x!=='string'||!/^\d+$/.test(x)){return x;}
+ const n=BigInt(x);return n<=9007199254740991n?Number(n):n
+};
+const uint=(n,min=0)=>((typeof n==='bigint'||Number.isSafeInteger(n))&&n>=min&&n<=18446744073709551615n);
 
-// Preserve the original decimal token when JavaScript would round a numeric identity.
-const parseWire=text=>JSON.parse(text,(_,value,context)=>
-    typeof value==="number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? context.source : value);
-const routeId=value=>/^\d+$/.test(value) && BigInt(value)>BigInt(Number.MAX_SAFE_INTEGER) ? value : Number(value);
-const byId=(a,b)=>BigInt(a.id)<BigInt(b.id) ? -1 : a.id===b.id ? 0 : 1;
-const commandBody=body=>JSON.stringify(body,(name,value)=>
-    ["wave","expected_sequence","state_change","attempt","expected_canceled_event_id"].includes(name) &&
-    typeof value==="string" && /^\d+$/.test(value) ? JSON.rawJSON(value) : value);
+function parseWire(s){
+ // Preserve original number tokens even on engines without a reviver source context.
+ if(!/\d{16}/.test(s)){return JSON.parse(s);}
+ const tag='~integer-'+Math.random().toString(36).slice(2)+'~',safe=s.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>{
+  if(!/^-?\d{16,}$/.test(token)||Number.isSafeInteger(Number(token))){return token;}
+  return JSON.stringify(tag+token)
+ });
+ return safe===s?JSON.parse(s):JSON.parse(safe,(_,value)=>typeof value==='string'&&value.startsWith(tag)?BigInt(value.slice(tag.length)):value)
+}
 
-// The daemon's schema supplies keys. Pieces fill historical columns; committed rows win.
-class DashboardRows {
-    constructor(snapshot) {
-        this.keys=snapshot.keys;
-        this.tables=Object.fromEntries(Object.keys(this.keys).map(name=>[name,new Map()]));
-        this.removed=new Set();
-        this.apply(snapshot.rows);
+function json(obj,replacer=null,space){
+ if(JSON.rawJSON){return JSON.stringify(obj,(_,v)=>typeof v==='bigint'?JSON.rawJSON(String(v)):v,space);}
+ const tag='~exact-'+Math.random().toString(36).slice(2)+'~';
+ return JSON.stringify(obj,(_,v)=>typeof v==='bigint'?tag+v:v,space)?.replace(new RegExp('"'+tag+'(-?[0-9]+)"','g'),'$1')
+}
+const clone=o=>parseWire(json(o)),uniq=a=>[...new Set(a)],last=a=>a.at(-1),by=(k,dir=1)=>(a,b)=>dir*((a[k]>b[k])-(a[k]<b[k])),arr=v=>v==null?[]:[v],same=(a,b)=>String(a)===String(b);
+const idColumn=k=>k==='id'||k.endsWith('_id')||['sequence','next_attempt','final_pass','rotate_point','state_change','expected_canceled_event_id'].includes(k);
+const norm=(k,x)=>idColumn(k)&&!['run_id','artifact_id'].includes(k)?idValue(x):x;
+const rowKey=p=>JSON.stringify(p.map(String));
+const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const dbKeys=new WeakMap();
+
+function blank(schema={}){
+ const db=Object.fromEntries(Object.keys(schema).map(k=>[k,new Map()]));
+ dbKeys.set(db,schema);return db
+}
+const rows=(d,t)=>Array.from(d[t]?.values()||[]),get=(d,t,...pk)=>d[t]?.get(rowKey(pk)),filter=(d,t,k,v)=>rows(d,t).filter(x=>same(x[k],v));
+
+function merge(d,ks,t,p,c){
+ const key=rowKey(p),map=d[t]??=new Map();
+ if(c===null){map.delete(key);return}
+ const rec=map.get(key)||Object.fromEntries(ks[t].map((k,i)=>[k,norm(k,p[i])]));
+ for(let k of Object.keys(c)){rec[k]=norm(k,c[k]);}
+ map.set(key,rec);return rec
+}
+
+function validateRows(e,ks){
+ if(!object(ks)||('rows'in e&&!object(e.rows))){throw Error('Missing relational envelope');}
+ for(const [t,changes] of Object.entries(e.rows||{})){
+  if(t==='__proto__'||t==='constructor'||!Object.hasOwn(ks,t)||!Array.isArray(ks[t])||!ks[t].length||!Array.isArray(changes)){throw Error('Invalid relation '+t);}
+  for(const a of changes){if(!Array.isArray(a)||a.length!==2||!Array.isArray(a[0])||a[0].length!==ks[t].length||a[0].some(v=>v==null||!['string','number','bigint'].includes(typeof v))||a[1]!==null&&(!object(a[1])||Object.hasOwn(a[1],'__proto__')||ks[t].some(k=>Object.hasOwn(a[1],k)))){throw Error('Invalid row in '+t)}}
+ }
+}
+
+function consume(d,e,ks=e.keys||dbKeys.get(d)){
+ validateRows(e,ks);
+ for(const [t,os] of Object.entries(e.rows||{})){for(const [p,c] of os){merge(d,ks,t,p,c)}}
+}
+
+function piece(d,allow=()=>true){
+ const schema=dbKeys.get(d),res={keys:schema,rows:{}};
+ for(const t in schema){for(const record of d[t].values()){if(allow(t,record)){
+   let c={...record},pk=schema[t].map(k=>{delete c[k];return record[k]});(res.rows[t]??=[]).push([pk,c])
+ }}}return res
+}
+// The reader sees serialized HTTP and SSE payloads only. Scoped reads are
+// versioned locally to avoid attaching late decisions to newer state.
+let byTry={};
+const client={db:blank(),m:{},controls:[],deleted:new Set(),generation:0,details:new Map(),readCache:new Map()};
+let lastPatch='',streamError='';
+
+function normalizeDirectory(e){
+ for(const w of Object.values(e.waves||{})){
+  if(!w){continue;}
+  for(const k in w){w[k]=['attempts','repositories','items','state_changes'].includes(k)?w[k].map(idValue):norm(k,w[k])}
+ }
+ for(const a of e.tries||[]){for(const k in a){a[k]=['waves','parents','publishes'].includes(k)?a[k].map(idValue):norm(k,a[k]);}}
+ for(const key of ['publication_ids','retained_points']){if(e[key]){e[key]=e[key].map(idValue);}}
+ if(e.dependencies){e.dependencies=e.dependencies.map(pair=>pair.map(idValue));}
+ if('current_publication'in e){e.current_publication=idValue(e.current_publication);}
+ for(const [k,v] of Object.entries(e.output_waves||{})){if(v){e.output_waves[k]=v.map(idValue);}}
+ return e
+}
+
+function install(type,e,token){
+ const m=client.m;
+ if(type==='caught-up'){
+   if(e!==m.run+':'+m.version){throw Error('Missing stream suffix');}
+   transport='live';if(!reasonOffline()){frozenClock=null;}return
+ }
+ const snapshot=type==='snapshot';
+ if(!snapshot&&type!=='patch'){return;}
+ if(snapshot&&(!e?.run||!object(e.keys)||!object(e.rows)||!Array.isArray(e.tries)||!object(e.waves))){throw Error('Incomplete snapshot')}
+ if(!object(e)||Object.hasOwn(e,'__proto__')||!uint(e.version)||token!==(snapshot?e.run:m.run)+':'+e.version){throw Error('Invalid event identity');}
+ if(!snapshot&&m.version!=null&&BigInt(e.version)<=BigInt(m.version)){return;}
+ if(!snapshot&&(m.version==null||BigInt(e.version)!==BigInt(m.version)+1n)){throw Error('Stream gap');}
+ const schema=snapshot?e.keys:m.keys;
+ validateRows(e,schema);normalizeDirectory(e);
+ let directory=byTry;
+ const next=snapshot?{waves:{},actions:{},failures:{},dependencies:[],tries:[],publication_ids:[],retained_points:[],output_waves:{},last_build_seconds:{}}:{...m};
+ for(const [k,v] of Object.entries(e)){
+  if(k==='rows'){continue;}
+  if(['waves','actions','failures','output_waves','last_build_seconds'].includes(k)){
+    if(!object(v)){throw Error('Invalid '+k);}
+    const map=Object.assign(Object.create(null),next[k]);
+    for(const [key,val] of Object.entries(v)){if(val===null){delete map[key];}else {map[key]=val;}}
+    next[k]=map
+  }else if(k==='tries'){
+    directory=snapshot?{}:{...byTry};
+    next.tries=next.tries.slice();
+    for(const a of v){
+     if(!Object.hasOwn(directory,a.id)){
+      next.tries.push(a);
+      directory[a.id]=a;
+     }
     }
-    apply(tables,historical=false) {
-        for (const [table,changes] of Object.entries(tables || {})) {
-            for (const [parts,columns] of changes) {
-                const key=parts.length===1 ? parts[0] : JSON.stringify(parts), rows=this.tables[table];
-                const identity=table+"/"+key;
-                if (columns===null) { rows.delete(key); this.removed.add(identity); }
-                else if (!historical || !this.removed.has(identity)) {
-                    if (!historical) { this.removed.delete(identity); }
-                    const prior=rows.get(key), row=prior || Object.fromEntries(this.keys[table].map((name,i)=>[name,parts[i]]));
-                    rows.set(key,historical ? {...columns,...row} : {...row,...columns});
+  }else if(k==='publication_ids'){next[k]=uniq([...next[k],...v]);}
+  else if(k!=='keys'||snapshot){next[k]=v}
+ }
+ const db=snapshot?blank(schema):{...client.db},tomb=snapshot?new Set():new Set(client.deleted);
+ dbKeys.set(db,schema);
+ for(const [t,changes] of Object.entries(e.rows||{})){
+  if(!snapshot){db[t]=new Map(db[t]);}
+  for(const [p,c] of changes){
+   const key=rowKey(p),name=t+':'+key;
+   if(c===null){tomb.add(name);}
+   else{
+    tomb.delete(name);
+    if(db[t].has(key)){db[t].set(key,{...db[t].get(key)})}
+   }
+   merge(db,schema,t,p,c)
+  }
+ }
+ if(snapshot){
+  client.completeMembership=!!(e.rows&&e.keys.outputs&&e.keys.rollback_members&&Array.isArray(e.retained_points)&&
+   (Object.hasOwn(e.rows,'outputs')||!e.retained_points.length)&&
+   (Object.hasOwn(e.rows,'rollback_members')||!e.retained_points.length));
+  historical.clear();settlementCache.clear();client.generation++;transport='live';lastPatch=''
+ }
+ byTry=directory;
+ client.db=db;client.deleted=tomb;client.m=next;client.controls=rows(db,'wave_changes');
+ invalidateReads();lastEvent=now=next.generated_at;receivedAt=performance.now();streamError='';if(!reasonOffline()){frozenClock=null}
+}
+let pendingSse='';
+
+function receive(s){
+ let accepted=true;
+ try{
+  // Wait for a complete SSE record, including across split CRLFs.
+  const text=pendingSse+s,keepCR=text.endsWith('\r');
+  const chunks=(keepCR?text.slice(0,-1):text).replace(/\r\n?/g,'\n').split(/\n\n+/);
+  pendingSse=chunks.pop()+(keepCR?'\r':'');
+  for(const raw of chunks){
+   let type='',token='',parts=[];
+   for(const line of raw.split('\n')){
+    const n=line.indexOf(':'),k=line.slice(0,n),v=line.slice(n+1).replace(/^ /,'');
+    if(k==='event'){type=v;}else if(k==='id'){token=v;}else if(k==='data'){parts.push(v)}
+   }
+   if(!type||!parts.length){continue;}
+   install(type,parseWire(parts.join('\n')),token);
+   if(type==='patch'){lastPatch=raw+'\n\n'}
+  }
+
+ }catch(err){pendingSse='';streamError=err.message;transport='offline';accepted=false}
+
+ return accepted
+}
+// A failed repository scan is diagnostic. Transport and readiness gate live work.
+const reasonOffline=()=>transport!=='live'?'Stream '+transport+' · reconnect before sending commands':
+ client.m.discovery_ready!==true?'Recovering · waiting for discovery readiness':'';
+const sessionLabel=()=>transport!=='live'?transport:client.m.discovery_ready===true?'live':'recovering';
+const commandBlock=()=>playback?'Playback is read-only. Return to the live wave to act.':pendingCommand?'Submitting command…':reasonOffline();
+const discoveryLabel=()=>client.m.load_error?'Repository discovery failed · '+client.m.load_error:client.m.discovery_ready?'Ready':'Recovering';
+let frozenClock=null;
+
+function displayTime(){
+ return reasonOffline()?(frozenClock??=now):now
+}
+
+function mergeScope(e,origin=client.generation,version=client.m.version){
+ if(origin!==client.generation||!same(version,client.m.version)){return false;}
+ validateRows(e,e.keys);
+ // A scoped GET can overtake its SSE insert. The next patch invalidates the entire read.
+ if(e.rows?.attempts?.some(([[id]])=>!Object.hasOwn(byTry,id))){return false;}
+ const db=client.db;
+ for(const [t,os] of Object.entries(e.rows||{})){for(const [p,c] of os){
+  if(c===null||client.deleted.has(t+':'+rowKey(p))){continue;}
+  const old=get(db,t,...p);
+  if(!old){merge(db,e.keys,t,p,c);}
+  else {for(const [k,v] of Object.entries(c)){if(!Object.hasOwn(old,k)){old[k]=norm(k,v)}}}
+ }}
+ client.controls=rows(db,'wave_changes');return true
+}
+let transport='connecting', now, lastEvent, receivedAt, stream, reconnectTimer, pendingCommand;
+const historical=new Map(),apiReads=[],commands=[];
+
+function invalidateReads(){
+    client.readCache.clear();
+    client.details.clear();
+}
+
+function suspend(state){
+    clearTimeout(reconnectTimer);
+    stream?.abort();
+    stream=null;
+    pendingSse='';
+    transport=state;
+    frozenClock??=now;
+    invalidateReads();
+}
+
+function requireLogin(){
+    suspend('expired');
+    dialog.close();
+    byTry={};
+    client.m={};
+    client.db=blank();
+    historical.clear();
+    settlementCache.clear();
+    navTrail=[];
+    playback=null;
+    M=D=null;
+    document.body.replaceChildren();
+    const link=document.createElement('a');
+    link.href='/';
+    link.textContent='Authorization unavailable · Sign in again';
+    document.body.append(link);
+}
+
+async function connect(fresh=false){
+    suspend('reconnecting');
+    for(const [key,r] of historical){if(!r.pending&&!r.data){historical.delete(key)}}
+    const active=stream=new AbortController();
+    const cursor=!fresh&&client.m.run?client.m.run+':'+client.m.version:'';
+    const url='/events'+(cursor?'?resume='+encodeURIComponent(cursor):'');
+    let replace=fresh;
+    refresh();
+
+    try{
+        const response=await fetch(url,{signal:active.signal,redirect:'manual',cache:'no-store',mode:'same-origin'});
+        if(active===stream){
+            if(response.type==='opaqueredirect'||[401,403].includes(response.status)){
+                requireLogin();
+            }else if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/event-stream')){
+                throw Error('Stream unavailable · HTTP '+response.status);
+            }else{
+                const decoder=new TextDecoder('utf-8',{fatal:true});
+                for await(const chunk of response.body){
+                    if(stream===active){
+                        const before=client.m,state=transport;
+                        if(!receive(decoder.decode(chunk,{stream:true}))){
+                            replace=true;
+                            throw Error(streamError);
+                        }
+                        replace=replace&&before===client.m&&state===transport;
+                        if(before!==client.m||state!==transport){
+                            refresh();
+                        }
+                    }
                 }
             }
         }
-    }
-    history(model) {
-        const t=this.tables, releases=new Map(), builds=new Map(), attempts=new Map();
-        const directory=new Map((model.tries || []).map(a=>[a.id,a]));
-        for (const r of t.releases.values()) {
-            const p=t.packages.get(r.package_id);
-            const run=r.check_number ? r.version+"+check."+r.check_number : r.version;
-            releases.set(r.id,{...r,id:p.name+"/"+run,release_id:r.id,package:p.name,repository:t.repositories.get(p.repository_id).name});
+    }catch(error){
+        if(stream===active){
+            streamError=error.message;
         }
-        const tries=Map.groupBy(directory.values(),a=>a.item_id);
-        const changes=Map.groupBy(t.item_state_changes.values().map(c=>({...c,acknowledgement:t.state_acknowledgements.get(c.id)})),c=>c.item_id);
-        for (const i of t.items.values()) {
-            const r=releases.get(i.release_id), target=t.targets.get(i.target_id), env=target.environment || {};
-            builds.set(i.id,{...i,item_id:i.id,id:r.id+"/"+target.name,release:r.id,repo:r.repository,package:r.package,version:r.version,check_number:r.check_number,
-                target:target.name,platform:env.release,distribution:env.distribution_label || env.distribution || target.name,architecture:env.arch || target.name,
-                revision:i.selected_revision,stage:i.disposition || i.state,changes:changes.get(i.id) || [],tries:tries.get(i.id) || [],
-                actions:model.actions?.[i.id] || [],attention:false,...model.failures?.[i.id]});
+    }finally{
+        if(stream===active){
+            suspend('reconnecting');
+            reconnectTimer=setTimeout(()=>connect(replace),1500);
+            refresh();
         }
-        for (const a of t.attempts.values()) {
-            const doc=t.documents.get(a.document_id), request=t.requests.get(a.document_id), meta=directory.get(a.id);
-            attempts.set(a.id,{...a,try:meta?.number,waves:meta?.waves || [],
-                request:doc?.operation,kind:doc?.kind || meta?.kind,revision:request?.revision,identity:request?.identity,
-                run:a.run_id ? "https://github.com/"+model.workflow_repository+"/actions/runs/"+a.run_id : null});
-        }
-        for (const b of builds.values()) {
-            b.changes.sort(byId);
-            b.tries.sort((a,c)=>a.number-c.number);
-            const change=b.changes.at(-1), a=attempts.get(b.attempt_id);
-            if (!["paused","canceled"].includes(b.stage) && change?.disposition==="waiting") { b.stage="waiting"; }
-            if (b.state==="processing") { b.stage=a?.claimed_at ? "build_running" : "queued_on_github"; }
-            b.blocker=builds.get(change?.blocker_id)?.id;
-            b.acknowledged=Boolean(change?.acknowledgement);
-            b.current=a;
-            b.request=a?.request; b.attempt=a?.number; b.state_change=change?.id;
-        }
-        const writerWaves=new Map(directory.values().filter(a=>a.kind!=="build").map(a=>[a.document_id,a.waves]));
-        const publications=[...t.publications.values()].map(p=>({...p,canceled:writerWaves.get(p.document_id)?.length && writerWaves.get(p.document_id).every(id=>model.waves[id]?.dispatch==="canceled"),plan:[...t.publication_items.values()].filter(r=>r.publication_id===p.id)
-            .sort((a,b)=>a.position-b.position).map(r=>({...r,attempt:attempts.get(r.attempt_id),build:builds.get(directory.get(r.attempt_id)?.item_id ?? t.requests.get(t.attempts.get(r.attempt_id)?.document_id)?.item_id)}))}));
-        const slots=[...attempts.values()].filter(a=>["dispatched","claimed"].includes(a.run_state))
-            .map(a=>({...a,build:builds.get(t.requests.get(a.document_id)?.item_id),since:a.claimed_at ?? a.dispatched_at}));
-        const dispatch=[...t.dispatch_changes.values()].sort(byId).at(-1);
-        const actors=new Map(), repeats=new Map();
-        for (const w of Object.values(model.waves || {})) {
-            if (w.kind==="restore" && w.restore_id!=null) {
-                actors.set(w.restore_id,actors.has(w.restore_id) ? null : w.started_by);
-            }
-            const prior=repeats.get(w.repeated_attempt_id);
-            if (w.repeated_attempt_id && (!prior || byId(prior,w)<0)) { repeats.set(w.repeated_attempt_id,w); }
-        }
-        const operator=r=>r?.restore_id!=null || r?.changed_by==="restore" ? actors.get(r.restore_id) : r?.changed_by;
-        model.paused=Boolean(dispatch?.paused);
-        const targets=[...t.targets.values()].sort(({environment:a},{environment:b})=>sortName.compare(a?.distribution,b?.distribution) ||
-            sortName.compare(b?.release,a?.release) || sortName.compare(a?.arch,b?.arch));
-        const rank=new Map(targets.map((t,i)=>[t.id,i])), title=r=>r.declaration?.title || r.name;
-        const ordered=[...builds.values()].sort((a,b)=>sortName.compare(a.package,b.package) || sortName.compare(b.version,a.version) || rank.get(a.target_id)-rank.get(b.target_id));
-        return {items:builds,builds:ordered,releases:[...releases.values()],attempts,publications,slots,dispatch,directory,operator,repeats,
-            waves:Object.values(model.waves || {}),targets,repositories:[...t.repositories.values()].sort((a,b)=>sortName.compare(title(a),title(b)))};
     }
 }
+
+async function exchange(method,path,payload){
+    const options={method,mode:'same-origin',redirect:method==='POST'?'error':'manual',cache:path.startsWith('/api/waves/')?'default':'no-store'};
+    if(payload!==undefined){
+        options.headers={'Content-Type':'application/json'};
+        options.body=json(payload);
+    }
+
+    const response=await fetch(path,options);
+    const type=response.headers.get('Content-Type')||'';
+    const body=await response.text();
+    const data=type.startsWith('application/json')&&body?parseWire(body):body;
+
+    return {status:response.status,data,login:response.type==='opaqueredirect'||[401,403].includes(response.status),
+        policy:response.headers.get('Cache-Control')||'Unknown'};
+}
+
+function readPath(path){
+    const immutable=path.startsWith('/api/waves/');
+    const cache=immutable?historical:client.readCache;
+    const key=client.generation+'/'+client.m.run+':'+path;
+    let result=cache.get(key);
+    if(!result&&!reasonOffline()){
+        result={pending:true};
+        cache.set(key,result);
+        const load=result;
+        exchange('GET',path).then(reply=>{
+            if(reply.status===200&&typeof reply.data==='object'&&reply.data!==null){
+                if(/^\/api\/(builds|tries|publications|waves|dispatch-changes)\b/.test(path)){
+                    validateRows(reply.data,reply.data.keys);
+                    for(const [table,parts] of Object.entries(reply.data.keys)){
+                        if(json(client.m.keys[table])!==json(parts)){throw Error('Unexpected scope key')}
+                    }
+                }
+            }else{
+                delete reply.data;
+            }
+            Object.assign(load,reply);
+        }).catch(()=>{
+            load.status=0;
+        }).finally(()=>{
+            load.pending=false;
+            if(cache.get(key)===load){
+                apiReads.unshift({path,status:load.status,policy:load.policy});
+                apiReads.length=Math.min(8,apiReads.length);
+                if(load.login){requireLogin()}
+                else{refresh()}
+            }
+        });
+    }
+
+    return result||{status:0};
+}
+
+function readHistory(kind,id){
+ const path='/api/'+kind+(id==null?'':'/'+id)+(kind==='waves'?'?representation=2':'');
+ return readPath(path)
+}
+
+function hydrate(kind,id){
+ const r=readHistory(kind,id);
+ if(!r.data||r.status!==200){return;}
+ if(client.details.has(kind+'/'+id)){return r.data;}
+ const e=r.data;
+ if(!mergeScope(e)){return;}
+ const {keys:_,rows:__,...meta}=e;
+ if(meta.expected_canceled_event_id!=null){meta.expected_canceled_event_id=idValue(meta.expected_canceled_event_id);}
+ client.details.set(kind+'/'+id,meta);return e
+}
+
+function detailFor(kind,id){
+ return client.details.get(kind+'/'+id)||hydrate(kind,id)
+}
+
+function ensurePage(){
+ if(reasonOffline()){return}
+ if(page==='home'||page==='publications'){
+  // Resolve only the most recent visible batch rows, never the entire directory.
+  for(const pid of client.m.publication_ids.slice(-5)){
+   const p=get(client.db,'publications',pid),expected=client.m.tries.find(t=>t.publication_id===pid)?.publishes;
+   if(!p?.status||expected&&filter(client.db,'publication_items','publication_id',pid).length<expected.length){hydrate('publications',pid)}
+  }
+ }
+ if(page==='home'&&picked){hydrate('builds',picked);}
+ if(page==='build'){hydrate('builds',id);}
+ if(page==='try'){hydrate('tries',id);}
+ if(page==='publication'){hydrate('publications',id);}
+ if(page==='dispatch'){hydrate('dispatch-changes');}
+ if(page==='point'){
+  const p=get(client.db,'rollback_points',id);
+  if(p?.publication_id){hydrate('publications',p.publication_id)}
+ }
+ if(page==='wave'&&client.m.waves[id]&&!client.m.waves[id].running&&!playback){hydrate('waves',id)}
+ if(page==='restore'){
+  const w=Object.values(client.m.waves).find(w=>same(w.restore_id,id));
+  if(w&&!w.running){hydrate('waves',w.id)}
+ }
+ if(page==='output'){
+  const o=get(client.db,'outputs',id);if(o){hydrate('tries',o.artifact_attempt_id)}
+ }
+}
+
+function itemDetail(i){
+ const active=page==='try'&&same(i.attempt_id,id);
+ const d=active?detailFor('tries',id):detailFor('builds',i.id);
+ if(!d){return {actions:[],pending:true};}
+ return {...d,actions:(d.actions||[]).filter(v=>client.m.actions[i.id]?.includes(v))}
+}
+
+function attemptDeadline(a,kind){
+ const t=client.m.timing_seconds;if(!t||a.settled){return;}
+ if(a.completed_at!=null){return kind!=='build'?a.completed_at+t.writer_grace:undefined;}
+ if(a.claimed_at!=null){return a.claimed_at+t.execution;}
+ if(a.dispatched_at!=null){return a.dispatched_at+t.unclaimed}
+}
+
+function evaluationTime(i){
+ const a=get(client.db,'attempts',i.attempt_id),batch=client.m.timing_seconds?.batch;
+ if(i.state!=='built'||i.disposition||a?.completed_at==null||batch==null){return null;}
+ return Math.max(a.completed_at+batch,a.retry_at??0)
+}
+
+function initiatingActor(x){
+ if(!x){return 'Unknown';}
+ if(x.changed_by!=='restore'){return esc(x.changed_by)||'Unknown';}
+ const w=restoreLookup.get(String(x.restore_id));
+ return 'restore · '+(x.restore_id!=null&&w?.started_by?esc(w.started_by):'operator unknown')
+}
+let restoreLookup=new Map();

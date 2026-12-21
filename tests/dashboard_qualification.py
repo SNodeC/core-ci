@@ -11,6 +11,7 @@ import time
 from urllib.parse import quote
 
 from dashboard_contract import local, restart, snapshot, eventually, finish_build, publication_fields
+from scheduler_http import rendered
 
 
 def table(model, name):
@@ -117,15 +118,11 @@ def retire_case(build, cold=False, repeat=False, empty=False):
             if not empty:
                 assert table(current, 'items')[(4,)]['disposition'] == 'publication failed'
                 assert fx.sql("SELECT disposition FROM items WHERE id=4") == 'publication failed'
-            reader = Path(__file__).parents[1] / 'app/dashboard/rows.js'
-            js = reader.read_text() + """
-const sortName=new Intl.Collator(undefined,{numeric:true});
-const model=parseWire(require("fs").readFileSync(0,"utf8")), store=new DashboardRows(model);
-const view=store.history(model), pub=view.publications.find(p=>p.id===4);
-console.log(JSON.stringify([pub.status,pub.pending_event_id,pub.reason,store.tables.outputs.get(1).effective,
-    store.tables.retention_marks.has(1),pub.plan.map(r=>r.build.disposition)]));"""
-            result = subprocess.check_output(['node','-e',js], input=json.dumps(current), text=True)
-            assert json.loads(result) == ['failed',None,evidence['reason'],True,False,[] if empty else ['publication failed']]
+            view = rendered(current)
+            pub = next(row for row in view['publications'] if row['id'] == 4)
+            assert (pub['status'], pub['pending_event_id'], pub['reason']) == ('failed', None, evidence['reason'])
+            assert view['outputs']['1']['effective'] and 1 not in view['retained']
+            assert [row['disposition'] for row in pub['plan']] == ([] if empty else ['publication failed'])
         inspect()
         assert read(fx, 'publications/1')['restore']['allowed']
         if repeat:
@@ -498,11 +495,23 @@ def actors(build):
         post(fx,'wave-dispatch',dict(wave=event,dispatch='canceled'))
         post(other,'acknowledge',ack,409,'state_changed')
         assert read(other,'tries/1')['expected_canceled_event_id']==event
-        with ThreadPoolExecutor(2) as pool:
+        # The unguarded actor can arrive on either side of the guarded commit.
+        # Pin both boundaries independently of the order chosen by the executor.
+        post(fx,'retry',target,409,'canceled_intent_changed')
+        assert fx.sql("SELECT COUNT(*) FROM wave_events WHERE kind='retry'")=='1'
+        guarded=dict(target,expected_canceled_event_id=event)
+        with ThreadPoolExecutor(3) as pool:
             delayed=pool.submit(fx.post,'/api/retry',target)
-            valid=pool.submit(other.post,'/api/retry',dict(target,expected_canceled_event_id=event))
-            assert delayed.result()[1]['code']=='canceled_intent_changed'
-            assert valid.result()[0]==200
+            stale=pool.submit(post,fx,'retry',dict(target,expected_canceled_event_id=event+1),409,'canceled_intent_changed')
+            valid=pool.submit(post,other,'retry',guarded)
+            status,reply=delayed.result()
+            stale.result()
+            valid.result()
+            assert reply['error'] and (status,reply['code']) in {
+                (409,'canceled_intent_changed'), (400,'not_retryable')
+            }, (status,reply)
+        post(fx,'retry',target,400,'not_retryable')
+        post(fx,'retry',guarded,409,'canceled_intent_changed')
         assert fx.sql("SELECT acted_by FROM attempt_actions WHERE action='retry'")=='owner'
         assert fx.sql("SELECT started_by FROM wave_events WHERE kind='retry' ORDER BY id").split()==['owner','second']
         restart(fx)

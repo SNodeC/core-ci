@@ -187,6 +187,20 @@ if(CORECI_WITH_SNODEC)
         Y_WaveControls PROPERTIES LABELS "integration;mariadb" TIMEOUT 150
                                   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
     )
+    foreach(scenario IN ITEMS order tls)
+        add_test(
+            NAME Y_Discovery_${scenario}
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/discovery_${scenario}.py
+                ${CMAKE_BINARY_DIR}
+        )
+        set_tests_properties(
+            Y_Discovery_${scenario}
+            PROPERTIES LABELS "integration;mariadb" TIMEOUT 150 ENVIRONMENT
+                       "PYTHONDONTWRITEBYTECODE=1"
+        )
+    endforeach()
     find_program(CHROME_BROWSER NAMES google-chrome chromium chromium-browser)
     find_program(NODE_EXECUTABLE node)
     add_test(NAME Y_API_examples

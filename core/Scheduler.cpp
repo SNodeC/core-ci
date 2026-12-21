@@ -210,7 +210,7 @@ namespace coreci {
             }
         }
         for (const auto& [name, id] : std::get<Unique<Target>>(s.base.catalog)) {
-            if (!loaded.catalog.contains(name) && s.get<Target>(id).environment) {
+            if (!loaded.catalog.is_null() && !loaded.catalog.contains(name) && s.get<Target>(id).environment) {
                 auto target = s.get<Target>(id);
                 target.environment.reset();
                 s.put(target);

@@ -263,6 +263,7 @@ namespace coreci::app {
                     [this] {
                         recoveryDelay = 1;
                         dashboard->changed();
+                        registered.clear();
                         recovering.clear();
                         busy.clear();
                         const auto state = queue->state();
@@ -506,7 +507,9 @@ namespace coreci::app {
                     answer(req, res, 404, "not found");
                 });
             }
-            void discover(Text repo, std::function<void(std::variant<LoadedDeclarations, gh::Error>)> done) {
+
+            void discover(Text repo, Text tag, Text source, ps::StateSession::Reply done) {
+                auto reads = std::make_shared<gh::Observation>(discoverySequence);
                 gh::loadDeclarations(
                     registryDefinition,
                     config.get("target-catalog"),
@@ -514,7 +517,68 @@ namespace coreci::app {
                     [this](Text path, bool raw, auto complete) {
                         github->request(std::move(path), std::move(complete), {}, raw);
                     },
-                    std::move(done),
+                    reads,
+                    [this, reads, tag, source, done = std::move(done), generation = queue->generation()](auto result) {
+                        if (const auto* error = std::get_if<gh::Error>(&result)) {
+                            if (tag.empty()) {
+                                std::cerr << error->reason << '\n';
+                            }
+                            done({503, error->reason});
+                        } else if (generation != queue->generation()) {
+                            done({503, "unavailable"});
+                        } else {
+                            queue->enqueue(
+                                [this, reads, tag, source, loaded = std::get<LoadedDeclarations>(std::move(result))](
+                                    Changes& state) mutable {
+                                    if (reads->registry < catalogRead) {
+                                        loaded.catalog = nullptr;
+                                    }
+
+                                    // A full scan also observes absence. A scoped admission observes only its own registration.
+                                    for (const auto& [name, order] : reads->sources) {
+                                        const auto* prior = state.find<Repository>(state.lookup<Repository>(name));
+                                        if (reads->registry < fullRead && (!prior || !prior->declaration)) {
+                                            loaded.declarations.erase(name);
+                                        } else if (prior && prior->declaration && registered.contains(name) &&
+                                                   order < registered.at(name).second) {
+                                            loaded.declarations[name] = *prior->declaration;
+                                        }
+                                    }
+
+                                    if (tag.empty()) {
+                                        for (const auto& [name, order] : registered) {
+                                            if (order.first > reads->registry && !reads->sources.contains(name)) {
+                                                loaded.declarations[name] =
+                                                    *state.get<Repository>(state.lookup<Repository>(name)).declaration;
+                                            }
+                                        }
+                                    }
+
+                                    return !tag.empty() && loaded.declarations.empty()
+                                               ? Result{404, "Repository is not registered"}
+                                               : queue->scheduler().declarations(state, loaded, source, tag);
+                                },
+                                [this, reads, full = tag.empty(), done](const Result& outcome) {
+                                    if (outcome.code == 200) {
+                                        catalogRead = std::max(catalogRead, reads->registry);
+                                        if (full) {
+                                            fullRead = reads->registry;
+                                            std::erase_if(registered, [&](const auto& entry) {
+                                                return entry.second.first < fullRead && !reads->sources.contains(entry.first);
+                                            });
+                                        }
+
+                                        for (const auto& [name, order] : reads->sources) {
+                                            auto& [registration, declaration] = registered[name];
+                                            registration = std::max(registration, reads->registry);
+                                            declaration = std::max(declaration, order);
+                                        }
+                                    }
+
+                                    done(outcome);
+                                });
+                        }
+                    },
                     std::move(repo));
             }
 
@@ -536,18 +600,7 @@ namespace coreci::app {
                             reload();
                         }
                     };
-                    discover({}, [this, source = std::exchange(scanSource, "reconcile"), finish = std::move(finish)](auto result) {
-                        if (const auto* problem = std::get_if<gh::Error>(&result)) {
-                            std::cerr << problem->reason << '\n';
-                            finish({503, problem->reason});
-                        } else {
-                            queue->enqueue(
-                                [this, loaded = std::get<LoadedDeclarations>(std::move(result)), source](auto& state) {
-                                    return queue->scheduler().declarations(state, loaded, source);
-                                },
-                                finish);
-                        }
-                    });
+                    discover({}, {}, std::exchange(scanSource, "reconcile"), std::move(finish));
                 }
             }
 
@@ -557,24 +610,12 @@ namespace coreci::app {
                 if (!gh::repository(repo) || !tag.starts_with("v") || !buildTag(tag)) {
                     done({400, "Invalid repository or stable tag"});
                 } else {
-                    discover(repo, [this, tag, subject, done = std::move(done)](auto result) {
-                        if (const auto* error = std::get_if<gh::Error>(&result)) {
-                            done({503, error->reason});
-                        } else {
-                            auto loaded = std::get<LoadedDeclarations>(std::move(result));
-                            if (loaded.declarations.empty()) {
-                                done({404, "Repository is not registered"});
-                            } else {
-                                queue->enqueue(
-                                    [this, loaded = std::move(loaded), tag, subject](Changes& state) {
-                                        return queue->scheduler().declarations(state, loaded, subject, tag);
-                                    },
-                                    done);
-                            }
-                        }
-                    });
+                    discover(repo, tag, subject, std::move(done));
                 }
             }
+
+            Id discoverySequence{}, catalogRead{}, fullRead{};
+            std::map<Text, Pair> registered;
 
             gh::DeclarationFile registryDefinition;
             Text scanSource = "reconcile";

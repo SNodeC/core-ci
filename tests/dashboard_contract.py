@@ -438,7 +438,8 @@ def upgrade(build):
     # The released review fixture differs from the 29 DDL by wave_changes and the canceled restore enum.
     # Only use a disposable private fixture. Capture real old bytes before reconstructing 29.
     previous = Path(os.environ["CORECI_TEST_PREVIOUS_BUILD"])
-    with local(previous) as fx:
+    # Migration uses real time. Never preload the previous build's clock into the new daemon.
+    with local(previous, clock=False) as fx:
         assert fx.webhook("owner/a") == 200
         run, task = fx.dispatches.get(timeout=12)
         who = dict(attempt=1,run_id=run,run_attempt=1)
@@ -526,7 +527,7 @@ def precision(build):
         assert ids==[high,high+1] and data['waves'][str(high+1)]['id']==high+1
         rows=Path(__file__).parents[1]/'app/dashboard/rows.js'
         def post(verb,wire):
-            script=rows.read_text()+"\nprocess.stdout.write(commandBody(parseWire(process.argv[1])));"
+            script=rows.read_text()+"\nprocess.stdout.write(json(parseWire(process.argv[1])));"
             body=subprocess.check_output(['node','-e',script,json.dumps(wire)])
             assert json.loads(body)==wire
             response=fx.request('/api/'+verb,body,{'Content-Type':'application/json','Origin':fx.app})

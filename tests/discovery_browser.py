@@ -3,12 +3,16 @@ from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from unittest.mock import patch
 from urllib.request import urlopen
+import base64
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import time
 
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 from websockets.sync.client import connect
 from database import database, eventually
 from dashboard.fixture import fixture
@@ -17,9 +21,12 @@ from dashboard.fixture import fixture
 @contextmanager
 def chrome(fx):
     profile = fx.work / 'chrome'
+    public = x509.load_pem_x509_certificate(fx.cert.read_bytes()).public_key()
+    key = public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    pin = base64.b64encode(hashlib.sha256(key).digest()).decode()
     with ExitStack() as stack:
         process = subprocess.Popen(['google-chrome', '--headless', '--disable-background-networking',
-            '--ignore-certificate-errors', '--remote-debugging-port=0', f'--user-data-dir={profile}',
+            '--ignore-certificate-errors-spki-list=' + pin, '--remote-debugging-port=0', f'--user-data-dir={profile}',
             'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         stack.callback(process.wait, 6)
         stack.callback(process.terminate)
@@ -36,6 +43,7 @@ def chrome(fx):
             ws.send(json.dumps(dict(id=sequence, method=method, params=params)))
             answer = json.loads(ws.recv(timeout=8))
             while answer.get('id') != sequence:
+                assert answer.get('method') != 'Runtime.exceptionThrown', answer
                 answer = json.loads(ws.recv(timeout=8))
             assert 'error' not in answer, answer
 
@@ -47,6 +55,7 @@ def chrome(fx):
             return result['result'].get('value')
 
         command('Network.enable')
+        command('Runtime.enable')
         command('Page.navigate', url=fx.app + '/')
         yield command, evaluate
 
@@ -59,63 +68,74 @@ def run(build, assets, binary):
             assert eventually(lambda: js(expr)), expr
 
         def resume():
-            js("window.onpageshow({persisted:true}); window.resumeFrame=false; "
-               "events.addEventListener('caught-up',()=>{window.resumeFrame=true},{once:true})")
-            wait("window.resumeFrame===true")
+            js('window.before=client.generation; connect(); void 0')
+            wait("transport==='live' && client.generation===before")
 
-        wait('document.querySelector("#connection")?.innerText.includes("Recovering")')
-        button = 'document.querySelector(\'#acts [data-key="reconcile"] button\')'
-        assert js(button + '.disabled')
+        button = "document.querySelector('[data-act=reconcile]')"
+        enabled = button + "?.getAttribute('aria-disabled')===null && !pendingView"
+
+        def reconcile():
+            wait(enabled)
+            js(button + '.click()')
+            wait('dialog.open')
+            js("document.querySelector('dialog [data-act=confirm]').click()")
+
+        wait("typeof M!=='undefined' && M?.run && sessionLabel()==='recovering'")
+        js("location.hash='controls'")
+        wait(button + "?.ariaDisabled==='true'")
         resume()
-        assert js(button + '.disabled') and 'Recovering' in js('document.querySelector("#connection").innerText')
+        assert js(button + ".ariaDisabled==='true' && sessionLabel()==='recovering'")
         fx.tags['owner/a'] = {'v1.0.0': '1' * 40}
         fx.ready()
-        wait(button + ' && !' + button + '.disabled')
+        wait(enabled)
         run_id, build_request = fx.dispatches.get(timeout=5)
         fx.sources['owner/b']['releases'] = 'BAD'
         fx.release.clear()
-        js(button + '.click()')
-        wait(button + '.disabled && ' + button + '.title.includes("Submitting")')
+        reconcile()
+        wait("pendingCommand && document.querySelector('dialog [data-act=confirm]').disabled")
         fx.release.set()
-        warning = 'document.querySelector("#hlRest").innerText.includes("Repository discovery failed")'
+        warning = "document.querySelector('#banner')?.innerText.includes('Repository discovery failed')"
         wait(warning)
-        assert js('document.querySelector("#connection").innerText') == 'Live'
-        assert not js(button + '.disabled')
-        wait('document.querySelector("#toast").innerText.includes("Reconcile") && !document.querySelector("#toast").innerText.includes("Submitting")')
-        clock = js('document.querySelector("#hclock").title')
-        wait('document.querySelector("#hclock").title !== ' + json.dumps(clock))
-
-        assert 'Building' not in js('document.querySelector("#lanes").innerText')
+        assert js("sessionLabel()==='live'")
+        wait(enabled)
+        wait("commands[0]?.status===503 && !pendingCommand && $('#toast').innerText.includes('Reconcile')")
+        clock = js('displayTime()')
+        wait(f'displayTime()>{clock}')
+        js("location.hash='slots'")
+        wait("page==='slots' && capacityNow().length && !capacityNow()[0].claimed_at")
         assert fx.callback(build_request, 'claim', run_id=run_id, run_attempt=1, attempt=build_request['attempt']).status == 200
-        wait('document.querySelector("#lanes").innerText.includes("Building")')
+        wait("capacityNow()[0].claimed_at && $('main').innerText.includes('Executing')")
         assert js(warning)
 
+        js("location.hash='controls'")
+        wait(enabled)
+        start = js('performance.timeOrigin')
         command('Page.reload', ignoreCache=True)
-        wait('!!document.querySelector("#hlRest") && ' + warning + ' && !' + button + '.disabled')
+        wait(f"performance.timeOrigin!=={start} && " + warning + ' && ' + enabled)
         resume()
-        wait('document.querySelector("#connection").innerText==="Live" && ' + warning)
-        js("window.preGap=events; events.dispatchEvent(new MessageEvent('patch',"
-           "{data:JSON.stringify({version:Number(snapshot.version)+2}),lastEventId:'missed'}))")
-        wait('events!==window.preGap && document.querySelector("#connection").innerText==="Live" && ' + warning)
+        assert js(warning)
+        # Deliver a broken suffix to the live fetch reader and require a replacement snapshot.
+        js("""window.before=client.generation; window.sendOriginal=receive;
+              receive=chunk=>{receive=sendOriginal;return sendOriginal('event: patch\\nid: missed\\ndata: {"version":999999}\\n\\n')};
+              connect(); void 0""")
+        wait("client.generation>before && transport==='live' && " + warning)
         command('Network.emulateNetworkConditions', offline=True, latency=0, downloadThroughput=0, uploadThroughput=0)
-        js('window.onpageshow({persisted:true})')
-        wait('document.querySelector(".live.stale") && ' + button + '.disabled')
-        frozen = js('currentTime()')
+        js("connect(); void 0")
+        wait("transport!=='live' && " + button + ".ariaDisabled==='true'")
+        frozen = js('displayTime()')
         time.sleep(1.1)
-        assert js('currentTime()') == frozen
+        assert js('displayTime()') == frozen
         command('Network.emulateNetworkConditions', offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
-        js('window.onpageshow({persisted:true})')
-        wait('document.querySelector("#connection").innerText==="Live" && !' + button + '.disabled')
+        resume()
+        wait(enabled)
         assert js(warning)
         fx.sources['owner/b']['releases'] = '>=1,<9'
-        js(button + '.click()')
-        wait('!' + warning + ' && !' + button + '.disabled && document.querySelector("#toast").innerText.includes("Reconciled")')
-
-        js('location.hash="#/wave/1"')
-        wait('!document.querySelector("#timeline").hidden')
-        js('document.querySelector("#tl-time").value=localDate(snapshot.waves[1].at); document.querySelector("#tl-time").onchange()')
-        wait('document.querySelector("#connection").innerText==="Playback"')
-        assert js('[...document.querySelectorAll("#acts button")].every(b=>b.disabled && b.title.includes("Playback"))')
+        reconcile()
+        wait("!M.load_error && !pendingCommand && commands[0].status===200 && $('#toast').innerText.includes('Reconciled')")
+        assert not js(warning)
+        js("location.hash='wave/1/play'")
+        wait("playback?.ticks?.length && $('main').innerText.includes('Read-only playback')")
+        assert js("commandBlock().includes('Playback') && !document.querySelector('main [data-act^=wave]') && commands.length===1")
 
 
 if __name__ == '__main__':
