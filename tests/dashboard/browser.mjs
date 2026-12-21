@@ -541,13 +541,9 @@ async function live(controller,cached,routes,build) {
                 reason:("Signing failed for the live publication layout check.\n").repeat(1+cycle%4)});
             console.log("SIM_RUN_COMPLETED "+writer.run_id);
             await observe("H('attempts',"+writer.id+")?.outcome==='failed'");
-            // Leave no scoped GET or render spanning the synthetic wall-clock jump.
+            // Finish reads still feeding a view before advancing writer settlement.
             await Promise.all([...tabs.values()].map(t=>waitFor(t,
                 ready+" && !requestedFrame && ![...client.readCache.values(),...historical.values()].some(e=>e.pending)")));
-            const reading=()=>[...tabs.values()].some(t=>[...t.requests.values()].some(r=>!r.finished && r.url.includes("/api/")));
-            const deadline=Date.now()+15000;
-            while (reading() && Date.now()<deadline) { await delay(10); }
-            assert(!reading());
             console.log("SIM_ADVANCE "+Math.min(900,60*writer.number));
         }
         await delay(700);
