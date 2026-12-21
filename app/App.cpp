@@ -361,12 +361,11 @@ namespace coreci::app {
                         return !reserved(state->get<Attempt>(entry.first));
                     });
                     if (!state->recovered && recovering.empty()) {
-                        queue->enqueue([](Changes& state) {
-                            state.cycles();
-                            state.recovered = true;
+                        queue->enqueue([this](Changes& state) {
+                            queue->scheduler().recover(state, now());
                             return Result{};
                         });
-                    } else if (!passPending) {
+                    } else if (state->recovered && !passPending) {
                         passPending = true;
                         queue->enqueue(
                             [this](Changes& state) {

@@ -324,37 +324,11 @@ namespace coreci {
             }
         }
         void ranked(const Node& node, auto visit) const {
-            std::map<Id, const Stored<Output>*, std::greater<>> shared;
-            const Version* version = nullptr;
-            auto flush = [&] {
-                const bool more = std::ranges::all_of(shared | std::views::values, [&](const auto* out) {
-                    return visit(*out->request->node, *out);
-                });
-                shared.clear();
-
-                return more;
-            };
-            bool more = true;
             versions(node, [&](const Node& owner) {
-                if (version && owner.version != *version) {
-                    more = flush();
-                    version = nullptr;
-                }
-                if (more) {
-                    if (version || get<Release>(owner.item.release_id).check_number) {
-                        version = &owner.version;
-                        shared.insert(owner.outputs.begin(), owner.outputs.end());
-                    } else {
-                        more = std::ranges::all_of(owner.outputs, [&](const auto& out) {
-                            return visit(owner, *out.second);
-                        });
-                    }
-                }
-                return more;
+                return get<Release>(owner.item.release_id).check_number || std::ranges::all_of(owner.outputs, [&](const auto& out) {
+                           return visit(owner, *out.second);
+                       });
             });
-            if (more && version) {
-                flush();
-            }
         }
         void eachEffective(auto visit) const {
             for (const auto& node : nodes) {

@@ -181,7 +181,7 @@ namespace coreci {
             if (!prior) {
                 auto rid = s.next<Release>();
                 WaveEvent admission{.at = std::time(nullptr), .kind = WaveKind::Admission, .release_id = rid};
-                s.put(Release{rid, pkg, version, commit, data, admission.at, source, number});
+                s.put(Release{rid, pkg, version, commit, data, admission.at, source, number, check});
                 recordEvent(s, admission);
                 enroll(s, rid, s.declaration(rid), admission);
             } else if (s.get<Release>(prior).source_commit != commit) {
@@ -228,7 +228,9 @@ namespace coreci {
         const auto enrollTargets = [&](Id pkg) {
             if (!targets.empty()) {
                 s.group<Release>(pkg, [&](const Release& release) {
-                    enroll(s, release.id, s.declaration(release.id), catalogChange);
+                    if (!release.check_number) {
+                        enroll(s, release.id, s.declaration(release.id), catalogChange);
+                    }
                 });
             }
         };
@@ -292,7 +294,13 @@ namespace coreci {
                     if (auto row = rows.find(id); row != rows.end()) {
                         for (const auto* node : row->second.nodes) {
                             auto item = s.item(*node);
-                            if (!taken(item)) {
+                            if (release(s, item).check_number) {
+                                // Never extend a Check or replace the original admission or explicit retry.
+                                if (!item.attempt_id && item.pending_event_id && item.state == ItemState::Enrolled &&
+                                    s.waves.policy(s.pending(item.id), item.id) != WaveDispatch::Canceled) {
+                                    reset(s, item, s.pass() + 1);
+                                }
+                            } else if (!taken(item)) {
                                 reset(s, item, s.pass() + 1);
                                 item.pending_event_id = catalogChange.id;
                             } else if (node->current && targets.contains({catalogChange.id, item.target_id})) {
@@ -322,7 +330,7 @@ namespace coreci {
         }
         bool bindable(const Changes& s, const Stored<Output>& output) {
             return available(s, output.id) && std::ranges::all_of(output.request->bound, [&](Bound b) {
-                       return available(s, b.output->id);
+                       return !release(s, b.producer->item).check_number && available(s, b.output->id);
                    });
         }
         Json splitWire(const Artifact& r) {
@@ -412,7 +420,7 @@ namespace coreci {
                 } else if (!newest) {
                     pick.cause = Cause::NoProducer;
                     s.group<Release>(s.lookup<Package>(requirement.package), [&](const Release& release) {
-                        if (requirement.range.contains(*Version::parse(release.version))) {
+                        if (!release.check_number && requirement.range.contains(*Version::parse(release.version))) {
                             if (s.lookup<Item>({release.id, n.item.target_id})) {
                                 pick.cause = Cause::Range;
                             } else if (pick.cause == Cause::NoProducer) {
@@ -425,6 +433,36 @@ namespace coreci {
             }
             return pick;
         }
+        const char* contract(const Release& release) {
+            return release.verification_only ? "Y-check-1" : "Y";
+        }
+        bool reusable(const Changes& s, const Node& n) {
+            bool valid = n.retryConfigMatches;
+            if (valid) {
+                const auto input = Json::parse(n.current->document->body);
+                const auto& tag = release(s, n.item);
+                const auto& closure = input.at("closure");
+                valid = input.at("contract") == contract(tag) && input.at("commit") == tag.source_commit &&
+                        input.at("ci_commit") == n.declaration.ciCommit && input.at("package") == n.package.name &&
+                        input.at("version") == tag.version && input.at("repository") == repository(s, n.item).name &&
+                        input.at("revision") == n.current->revision &&
+                        input.at("target") == buildEnvironment(*s.get<Target>(n.item.target_id).environment) &&
+                        closure.size() == n.current->bound.size();
+                for (size_t k = 0; valid && k < closure.size(); ++k) {
+                    auto [out, producer] = n.current->bound[k];
+                    valid = !release(s, producer->item).check_number && available(s, out->id) && closure[k] == binding(s, out->id);
+                }
+            }
+            return valid;
+        }
+        void selection(Changes& s, const Node& n, const Text& package, Pair binding) {
+            const auto prior = n.selections.find(package);
+            if (n.item.state != ItemState::Enrolled || prior == n.selections.end() ||
+                prior->second->producer_id.value_or(0) != binding.first || prior->second->output_id.value_or(0) != binding.second ||
+                s.selections.contains(n.item.id)) {
+                s.selections[n.item.id][package] = binding;
+            }
+        }
         Pick select(Changes& s, const Item& enrollment, Id cutoff) {
             if (enrollment.state != ItemState::Enrolled) {
                 throw std::logic_error("selection requires enrollment");
@@ -433,13 +471,24 @@ namespace coreci {
             auto& bound = s.base.plan.bound;
             bound.clear();
             auto pick = enrollment.eligible <= cutoff ? n.support : Pick{Disposition::None};
-            if (pick.disposition == Disposition::Queued) {
+            if (enrollment.attempt_id && release(s, n.item).check_number) {
+                bound = n.current->bound;
+                for (auto [out, producer] : bound) {
+                    if (std::ranges::any_of(n.declaration.requirements, [&](const auto& dep) {
+                            return dep.package == producer->package.name;
+                        })) {
+                        selection(s, n, producer->package.name, {producer->item.id, out->id});
+                    }
+                }
+            } else if (pick.disposition == Disposition::Queued) {
                 for (const auto& dep : n.declaration.requirements) {
                     Bound best{};
                     auto part = prerequisite(s, n, dep, cutoff, best);
-                    auto& binding = s.selections[enrollment.id][dep.package];
-                    binding = part.disposition == Disposition::Queued && best.output ? Pair{best.producer->item.id, best.output->id}
-                                                                                     : Pair{part.blocker, 0};
+                    selection(s,
+                              n,
+                              dep.package,
+                              part.disposition == Disposition::Queued && best.output ? Pair{best.producer->item.id, best.output->id}
+                                                                                     : Pair{part.blocker, 0});
                     if (pick.cause != Cause::Waiting) {
                         if (part.disposition != Disposition::Queued) {
                             if (part.cause != Cause::None || pick.disposition == Disposition::Queued) {
@@ -492,8 +541,8 @@ namespace coreci {
             for (auto& [name, value] : byPackage) {
                 identities.push_back(std::move(value));
             }
-            return sha256(
-                Json::array({state.get<Release>(n.item.release_id).source_commit, n.declaration.ciTree, env, "Y", identities}).dump());
+            const auto& tag = state.get<Release>(n.item.release_id);
+            return sha256(Json::array({tag.source_commit, n.declaration.ciTree, env, contract(tag), identities}).dump());
         }
         std::pair<Text, Json> freeze(const Changes& s, const Node& n) {
             const auto& repo = repository(s, n.item);
@@ -510,7 +559,7 @@ namespace coreci {
                         {"version", tag.version},
                         {"target", env},
                         {"closure", std::move(closure)},
-                        {"contract", "Y"}};
+                        {"contract", contract(tag)}};
             if (n.openwrt) {
                 inputs["openwrt_register"] = n.declaration.openwrtRegister;
             }
@@ -532,9 +581,11 @@ namespace coreci {
             });
 
             bool newest = false;
-            if (n.item.state == ItemState::Published && n.current && (changed || !s.parents<PendingParent>(n.item.id).empty())) {
+            if (!release(s, n.item).check_number && n.item.state == ItemState::Published && n.current &&
+                (changed || !s.parents<PendingParent>(n.item.id).empty())) {
                 s.base.ranked(n, [&](const Node& owner, const Output& output) {
-                    const bool found = available(s, output.id);
+                    const bool found = owner.item.state == ItemState::Published && owner.current && owner.current->output == &output &&
+                                       available(s, output.id);
                     newest = found && &owner == &n;
                     return !found;
                 });
@@ -548,15 +599,24 @@ namespace coreci {
         }
 
         void evaluate(Changes& s, const Node& n, Id cutoff, bool refresh, Time now, WaveEvent* enabled = nullptr) {
-            if (n.item.state == ItemState::Enrolled) {
+            const auto& prior = s.item(n);
+            if (prior.state == ItemState::Enrolled && (prior.reason == "cycle" || prior.disposition == Disposition::Unsupported ||
+                                                       prior.eligible > cutoff || n.support.disposition != Disposition::Queued)) {
                 for (const auto& requirement : n.declaration.requirements) {
-                    s.selections[n.item.id][requirement.package] = {};
+                    selection(s, n, requirement.package, {});
                 }
             }
-            const auto& prior = s.item(n);
             Pick condition{};
-            if ((refresh || prior.state == ItemState::Enrolled) && prior.reason != "cycle" &&
-                prior.disposition != Disposition::Unsupported && prior.eligible <= cutoff) {
+            if (prior.state == ItemState::Enrolled && prior.attempt_id && release(s, prior).check_number && !reusable(s, n)) {
+                auto invalid = prior;
+                invalid.state = ItemState::Failed;
+                invalid.disposition = Disposition::None;
+                invalid.reason = "Frozen Check inputs no longer eligible";
+                invalid.pending_event_id.reset();
+                s.parents<PendingParent>(prior.id, {});
+                s.put(invalid);
+            } else if ((refresh || prior.state == ItemState::Enrolled) && prior.reason != "cycle" &&
+                       prior.disposition != Disposition::Unsupported && prior.eligible <= cutoff) {
                 // Y5 proposes enrollment locally. Persist it only if Y4 can bind a different closure.
                 const Item proposal{.id = prior.id, .state = ItemState::Enrolled, .eligible = prior.eligible};
                 const auto pick = select(s, refresh ? proposal : prior, cutoff);
@@ -571,8 +631,7 @@ namespace coreci {
                             const Pair pair{n.package.repository_id, dep.package.repository_id};
                             const bool published = dep.item.state == ItemState::Published && s.delta<Pass>().contains(dep.item.eligible);
                             const bool trigger = published || s.find<PendingParent>({prior.id, parent});
-                            if (!release(s, dep.item).check_number &&
-                                (enabled ? reenabled(s, pair)
+                            if ((enabled ? reenabled(s, pair)
                                          : trigger && allowsRebuild(s, pair) && s.waves.policy({{}, {parent}}) != WaveDispatch::Canceled)) {
                                 origins.insert(parent);
                             }
@@ -680,7 +739,10 @@ namespace coreci {
                 const bool rebuild = i.pending_event_id &&
                                      s.get<WaveEvent>(*i.pending_event_id).requested_action == RequestedAction::Rebuild &&
                                      s.get<WaveEvent>(*i.pending_event_id).repeated_attempt_id == i.attempt_id;
-                if (!doc || i.identity != identity || n.current->output || rebuild) {
+                if (i.attempt_id && release(s, i).check_number) {
+                    require(reusable(s, n) && i.identity == identity && !n.current->output && !rebuild,
+                            "Check request is no longer reusable");
+                } else if (!doc || i.identity != identity || n.current->output || rebuild) {
                     s.base.versions(n, [&](const Node& peer) {
                         if (peer.version == n.version) {
                             i.next_revision = std::max(i.next_revision, s.item(peer).next_revision);
@@ -741,20 +803,30 @@ namespace coreci {
             return entry;
         }
         bool retryEligible(const Changes& s, const Node& n) {
-            return n.retryConfigMatches && std::ranges::all_of(n.declaration.requirements, [&](const auto& dep) {
-                       Bound best{};
-                       return prerequisite(s, n, dep, s.pass(), best).disposition == Disposition::Queued &&
-                              std::ranges::find(n.current->bound, best) != n.current->bound.end();
-                   });
+            return release(s, n.item).check_number
+                       ? reusable(s, n)
+                       : n.retryConfigMatches && std::ranges::all_of(n.declaration.requirements, [&](const auto& dep) {
+                             Bound best{};
+                             return prerequisite(s, n, dep, s.pass(), best).disposition == Disposition::Queued &&
+                                    std::ranges::find(n.current->bound, best) != n.current->bound.end();
+                         });
         }
         Retirements retiring(const Changes& s, Time now, const Plan& planned) {
             std::set<Id> protect;
             if (!s.base.ages.empty() && s.base.ages.begin()->first < now - retentionWindow) {
                 for (const auto& n : s.base.nodes) {
                     const auto& i = s.item(*n);
-                    if (i.attempt_id &&
-                        (i.state == ItemState::Processing || i.state == ItemState::Built ||
-                         ((i.state == ItemState::Failed || i.disposition == Disposition::Queued) && retryEligible(s, *n)))) {
+                    if (release(s, i).check_number) {
+                        for (const auto* out : n->outputs | std::views::values) {
+                            for (auto b : out->request->bound) {
+                                protect.insert(b.output->id);
+                            }
+                        }
+                    }
+                    if (i.attempt_id && (i.state == ItemState::Processing || i.state == ItemState::Built ||
+                                         ((i.state == ItemState::Failed || (i.state == ItemState::Enrolled && release(s, i).check_number) ||
+                                           i.disposition == Disposition::Queued) &&
+                                          retryEligible(s, *n)))) {
                         for (auto b : n->current->bound) {
                             protect.insert(b.output->id);
                         }
@@ -830,6 +902,23 @@ namespace coreci {
                 }
             }
             return target;
+        }
+        bool legacyPlan(const Changes& s, const Stored<Publication>& p) {
+            return std::ranges::any_of(p.plan,
+                                       [&](const auto* a) {
+                                           return release(s, a->document->request->node->item).check_number != 0;
+                                       }) ||
+                   std::ranges::any_of(p.retirements, [&](const auto* out) {
+                       return release(s, out->request->node->item).check_number != 0;
+                   });
+        }
+        void archive(Changes& s, Item i) {
+            i.state = ItemState::Archived;
+            i.reason = "Legacy Check publication discontinued";
+            i.pending_event_id.reset();
+            i.disposition = Disposition::None;
+            s.parents<PendingParent>(i.id, {});
+            s.put(i);
         }
         void releaseEntries(Changes& s, const Stored<Publication>& p) {
             for (const auto* build : p.plan) {
@@ -929,12 +1018,16 @@ namespace coreci {
         }
         void settleBuild(Changes& s, Attempt& attempt, Id item) {
             auto build = s.get<Item>(item);
-            build.state = attempt.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed;
+            const auto& tag = release(s, build);
+            build.state = attempt.outcome != Outcome::Built ? ItemState::Failed
+                          : tag.verification_only           ? ItemState::Passed
+                          : tag.check_number                ? ItemState::Archived
+                                                            : ItemState::Built;
             if (!attempt.outcome) {
                 attempt.reason = "run ended without final report";
             }
-            build.reason = attempt.reason;
-            s.parents<PendingParent>(build.id, attempt.outcome == Outcome::Built ? std::set<Id>{attempt.id} : std::set<Id>{});
+            build.reason = build.state == ItemState::Archived ? "Legacy Check completed without publication" : attempt.reason;
+            s.parents<PendingParent>(build.id, build.state == ItemState::Built ? std::set<Id>{attempt.id} : std::set<Id>{});
             build.eligible = s.pass() + 1;
             s.put(build);
             attempt.settled = true;
@@ -975,7 +1068,12 @@ namespace coreci {
                     s.erase<Mark>(out->id);
                 }
                 for (const auto* entry : d.publication->plan) {
-                    s.parents<PendingParent>(entry->document->request->item_id, {a.id});
+                    const auto& item = s.get<Item>(entry->document->request->item_id);
+                    if (release(s, item).check_number) {
+                        archive(s, item);
+                    } else {
+                        s.parents<PendingParent>(item.id, {a.id});
+                    }
                 }
             } else {
                 auto r = s.get<Restore>(d.restore->id);
@@ -1046,6 +1144,78 @@ namespace coreci {
             (n.item.state == ItemState::Failed || n.item.state == ItemState::Enrolled) &&
             identity(*this, n, buildEnvironment(*get<Target>(n.item.target_id).environment), n.current->bound) == n.item.identity;
     }
+    void Scheduler::recover(Changes& s, Time now) const {
+        std::set<Id> committed;
+        for (auto id : s.base.writers) {
+            const auto& p = s.base.rows<Publication>().at(id);
+            const auto& attempts = s.base.rows<Document>().at(p.document_id).attempts;
+            const bool unsent = std::ranges::all_of(attempts, [](const auto* a) {
+                return a->dispatch_state == Dispatch::Pending && !a->run_id && !a->uncertain && !a->claimed_at && !a->outcome;
+            });
+            const bool obsolete = legacyPlan(s, p);
+            if ((unsent && (obsolete || (!p.retirements.empty() && !retryEligible(s, p)))) ||
+                (obsolete && p.status == PublicationStatus::Retry && std::ranges::all_of(attempts, [](const auto* a) {
+                     return a->settled && a->outcome == Outcome::Failed;
+                 }))) {
+                Publication stopped = p;
+                stopped.status = PublicationStatus::Ineligible;
+                stopped.pending_event_id.reset();
+                stopped.reason = "Unsent publication ineligible after Check transition";
+                for (const auto* a : attempts) {
+                    if (reserved(*a)) {
+                        Attempt fenced = *a;
+                        fenced.run_state = RunState::Superseded;
+                        fenced.settled = true;
+                        fenced.completed_at = now;
+                        fenced.reason = stopped.reason;
+                        s.put(fenced);
+                    }
+                }
+                for (const auto* out : p.retirements) {
+                    if (auto mark = s.find<Mark>(out->id); mark && mark->publication_id == id) {
+                        s.erase<Mark>(out->id);
+                    }
+                }
+                releaseEntries(s, p);
+                s.put(stopped);
+            } else {
+                for (const auto* a : p.plan) {
+                    committed.insert(a->id);
+                }
+            }
+        }
+
+        for (const auto& n : s.base.nodes) {
+            auto i = s.item(*n);
+            for (const auto* dep : n->dependencies) {
+                if (release(s, dep->item).check_number) {
+                    s.links[{i.id, dep->item.id}] = false;
+                }
+            }
+            const auto& tag = release(s, i);
+            if (tag.check_number && !tag.verification_only && i.attempt_id && !committed.contains(*i.attempt_id)) {
+                const auto& a = s.base.rows<Attempt>().at(*i.attempt_id);
+                const auto* event = i.pending_event_id ? s.find<WaveEvent>(*i.pending_event_id) : nullptr;
+                const bool obsolete = i.state == ItemState::Enrolled && a.run_state != RunState::Superseded &&
+                                      (!event || event->requested_action != RequestedAction::Retry);
+                if (obsolete || (i.state == ItemState::Built && i.disposition != Disposition::PublicationFailed)) {
+                    if (a.outcome != Outcome::Built || (a.entry && a.entry->result == PublicationItemResult::Rejected) ||
+                        (obsolete && n->current->output && n->current->output->effective)) {
+                        i.state = n->current->output && n->current->output->effective ? ItemState::Published : ItemState::Failed;
+                        i.reason = "Obsolete automatic Check work withdrawn";
+                        i.pending_event_id.reset();
+                        i.disposition = Disposition::None;
+                        s.parents<PendingParent>(i.id, {});
+                        s.put(i);
+                    } else {
+                        archive(s, i);
+                    }
+                }
+            }
+        }
+        s.cycles();
+        s.recovered = true;
+    }
     Result Scheduler::turn(Changes& s, Time now) const {
         Result result;
         for (auto aid : s.base.open) {
@@ -1112,7 +1282,8 @@ namespace coreci {
                                 itemPolicy(s, i) == WaveDispatch::Active) {
                                 if (i.disposition == Disposition::Queued) {
                                     ready.push_back(n.get());
-                                } else if (i.state == ItemState::Built && i.disposition != Disposition::PublicationFailed) {
+                                } else if (i.state == ItemState::Built && !release(s, i).check_number &&
+                                           i.disposition != Disposition::PublicationFailed) {
                                     built.push_back(i.id);
                                 }
                             }
@@ -1257,7 +1428,13 @@ namespace coreci {
                 } else {
                     const auto& failure = row.failure;
                     s.classifications[i.id] = failure;
-                    if (failure == "artifact-unavailable") {
+                    if (release(s, i).check_number) {
+                        require(failure == "artifact-invalid" || failure == "immutable-conflict" || failure == "artifact-unavailable" ||
+                                    failure == "artifact-expired" || (failure == "served-digest-changed" && req.output),
+                                "unknown item failure");
+                        i.state = ItemState::Failed;
+                        s.parents<PendingParent>(i.id, {});
+                    } else if (failure == "artifact-unavailable") {
                         auto a = s.get<Attempt>(*i.attempt_id);
                         a.retry_at = now + (a.retry_at ? std::clamp<Time>(now - *a.completed_at + 60, 60, 900) : 60);
                         s.put(a);
@@ -1335,11 +1512,16 @@ namespace coreci {
                 const auto& req = s.get<Request>(o.request_id);
                 auto i = s.get<Item>(req.item_id);
                 if (i.selected_revision == req.revision && i.identity == req.identity) {
-                    i.state = has ? ItemState::Published : ItemState::Built;
+                    const bool legacy = release(s, i).check_number;
+                    i.state = has ? ItemState::Published : legacy ? ItemState::Archived : ItemState::Built;
+                    if (legacy) {
+                        i.pending_event_id.reset();
+                        i.reason = has ? "Restored legacy publication" : "Legacy publication excluded by restore";
+                    }
                     i.disposition = Disposition::None;
                     i.eligible = s.pass() + 1;
                     i.attempt_id = o.artifact_attempt_id;
-                    s.parents<PendingParent>(i.id, has ? std::set<Id>{} : std::set<Id>{attempt.id});
+                    s.parents<PendingParent>(i.id, has || legacy ? std::set<Id>{} : std::set<Id>{attempt.id});
                     s.put(i);
                 }
             }
@@ -1422,10 +1604,11 @@ namespace coreci {
                 d.terminal = a.outcome == Outcome::Built && entry && entry->result == PublicationItemResult::Rejected &&
                              (entry->failure == "artifact-invalid" || entry->failure == "immutable-conflict") &&
                              s.get<Publication>(entry->publication_id).status == PublicationStatus::Published;
-                if (a.outcome != Outcome::Built && (failed || (repeat && a.repeat->requested_action == RequestedAction::Retry))) {
+                if (a.outcome != Outcome::Built && (!release(s, i).check_number || reusable(s, n)) &&
+                    (failed || (repeat && a.repeat->requested_action == RequestedAction::Retry))) {
                     d.retry.clear();
                 }
-                if (supported &&
+                if (!release(s, i).check_number && supported &&
                     (i.state == ItemState::Published || (failed && d.terminal) ||
                      (repeat && a.repeat->requested_action == RequestedAction::Rebuild && (a.document->request->output || d.terminal)))) {
                     d.rebuild.clear();
@@ -1440,7 +1623,9 @@ namespace coreci {
 
         Decision writerDecision(const Changes& s, const Stored<Publication>& p) {
             Decision d;
-            d.retry = p.status != PublicationStatus::Failed ? "not_failed" : s.base.writerOccupied(s.writerRun) ? "writer_busy" : "";
+            d.retry = p.status != PublicationStatus::Failed || legacyPlan(s, p) ? "not_failed"
+                      : s.base.writerOccupied(s.writerRun)                      ? "writer_busy"
+                                                                                : "";
             if (d.retry.empty()) {
                 const auto& attempts = s.base.rows<Document>().at(p.document_id).attempts;
                 if (!attempts.empty()) {
@@ -1482,6 +1667,8 @@ namespace coreci {
                                {"repo", repository(s, i).name},
                                {"version", release(s, i).version},
                                {"check_number", release(s, i).check_number},
+                               {"verification_only", release(s, i).verification_only},
+                               {"source_commit", release(s, i).source_commit},
                                {"target", s.get<Target>(i.target_id).name},
                                {"identity", wire(i.identity)},
                                {"order", i.release_id},
@@ -1593,6 +1780,9 @@ namespace coreci {
         , runAttempt(wire.at("run_attempt")) {
         require(str(wire, "status") == "finished", "invalid report status");
         digest = sha256(wire.dump());
+        if (wire.contains("verification")) {
+            verification = str(wire, "verification");
+        }
         outcome = parseEnum<Outcome>(str(wire, "outcome"));
         reason = wire.value("reason", "");
         if (wire.contains("timings")) {
@@ -1659,6 +1849,38 @@ namespace coreci {
             }
         }
     }
+    namespace {
+        bool validProof(const Changes& s, const Stored<Document>& doc, const Report& report) {
+            bool valid = !report.verification;
+            if (doc.request && report.outcome == Outcome::Built) {
+                const auto job = Json::parse(doc.body);
+                const auto& tag = release(s, doc.request->node->item);
+                const auto mode = job.value("contract", "Y");
+                if (mode != contract(tag)) {
+                    valid = false;
+                } else if (tag.verification_only) {
+                    const auto& target = job.at("target");
+                    const auto& family = doc.request->family;
+                    const auto suffix = family == "deb"   ? "~" + str(target, "codename")
+                                        : family == "rpm" ? "." + str(target, "disttag")
+                                                          : "";
+                    const auto version =
+                        str(job, "version") + (suffix.empty() ? "-r" : "-") + std::to_string(doc.request->revision) + suffix;
+                    auto native = [](const Text& name) {
+                        return name.size() <= 240 && name.find_first_of(".+~-") != 0 && std::ranges::all_of(name, [](unsigned char c) {
+                                   return std::isalnum(c) || std::string_view("_.+~-").find(c) != Text::npos;
+                               });
+                    };
+                    valid = report.verification == "Y-check-1" && std::ranges::all_of(report.inventory, [&](const auto& split) {
+                                return native(split.file) && native(split.name) && split.file.ends_with("." + family) &&
+                                       split.version == version &&
+                                       (split.arch == str(target, "arch") || split.arch == "all" || split.arch == "noarch");
+                            });
+                }
+            }
+            return valid;
+        }
+    } // namespace
     Result Scheduler::report(Changes& s, const Text& kind, const Text& op, const Report& report, Time now) const {
         Result result{409, "stale report or foreign owner"};
         auto* found = s.base.attempt(kind, op, report.attempt);
@@ -1670,6 +1892,8 @@ namespace coreci {
                 }
             } else if (a.settled && found->document->request) {
                 result = {409, "late final report"};
+            } else if (!a.settled && a.run_state != RunState::Superseded && !validProof(s, *found->document, report)) {
+                result = {400, "Invalid verification evidence"};
             } else if (!a.settled && a.run_state != RunState::Superseded) {
                 s.actor = {{}, {a.id}};
                 a.run_state = RunState::Completed;
@@ -2017,6 +2241,11 @@ namespace coreci {
             result = {{"attempts", Json::array()}, {"entries", Json::array()}};
             const auto* node = state.byId.at(id);
             Changes current(state);
+            const auto& tag = release(current, node->item);
+            result.update({{"state", label(node->item.state)},
+                           {"check_number", tag.check_number},
+                           {"verification_only", tag.verification_only},
+                           {"source_commit", tag.source_commit}});
             bool retryable = false;
             if (owner) {
                 const auto decision = itemDecision(current, *node);
@@ -2214,7 +2443,8 @@ namespace coreci {
             if (n->item.disposition == Disposition::Queued && !n->waiting && itemPolicy(s, n->item) == WaveDispatch::Active) {
                 ready.push_back(row.at("id"));
             }
-            built |= n->item.state == ItemState::Built && itemPolicy(s, n->item) == WaveDispatch::Active;
+            built |=
+                n->item.state == ItemState::Built && !release(s, n->item).check_number && itemPolicy(s, n->item) == WaveDispatch::Active;
             items.push_back(std::move(row));
         }
         for (auto id : state.open) {

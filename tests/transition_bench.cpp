@@ -242,6 +242,14 @@ int main(int argc, char** argv) {
     item.reason.clear();
     queued.put(item);
     queued.apply(s);
+    // Install the first recorded selection for this newly enrolled consumer before timing unchanged passes.
+    Changes initial(s);
+    scheduler.turn(initial, now);
+    initial.finish(now);
+    initial.apply(s);
+    if ((*candidate)->selections.empty()) {
+        throw std::runtime_error("initial selection not recorded");
+    }
     sample("paused_queued_consumer_pass", 201, [&](unsigned) {
         scan();
         if (s.plan.ready.size() != 1 || s.plan.bound.empty()) {

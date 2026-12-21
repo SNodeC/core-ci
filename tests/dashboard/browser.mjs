@@ -195,11 +195,13 @@ async function operate(tab,name,body) {
     assert.equal(value.status,200,value.body);
 }
 async function capture(tab,name,viewport=false) {
-    const {cssContentSize}=await command('Page.getLayoutMetrics',{},tab.sid);
-    const clip={x:0,y:0,width:tab.width,height:cssContentSize.height,scale:1};
-    const options=viewport ? {captureBeyondViewport:false} : {captureBeyondViewport:true,clip};
-    const {data}=await command('Page.captureScreenshot',{format:'png',...options},tab.sid);
-    await writeFile(join(screenshots,name+'.png'),Buffer.from(data,'base64'));
+    if (!process.env.CORECI_FUNCTIONAL_ONLY) {
+        const {cssContentSize}=await command('Page.getLayoutMetrics',{},tab.sid);
+        const clip={x:0,y:0,width:tab.width,height:cssContentSize.height,scale:1};
+        const options=viewport ? {captureBeyondViewport:false} : {captureBeyondViewport:true,clip};
+        const {data}=await command('Page.captureScreenshot',{format:'png',...options},tab.sid);
+        await writeFile(join(screenshots,name+'.png'),Buffer.from(data,'base64'));
+    }
 }
 
 async function route(tab,hash) {

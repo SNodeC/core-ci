@@ -143,7 +143,8 @@ const schemes={
 };
 
 function stage(i){
-  if(!i||!working(i)||i.state==='processing'){return recordedStage(i,i&&H('attempts',i.attempt_id),Infinity);}
+ if(i?.state==='failed'&&i.attempt_id&&Fx('publication_items','attempt_id',i.attempt_id).some(e=>e.result==='rejected')){return 'Rejected';}
+ if(!i||!working(i)||i.state==='processing'){return recordedStage(i,i&&H('attempts',i.attempt_id),Infinity);}
  let wr=writerNow();if(i.state==='built'&&wr&&byTry[wr.id].publishes.includes(i.attempt_id)){return 'Publishing';}
  if(M.failures[i.id]?.stage){return M.failures[i.id].stage==='paused'?'Held':'Withdrawn';}
  let own=itemWaves(i);if(own.length&&own.every(w=>wctrl(w)==='canceled')){return 'Withdrawn';}
@@ -338,7 +339,7 @@ function releasePage(){
  const waves=section('causal','Causal waves',list(ws,waveRow),'','','waves');
  const column=body=>'<div class="releaseCardColumn">'+body+'</div>';
  return head(lName(r),countState(is),tools(action('Reconcile','reconcile','btn')),crumbs(homeLink(),route('repositories','Repositories'),repoLink(p),esc(vName(r))))+
- (r.check_number?notice('Check outputs can satisfy dependencies. Publishing this check does not automatically enroll downstream work.'):'')+
+ (r.check_number?notice(r.verification_only?'Independent verification uses Stable inputs. A passed Check never publishes.':'Legacy Check history is preserved. Its outputs are excluded from new dependencies.'):'')+
  (is.length?section('matrix','Target matrix','<div id="matrix-'+id+'"'+(open?'':' hidden')+'>'+(open?matrix([r]):'')+'</div>',gridSwitch(r,open),'matrix targetPanel'):'')+section('attention','Needs attention',list(groups,g=>issueRow(g)),jump('attention','Review causes'),'','attention')+
  '<div class="releaseCardPair" data-key="version-context">'+column(links||admission)+column(links?admission+waves:waves)+'</div>'
 }
@@ -629,7 +630,9 @@ const swatch=s=>colors[stages.indexOf(s)];
 
 function progressLegend(){
  const release=page==='release'?H('releases',id):page==='build'?rel(D,H('items',id)||{}):null;
- const releases=release?[release]:R('releases');
+ const wave=page==='wave'&&M.waves[id];
+ const releases=release?[release]:wave?uniq(wave.items.map(k=>H('items',k)?.release_id)).map(k=>H('releases',k)).filter(Boolean):
+  page==='repo'?R('releases').filter(r=>repo(D,r)?.id===id):page==='repositories'?R('releases').filter(r=>!!r.check_number===check):R('releases');
  const writer=releases.some(r=>!r.verification_only),verify=releases.some(r=>r.verification_only);
  const applicable=stages.filter(s=>s==='Passed'?verify:s==='Archived'?releases.some(r=>r.check_number&&!r.verification_only):
   writer||!['Published','Publishing','Built','Rejected'].includes(s));
@@ -724,7 +727,7 @@ const catalogAttention=items=>{
 
 function distroProgress(d=null){
  const releases=currentStableReleases(),catalog=d?[...d.versions.values()]:distributionCatalog();
- const header='<div class="mgrid domains"><span>'+(d?'Version':'Distribution')+'</span><span>'+(d?'Targets':'Versions')+'</span><span class="repoTrack">Build progress</span><span class="published">'+(check?'Passed / Published':'Published')+'</span></div>';
+ const header='<div class="mgrid domains"><span>'+(d?'Version':'Distribution')+'</span><span>'+(d?'Targets':'Versions')+'</span><span class="repoTrack">Build progress</span><span class="published">Published</span></div>';
  const body=list(catalog,entry=>{
   const items=catalogItems(entry.targets,releases),total=items.length,done=items.filter(i=>['passed','published'].includes(i.state)).length;
   const path=d?distributionPath(d.name,entry.version):distributionPath(entry.name);

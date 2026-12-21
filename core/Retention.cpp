@@ -70,7 +70,9 @@ namespace coreci {
         top(false);
         if (add) {
             node.outputs.emplace(revision, &object<Output>(o.id));
-            ages.emplace(o.published_at, o.id);
+            if (!get<Release>(node.item.release_id).check_number) {
+                ages.emplace(o.published_at, o.id);
+            }
         } else {
             node.outputs.erase(revision);
             ages.erase({o.published_at, o.id});

@@ -172,7 +172,7 @@ namespace {
                     auto& choices = alternatives[id].emplace_back();
                     for (const auto& other : (state.rows<Item>() | std::views::values)) {
                         const auto& release = state.get<Release>(other.release_id);
-                        if (state.get<Package>(release.package_id).name == dependency.at("package").get<Text>() &&
+                        if (!release.check_number && state.get<Package>(release.package_id).name == dependency.at("package").get<Text>() &&
                             item.target_id == other.target_id && Version::parse(release.version)->satisfies(dependency.at("version"))) {
                             declaredEdges.emplace(id, other.id);
                             if (other.eligible <= state.pass()) {
@@ -387,7 +387,13 @@ namespace {
             CHECK(!late.durable());
             if (const auto* request = a.document->request) {
                 CHECK(a.settled);
-                CHECK_EQ(state.get<Item>(request->item_id).state, a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed);
+                const auto& item = state.get<Item>(request->item_id);
+                const auto& admitted = state.get<Release>(item.release_id);
+                CHECK_EQ(item.state,
+                         a.outcome != Outcome::Built  ? ItemState::Failed
+                         : admitted.verification_only ? ItemState::Passed
+                         : admitted.check_number      ? ItemState::Archived
+                                                      : ItemState::Built);
             }
             turn();
             CHECK_EQ(apply([&](Changes& tx) {
@@ -412,11 +418,12 @@ namespace {
                              {"sha256", std::string(64, 'a')},
                              {"runtime_dependencies", Json::array()},
                              {"provides", Json::array()}};
-            report(aid,
-                   {{"outcome", "built"},
-                    {"artifact_id", aid},
-                    {"artifact_digest", std::string(64, 'a')},
-                    {"inventory", Json::array({split})}});
+            Json result{
+                {"outcome", "built"}, {"artifact_id", aid}, {"artifact_digest", std::string(64, 'a')}, {"inventory", Json::array({split})}};
+            if (input.at("contract") == "Y-check-1") {
+                result["verification"] = "Y-check-1";
+            }
+            report(aid, result);
             complete(aid);
         }
         Json publicationResult(const Json& plan, const Text& package = {}, const Text& failure = {}) {
@@ -2138,9 +2145,215 @@ namespace {
         CHECK_EQ(s.state.rows<Item>().begin()->second.state, ItemState::Failed);
         CHECK_EQ(s.state.rows<Request>().size(), 1U);
     }
+    void admitFixture(Scenario& s, const Text& name, const Text& tag, char pin) {
+        const auto result = s.apply([&](Changes& delta) {
+            return s.scheduler.admit(delta, "example/" + name, tag, Text(40, pin));
+        });
+        CHECK_EQ(result.code, 200);
+        s.turn();
+    }
+
+    void commandFixture(Scenario& s, const Text& action, const Json& value) {
+        const auto result = s.apply([&](Changes& delta) {
+            return s.scheduler.action(delta, action, value, "fixture");
+        });
+        CHECK_EQ(result.code, 200);
+        s.turn();
+    }
+
+    // Give the old-mode fixture a normal Y build and writer before installing
+    // the historical Check identity. Never change requests or output evidence.
+    void legacy(Scenario& s, const Text& name, const Text& version, bool third) {
+        CHECK_EQ(s.apply([&](Changes& delta) {
+                      return s.scheduler.admit(delta, "example/" + name, "check/v" + version, Text(40, 'b'));
+                  }).code,
+                 200);
+        auto& tag = s.state.object<Release>(s.state.rows<Release>().rbegin()->first);
+        tag.verification_only = false;
+        tag.check_number = 0;
+        s.turn();
+        s.drain();
+        if (third) {
+            commandFixture(s, "rebuild", {{"item", name + "/" + version + "+check.1/native"}});
+            s.drain();
+        }
+        tag.check_number = 1;
+    }
+
+    void displacement(const Text& name, const Text& version, int count, const Text& event, bool newer) {
+        int stable = 0, checkCount = 0, changed = 0, same = 0;
+        for (int ordinal = 1; ordinal <= count; ++ordinal) {
+            Scenario s(2, 0);
+            s.add("snodec", {});
+            s.tags[0]["tag"] = "v7.0.1";
+            s.add(name, {"snodec"});
+            s.tags[1]["tag"] = "v" + version;
+            const auto repo = "example/" + name;
+            if (ordinal == count) {
+                s.declarations[repo]["depends_on"][0]["version"] = ">=7,<7.0.2";
+            }
+            s.load();
+            s.drain();
+            const auto checkVersion = newer ? "8.0.0" : version;
+            legacy(s, name, checkVersion, !newer);
+            std::map<Id, Id> prior;
+            Id top = 0;
+            for (const auto& n : s.state.nodes) {
+                if (n->package.name == name) {
+                    const auto channel = s.state.get<Release>(n->item.release_id).check_number;
+                    prior[n->item.id] = *n->item.attempt_id;
+                    CHECK_EQ(n->item.selected_revision, channel && !newer ? 3U : 1U);
+                    s.state.ranked(*n, [&](const Node& winner, const Output&) {
+                        top = s.state.get<Release>(winner.item.release_id).check_number;
+                        return false;
+                    });
+                }
+            }
+            CHECK_EQ(top, 0U);
+            const auto toggle = [&](bool enabled) {
+                Json setting{{"provider", "example/snodec"}, {"enabled", enabled}};
+                if (event == "pair") {
+                    setting["repo"] = repo;
+                }
+                commandFixture(s, event == "pair" ? "automatic-rebuild" : "downstream-rebuilds", setting);
+            };
+            if (event != "publish") {
+                toggle(false);
+            }
+            admitFixture(s, "snodec", "v7.0.2", 'c');
+            s.drain();
+            if (event != "publish") {
+                for (auto [id, attempt] : prior) {
+                    CHECK_EQ(*s.state.get<Item>(id).attempt_id, attempt);
+                }
+                toggle(true);
+                s.drain();
+            }
+            for (const auto& n : s.state.nodes) {
+                if (n->package.name == name) {
+                    const auto& rel = s.state.get<Release>(n->item.release_id);
+                    const bool eligible = Version::parse("7.0.2")->satisfies(rel.declaration->at("depends_on")[0].at("version"));
+                    const bool moved = prior.at(n->item.id) != *n->item.attempt_id;
+                    if (!rel.check_number) {
+                        changed += eligible;
+                        same += !eligible;
+                        stable += moved;
+                    } else {
+                        checkCount += moved;
+                    }
+                    const auto* dep = n->current->bound.front().producer;
+                    CHECK_EQ(s.state.get<Release>(dep->item.release_id).version, moved ? "7.0.2" : "7.0.1");
+                }
+            }
+        }
+        CHECK_EQ(stable, changed);
+        CHECK_EQ(checkCount, 0);
+        std::cout << name << " " << version << " mode=" << event << " newerCheck=" << newer << " independentTargets=" << count
+                  << " inRangeChanged=" << changed << " excluded=" << same << " actualStable=" << stable << " actualCheck=" << checkCount
+                  << std::endl;
+    }
+
+    void graphProbe(bool first, bool cycle, bool includeCheck, bool usable) {
+        Scenario s(4, 0);
+        s.add("provider", cycle ? std::vector<Text>{"consumer"} : std::vector<Text>{});
+        s.add("consumer", {"provider"});
+        s.tags.clear();
+        s.load();
+        if (usable) {
+            admitFixture(s, "provider", "v1.0.0", 'a');
+            s.drain();
+        }
+        if (first && includeCheck) {
+            admitFixture(s, "provider", "check/v2.0.0", 'b');
+        }
+        admitFixture(s, "consumer", "v1.0.0", 'c');
+        if (!first && includeCheck) {
+            admitFixture(s, "provider", "check/v2.0.0", 'b');
+        }
+        for (const auto& n : s.state.nodes) {
+            if (n->package.name == "consumer") {
+                CHECK_EQ(n->dependencies.size(), usable ? 1U : 0U);
+                CHECK(!n->waiting);
+                CHECK_EQ(n->item.state, usable ? ItemState::Processing : ItemState::Enrolled);
+                CHECK(n->item.reason != "cycle");
+                std::cout << "consumer providerFirst=" << first << " cycleDecl=" << cycle << " check=" << includeCheck
+                          << " stable=" << usable << " edges=" << n->dependencies.size() << " waiting=" << n->waiting
+                          << " state=" << label(n->item.state) << " reason=" << n->item.reason << std::endl;
+            }
+        }
+    }
+
+    void restoreProbe(bool includeCheck) {
+        Scenario s(2, 0);
+        s.add("lib", {});
+        s.load();
+        s.drain();
+        legacy(s, "lib", "1.0.0", false);
+        s.drain();
+        const auto point = s.op(includeCheck ? 4 : 2).at("operation");
+        commandFixture(s, "restore", {{"target", point}});
+        const auto plan = s.claim(5);
+        s.report(5, {{"outcome", "restored"}, {"commit", plan.at("commit")}, {"target", plan.at("target")}});
+        const auto& item = s.state.get<Item>(2);
+        std::cout << "restore includesCheck=" << includeCheck << " effective=" << s.state.get<Output>(2).effective
+                  << " state=" << label(item.state);
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        std::cout << " afterResumePublications=" << s.state.rows<Publication>().size() << " open=" << s.state.open.size() << std::endl;
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        CHECK_EQ(s.state.get<Output>(2).effective, includeCheck);
+        CHECK_EQ(item.state, includeCheck ? ItemState::Published : ItemState::Archived);
+        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+        CHECK(s.state.open.empty());
+    }
+    void independentInputs() {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.add("b", {"a"});
+        s.add("c", {"b"});
+        s.tags.clear();
+        s.load();
+        admitFixture(s, "c", "check/v1.0.0", 'd');
+        CHECK_EQ(s.state.get<Item>(1).disposition, Disposition::Blocked);
+        admitFixture(s, "a", "v1.0.0", 'a');
+        admitFixture(s, "b", "v1.0.0", 'b');
+        s.build(1);
+        s.publish(2);
+        s.build(3);
+        s.publish(4);
+        const auto first = s.claim(5);
+        CHECK_EQ(first.at("closure").size(), 2U);
+        s.report(5, {{"outcome", "failed"}, {"reason", "compile"}});
+        commandFixture(s, "dispatch-paused", {{"paused", true}});
+        commandFixture(s, "retry", {{"item", "c/1.0.0+check.1/native"}});
+        CHECK_EQ(s.state.rows<Attempt>().size(), 5U);
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        CHECK_EQ(s.op(6).at("body"), s.op(5).at("body"));
+        s.build(6);
+        CHECK_EQ(s.state.get<Item>(1).state, ItemState::Passed);
+        CHECK_EQ(s.state.rows<Output>().size(), 2U);
+        admitFixture(s, "a", "v2.0.0", 'e');
+        s.drain();
+        CHECK_EQ(*s.state.get<Item>(1).attempt_id, 6U);
+        CHECK_EQ(s.state.rows<Output>().size(), 4U);
+    }
 } // namespace
 
 int main() {
+    displacement("mqttsuite", "1.5.0", 40, "publish", false);
+    displacement("snode.c-idp", "2.3.0", 26, "publish", false);
+    displacement("mqttsuite", "1.5.0", 3, "publish", true);
+    displacement("mqttsuite", "1.5.0", 3, "provider", false);
+    displacement("snode.c-idp", "2.3.0", 3, "pair", true);
+    for (bool first : {true, false}) {
+        for (bool include : {true, false}) {
+            graphProbe(first, false, include, false);
+            graphProbe(first, true, include, false);
+            graphProbe(first, false, include, true);
+        }
+    }
+    restoreProbe(true);
+    restoreProbe(false);
+    independentInputs();
     Scenario graph(2, 0);
     graph.add("consumer", {"left", "right"});
     graph.add("left", {});

@@ -5,11 +5,26 @@ function control(id,list,t=Infinity){
 function recordedStage(change,attempt,end){
  if(!change){return 'Unknown';}
  const d=change.disposition;
- if(d==='publication failed'){return 'Rejected';}
+ if(d==='publication failed'||['artifact-invalid','immutable-conflict','artifact-unavailable','artifact-expired','served-digest-changed'].includes(change.reason_code)&&change.state==='failed'){return 'Rejected';}
  if(['blocked','unsupported'].includes(d)){return title(d);}
  if(change.state==='enrolled'){return d==='queued'?'Queued':'Waiting';}
  if(change.state==='processing'){return !attempt?'Unknown':attempt.claimed_at!=null&&attempt.claimed_at<=end?'Building':'External queue';}
  const s=title(change.state);return schemes[s]?s:'Unknown'
+}
+
+function recordedStages(d,w,heads,end){
+ const changes=rows(d,'writer_state_changes').filter(h=>h.at!=null&&h.at<=end).sort((a,b)=>a.at-b.at||by('id')(a,b));
+ const writers=new Map(changes.map(h=>[h.document_id,h.state]));
+ const active=new Set(rows(d,'publications').filter(p=>writers.get(p.document_id)==='active').map(p=>p.id));
+ const publishing=new Set(rows(d,'publication_items').filter(e=>active.has(e.publication_id)).map(e=>e.attempt_id));
+ const gate=last(rows(d,'dispatch_changes').filter(h=>h.changed_at!=null&&h.changed_at<=end).sort(by('id')));
+ const controls=rows(d,'wave_changes');
+ return uniq(w.items).map(id=>{
+  const h=heads.get(id),s=recordedStage(h,h&&get(d,'attempts',h.attempt_id),end);
+  const policy=h?.event_id?control(h.event_id,controls,end):'active';
+  return s==='Built'&&publishing.has(h.attempt_id)?'Publishing':['Queued','Waiting','Built'].includes(s)?
+    (policy==='canceled'?'Withdrawn':gate?.paused||policy==='paused'?'Held':s):s
+ })
 }
 
 function settlementStates(w,body){
@@ -22,7 +37,7 @@ function settlementStates(w,body){
   const old=heads.get(h.item_id);
   if(!old||h.at>old.at||h.at===old.at&&BigInt(h.id)>BigInt(old.id)){heads.set(h.item_id,h)}
  }}
- return items.map(id=>{const h=heads.get(id);return recordedStage(h,h&&get(d,'attempts',h.attempt_id),end)})
+ return recordedStages(d,w,heads,end)
 }
 const waveReadPath=w=>'/api/waves/'+w.id+'?representation=2';
 const waveReadKey=w=>client.generation+'/'+client.m.run+':'+waveReadPath(w);
@@ -90,21 +105,19 @@ function playbackPage(){
  };
  const shown=new Map(states.map(s=>[s.item_id,s]));
  const scope=uniq(w.items);
- const playbackItems=list(scope,key=>{
+ const labels=recordedStages(d,w,shown,t);
+ const playbackItems=list(scope,(key,index)=>{
   const s=shown.get(key);
   if(!s){return row('rs'+key,'Build #'+key,status('Unknown'),'','');}
-  let i=get(d,'items',s.item_id),a=attempts.find(a=>a.id===s.attempt_id),acked=acks.find(x=>x.state_change_id===s.id&&x.acknowledged_at!=null&&x.acknowledged_at<=t);
-  const name=recordedStage(s,a,t);
+  let i=get(d,'items',s.item_id),acked=acks.find(x=>x.state_change_id===s.id&&x.acknowledged_at!=null&&x.acknowledged_at<=t);
+  const name=labels[index];
   return row('rs'+i.id,subline(short(repo(d,rel(d,i)))+' · '+esc(targ(d,i).name),esc(s.reason)||'State #'+s.id),schemes[name]?status(name):tag(name),acked?'Acknowledged · '+tm(acked.acknowledged_at,false):'',tm(s.at,false))
  });
  const evidence=list(picks,h=>row('sel'+h.item_id+'-'+h.prerequisite,subline(esc(targ(d,get(d,'items',h.item_id)).name),esc(h.prerequisite)),
   subline(h.output_id?'Selected #'+h.output_id:'No output selected',h.producer_id?'Producer item #'+h.producer_id:''),tm(h.bound_at,false)));
  let controlBar='<div class="player" data-key="player">'+tools(btn(ic('skip-back'),'first','btn compact','Start of wave'),btn(ic('step-back'),'prev','btn compact','Previous recorded second'),btn(ic(z.playing?'pause':'play',16)+(z.playing?'Pause':'Play'),'play','btn primary compact'),btn(ic('step-forward'),'next','btn compact','Next recorded second'),btn(ic('skip-forward'),'last','btn compact','End of captured history'))+'<input type="range" min="0" max="'+(ticks.length-1)+'" step="1" value="'+pos+'" aria-label="Recorded second" id="cursor">'+subline(code(tm(t)),zone+' · '+(pos+1)+' / '+ticks.length+' moments')+'</div>';
  return head('Wave #'+w.id+' '+tag('Playback','violet','history'),title(w.kind)+' · '+z.origin,route('wave/'+id,'Return to wave','btn'),crumbs(homeLink(),route('waves','Waves')))+
- section('moments','Recorded moments',controlBar+mixStates(scope.map(key=>{
-  const state=shown.get(key);
-  return recordedStage(state,state&&get(d,'attempts',state.attempt_id),t)
- }),'Recorded item states')+def([['Dispatch',gateAt?(gateAt.paused?'Paused':'Open'):'Unknown'],['Wave control',!z.knownControls||!same(controls.length,w.sequence??0)?'Unknown':title(control(id,controls,t))],['Visible tries',ls.length<w.attempts.length?attempts.length+' known · incomplete':attempts.length],['Last recorded writer transition',recent(writers)?.state||'No evidence yet']]),small('One step per recorded second with changes'))+
+ section('moments','Recorded moments',controlBar+mixStates(labels,'Recorded item states')+def([['Dispatch',gateAt?(gateAt.paused?'Paused':'Open'):'Unknown'],['Wave control',!z.knownControls||!same(controls.length,w.sequence??0)?'Unknown':title(control(id,controls,t))],['Visible tries',ls.length<w.attempts.length?attempts.length+' known · incomplete':attempts.length],['Last recorded writer transition',recent(writers)?.state||'No evidence yet']]),small('One step per recorded second with changes'))+
  notice('Read-only playback. Undated evidence has no position. Earlier history is unknown. Events in the same second are grouped. '+(w.running?'Captured through ':w.settled_at!=null?'Settled at ':'Settlement unknown · last activity ')+tm(end)+' · '+zone+'.')+
  executionChart(z,t,tracks)+
  section('transitions','Writer transitions',list(timed(writers,'at'),h=>row('wr'+h.id,'Document #'+h.document_id,writerBadge(h.state),esc(h.reason),tm(h.at,false))))+

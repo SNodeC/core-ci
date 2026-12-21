@@ -652,6 +652,246 @@ def paused_repair(build):
 def canceled_repair(build):
     repair(build,'canceled')
 
+
+def verification(build):
+    from scheduler_http import native_inventory
+    with local(build) as fx:
+        assert fx.webhook("owner/a", "check/v1.0.0") == 200
+        run, task = fx.dispatches.get(timeout=12)
+        plan = fx.plan(task)
+        assert plan["contract"] == "Y-check-1" and plan["revision"] == 1
+        owner = dict(attempt=1,run_id=run,run_attempt=1)
+        assert fx.callback(task,"claim",**owner).status == 200
+        fields = dict(owner,status="finished", outcome="built",artifact_id=8,artifact_digest="e"*64,
+                      inventory=native_inventory(fx,task),verification="Y-check-1")
+        def report(data):
+            return fx.callback(task,"report",**data).status
+        assert fx.request(fx.workflow_path(task)+"/report",b"bad",browser=False).status==401
+        assert report({k:v for k,v in fields.items() if k!="verification"})==400
+        for change in (dict(verification="Y"),dict(outcome="failed"),dict(artifact_digest="missing"),dict(artifact_id=0),
+                       dict(inventory="[]"),dict(inventory=fields["inventory"].replace(".deb",".rpm")),
+                       dict(inventory=fields["inventory"].replace("~stable","~other")),
+                       dict(inventory=fields["inventory"].replace('"test"','"wrong"'))):
+            assert report(dict(fields,**change))==400, change
+        for change in (dict(attempt=2),dict(run_id=run+1),dict(run_attempt=2)):
+            assert report(dict(fields,**change))==409
+        assert fx.status()["items"][0]["state"]=="processing"
+        fx.db_proxy.arm("INSERT INTO artifact_splits","before")
+        assert report(fields)==503 and fx.db_proxy.fired.wait(5)
+        assert fx.sql("SELECT state FROM items; SELECT COUNT(*) FROM artifact_splits").split()==["processing","0"]
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert report(fields)==200
+        fx.runs[run].update(status="completed",conclusion="success")
+        assert eventually(lambda: not fx.status()["slots"])
+        facts = ("SELECT state FROM items; SELECT outcome,settled,LENGTH(report_digest) FROM attempts;"
+                 "SELECT COUNT(*) FROM artifact_splits; SELECT COUNT(*) FROM item_state_changes WHERE state='passed';"
+                 "SELECT COUNT(*) FROM outputs; SELECT COUNT(*) FROM publication_items; SELECT COUNT(*) FROM publications;"
+                 "SELECT COUNT(*) FROM retention_marks; SELECT COUNT(*) FROM rollback_points")
+        expected = ["passed","built","1","64","1","1","0","0","0","0","0"]
+        assert fx.sql(facts).split()==expected, fx.sql(facts)
+        for _ in range(2):
+            assert report(fields)==200 and report(dict(fields,artifact_id=9))==409
+            assert report(dict(fields,verification="other"))==409
+            item, = fx.status()["items"]
+            assert item["state"]=="passed" and item["verification_only"] and item["source_commit"]==plan["commit"]
+            for prefix in ("v1","dashboard"):
+                history = read(fx,prefix+"/items/a%2F1.0.0%2Bcheck.1%2Ft1")
+                assert history["verification_only"] and history["state"]=="passed"
+            badge = fx.request("/api/v1/badge/a/t1.svg",browser=False).read()
+            assert b"Check 1" in badge and b"passed" in badge, badge
+            assert not fx.dispatches.qsize() and fx.sql(facts).split()==expected
+            post(fx,"rebuild",dict(item=item["id"]),400,"not_rebuildable")
+            post(fx,"reconcile",{})
+            restart(fx)
+        assert all(not w["running"] for w in snapshot(fx)["waves"].values())
+        assert fx.webhook("owner/a","v1.0.0")==200
+        stable_run,stable = fx.dispatches.get(timeout=12)
+        assert fx.plan(stable)["revision"]==2 and fx.plan(stable)["contract"]=="Y"
+        assert fx.plan(stable)["commit"]==plan["commit"]
+        assert fx.callback(stable,"claim",**dict(owner,run_id=stable_run)).status==200
+        assert fx.callback(stable,"report",**dict(fields,run_id=stable_run)).status==400
+        assert fx.callback(stable,"report",**dict(owner,run_id=stable_run,status="finished",outcome="failed")).status==200
+
+
+    with local(build, clock=True, **{"run-poll":"1"}) as fx:
+        assert fx.webhook("owner/a","check/v1.0.0")==200
+        run,task=fx.dispatches.get(timeout=12)
+        owner=dict(attempt=1,run_id=run,run_attempt=1)
+        assert fx.callback(task,"claim",**owner).status==200
+        fx.runs[run].update(status="completed",conclusion="success")
+        fx.advance(4)
+        assert eventually(lambda: fx.status()["items"][0]["state"]=="failed")
+        assert fx.callback(task,"report",**owner,status="finished",outcome="built",artifact_id=7,
+                           artifact_digest="a"*64,verification="Y-check-1",inventory=native_inventory(fx,task)).status==409
+        assert fx.webhook("owner/a","check/v1.0.0")==200
+        post(fx,"reconcile",{})
+        assert fx.sql("SELECT COUNT(*) FROM attempts")=="1"
+        fx.tags["owner/a"]["check/v1.0.0"]="c"*40
+        post(fx,"reconcile",{})
+        run,task=fx.dispatches.get(timeout=12)
+        assert fx.plan(task)["commit"]=="c"*40 and fx.plan(task)["revision"]==2
+        finish_build(fx,run,task)
+        restart(fx)
+        assert fx.sql("SELECT check_number,state FROM releases JOIN items ON release_id=releases.id ORDER BY check_number").split()==[
+            "1","failed","2","passed"]
+        assert fx.sql("SELECT COUNT(*) FROM publications")=="0" and fx.dispatches.empty()
+
+
+def cutover(build):
+    old = ("ALTER TABLE releases DROP COLUMN verification_only; "
+           "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed') NOT NULL; "
+           "UPDATE control SET version=30")
+    with local(build) as fx:
+        post(fx,"dispatch-paused",dict(paused=True))
+        assert fx.webhook("owner/a","check/v1.0.0")==200
+        assert eventually(lambda: fx.sql("SELECT COUNT(*) FROM items")=="1")
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        fx.sql(old)
+        restart(fx)
+        assert fx.sql("SELECT verification_only FROM releases")=="0"
+        post(fx,"dispatch-paused",dict(paused=False))
+        run,task=fx.dispatches.get(timeout=12)
+        assert fx.plan(task)["contract"]=="Y"
+        exact=fx.plan_bytes(task)
+        who=dict(attempt=1,run_id=run,run_attempt=1)
+        assert fx.callback(task,"claim",**who).status==200
+        assert fx.callback(task,"report",**who,status="finished",outcome="failed",reason="retry").status==200
+        fx.runs[run].update(status="completed",conclusion="failure")
+        restart(fx)
+        item,=fx.status()["items"]
+        post(fx,"retry",dict(item=item["id"]))
+        run,retry=fx.dispatches.get(timeout=12)
+        assert fx.plan_bytes(retry)==exact and int(retry["attempt"])==2
+        finish_build(fx,run,retry)
+        restart(fx)
+        assert fx.sql("SELECT state FROM items")=="archived"
+        assert fx.sql("SELECT COUNT(*) FROM publications")=="0" and fx.dispatches.empty()
+
+    for phase in ("unsent", "claimed", "uncertain", "backoff", "missing"):
+        with local(build,names="ab",clock=True,**{"batch-delay":"30", "run-poll":"1"}) as fx:
+            for name in "ab":
+                assert fx.webhook("owner/"+name)==200
+                finish_build(fx,*fx.dispatches.get(timeout=12))
+            fx.advance(31)
+            run,writer=fx.dispatches.get(timeout=12)
+            immutable=fx.plan_bytes(writer)
+            assert len(fx.plan(writer)["items"])==2
+            recover = phase != "unsent"
+            if phase in ("claimed", "backoff", "missing"):
+                results=publication_fields(fx,writer,run)
+            if phase in ("backoff", "missing"):
+                if phase == "backoff":
+                    assert fx.callback(writer,"report",attempt=1,run_id=run,run_attempt=1,
+                                       status="finished",outcome="failed",reason="retry writer").status==200
+                fx.runs[run].update(status="completed", conclusion="failure")
+                fx.advance(5)
+                assert eventually(lambda: fx.sql("SELECT run_state FROM attempts WHERE id=3")=="completed")
+                fx.advance(61)
+                first, previous = writer, results
+                run,writer=fx.dispatches.get(timeout=12)
+                assert int(writer["attempt"])==2 and first["publication_id"]==writer["publication_id"]
+            post(fx,"dispatch-paused",dict(paused=True))
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            fx.sql("UPDATE releases SET check_number=1 WHERE id=1; "+old)
+            fx.tags["owner/a"]={"check/v1.0.0":"b"*40}
+            if phase != "claimed":
+                # A nonzero retry deadline isolates the previous handoff from the
+                # current pending row. Do not infer the original push from its tail.
+                fx.sql("UPDATE attempts SET dispatch_state='pending',run_id=NULL,uncertain=" +
+                       str(int(phase=="uncertain")) + ",retry_at=dispatched_at+300 WHERE id=(SELECT MAX(id) FROM attempts)")
+            restart(fx)
+            assert fx.plan_bytes(writer)==immutable
+            if recover:
+                assert fx.sql("SELECT status FROM publications")=="active"
+                assert fx.sql("SELECT COUNT(*) FROM publication_items")=="2"
+                if phase in ("backoff","missing"):
+                    assert fx.callback(first,"report",**previous).status==409
+                if phase != "claimed":
+                    results=publication_fields(fx,writer,run)
+                for _ in range(2):
+                    assert fx.callback(writer,"report",**results).status==200
+                fx.runs[run].update(status="completed",conclusion="success")
+                assert fx.sql("SELECT state FROM items ORDER BY id").split()==["published","published"]
+            else:
+                assert fx.sql("SELECT status FROM publications")=="ineligible"
+                assert fx.sql("SELECT run_state FROM attempts WHERE id=3")=="superseded"
+                assert fx.sql("SELECT state FROM items ORDER BY id").split()==["archived","built"], fx.sql("SELECT * FROM items")
+                assert fx.callback(writer,"claim",attempt=1,run_id=run,run_attempt=1).status==409
+            post(fx,"dispatch-paused",dict(paused=False))
+            if not recover:
+                run,other=fx.dispatches.get(timeout=12)
+                assert [i["package"] for i in fx.plan(other)["items"]]==["b"]
+                published(fx,run,other)
+            restart(fx)
+            assert fx.sql("SELECT COUNT(*) FROM outputs")==("2" if recover else "1")
+            assert fx.dispatches.empty()
+
+
+def verification_retry(build):
+    from scheduler_http import native_inventory
+    with local(build) as fx:
+        assert fx.webhook("owner/a","check/v1.1.0")==200
+        run,first=fx.dispatches.get(timeout=12)
+        plan=fx.plan_bytes(first)
+        who=dict(run_id=run,attempt=1,run_attempt=1)
+        assert fx.callback(first,"claim",**who).status==200
+        assert fx.callback(first,"report",**who,status="finished",outcome="failed",reason="hook failed").status==200
+        fx.runs[run].update(status="completed",conclusion="failure")
+        item,=fx.status()["items"]
+        name=item["id"]
+        assert item["state"]=="failed"
+        post(fx,"acknowledge",dict(item=name,state_change=item["state_change"]))
+        post(fx,"dispatch-paused",dict(paused=True))
+        post(fx,"retry",dict(item=name,request=item["request"],attempt=1))
+        event=int(fx.sql("SELECT pending_event_id FROM items"))
+        post(fx,"wave-dispatch",dict(wave=event,dispatch="canceled"))
+        post(fx,"retry",dict(item=name,request=item["request"],attempt=1),409,"canceled_intent_changed")
+        post(fx,"retry",dict(item=name,request=item["request"],attempt=1,expected_canceled_event_id=event))
+        restart(fx)
+        assert fx.dispatches.empty()
+        post(fx,"dispatch-paused",dict(paused=False))
+        run,repeat=fx.dispatches.get(timeout=12)
+        assert fx.plan_bytes(repeat)==plan and repeat["request_id"]==first["request_id"]
+        who=dict(run_id=run,attempt=2,run_attempt=1)
+        assert fx.callback(repeat,"claim",**who).status==200
+        result=dict(who,status="finished",outcome="built",artifact_id=3,artifact_digest="a"*64,inventory=native_inventory(fx,repeat))
+        assert fx.callback(repeat,"report",**result).status==400
+        assert fx.callback(repeat,"report",**dict(result,verification="Y-check-1",run_id=run+1)).status==409
+        assert fx.sql("SELECT state FROM items")=="processing"
+        assert fx.callback(repeat,"report",**result,verification="Y-check-1").status==200
+        fx.runs[run].update(status="completed",conclusion="success")
+        assert fx.sql("SELECT state FROM items")=="passed"
+        assert fx.sql("SELECT COUNT(*) FROM requests")=="1"
+        assert fx.sql("SELECT COUNT(*) FROM publications")=="0"
+        history = read(fx,"dashboard/items/a%2F1.1.0%2Bcheck.1%2Ft1")
+        assert len(history["attempts"])==2 and history["state"]=="passed"
+        evidence = fx.sql("SELECT item_id,state,disposition,attempt_id FROM item_state_changes ORDER BY id")
+        transitions = [dict(id=int(i),state=s,disposition=d,attempt_id=a) for i,s,d,a in
+                       (line.split("\t") for line in evidence.splitlines()) if s in ("failed","passed")]
+        assert [x["state"] for x in transitions]==["failed","passed"]
+        if os.getenv("CORECI_VERIFICATION_EVIDENCE"):
+            Path(os.environ["CORECI_VERIFICATION_EVIDENCE"]).write_text(json.dumps(transitions))
+
+def unknown_shape(build):
+    original = "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed') NOT NULL"
+    for damage in ("ALTER TABLE items MODIFY state ENUM('enrolled','failed') NOT NULL",
+                   "ALTER TABLE attempts MODIFY reason VARCHAR(99) NOT NULL",
+                   "ALTER TABLE packages DROP INDEX name",
+                   "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN DEFAULT NULL"):
+        with local(build) as fx:
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            fx.sql("UPDATE control SET version=30; ALTER TABLE releases DROP COLUMN verification_only; " + original + "; " + damage)
+            before = fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items")
+            fx.restart()
+            assert eventually(lambda: "MariaDB error 1644" in (fx.work/"daemon.log").read_text()), damage
+            assert fx.sql("SELECT version FROM control")=="30"
+            assert fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items")==before
+            assert fx.dispatches.empty()
+
+
 if __name__ == '__main__':
     for name in sys.argv[2:]:
         globals()[name](Path(sys.argv[1]))

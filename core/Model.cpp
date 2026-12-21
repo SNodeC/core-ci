@@ -651,7 +651,7 @@ namespace coreci {
             for (const auto& requirement : decl.requirements) {
                 group<Release>(lookup<Package>(requirement.package), [&](const Release& release) {
                     const auto id = lookup<Item>({release.id, consumer.target_id});
-                    if (id && requirement.range.contains(Version::parse(release.version).value())) {
+                    if (id && !release.check_number && requirement.range.contains(Version::parse(release.version).value())) {
                         connect(consumer, id);
                     }
                 });
@@ -662,7 +662,7 @@ namespace coreci {
             const auto& release = get<Release>(enrolled.release_id);
             const auto& package = get<Package>(release.package_id);
             dependencies(enrolled, declaration(release.id));
-            if (auto users = base.consumerReleases.find(package.name); users != base.consumerReleases.end()) {
+            if (auto users = base.consumerReleases.find(package.name); !release.check_number && users != base.consumerReleases.end()) {
                 const auto version = Version::parse(release.version).value();
                 for (auto consumer : users->second) {
                     const auto itemId = lookup<Item>({consumer, enrolled.target_id});
@@ -741,7 +741,7 @@ namespace coreci {
                             stack.pop_back();
                             visits.at(member).stacked = false;
                             const auto& item = get<Item>(member);
-                            if (cycle || item.reason == "cycle") {
+                            if (item.state == ItemState::Enrolled && (cycle || item.reason == "cycle")) {
                                 if (cycle) {
                                     classifications[member] = "dependency_cycle";
                                 }

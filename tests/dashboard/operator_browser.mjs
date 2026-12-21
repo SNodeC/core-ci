@@ -12,6 +12,7 @@ const data=process.env.CORECI_OPERATOR_ROWS;
 const example=JSON.parse(readFileSync(new URL("../../docs/dashboard-api/writer.json",import.meta.url))).after;
 const full=data?JSON.parse(readFileSync(join(data,"baseline.json"))):example;
 const snapshot={...example,...full,run:"fixture",version:1};
+const proof=process.env.CORECI_VERIFICATION_EVIDENCE;
 const pub=data?520:1,wave=data?26:2;
 const release=scopeId();
 function scopeId() {
@@ -116,9 +117,9 @@ try {
         const fixture=document.createElement("section");
         fixture.style.width="400px";
         document.body.append(fixture);
-        const facts=new Map(Array.from({length:6},(_,k)=>[k,{id:900+k,state:'enrolled'}]));
+        const facts=new Map(Array.from({length:12},(_,k)=>[k,{id:900+k,state:'enrolled'}]));
         const renderBars=(left,right)=>{
-            const markup=[left,right].map(states=>mix(states.map((state,k)=>Object.assign(facts.get(k),{state})))).join('');
+            const markup=[left,right].map((states,index)=>mix(states.map((state,k)=>Object.assign(facts.get(k+index*6),{state})))).join('');
             sync(fixture,template(fixture,markup));
         };
         const steps=[];
@@ -169,6 +170,19 @@ try {
         playback=previous;
         check('empty',!mixStates([]).includes('%)'));
         check('distinct',mix([facts.get(0),facts.get(0)]).includes('1 published / 1'));
+        const evidence=${proof?readFileSync(proof,"utf8"):"[]"};
+        if(evidence.length){
+            const [failed,passed]=evidence;
+            check('same Check, new attempt',failed.id===passed.id&&failed.attempt_id!==passed.attempt_id);
+            const display=item=>sync(fixture,template(fixture,mix([item])));
+            display(failed);
+            const single=fixture.firstChild;
+            check('failed Check',single.ariaLabel.includes('1 failed / 1')&&layer(single,'Passed').style.width==='0%');
+            display({...failed,outcome:'built'});
+            check('outcome alone',single.ariaLabel.includes('1 failed / 1'));
+            display(passed);
+            check('accepted retry',fixture.firstChild===single&&single.ariaLabel.includes('1 passed / 1')&&layer(single,'Passed').style.width==='100%');
+        }
         const r=R('releases')[0],oldPage=page,oldId=id;
         const restore={...r};
         page='release';id=r.id;
@@ -238,7 +252,7 @@ try {
     await check("applied page still pinned","!$('[data-key=pub5006]')&&!!$('[data-key=pub5005]')");
     await evaluate("history.back()");
     await wait("!!playback");
-    await check("restored paused cursor","playback.pos>0&&!playback.playing");
+    await check("restored paused cursor","playback.pos>0&&!playback.playing&&!document.querySelector('.mix').getAnimations({subtree:true}).length");
     for(const width of [1440,390]) {
         await size(width);
         for(const hash of ["publications","outputs","release/"+release,"home"]) {

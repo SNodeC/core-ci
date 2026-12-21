@@ -295,6 +295,10 @@ if(CORECI_WITH_SNODEC)
         migration
         utf8
         transition_loss
+        verification
+        cutover
+        unknown_shape
+        verification_retry
     )
     if(NODE_EXECUTABLE)
         set_property(

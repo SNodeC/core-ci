@@ -1175,7 +1175,7 @@ def check_rerun(build):
 def native_inventory(fx, values):
     doc = fx.plan(values)
     package = doc["package"]
-    return json.dumps([dict(file=package + ".deb", name=package, version=doc["version"] + "-1~stable",
+    return json.dumps([dict(file=package + ".deb", name=package, version=doc["version"] + "-" + str(doc["revision"]) + "~" + doc["target"]["codename"],
                             arch=doc["target"]["arch"], sha256="a" * 64, provides=[], runtime_dependencies=[])])
 
 
@@ -1201,6 +1201,8 @@ def publication_fields(fx, values, run, outcome="published"):
 def finish_build(fx, run, values):
     facts = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
     assert fx.callback(values, "claim", **facts).status == 200
+    if fx.plan(values)["contract"] == "Y-check-1":
+        facts["verification"] = "Y-check-1"
     assert fx.callback(values, "report", **facts, status="finished", outcome="built", artifact_id=5,
                        artifact_digest="a" * 64, inventory=native_inventory(fx, values)).status == 200
     fx.runs[run].update(status="completed", conclusion="success")

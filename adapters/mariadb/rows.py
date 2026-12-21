@@ -36,6 +36,8 @@ def generate(sql):
     if statements.pop():
         raise ValueError("missing final semicolon")
     deferred = rf"ALTER TABLE {IDENT} ADD FOREIGN KEY IF NOT EXISTS {IDENT} \({IDENT}\) REFERENCES {IDENT}\({IDENT}\)"
+    shape, indexes = [], []
+    references = re.findall(r"ALTER TABLE (\w+) ADD FOREIGN KEY IF NOT EXISTS \w+ \((\w+)\) REFERENCES (\w+)\((\w+)\)", sql)
     for statement in (s for s in statements if not re.fullmatch(deferred, " ".join(s.split()))):
         table = re.fullmatch(rf"CREATE TABLE IF NOT EXISTS ({IDENT}) \((.*)\) ENGINE=InnoDB", " ".join(statement.split()))
         if not table:
@@ -52,6 +54,8 @@ def generate(sql):
             definitions = definitions[clause.end():]
             key = re.fullmatch(rf"(INDEX|UNIQUE|PRIMARY KEY) \(({NAMES})\)", definition)
             if key:
+                if key[1] != "INDEX":
+                    indexes.append((name, key[1], key[2]))
                 if key[1] == "PRIMARY KEY":
                     primary = key[2].split(",")
             else:
@@ -61,6 +65,22 @@ def generate(sql):
                 field, kind, attrs = col.groups()
                 if "PRIMARY KEY" in attrs:
                     primary.append(field)
+                    indexes.append((name, "PRIMARY KEY", field))
+                if " UNIQUE" in attrs:
+                    indexes.append((name, "UNIQUE", field))
+                ref = re.search(r" REFERENCES (\w+)\((\w+)\)", attrs)
+                if ref:
+                    references.append((name, field, *ref.groups()))
+
+                if field != "verification_only":
+                    nullable = "NO" if "NOT NULL" in attrs or field in primary else "YES"
+                    default = attrs.split(" DEFAULT ")[1].split()[0] if " DEFAULT " in attrs else "-"
+                    default = {"FALSE": "0", "(UUID())": "uuid()"}.get(default, default)
+                    native = {"JSON": "longtext", "BOOLEAN": "tinyint(1)"}.get(kind, kind.lower())
+                    if name == "items" and field == "state":
+                        native = "state"  # The ordered migration checks both exact enum forms.
+                    shape.append((name, field, native, nullable, default, "auto_increment" if "AUTO_INCREMENT" in attrs else ""))
+
                 if kind.startswith("ENUM"):
                     cpp = ROWS[name] + "Status" if field == "status" else ENUMS[field]
                     if name == "wave_events" and field == "kind":
@@ -89,6 +109,13 @@ def generate(sql):
         result += [f"struct {row} {{", f"    using Row = {row};", *fields, f'    static constexpr char table[] = "{name}";',
                    f"    static constexpr unsigned keySize = {len(primary)};", f"    auto key() const {{ return {keys}; }}",
                    f"    bool operator==(const {row}&) const = default;", "    static void bind(auto visit) {", *bindings, "    }", "};"]
+
+    # Keep migration checks bound to the same parsed definitions as the reader.
+    for relation, tuples in (("Columns", shape), ("Keys", indexes), ("References", references)):
+        literals = ["(" + ",".join("'" + part.replace("'", "''") + "'" for part in row) + ")" for row in tuples]
+        result += [f"inline constexpr unsigned expected{relation} = {len(tuples)};",
+                   f'inline constexpr char schema{relation}[] = R"sql(' + ",\n".join(literals) + ')sql";']
+
     return "\n".join([*result, "}", ""])
 
 

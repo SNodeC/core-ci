@@ -3,7 +3,6 @@
 #include "Schema.h"
 
 #include <algorithm>
-#include <sstream>
 #include <utility>
 
 namespace coreci::mariadb {
@@ -328,50 +327,32 @@ namespace coreci::mariadb {
     }
 
     void MariaDBStateStore::verifySchema(std::function<void()> done) {
-        Text expected;
-        unsigned columns = 0;
-        for (const auto& table : persistence::tables()) {
-            std::stringstream projection(table.projection);
-            Text field;
-            while (std::getline(projection, field, ',')) {
-                std::erase(field, '`');
-                if (field != "verification_only") {
-                    expected += (expected.empty() ? Text{} : ",") + "('" + table.name + "','" + field + "')";
-                    ++columns;
-                }
-            }
-        }
-        execute("IF (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND (table_name,column_name) IN (" +
-                    expected + "))<>" + std::to_string(columns) +
-                    " OR (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND NOT (table_name='releases' AND "
-                    "column_name='verification_only'))<>" +
-                    std::to_string(columns) +
-                    " OR (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND "
-                    "((table_name='wave_changes' AND is_nullable='NO' AND (column_name IN "
-                    "('event_id','sequence','changed_at','changed_by','next_attempt') "
-                    "OR (column_name='dispatch' AND column_type='enum(''active'',''paused'',''canceled'')'))) "
-                    "OR (table_name='dispatch_changes' AND column_name='restore_id' AND is_nullable='YES') "
-                    "OR (table_name='rebuild_setting_changes' AND column_name IN "
-                    "('id','provider_id','consumer_id','enabled','changed_by','changed_at','event_id') AND "
-                    "(is_nullable='YES')=(column_name IN ('consumer_id','event_id'))) "
-                    "OR (table_name='item_state_changes' AND column_name='reason_code' AND is_nullable='YES') "
-                    "OR (table_name='wave_events' AND is_nullable='YES' AND ((column_name='requested_action' AND "
-                    "column_type='enum(''retry'',''rebuild'')') "
-                    "OR (column_name='settled_at' AND data_type='bigint'))) "
-                    "OR (table_name='restores' AND column_name='status' AND column_type LIKE '%canceled%')))<>18 "
-                    "OR (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name='PRIMARY' AND "
-                    "(table_name,column_name,seq_in_index) IN (('wave_changes','event_id',1),('wave_changes','sequence',2),"
-                    "('rebuild_setting_changes','id',1)))<>3 "
-                    "OR (SELECT COUNT(DISTINCT table_name,column_name,referenced_table_name) FROM information_schema.key_column_usage "
-                    "WHERE table_schema=DATABASE() AND referenced_column_name='id' AND "
-                    "(table_name,column_name,referenced_table_name) IN (('wave_events','repeated_attempt_id','attempts'),"
-                    "('wave_events','restore_document_id','documents'),('dispatch_changes','restore_id','restores'),"
-                    "('rebuild_setting_changes','provider_id','repositories'),('rebuild_setting_changes','consumer_id','repositories'),"
-                    "('rebuild_setting_changes','event_id','wave_events'),('wave_changes','event_id','wave_events')))<>7 "
-                    "OR (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wave_events' "
-                    "AND non_unique=0 AND column_name='restore_document_id')<>1 "
-                    "OR EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wave_events' "
-                    "AND non_unique=0 AND column_name='repeated_attempt_id') "
+        const Text columns = " FROM information_schema.columns WHERE table_schema=DATABASE() "
+                             "AND NOT (table_name='releases' AND column_name='verification_only')";
+        // Earlier ADD COLUMN IF NOT EXISTS migrations could declare an identical reference twice.
+        const Text references = " FROM (SELECT DISTINCT table_name,column_name,referenced_table_schema,referenced_table_name,"
+                                "referenced_column_name FROM information_schema.key_column_usage WHERE table_schema=DATABASE() "
+                                "AND referenced_table_name IS NOT NULL) AS bindings";
+        const Text keys = " FROM (SELECT table_name,IF(index_name='PRIMARY','PRIMARY KEY','UNIQUE') AS kind,"
+                          "GROUP_CONCAT(column_name ORDER BY seq_in_index) AS fields FROM information_schema.statistics "
+                          "WHERE table_schema=DATABASE() AND non_unique=0 GROUP BY table_name,index_name) AS declared_keys";
+        execute("IF (SELECT COUNT(*)" + columns + ")<>" + std::to_string(expectedColumns) + " OR EXISTS(SELECT 1" + columns +
+                    " AND (table_name,column_name,CASE WHEN table_name='items' AND column_name='state' THEN 'state' "
+                    "WHEN data_type IN ('int','bigint') THEN CONCAT(data_type,IF(column_type LIKE '% unsigned',' unsigned','')) "
+                    "ELSE column_type END,is_nullable,IFNULL(NULLIF(column_default,'NULL'),'-'),extra) NOT IN (" +
+                    schemaColumns +
+                    "))"
+                    " OR (SELECT COUNT(*)" +
+                    references + ")<>" + std::to_string(expectedReferences) + " OR EXISTS(SELECT 1" + references +
+                    " WHERE referenced_table_schema<>DATABASE() OR (table_name,column_name,referenced_table_name,referenced_column_name) "
+                    "NOT IN (" +
+                    schemaReferences +
+                    "))"
+                    " OR (SELECT COUNT(*)" +
+                    keys + ")<>" + std::to_string(expectedKeys) + " OR EXISTS(SELECT 1" + keys +
+                    " WHERE (table_name,kind,fields) NOT IN (" + schemaKeys +
+                    "))"
+                    " OR EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND engine<>'InnoDB') "
                     "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete schema 30'; END IF",
                 done);
     }

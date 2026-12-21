@@ -79,7 +79,7 @@ Status {
 Restore {id:ID,document_id:ID,point_id:ID,reason:S,status:RestoreStatus,
          publication:ID|null,target:S}
 Item {
-  id:S, package:S, repo:S, version:S, check_number:I, verification_only:B, target:S,
+  id:S, package:S, repo:S, version:S, check_number:I, verification_only:B, source_commit:S, target:S,
   revision:I, identity:S|null, order:ID, eligible:I, state:S, condition:S,
   stage:S, reason:S, retryable:B, attention:B, queue_order?:[ID,ID],
   blocker?:S, request?:S, attempt?:ID, run?:ID|null, finished_at?:T,
@@ -91,7 +91,7 @@ Slot {
   stage:"running"|"queued_on_github"|"awaiting_report",
   previous_seconds?:I, publication?:ID, plan?:S[], item_count?:I, reconciled?:B
 }
-History {state:S,check_number:I,verification_only:B,attempts:Attempt[],entries:Entry[]}
+History {state:S,check_number:I,verification_only:B,source_commit:S,attempts:Attempt[],entries:Entry[]}
 Attempt {
   attempt:ID, revision:ID, run:ID|null, run_state:S, outcome:S,
   reason:S, acknowledged:B, timings:{name:I}, bindings:Binding[]

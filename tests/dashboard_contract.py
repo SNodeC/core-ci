@@ -378,7 +378,11 @@ def wire(build):
         item = read('/api/v1/status.json')['items'][0]
         identity = quote(item['id'],safe='')
         assert 'refusals' not in item and 'actions' not in item
-        assert set(read('/api/v1/items/'+identity))=={'attempts','entries'}
+        history = read('/api/v1/items/'+identity)
+        fields = {'state', 'check_number', 'verification_only', 'source_commit'}
+        assert set(history) == {'attempts', 'entries'} | fields
+        assert all(history[field] == item[field] for field in fields)
+        assert history['state'] == 'failed' and history['check_number'] == 0 and history['verification_only'] is False
         assert read('/api/dashboard/repository/absent')['items']==[]
         info = read('/api/dashboard/items/'+identity)
         assert info['actions']==['retry','acknowledge'] and info['refusals']=={'rebuild':{'code':'not_rebuildable'}}
@@ -978,13 +982,15 @@ def policies(build):
 
 def successor(build):
     from scheduler_http import native_inventory
-    with local(build, clock=True, **{'batch-delay':'30'}) as fx:
+    with local(build, names='ab', clock=True, **{'batch-delay':'30'}) as fx:
         builds = []
-        for tag in ('v1.0.0', 'check/v1.0.0'):
-            assert fx.webhook('owner/a', tag) == 200
+        for repo, tag in [('a','v1.0.0'), ('a','check/v1.0.0'), ('b','v1.0.0')]:
+            assert fx.webhook('owner/'+repo, tag) == 200
             run, request = fx.dispatches.get(timeout=12)
             owner = dict(attempt=1, run_id=run, run_attempt=1)
             assert fx.callback(request, 'claim', **owner).status == 200
+            if fx.plan(request)["contract"]=="Y-check-1":
+                owner["verification"]="Y-check-1"
             builds.append((request, owner))
             fx.advance(7)
 
@@ -997,8 +1003,8 @@ def successor(build):
                 fx.runs[owner['run_id']].update(status='completed', conclusion='success')
         assert fx.sql("SELECT COUNT(DISTINCT completed_at) FROM attempts") == '1'
         durations = [int(x) for x in fx.sql("SELECT completed_at-claimed_at FROM attempts ORDER BY id").split()]
-        assert len(durations) == 2 and durations[0] > durations[1]
-        assert snapshot(fx)['last_build_seconds'] == {'a/t1':durations[0]}
+        assert len(durations) == 3 and durations[0] > durations[1] > durations[2]
+        assert snapshot(fx)['last_build_seconds'] == {'a/t1':durations[0], 'b/t1':durations[2]}
         fx.advance(30)
         run, pub = fx.dispatches.get(timeout=12)
         report = publication_fields(fx, pub, run)
@@ -1010,7 +1016,7 @@ def successor(build):
         fx.runs[run].update(status='completed', conclusion='success')
 
         def item():
-            return next(i for i in fx.status()['items'] if not i['check_number'])
+            return next(i for i in fx.status()['items'] if i['package']=='a' and not i['check_number'])
         original = item()
         selection = dict(item=original['id'], state_change=original['state_change'])
         assert fx.post('/api/acknowledge', selection)[0] == 200
@@ -1024,7 +1030,7 @@ def successor(build):
         fx.runs[run].update(status='completed', conclusion='failure')
 
         restart(fx)
-        assert snapshot(fx)['last_build_seconds'] == {'a/t1':durations[0]}
+        assert snapshot(fx)['last_build_seconds'] == {'a/t1':durations[0], 'b/t1':durations[2]}
         current = item()
         assert current['attention'] and not current['acknowledged'] and current['state_change'] != selection['state_change']
         assert fx.post('/api/acknowledge', selection)[1]['code'] == 'state_changed'
@@ -1037,7 +1043,7 @@ def successor(build):
         assert fx.post('/api/retry', target)[0] == 200
         _, retried = fx.dispatches.get(timeout=12)
         assert retried['request_id'] == target['request'] and int(retried['attempt']) == 2
-        assert item()['revision'] == 3 and fx.sql('SELECT COUNT(*) FROM requests') == '3'
+        assert item()['revision'] == 3 and fx.sql('SELECT COUNT(*) FROM requests') == '4'
         assert fx.sql("SELECT COUNT(*) FROM publication_items WHERE result='published'") == '1'
         assert fx.sql("SELECT COUNT(*) FROM publication_items WHERE failure='immutable-conflict'") == '1'
 
