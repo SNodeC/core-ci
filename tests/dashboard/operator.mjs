@@ -158,9 +158,24 @@ await scenario("Only current Stable progress explains earlier revisions",()=>{
     assert(!passed.includes(copy)&&passed.includes("1 passed / 1"));
 });
 
-await scenario("B1 null result is unresolved",()=>{
-    patch({rows:{publication_items:[[[1,0],{result:null}]]}});
-    assert.equal(run("publicationFacts(H('publications',1)).rejected"),null);
+await scenario("Published history, pending writer, missing decision and unloaded evidence on all five surfaces",()=>{
+    for(const [status,label] of [["published","Not recorded"],["active","Pending"],["retry","Pending"],
+        ["failed","Writer failed · No entry decision"],["ineligible","Writer ineligible · No entry decision"],["published","Not loaded"]]){
+        const s=base(),entry=s.rows.publication_items[0][1];
+        s.rows.publications[0][1].status=status;
+        if(label==="Not loaded"){delete entry.result;}
+        else{entry.result=null;}
+        deliver("snapshot",s);
+        assert.equal(run("publicationFacts(H('publications',1)).rejected"),null);
+        for(const view of ["feedPane","publications","publication","buildPage","tryPage"]){
+            const html=run("id=1;"+view+"()");
+            assert(html.includes(label),view+" "+status+" "+label);
+            assert(!html.includes("0 rejected"),view);
+        }
+        assert.equal(run("planRows(D.publication_items,1)[0].result"),entry.result);
+    }
+    patch({rows:{publication_items:[[[1,0],{result:"published"}]]}});
+    assert.match(run("feedPane()"),/0 rejected/);
 });
 await scenario("B1 sparse positions cannot establish zero",()=>{
     const s=base();

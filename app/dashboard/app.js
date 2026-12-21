@@ -39,12 +39,15 @@ function publicationFacts(p){
  const retirements=planRows(D.publication_retirements,p.id);
  const size=entries.length;
  const complete=!!p.status&&entries.every((e,n)=>same(e.position,n));
- const resolved=complete&&entries.every(e=>e.result!=null);
+ const undecided=entries.find(e=>e.result===undefined)||entries.find(e=>e.result===null);
+ const rejected=complete&&!undecided?entries.filter(e=>e.result==='rejected').length:null;
  const label=!complete?'Plan not loaded':size?size+(size===1?' entry':' entries'):retirements.length?'Retirement only':'Empty plan';
- return {entries,retirements,size,label,complete,rejected:resolved?entries.filter(e=>e.result==='rejected').length:null}
+ const summary=!complete?label:undecided?resultLabel(undecided):rejected+' rejected';
+ return {entries,retirements,size,label,complete,rejected,summary}
 }
 
-const resultLabel=e=>e.result??(Object.hasOwn(e,'result')?'Unresolved result':'Result not loaded');
+const resultLabel=(e,status=H('publications',e.publication_id)?.status)=>e.result!==null?e.result??'Not loaded':
+ ({published:'Not recorded',active:'Pending',retry:'Pending',failed:'Writer failed · No entry decision',ineligible:'Writer ineligible · No entry decision'})[status]??'Not loaded';
 const pointSource=p=>{
  const t=H('publications',p.publication_id)?.settled_at;
  return p.publication_id?'Source '+plink(p.publication_id)+(t!=null?' · settled '+tm(t):''):''
@@ -519,7 +522,7 @@ function publications(){
  section('batches','Publication batches '+num(ps.length),collection(ps,p=>{
   const stat=publicationFacts(p);
   return row('pub'+p.id,subline(plink(p.id),writerInfo(p)),writerBadge(p.status||'not loaded'),
-   subline(stat.label,stat.rejected==null?'Rejected count unknown':stat.rejected+' rejected'),
+   subline(stat.label,stat.summary),
    subline(p.resulting_commit?code(p.resulting_commit.slice(0,10)):'',p.settled_at?tm(p.settled_at):''),route('publication/'+p.id,ic('chevron-right'),'drill','Open publication '+p.id))
  }))
 }
@@ -1008,9 +1011,9 @@ function feedPane(){
  let ps=publicationIndex().filter((p,n)=>n<5||['active','retry'].includes(p.status)),rs=R('restores').filter(x=>['active','waiting'].includes(x.status)),built=R('items').filter(i=>stage(i)==='Built').length;
  let body=list(rs,r=>'<div class="batchline">'+resLink(r)+writerBadge(r.status)+'<span>'+writerInfo(r)+'</span></div>')+
  list(ps,p=>{
-  const stats=publicationFacts(p),detail=writerInfo(p)||(stats.rejected==null?'Unresolved':stats.rejected+' rejected');
+  const stats=publicationFacts(p);
   return '<a class="batchline" data-key="pub'+p.id+'" href="#publication/'+p.id+'">'+emphasis('#'+p.id,'numlink')+
-   emphasis(stats.label,'entrycount')+writerBadge(p.status||'not loaded')+'<span class="pubdetail">'+detail+'</span><span class="settledAt">'+(p.settled_at?code(tm(p.settled_at,false)):'—')+'</span></a>'
+   emphasis(stats.label,'entrycount')+writerBadge(p.status||'not loaded')+'<span class="pubdetail" '+hint([stats.summary,p.reason||writerInfo(p)].filter(Boolean).join(' · '))+'>'+stats.summary+'</span><span class="settledAt">'+(p.settled_at?code(tm(p.settled_at,false)):'—')+'</span></a>'
  });
  return '<section class="pane feedPane" data-key="feed">'+heading('package','Publications',built?'<span class="dimtxt">'+built+' awaiting batch</span>':'',jump('publications','All batches'),'publications')+'<div class="batchline labels"><span>Batch</span><span>Plan</span><span>State</span><span>Result</span><span class="settledAt">Settled</span></div><div class="paneScroll">'+body+'</div></section>'
 }
