@@ -2353,6 +2353,20 @@ namespace {
             s.now += 60 * n;
             s.turn();
         }
+        if (mixed && cut == Cut::Terminal) {
+            const auto& writer = s.state.rows<WriterStateChange>().rbegin()->second;
+            CHECK_EQ(writer.attempt_id, first + 3);
+            CHECK_EQ(writer.document_id, s.state.get<Publication>(1).document_id);
+            const Waves waves(s.state);
+            const Changes view(s.state);
+            for (Id item : {1, 2}) {
+                const auto& last = *s.state.byId.at(item)->history.back();
+                CHECK_EQ(last.disposition, "publication failed");
+                CHECK_EQ(view.parents<StateParent>(last.id), std::set<Id>{item});
+                CHECK_EQ(waves.itemStates.at(last.id), waves.attempts.at(item));
+            }
+        }
+
         const Id manual = first + 4;
         if (cut == Cut::Queued || cut == Cut::Reserved || cut == Cut::Sent || cut == Cut::Uncertain) {
             CHECK_EQ(retry(), 200);
@@ -2432,7 +2446,7 @@ namespace {
         }
     }
 
-    void concurrentExpiry(bool legacyPlan) {
+    void concurrentExpiry(bool legacyPlan, bool earlier) {
         Scenario s(3, 0);
         s.add("a", {});
         s.add("b", {});
@@ -2440,11 +2454,16 @@ namespace {
         s.load();
         admitFixture(s, "a", "v1.0.0", 'a');
         s.build(1);
+        const Id expired = earlier ? 5 : 6;
+        const Id writer = earlier ? 6 : 5;
+        const auto built = *s.state.byId.at(1)->history.back();
         for (Id n = 1; n <= 4; ++n) {
-            const auto aid = n + 1;
+            const auto aid = n == 4 ? writer : n + 1;
             s.claim(aid);
-            if (n == 4) {
+            if (n == (earlier ? 3 : 4)) {
                 admitFixture(s, "b", "v1.0.0", 'b');
+            }
+            if (n == 4) {
                 if (legacyPlan) {
                     s.state.object<Release>(1).check_number = 1;
                     reload(s);
@@ -2458,19 +2477,120 @@ namespace {
         const auto& original = s.state.get<Item>(1);
         CHECK_EQ(original.state, legacyPlan ? ItemState::Archived : ItemState::Built);
         CHECK_EQ(original.disposition, legacyPlan ? Disposition::None : Disposition::PublicationFailed);
-        CHECK_EQ(s.state.get<Attempt>(6).run_state, RunState::Superseded);
+        CHECK_EQ(s.state.get<Attempt>(expired).run_state, RunState::Superseded);
         CHECK_EQ(s.state.get<Item>(2).attempt_id, 7U);
         const auto* change = s.state.byId.at(2)->history.back();
         const Changes committed(s.state);
         CHECK_EQ(change->attempt_id, 7U);
         CHECK_EQ(committed.parents<StateParent>(change->id), std::set<Id>{7});
-        CHECK_EQ(s.state.rows<Attempt>().at(7).parents, std::set<Id>{6});
-        CHECK_EQ(s.op(6), s.op(7));
+        CHECK_EQ(s.state.rows<Attempt>().at(7).parents, std::set<Id>{expired});
+        CHECK_EQ(s.op(expired), s.op(7));
+        const WriterStateChange failure = s.state.rows<WriterStateChange>().rbegin()->second;
+        CHECK_EQ(failure.attempt_id, writer);
+        CHECK_EQ(failure.document_id, s.state.get<Publication>(1).document_id);
+        CHECK_EQ(failure.state, "failed");
+        CHECK(!failure.event_id);
+        const ItemStateChange member = *s.state.byId.at(1)->history.back();
+        CHECK_EQ(committed.parents<StateParent>(member.id), std::set<Id>{1});
+        const Waves waves(s.state);
+        CHECK_EQ(waves.itemStates.at(member.id), waves.attempts.at(1));
+        CHECK_EQ(waves.itemStates.at(change->id), waves.attempts.at(expired));
+        CHECK_EQ(waves.attempts.at(7), waves.attempts.at(expired));
+        CHECK(waves.attempts.at(7) != waves.attempts.at(writer));
+        CHECK(s.state.rows<Selection>().empty());
+        reload(s);
+        CHECK_EQ(s.state.get<ItemStateChange>(built.id), built);
+        CHECK_EQ(s.state.get<ItemStateChange>(member.id), member);
+        CHECK_EQ(s.state.get<WriterStateChange>(failure.id), failure);
         s.drain();
         reload(s);
         s.turn();
         CHECK_EQ(s.state.get<Item>(2).state, ItemState::Published);
         CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+    }
+
+    void restoreExpiry() {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.load();
+        s.drain();
+        admitFixture(s, "a", "v2.0.0", 'b');
+        s.drain();
+        admitFixture(s, "a", "v3.0.0", 'c');
+        commandFixture(s, "restore", {{"target", s.op(2).at("operation")}});
+        s.turn();
+        reload(s);
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Waiting);
+
+        s.now += s.options.queue + 1;
+        s.turn();
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Waiting);
+        CHECK_EQ(s.state.get<Attempt>(5).run_state, RunState::Superseded);
+        CHECK_EQ(s.state.rows<Attempt>().at(6).parents, std::set<Id>{5});
+        CHECK_EQ(s.op(6), s.op(5));
+        s.build(6);
+        reload(s);
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Active);
+        admitFixture(s, "a", "v4.0.0", 'd');
+        const auto enrollment = *s.state.byId.at(4)->history.back();
+        CHECK_EQ(s.state.get<Item>(4).state, ItemState::Enrolled);
+        CHECK(!s.state.get<Item>(4).attempt_id);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}}, "operator");
+                  }).code,
+                 400);
+
+        for (Id n = 1; n <= 4; ++n) {
+            const Id aid = 6 + n;
+            CHECK_EQ(s.state.open, std::set<Id>{aid});
+            s.claim(aid);
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.now += 60 * n;
+            s.turn();
+        }
+        reload(s);
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Failed);
+        const auto& failure = s.state.rows<WriterStateChange>().rbegin()->second;
+        CHECK_EQ(failure.document_id, s.state.get<Restore>(1).document_id);
+        CHECK_EQ(failure.attempt_id, 10U);
+        CHECK(!failure.event_id);
+        CHECK_EQ(s.state.get<ItemStateChange>(enrollment.id), enrollment);
+        CHECK(!s.state.get<Item>(4).attempt_id);
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        s.turn();
+        CHECK(s.state.get<Item>(4).attempt_id);
+    }
+
+    void unsettledLegacyWriter() {
+        Scenario s(2, 0);
+        s.add("a", {});
+        s.load();
+        s.build(1);
+        const auto original = s.op(2);
+        s.claim(2);
+        s.state.object<Release>(1).check_number = 1;
+        reload(s);
+        s.complete(2);
+        s.now += s.options.grace + 1;
+        s.turn();
+
+        for (Id n = 2; n <= 5; ++n) {
+            const Id aid = n + 1;
+            CHECK_EQ(s.op(aid), original);
+            s.claim(aid);
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.now += 60 * n;
+            s.turn();
+            reload(s);
+            CHECK_EQ(s.state.writerRun, aid + 1);
+            CHECK_EQ(s.state.rows<Attempt>().at(aid + 1).parents, std::set<Id>{aid});
+            CHECK_EQ(s.state.rows<Publication>().size(), 1U);
+        }
+        CHECK_EQ(s.op(7), original);
+        CHECK_EQ(s.state.get<Attempt>(7).number, 6U);
+        s.publish(7);
+        CHECK_EQ(s.state.get<Publication>(1).status, PublicationStatus::Published);
+        CHECK_EQ(s.state.rows<Output>().size(), 1U);
     }
 
     void stableSelections(bool replace) {
@@ -2490,6 +2610,12 @@ namespace {
             CHECK_EQ(record.producer_id.value_or(0), producer);
             CHECK_EQ(record.output_id.value_or(0), output);
             CHECK_EQ(record.event_id.value_or(0), origin);
+            const auto parents = Changes(s.state).parents<SelectionParent>(id);
+            if (origin) {
+                CHECK(parents.empty());
+            } else {
+                CHECK_EQ(parents, std::set<Id>{*s.state.get<Item>(3).attempt_id});
+            }
         };
         const auto quiet = [&] {
             const auto count = s.state.rows<Selection>().size();
@@ -2749,8 +2875,12 @@ namespace {
 } // namespace
 
 int main() {
-    concurrentExpiry(false);
-    concurrentExpiry(true);
+    restoreExpiry();
+    unsettledLegacyWriter();
+    for (bool earlier : {false, true}) {
+        concurrentExpiry(false, earlier);
+        concurrentExpiry(true, earlier);
+    }
     for (bool first : {true, false}) {
         stableSelections(first);
         for (bool reciprocal : {false, true}) {
