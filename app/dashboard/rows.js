@@ -37,7 +37,7 @@ const rows=(d,t)=>Array.from(d[t]?.values()||[]),get=(d,t,...pk)=>d[t]?.get(rowK
 // Patches replace relation maps. Scoped reads can add rows to an existing map.
 const planIndexes=new WeakMap();
 function planRows(relation=new Map(),id,key='publication_id'){
- if(planIndexes.get(relation)?.size!==relation.size){planIndexes.set(relation,{size:relation.size});}
+ if(!planIndexes.has(relation)){planIndexes.set(relation,{});}
  const index=planIndexes.get(relation);
  index[key]??=Map.groupBy(relation.values(),r=>r[key]);
  return index[key].get(idValue(id))||[]
@@ -45,10 +45,13 @@ function planRows(relation=new Map(),id,key='publication_id'){
 
 function merge(d,ks,t,p,c){
  const key=rowKey(p),map=d[t]??=new Map();
- if(c===null){map.delete(key);return}
- const rec=map.get(key)||Object.fromEntries(ks[t].map((k,i)=>[k,norm(k,p[i])]));
- for(let k of Object.keys(c)){rec[k]=norm(k,c[k]);}
- map.set(key,rec);return rec
+ planIndexes.delete(map);
+ if(c===null){map.delete(key);}
+ else{
+  const rec=map.has(key)?{...map.get(key)}:Object.fromEntries(ks[t].map((k,i)=>[k,norm(k,p[i])]));
+  for(const [k,v] of Object.entries(c)){rec[k]=norm(k,v)}
+  map.set(key,rec)
+ }
 }
 
 function validateRows(e,ks){
@@ -78,11 +81,10 @@ const client={db:blank(),m:{},controls:[],deleted:new Set(),generation:0,details
 let lastPatch='',streamError='';
 
 function normalizeDirectory(e){
- for(const w of Object.values(e.waves||{})){
-  if(!w){continue;}
-  for(const k in w){w[k]=['attempts','repositories','items','state_changes'].includes(k)?w[k].map(idValue):norm(k,w[k])}
+ const lists=['attempts','repositories','items','state_changes','waves','parents','publishes'];
+ for(const row of [...Object.values(e.waves||{}),...e.tries||[]].filter(Boolean)){
+  for(const k in row){row[k]=lists.includes(k)?row[k].map(idValue):norm(k,row[k])}
  }
- for(const a of e.tries||[]){for(const k in a){a[k]=['waves','parents','publishes'].includes(k)?a[k].map(idValue):norm(k,a[k]);}}
  for(const key of ['publication_ids','retained_points']){if(e[key]){e[key]=e[key].map(idValue);}}
  if(e.dependencies){e.dependencies=e.dependencies.map(pair=>pair.map(idValue));}
  if('current_publication'in e){e.current_publication=idValue(e.current_publication);}
@@ -115,13 +117,11 @@ function install(type,e,token){
     next[k]=map
   }else if(k==='tries'){
     directory=snapshot?{}:{...byTry};
-    next.tries=next.tries.slice();
+    const added=[];
     for(const a of v){
-     if(!Object.hasOwn(directory,a.id)){
-      next.tries.push(a);
-      directory[a.id]=a;
-     }
+     if(!Object.hasOwn(directory,a.id)){directory[a.id]=a;added.push(a)}
     }
+    next.tries=next.tries.concat(added)
   }else if(k==='publication_ids'){next[k]=uniq([...next[k],...v]);}
   else if(k!=='keys'||snapshot){next[k]=v}
  }
@@ -130,12 +130,8 @@ function install(type,e,token){
  for(const [t,changes] of Object.entries(e.rows||{})){
   if(!snapshot){db[t]=new Map(db[t]);}
   for(const [p,c] of changes){
-   const key=rowKey(p),name=t+':'+key;
-   if(c===null){tomb.add(name);}
-   else{
-    tomb.delete(name);
-    if(db[t].has(key)){db[t].set(key,{...db[t].get(key)})}
-   }
+   const name=t+':'+rowKey(p);
+   if(c===null){tomb.add(name)}else{tomb.delete(name)}
    merge(db,schema,t,p,c)
   }
  }
@@ -154,6 +150,8 @@ function install(type,e,token){
    }
   }
  }
+ // A poll updates the live attempt without changing graph evidence.
+ if(snapshot||e.rows?.attempts?.some(([[id],c])=>!c||!get(client.db,'attempts',id)||Object.keys(c).some(k=>k!=='poll_at'))){dependencyView=null}
  if(snapshot){
   client.completeMembership=!!(e.rows&&e.keys.outputs&&e.keys.rollback_members&&Array.isArray(e.retained_points)&&
    (Object.hasOwn(e.rows,'outputs')||!e.retained_points.length)&&
@@ -203,9 +201,11 @@ function mergeScope(e){
  const db=client.db;
  for(const [t,os] of Object.entries(e.rows||{})){for(const [p,c] of os){
   if(fullHistory.includes(t)||c===null||client.deleted.has(t+':'+rowKey(p))){continue;}
-  const old=get(db,t,...p);
-  if(!old){merge(db,e.keys,t,p,c);}
-  else {for(const [k,v] of Object.entries(c)){if(!Object.hasOwn(old,k)){old[k]=norm(k,v)}}}
+  const old=get(db,t,...p),extra=Object.fromEntries(Object.entries(c).filter(([k])=>!old||!Object.hasOwn(old,k)));
+  if(!old||Object.keys(extra).length){
+   if(t==='attempts'||dependencyView?.inputs.includes(db[t])){dependencyView=null}
+   merge(db,e.keys,t,p,extra)
+  }
  }}
  client.controls=rows(db,'wave_changes');return true
 }
@@ -389,18 +389,12 @@ function ensurePage(){
  if(page==='home'&&picked){hydrate('builds',picked);}
  if(['build','try','publication'].includes(page)){hydrate(page==='try'?'tries':page+'s',id)}
  if(page==='dispatch'){hydrate('dispatch-changes');}
- if(page==='point'){
-  const p=get(client.db,'rollback_points',id);
-  if(p?.publication_id){hydrate('publications',p.publication_id)}
- }
- if(page==='wave'&&client.m.waves[id]&&!client.m.waves[id].running&&!playback){hydrate('waves',id)}
- if(page==='restore'){
-  const w=Object.values(client.m.waves).find(w=>same(w.restore_id,id));
-  if(w&&!w.running){hydrate('waves',w.id)}
- }
- if(page==='output'){
-  const o=get(client.db,'outputs',id);if(o){hydrate('tries',o.artifact_attempt_id)}
- }
+ const point=page==='point'&&get(client.db,'rollback_points',id);
+ const output=page==='output'&&get(client.db,'outputs',id);
+ const wave=page==='restore'?Object.values(client.m.waves).find(w=>same(w.restore_id,id)):page==='wave'&&!playback&&client.m.waves[id];
+ if(point?.publication_id){hydrate('publications',point.publication_id)}
+ if(output){hydrate('tries',output.artifact_attempt_id)}
+ if(wave&&!wave.running){hydrate('waves',wave.id)}
 }
 
 function attemptDeadline(a,kind){

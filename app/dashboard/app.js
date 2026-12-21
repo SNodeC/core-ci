@@ -288,7 +288,7 @@ function repository(){
 let dependencyView;
 function dependencies(){
  const inputs=[!playback&&!reasonOffline(),M.dependencies,M.waves,M.failures,D.packages,D.edges,D.releases,D.items,D.outputs,D.requests,
-  D.attempts,D.frozen_bindings,D.prerequisite_selections,D.retention_marks,D.repositories,D.disabled_rebuilds,D.item_pending_parents];
+  D.frozen_bindings,D.prerequisite_selections,D.retention_marks,D.repositories,D.disabled_rebuilds,D.item_pending_parents];
  if(!inputs.every((v,k)=>dependencyView?.inputs[k]===v)){
   const queue=[],pairs=new Set(M.dependencies.map(([c,p])=>c+'/'+p));
   const nodes=new Map(),outputs=new Map(R('outputs').map(o=>[o.request_id,o])),winners=new Map();
@@ -853,7 +853,7 @@ function matrixCellTip(i,l,t,s,label){
   lName(l)+' · '+brief(t)+(label===t.name?' · '+label:''),
   'Build #'+i.id+' · '+s,
   'Revision '+(i.selected_revision||'unallocated')+' · Latest try '+(i.attempt_id?'#'+i.attempt_id:'none'),
-  next(i,s),forecast(i),
+  next(i,s),
   a?.completed_at!=null?'Completion observed '+tm(a.completed_at)+' '+zone:''
  ].filter(Boolean).join('\n')
 }
@@ -872,7 +872,7 @@ function matrix([l]){
 
 function catalogMatrix(groups,firstHeading,secondHeading,release=null){
  if(!groups.length){return '';}
- const items=groups.flatMap(g=>g.items),totals={};
+ const items=groups.flatMap(g=>g.items),totals={},nodes=dependencies();
  const arch=i=>targ(D,i).environment?.arch;
  const axes=uniq(items.map(arch));
  const shared=axes.length<=7&&axes.every(Boolean)&&groups.every(g=>new Set(g.items.map(arch)).size===g.items.length);
@@ -881,22 +881,22 @@ function catalogMatrix(groups,firstHeading,secondHeading,release=null){
  const head='<div class="mgrid domains"><div class="catalogHead"><span>'+firstHeading+'</span><span>'+secondHeading+'</span><div class="system"><b>Architecture</b>'+headings+'</div></div>'+summary+'</div>';
  const body=list(groups,(g,k)=>{
   const group=g.items,l=g.release;
-  const labels=group.map(arch),counts=new Map();
-  for(const name of labels){counts.set(name,(counts.get(name)||0)+1);}
+  const counts=Map.groupBy(group,arch);
   const ordered=shared?axes.map(a=>group.find(i=>arch(i)===a)):group;
   const cells=list(ordered,i=>{
    if(!i){return '<span class="blank" aria-hidden="true">—</span>';}
    const t=targ(D,i),s=stage(i),[clr,ico]=schemes[s];totals[s]=(totals[s]||0)+1;
-   const label=arch(i)&&counts.get(arch(i))===1?arch(i):t.name;
+   const label=arch(i)&&counts.get(arch(i)).length===1?arch(i):t.name;
    const name=matrixCellTip(i,l,t,s,label);
    const cl='cell '+clr+(s==='Building'?' spin':'')+(highlight&&highlight!==s?' dimmed':'');
-   return '<div class="quads" data-key="target-'+i.id+'"><div class="arch"><span>'+esc(label)+'</span></div><a href="#build/'+i.id+'" class="'+cl+'" data-spot="'+i.id+'" data-x="'+t.id+'" data-y="'+k+'" '+hint(name)+'>'+ic(ico,15)+(dependencies().get(i.id)?.causes.size?ic('refresh-cw',11):'')+'</a></div>'
+   return '<div class="quads" data-key="target-'+i.id+'"><div class="arch"><span>'+esc(label)+'</span></div><a href="#build/'+i.id+'" class="'+cl+'" data-spot="'+i.id+'" data-x="'+t.id+'" data-y="'+k+'" '+hint(name)+'>'+ic(ico,15)+(nodes.get(i.id)?.causes.size?ic('refresh-cw',11):'')+'</a></div>'
   });
   return '<div class="catalogRow dataline" data-key="'+g.key+'" role="group" aria-label="'+esc(g.aria)+'">'+g.title+'<div class="catalogCells">'+cells+'</div></div>'
  });
  const done=items.filter(i=>['passed','published'].includes(i.state)).length;
  const count='<b>'+done+'</b><span> / '+items.length+'</span>';
- const stats='<div class="published" '+hint(countState(items)+publishedNote(items)+impactCount(items))+'><span class="compactPublished">'+(release?.verification_only?'Passed':'Published')+'</span>'+(release?rlink(release,count):'<span>'+count+'</span>')+'</div><div class="extra">'+items.filter(i=>working(i)&&stage(i)!=='Withdrawn').length+'</div>';
+ const impacts=new Set(items.filter(i=>nodes.get(i.id)?.causes.size).map(i=>i.id)).size;
+ const stats='<div class="published" '+hint(countState(items)+publishedNote(items)+(impacts?' · Potential rebuilds '+impacts:''))+'><span class="compactPublished">'+(release?.verification_only?'Passed':'Published')+'</span>'+(release?rlink(release,count):'<span>'+count+'</span>')+'</div><div class="extra">'+items.filter(i=>working(i)&&stage(i)!=='Withdrawn').length+'</div>';
  const legend='<div class="matrixkey">'+list(stages.filter(s=>totals[s]||highlight===s),s=>btn('<span class="cell '+schemes[s][0]+'">'+ic(schemes[s][1],12)+'</span>'+s+' <b>'+(totals[s]||0)+'</b>','show:'+s,'keyitem'+(highlight===s?' ison':''),(highlight===s?'Clear emphasis':'Highlight '+s)+' · '+schemes[s][2]))+'</div>';
  return '<div class="gridmatrix verticalGrid repoGrid'+(shared?' commonAxes':'')+'">'+head+'<div class="mgrid dataline releaseGrid"><div class="catalogStack">'+body+'</div>'+stats+'</div></div>'+legend
 }
@@ -955,14 +955,9 @@ function mixStates(values,context=''){
  return '<span class="mix" role="img" tabindex="0" data-key="bar-'+client.generation+'" '+hint(label)+'>'+layers.reverse().join('')+'</span>'
 }
 
-function impactCount(items){
- const count=items.filter(i=>dependencies().get(i.id)?.causes.size).length;
- return count?' · Potential rebuilds '+count:''
-}
-
 function mix(items){
  const scope=[...new Map(items.map(i=>[i.id,i])).values()];
- return mixStates(scope.map(stage),(publishedNote(items)+impactCount(scope)).trim())
+ return mixStates(scope.map(stage),publishedNote(scope).trim())
 }
 
 function updateBar(bar,next){
@@ -1213,7 +1208,9 @@ function navigate(saved=null){
 function hideTip(){clearTimeout(tipTimer);$('#tip').hidden=true;tipFocused=false}
 
 function paintTip(el){
- let r=el.getBoundingClientRect(),t=$('#tip');t.classList.toggle('matrixTip',el.matches('[data-spot]'));t.textContent=el.dataset.tip;t.hidden=false;
+ let r=el.getBoundingClientRect(),t=$('#tip');const i=el.dataset.spot&&H('items',el.dataset.spot);
+ t.classList.toggle('matrixTip',!!i);t.textContent=[el.dataset.tip,i&&forecast(i)].filter(Boolean).join('\n');t.hidden=false;
+ if(i){el.ariaLabel=t.textContent}
  t.style.left=Math.max(9,Math.min(innerWidth-t.offsetWidth-12,r.left+r.width/2-t.offsetWidth/2))+'px';t.style.top=(r.bottom+t.offsetHeight+12>innerHeight?Math.max(4,r.top-t.offsetHeight-7):r.bottom+7)+'px'
 }
 
@@ -1235,8 +1232,7 @@ function sync(old,src){
  for(let a of [...old.attributes]){if(!keep(a.name)&&!src.hasAttribute(a.name)){old.removeAttribute(a.name);}}
  for(let a of src.attributes){if(!keep(a.name)&&a.value!==old.getAttribute(a.name)){old.setAttribute(a.name,a.value);}}
  if(src.tagName==='INPUT'){if(src.type==='range'){old.value=src.value;}else if(src.type==='checkbox'){old.checked=src.checked}}
- const keys=new Map();
- for(let child of old.childNodes){let key=nodeKey(child);if(!key){continue;}if(!keys.has(key)){keys.set(key,[]);}keys.get(key).push(child)}
+ const keys=Map.groupBy(old.childNodes,nodeKey);
  let o=old.firstChild;
  for(let n of [...src.childNodes]){
   let key=nodeKey(n),found=key&&keys.get(key)?.shift();

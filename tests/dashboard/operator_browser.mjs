@@ -385,6 +385,9 @@ try {
         await evaluate("getSelection().removeAllRanges();document.activeElement.blur();render(false,true)");
         await check("no graph overflow "+width,"document.documentElement.scrollWidth<=innerWidth");
         projection([[1,2],[2,3],[4,3]],[1,4]);
+        await wait("M.version===1&&"+overlay(3));
+        await check("forecast is expanded on demand "+width,"!"+cell(3)+".ariaLabel.includes('Extra')");
+        await evaluate(cell(3)+".focus()");
         await wait("M.version===1&&"+cell(3)+".ariaLabel.includes('Extra')&&"+cell(3)+".ariaLabel.includes('Alpha')");
         await update(2,{items:[[[1],{state:"failed"}]]});
         await check("surviving independent route "+width,"!"+overlay(2)+"&&!!"+overlay(3)+"&&!"+cell(3)+".ariaLabel.includes('Alpha')&&"+cell(3)+".ariaLabel.includes('Extra')");

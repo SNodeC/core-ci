@@ -560,6 +560,69 @@ const change=(rows,meta={})=>{
 const causes=n=>run("[...dependencies().get("+n+").causes.values()].map(s=>[s.source.i.id,s.depth]).join('|')");
 const fail=n=>change({items:[[[n],{state:"failed",reason:"compile error"}]]});
 
+await scenario("Bucket ownership follows merges, grouping mutations and stream replacement",()=>{
+    assert.equal(run(`(()=>{
+        const keys={frozen_bindings:['request_id','output_id']},d=blank(keys),table=d.frozen_bindings;
+        const change=(pair,c)=>merge(d,keys,'frozen_bindings',pair,c);
+        change([100,300],{position:0});
+        const old=planRows(table,100,'request_id');
+        change([100,300],null);
+        change([200,400],{position:1});
+        const following=planRows(table,1,'position');
+        change([200,400],{position:2});
+        return old[0].output_id===300&&planRows(table,100,'request_id').length===0&&
+            planRows(table,'200','request_id')[0].output_id===400&&following[0].position===1&&
+            planRows(table,1,'position').length===0&&planRows(table,2,'position')[0].request_id===200
+    })()`),true);
+    loadGraph();
+    const bucket=run("planRows(D.items,2,'release_id')");
+    const original=run("dependencies()");
+    assert.equal(run("receive('event: patch\\nid: fixture:2\\ndata: '+json({version:2,rows:{items:[[[2],{release_id:3}]],publication_items:[[[1],null]]}})+'\\n\\n')"),false);
+    assert.equal(run("planRows(D.items,2,'release_id')"),bucket);
+    run("transport='live'");
+    assert.equal(run("dependencies()"),original);
+    change({items:[[[2],{release_id:3}]]});
+    assert.equal(bucket[0].release_id,2);
+    assert.equal(run("planRows(D.items,2,'release_id').length"),0);
+    assert.equal(run("planRows(D.items,3,'release_id').length"),2);
+    assert.equal(run("planRows(D.items,788,'scope_id').length"),0);
+    assert(run("mergeScope({keys:M.keys,rows:{items:[[[2],{scope_id:788,release_id:1}]]}})"));
+    assert.equal(run("planRows(D.items,788,'scope_id')[0].release_id"),3);
+    loadGraph();
+    assert.equal(run("planRows(D.items,788,'scope_id').length"),0);
+});
+
+await scenario("Only meaningful attempt changes rebuild dependencies, lazy Overview and visible matrices",()=>{
+    loadGraph();
+    run("picked=0;home()");
+    assert.equal(run("!!dependencyView"),false);
+    assert.match(run("matrix([H('releases',2)])"),/Potential rebuilds 1/);
+    const original=run("dependencies()"),old=run("H('attempts',5)");
+    change({attempts:[[[5],{poll_at:123817}]]});
+    assert.equal(run("H('attempts',5).poll_at"),123817);
+    assert.notEqual(run("H('attempts',5)"),old);
+    assert.equal(run("dependencies()"),original);
+    change({attempts:[[[5],{poll_at:123818,run_state:"failed"}]]});
+    assert.equal(causes(2),"");
+    for(const delta of [
+        {attempts:[[[5],{document_id:1}]]},{attempts:[[[5],{cancel_requested:true}]]},
+        {attempts:[[[5],null]]},{attempts:[[[5],{poll_at:1}]]},
+        {outputs:[[[1],{effective:false}]]},{edges:[[[2,1],null]]},
+        {frozen_bindings:[[[2,1],null]]},{prerequisite_selections:[[[1],null]]},
+        {retention_marks:[[[1],{publication_id:1}]]},{disabled_rebuilds:[[[2,1],{}]]}
+    ]){
+        const before=run("dependencies()");
+        change(delta);
+        assert.notEqual(run("dependencies()"),before,JSON.stringify(delta));
+    }
+    const before=run("dependencies()");
+    change({},{waves:{1:null}});
+    assert.notEqual(run("dependencies()"),before);
+    loadGraph();
+    assert.equal(causes(3),"1,2");
+    assert.deepEqual(requests,[]);
+});
+
 await scenario("Live graph removes failed causes and never changes committed state or progress",()=>{
     loadGraph();
     assert.equal(causes(2),"1,1");
@@ -567,7 +630,7 @@ await scenario("Live graph removes failed causes and never changes committed sta
     const states="countState([H('items',2),H('items',3)])";
     const progress=run(states);
     assert.match(progress,/2 published .*100%/);
-    assert.match(run("mix([H('items',2),H('items',2)])"),/Potential rebuilds 1/);
+    assert.doesNotMatch(run("mix([H('items',2),H('items',2)])"),/Potential rebuild/);
     assert.match(run("neighborhood(H('items',3))"),/via Bravo v1.0.2/);
     assert.match(run("neighborhood(H('items',2))"),/Bound r1/);
     assert.match(run("inspector(H('items',1))"),/Potential rebuilds · 2/);
