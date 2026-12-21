@@ -89,7 +89,7 @@ const server=createServer((req,res)=>{
         const name=file.split("?")[0].slice(4).replace("/","");
         const found=data&&["waves26","publications520","dispatch-changes"].includes(name);
         const missing=name.startsWith("publications500");
-        const response=name==="dispatch-changes"?{keys:{dispatch_changes:["id"]},rows:{}}:{keys:scope.keys,rows:scope.rows};
+        const response=name==="builds2"?{keys:example.keys,rows:{}}:name==="dispatch-changes"?{keys:{dispatch_changes:["id"]},rows:{}}:{keys:scope.keys,rows:scope.rows};
         const body=found?readFileSync(join(data,name+".json")):missing?"{}":JSON.stringify(response);
         setTimeout(()=>res.writeHead(missing?404:200,{"Content-Type":"application/json"}).end(body),180);
     } else {
@@ -409,9 +409,36 @@ try {
         await wait("page==='release'&&!!$('.prospects summary')");
         await evaluate("$('.prospects summary').click();getSelection().selectAllChildren($('h1'))");
         await check("real chain and release links "+width,"$('.prospects').innerText.includes('via Bravo')&&!!$('.prospects a[href=\"#build/3\"]')");
+        const height=await evaluate("$('.prospects').getBoundingClientRect().height");
         await update(2,{items:[[[1],{state:"failed"}]]});
         await check("no stale forecast disclosure "+width,"pendingView&&!$('main').innerText.includes('Potential rebuild')&&!$('main').innerText.includes('via Bravo')");
+        await check("held release reserves open graph height "+width,"$('.prospects').getBoundingClientRect().height==="+height);
         await evaluate("getSelection().removeAllRanges();render(false,true)");
+        await check("released graph gives space back "+width,"$('.prospects').getBoundingClientRect().height===0");
+
+        projection();
+        await wait("M.version===1&&!requestedFrame");
+        assert.deepEqual(reads,beforeReads);
+        await route("build/2");
+        await wait("page==='build'&&!!$('.chain')&&client.details.has('builds/2')&&!requestedFrame");
+        beforeReads.push("api/builds/2");
+        assert.deepEqual(reads,beforeReads);
+        await evaluate(`(()=>{
+            const anchor=$('a[href="#reads/2"]');
+            anchor.scrollIntoView({block:'center'});
+            anchor.focus({preventScroll:true});
+            getSelection().selectAllChildren($('h1'));
+        })()`);
+        const geometry=()=>evaluate(`[$('.chain').getBoundingClientRect().height,$('a[href="#reads/2"]').getBoundingClientRect().top,scrollY]`);
+        const before=await geometry();
+        await check("build has a live path "+width,"$('.chain').innerText.includes('Potential rebuild if Alpha')");
+        await update(2,{items:[[[1],{state:"failed"}]]});
+        await check("held build removes path "+width,"pendingView&&!$('.chain').innerText.includes('Potential rebuild')&&document.activeElement.matches('a[href=\"#reads/2\"]')");
+        assert.deepEqual(await geometry(),before);
+        await evaluate("getSelection().removeAllRanges();document.activeElement.blur();render(false,true)");
+        await check("released build returns to natural size "+width,"!$('.chain').style.height");
+        await route("distributions");
+        await wait("page==='distributions'&&!requestedFrame");
     }
     await route("distributions");
     stream.write(frame("snapshot",catalogSnapshot(example)));

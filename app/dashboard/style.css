@@ -322,10 +322,10 @@ footer .sse,footer .gapfoot{display:none}.deskClock{font-size:.755rem}footer .si
 
 .cell[data-spot]{position:relative}
 .cell[data-spot]>.icon+svg{position:absolute;right:1px;top:1px;color:var(--act);background:white;border-radius:50%;pointer-events:none}
-.prospects:empty{display:none}
+.chain,.prospects>details{padding:8px var(--inset)}
 .prospects .stack{border-left:2px dashed var(--muted);padding:4px 8px}
-.chain,.prospects{padding:8px var(--inset);overflow-wrap:anywhere;max-height:17rem;overflow:auto}
-.chain>div{border-left:2px dashed var(--muted);padding:3px 8px;margin-top:3px}
+.chain,.prospects{overflow-wrap:anywhere;max-height:17rem;overflow:auto}
+.chain>div:not(:empty){border-left:2px dashed var(--muted);padding:3px 8px;margin-top:3px}
 .chain>.recorded{border-left:2px solid var(--act)}
 .brand.osMark{display:inline-flex;background:transparent;color:var(--muted);height:17px;width:17px;min-width:17px;vertical-align:middle;margin-right:6px}
 .rname .brand.osMark,h1 .brand.osMark,.system .brand.osMark{width:24px;height:24px;margin:0}

@@ -650,6 +650,13 @@ await scenario("Graph evidence gates, same-target isolation, exact identities an
     assert.equal(causes(2),"1,1");
     change({releases:[[[4],{package_id:1}]],retention_marks:[[[4],null]],edges:[[[2,4],{}]]});
     assert.equal(causes(2),"","a newer available provider would keep its precedence");
+    change({releases:[[[4],{check_number:7}]]});
+    assert.equal(causes(2),"1,1","a legacy published Check cannot outrank the Stable provider");
+    assert.match(run("neighborhood(H('items',2))"),/Check excluded/);
+    change({frozen_bindings:[[[2,1],null],[[2,4],{position:0}]]});
+    assert.equal(causes(2),"1,1","a Stable replacement can change the former Check binding");
+    assert.match(run("neighborhood(H('items',2))"),/Bound r99 · Check excluded/);
+    change({releases:[[[4],{check_number:0}]],frozen_bindings:[[[2,4],null],[[2,1],{position:0}]]});
     change({edges:[[[2,4],null]],prerequisite_selections:[[["9007199254740993"],{item_id:2,prerequisite:"Alpha",output_id:4,producer_id:4}]]});
     assert.equal(causes(2),"");
     change({prerequisite_selections:[[["9007199254740994"],{item_id:2,prerequisite:"Alpha",output_id:null,producer_id:null}]]});

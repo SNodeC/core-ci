@@ -308,7 +308,7 @@ function dependencies(){
    if(c&&p&&c.i.target_id===p.i.target_id){
     const current=c.requirements.get(p.key)||{};
     if(kind==='bound'){current.bound=value}
-    if((kind!=='candidate'||available(D,p.o))&&(!current.version||cmp(p.r.version,current.version)>0)){current.version=p.r.version}
+    if(!p.r.check_number&&(kind!=='candidate'||available(D,p.o))&&(!current.version||cmp(p.r.version,current.version)>0)){current.version=p.r.version}
     c.requirements.set(p.key,current);
     const relation=c.uses.get(p)||{};
     relation[kind]=value;
@@ -334,7 +334,7 @@ function dependencies(){
      !bound?.revision||c.q?.item_id!==c.i.id||c.o?.effective==null?'Unknown input or output':
      !available(D,c.o)?'Unavailable':winners.get(c.key)!==c?'Outside current recipient':
      ['apk','ipk'].includes(via.q.family)&&!via.q.registered?'Registration unavailable':
-     cmp(version,via.r.version)>0||!depth&&bound.item_id===via.i.id&&bound.revision>=via.q.revision?'No newer binding':'';
+     version&&cmp(version,via.r.version)>0||!depth&&bound.item_id===via.i.id&&bound.revision>=via.q.revision?'No newer binding':'';
     e.reason=reason;
     if(!reason&&!c.causes.has(source)){
      const step={source,via,depth:depth+1,parents:new Set()};
@@ -364,7 +364,7 @@ function neighborhood(i,compact=false){
  const ordered=[...links].sort(([,a],[,b])=>priority(b)-priority(a));
  const body=list(ordered.slice(0,limit),([other,e])=>{
   const input=n.uses.has(other),[c,p]=input?[n,other]:[other,n];
-  const policy=!enabled(D,c.repository,p.repository)?'Propagation disabled':!e.candidate?'Historical input':'';
+  const policy=p.r.check_number?'Check excluded as provider':!enabled(D,c.repository,p.repository)?'Propagation disabled':!e.candidate?'Historical input':'';
   const kind=[e.selected?'Selected output #'+e.selected:'',e.bound?'Bound r'+e.bound.revision:'',e.reason||policy].filter(Boolean).join(' · ');
   const target=rlink(other.r)+' '+ilink(other.i,'#'+other.i.id);
   const branch=input?'Input '+target+' → #'+i.id:'#'+i.id+' → Consumer '+target;
@@ -1346,7 +1346,8 @@ function render(force=false,manual=false){
  if(activeMenu==='live'){popup('live',true)}
  if(pendingView){
   for(const bar of main.querySelectorAll('.mix,[data-spot],.chain,.relationList .prospects,.releaseGrid .published')){
-   const next=viewNode(viewPath(bar,main),tmp);
+   const detail=bar.matches('.chain,.prospects'),next=viewNode(viewPath(bar,main),tmp)||(detail?bar.cloneNode(false):null);
+   if(detail){next.setAttribute('style','height:'+bar.getBoundingClientRect().height+'px')}
    if(next?.nodeName===bar.nodeName){sync(bar,next)}
    else if(bar.matches('[data-spot]')){bar.querySelector('svg+svg')?.remove();bar.ariaLabel=bar.dataset.tip='Build #'+bar.dataset.spot+' · View held'}
    else if(!bar.matches('.mix')){bar.replaceChildren()}
