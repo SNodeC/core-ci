@@ -2254,6 +2254,14 @@ namespace {
     }
 
     void reload(Scenario& s) {
+        // The store loads the separate edge relation after indexing durable rows.
+        std::vector<Pair> edges;
+        for (const auto& consumer : s.state.nodes) {
+            for (const auto* producer : consumer->dependencies) {
+                edges.emplace_back(consumer->item.id, producer->item.id);
+            }
+        }
+
         auto durable = std::move(s.state.tables);
         std::destroy_at(&s.state);
         std::construct_at(&s.state);
@@ -2270,6 +2278,9 @@ namespace {
             durable);
         s.state.object<Control>(controlName).version = 31;
         s.state.index();
+        for (auto edge : edges) {
+            s.state.link(edge, true);
+        }
 
         Changes cut(s.state);
         s.scheduler.recover(cut, s.now);
@@ -2421,6 +2432,196 @@ namespace {
         }
     }
 
+    void stableSelections(bool replace) {
+        Scenario s(6, 0);
+        s.add("sdk", {});
+        s.add("tools", {});
+        s.load();
+        s.drain();
+        commandFixture(s, "dispatch-paused", {{"paused", true}});
+        s.add("client", {"sdk", "tools"});
+        s.load();
+        const Id event = *s.state.get<Item>(3).pending_event_id;
+        const auto expect = [&](Id id, const Text& package, Id producer, Id output, Id origin) {
+            const auto& record = s.state.get<Selection>(id);
+            CHECK_EQ(record.item_id, 3U);
+            CHECK_EQ(record.prerequisite, package);
+            CHECK_EQ(record.producer_id.value_or(0), producer);
+            CHECK_EQ(record.output_id.value_or(0), output);
+            CHECK_EQ(record.event_id.value_or(0), origin);
+        };
+        const auto quiet = [&] {
+            const auto count = s.state.rows<Selection>().size();
+            const auto states = s.state.rows<ItemStateChange>().size();
+            for (unsigned n = 0; n < 3; ++n) {
+                Changes idle(s.state);
+                s.scheduler.turn(idle, s.now);
+                idle.finish(s.now);
+                CHECK(!idle.changed());
+                CHECK(persistence::statements(idle).empty());
+            }
+            CHECK_EQ(s.state.rows<Selection>().size(), count);
+            CHECK_EQ(s.state.rows<ItemStateChange>().size(), states);
+        };
+        expect(1, "sdk", 1, 1, event);
+        expect(2, "tools", 2, 2, event);
+        quiet();
+        const auto pub = s.state.rows<Publication>().rbegin()->first;
+        Id record = 2;
+        for (Id output : {2, 1}) {
+            for (bool mark : {true, false}) {
+                Changes edit(s.state);
+                if (mark) {
+                    edit.put(Mark{output, pub});
+                } else {
+                    edit.erase<Mark>(output);
+                }
+                edit.apply(s.state);
+                s.turn();
+                expect(++record, output == 2 ? "tools" : "sdk", output, mark ? 0 : output, event);
+                CHECK_EQ(s.state.get<Item>(3).disposition, mark ? Disposition::Blocked : Disposition::Queued);
+                CHECK_EQ(s.state.rows<Selection>().size(), record);
+                CHECK_EQ(s.state.byId.at(3)->selections.at(output == 2 ? "sdk" : "tools")->output_id.value(), 3 - output);
+                quiet();
+            }
+        }
+        reload(s);
+        s.turn();
+        CHECK_EQ(s.state.rows<Selection>().size(), 6U);
+        if (replace) {
+            const Id cutoff = s.state.pass();
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, "example/sdk", "v2.0.0", Text(40, 'd'));
+                      }).code,
+                     200);
+            CHECK_EQ(s.state.get<Item>(4).eligible, cutoff + 1);
+            CHECK_EQ(s.state.byId.at(3)->selections.at("sdk")->output_id, 1U);
+            s.turn();
+            expect(7, "sdk", 0, 0, event);
+            expect(8, "sdk", 4, 0, event);
+            CHECK(s.state.byId.at(3)->waiting);
+            commandFixture(s, "dispatch-paused", {{"paused", false}});
+            s.build(*s.state.get<Item>(4).attempt_id);
+            CHECK_EQ(s.state.open.size(), 1U);
+            commandFixture(s, "dispatch-paused", {{"paused", true}});
+            s.publish(*s.state.open.begin());
+            expect(9, "sdk", 4, 3, event);
+            CHECK_EQ(s.state.byId.at(3)->selections.at("tools")->id, 4U);
+            quiet();
+        }
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        const Id last = replace ? 11 : 8;
+        expect(last - 1, "sdk", 0, 0, 0);
+        expect(last, "tools", 0, 0, 0);
+        CHECK_EQ(s.state.rows<Selection>().size(), last);
+
+        const auto& client = *s.state.byId.at(3);
+        CHECK_EQ(client.item.state, ItemState::Processing);
+        CHECK_EQ(client.current->bound.size(), 2U);
+        std::map<Text, Id> actual;
+        for (const auto& [output, producer] : client.current->bound) {
+            actual.emplace(producer->package.name, output->id);
+        }
+        CHECK_EQ(actual, (std::map<Text, Id>{{"sdk", replace ? 3U : 1U}, {"tools", 2U}}));
+        const auto frozen = s.op(*client.item.attempt_id);
+        s.drain();
+        reload(s);
+        s.turn();
+        CHECK_EQ(s.state.get<Item>(3).state, ItemState::Published);
+        CHECK_EQ(s.op(*s.state.get<Item>(3).attempt_id), frozen);
+        std::cout << "two-input Stable selections " << s.state.rows<Selection>().size() << " replacement=" << replace << std::endl;
+    }
+
+    // Compare the scheduler's decisions by target, independent of allocated database IDs.
+    Json stagedGraph(bool first, bool reciprocal, bool checkConsumer, int stable, bool higher) {
+        Scenario s(5, 0);
+        s.add("provider", reciprocal ? std::vector<Text>{"consumer"} : std::vector<Text>{});
+        s.add("consumer", {"provider"});
+        s.tags.clear();
+        s.load();
+        const auto addStable = [&] {
+            if (stable) {
+                admitFixture(s, "provider", "v1.0.0", 'a');
+                if (stable == 1) {
+                    s.drain();
+                }
+            }
+        };
+        Id checkId{};
+        const auto addCheck = [&] {
+            if (higher) {
+                admitFixture(s, "provider", "check/v3.0.0", 'b');
+                checkId = s.state.rows<Item>().rbegin()->first;
+            }
+        };
+        if (first) {
+            addStable();
+            addCheck();
+        }
+        const auto before = s.state.pass();
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/consumer", checkConsumer ? "check/v1.0.0" : "v1.0.0", Text(40, 'c'));
+                  }).code,
+                 200);
+        const auto id = s.state.rows<Item>().rbegin()->first;
+        CHECK_EQ(s.state.get<Item>(id).eligible, before + 1);
+        CHECK(!s.state.get<Item>(id).attempt_id);
+        s.turn();
+        if (!first) {
+            addStable();
+            addCheck();
+        }
+
+        const auto observe = [&] {
+            const auto& node = *s.state.byId.at(id);
+            const auto& item = node.item;
+            Json snapshot{{"target", item.target_id},
+                          {"eligible", item.eligible <= s.state.pass()},
+                          {"state", label(item.state)},
+                          {"disposition", label(item.disposition)},
+                          {"reason", item.reason},
+                          {"blocker", node.blocker},
+                          {"waiting", node.waiting},
+                          {"pending", item.pending_event_id.has_value()},
+                          {"edges", node.dependencies.size()}};
+            for (const auto* dependency : node.dependencies) {
+                CHECK_EQ(s.state.get<Release>(dependency->item.release_id).check_number, 0U);
+            }
+            for (const auto& [key, chosen] : node.selections) {
+                snapshot[key] = Json::array({chosen->producer_id.value_or(0), chosen->output_id.value_or(0)});
+            }
+            if (node.current) {
+                for (auto binding : node.current->bound) {
+                    snapshot["inputs"].push_back(binding.output->id);
+                }
+            }
+
+            return snapshot;
+        };
+        const auto reference = observe();
+        if (higher) {
+            Changes historical(s.state);
+            historical.links[{id, checkId}] = true;
+            historical.apply(s.state);
+        }
+        reload(s);
+        s.turn();
+        CHECK_EQ(observe(), reference);
+        if (higher) {
+            const auto& tag = s.state.get<Item>(checkId);
+            if (tag.state == ItemState::Processing) {
+                const auto aid = *tag.attempt_id;
+                s.claim(aid);
+                s.report(aid, {{"outcome", "failed"}, {"reason", "compile"}});
+            }
+        }
+        reload(s);
+        s.turn();
+        CHECK_EQ(observe(), reference);
+
+        return reference;
+    }
+
     void graphProbe(bool first, bool cycle, bool includeCheck, bool usable) {
         Scenario s(4, 0);
         s.add("provider", cycle ? std::vector<Text>{"consumer"} : std::vector<Text>{});
@@ -2507,6 +2708,18 @@ namespace {
 } // namespace
 
 int main() {
+    for (bool first : {true, false}) {
+        stableSelections(first);
+        for (bool reciprocal : {false, true}) {
+            for (bool consumer : {false, true}) {
+                for (int stable : {0, 1, 2}) {
+                    const auto baseline = stagedGraph(first, reciprocal, consumer, stable, false);
+                    const auto higher = stagedGraph(first, reciprocal, consumer, stable, true);
+                    CHECK_EQ(higher, baseline);
+                }
+            }
+        }
+    }
     for (bool mixed : {false, true}) {
         for (auto cut : {Cut::Terminal, Cut::Claimed, Cut::Rejected}) {
             legacyWriter(true, mixed, false, cut);
