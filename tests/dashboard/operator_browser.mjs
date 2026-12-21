@@ -1,4 +1,5 @@
 // Disposable loopback reader. No external service, credentials or command endpoint.
+import {catalog,catalogSnapshot} from "./distributions.mjs";
 import {dependencySnapshot} from './dependencies.mjs';
 import assert from "node:assert/strict";
 import {spawn,execFileSync} from "node:child_process";
@@ -411,6 +412,43 @@ try {
         await update(2,{items:[[[1],{state:"failed"}]]});
         await check("no stale forecast disclosure "+width,"pendingView&&!$('main').innerText.includes('Potential rebuild')&&!$('main').innerText.includes('via Bravo')");
         await evaluate("getSelection().removeAllRanges();render(false,true)");
+    }
+    await route("distributions");
+    stream.write(frame("snapshot",catalogSnapshot(example)));
+    await wait("page==='distributions'&&M.version===1&&D.targets.size===7&&!requestedFrame");
+    for(const width of [1440,390]){
+        await size(width);
+        for(const [hash,selector] of [["home",".distroBars .rname"],["distributions",".distroBars .rname"],["release/1",".catalogRow .system b a"]]){
+            await route(hash);
+            await wait("page==='"+hash.split("/")[0]+"'&&!requestedFrame&&document.querySelectorAll('"+selector+"').length===7");
+            await check("local catalog marks "+hash+" "+width,`(()=>{
+                const links=[...document.querySelectorAll('${selector}')];
+                const marks=${JSON.stringify(catalog)};
+                const aligned=links.every(link=>{
+                    const [label,color]=marks[link.hash.split('/')[1]];
+                    const icon=link.firstElementChild;
+                    const rect=icon.getBoundingClientRect(),box=link.getBoundingClientRect();
+                    return link.innerText.trim()===label&&icon.matches('.brand.osMark[aria-hidden=true]')&&
+                        icon.innerHTML.includes(color)&&rect.width===24&&rect.height===24&&
+                        Math.abs(rect.y+12-box.y-box.height/2)<1&&link.scrollWidth<=link.clientWidth+1;
+                });
+                return aligned&&document.documentElement.scrollWidth<=innerWidth
+            })()`);
+            if(hash==="home"){
+                await check("catalog rows match repository heights "+width,`(()=>{
+                    const rows=[...document.querySelectorAll('.repoBars .dataline')];
+                    const aligned=selector=>new Set(rows.filter(r=>r.matches(selector)).map(r=>r.offsetHeight)).size===1;
+                    return rows.length>7&&aligned(':last-child')&&aligned(':not(:last-child)')&&
+                        new Set(rows.map(r=>r.querySelector('.repoTrack').offsetLeft)).size===1
+                })()`);
+            }
+        }
+        for(const hash of ["distribution/rocky","distribution/rocky/stable"]){
+            await route(hash);
+            await wait("page==='distribution'&&sub==="+(hash.endsWith("stable")?"'stable'":"undefined")+"&&!requestedFrame");
+            await check("one heading logo "+hash+" "+width,`$('h1').innerHTML.includes('#10B981')&&
+                document.querySelectorAll('main .osMark').length===1&&document.documentElement.scrollWidth<=innerWidth`);
+        }
     }
     assert.deepEqual(reads,beforeReads);
     assert.deepEqual(errors,[]);

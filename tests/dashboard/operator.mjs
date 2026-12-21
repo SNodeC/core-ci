@@ -1,4 +1,5 @@
 // Run each scenario independently. The optional directory holds local relational exports only.
+import {catalog,catalogSnapshot} from "./distributions.mjs";
 import {dependencySnapshot} from "./dependencies.mjs";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -213,6 +214,33 @@ await scenario("G2 J5 catalog and crumb",()=>{
     deliver("snapshot",s);
     assert.match(run("brief(H('targets',1))"),/Example OS/);
     assert.match(run("id=1;releasePage().split('pagehead')[0]"),/v1.0.0/);
+});
+await scenario("Catalog identities drive local marks independently of labels",()=>{
+    const s=catalogSnapshot(source);
+    s.rows.targets[0][1].environment.distribution_label="Example OS";
+    s.rows.targets.at(-1)[1].environment.distribution_label="Debian";
+    deliver("snapshot",s);
+    const lists=[run("home()"),run("distributionIndex()"),run("matrix([H('releases',1)])")];
+    for(const [name,[,color]] of Object.entries(catalog)){
+        const mark=run("osIcon('"+name+"')");
+        assert.ok(mark.includes(color),name);
+        assert.doesNotMatch(mark,/https?:|<image/);
+        for(const html of lists){
+            assert.ok(html.includes(mark),name);
+        }
+        assert.ok(run("id='"+name+"';distributionPage()").includes(mark));
+        assert.ok(run("sub='stable';distributionPage()").includes(mark));
+        run("sub=undefined");
+    }
+    assert.match(run("osIcon('openwrt')"),/#002B49/);
+    assert.ok(run("neighborhood(H('items',1))").includes(run("osIcon('debian')")));
+    assert.match(run("osIcon('Debian')"),/#i-server/);
+    assert.match(run("osIcon(undefined)"),/#i-server/);
+    assert.ok(lists[1].includes(run("osIcon('debian')")+"<strong>Example OS</strong>"));
+    if(directory){
+        const actual=new Set(read("baseline").rows.targets.map(([,t])=>t.environment.distribution));
+        assert.deepEqual(actual,new Set(Object.keys(catalog).filter(key=>key!=="constructor")));
+    }
 });
 await scenario("F1 F3 attention counts and location",()=>{
     assert.match(run("attention()"),/Open \d+ groups/);
