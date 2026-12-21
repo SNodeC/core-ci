@@ -169,6 +169,7 @@ async function appearance(tab) {
     }))`);
 }
 async function click(tab,selector) {
+    await command("Page.bringToFront",{},tab.sid);
     const point=await evaluate(tab,`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"}); const r=e.getBoundingClientRect();return {x:r.x+(e.matches("summary")?9:r.width/2),y:r.y+(e.matches("summary")?Math.min(22,r.height/2):r.height/2)};})()`);
     assert(await evaluate(tab,`document.querySelector(${JSON.stringify(selector)}).contains(document.elementFromPoint(${point.x},${point.y}))`),selector+" "+JSON.stringify(point)+" "+await evaluate(tab,`document.elementFromPoint(${point.x},${point.y})?.outerHTML.slice(0,300)`));
     await command("Input.dispatchMouseEvent",{type:"mouseMoved",...point},tab.sid);
@@ -202,6 +203,7 @@ async function capture(tab,name,viewport=false) {
 }
 
 async function route(tab,hash) {
+    await command("Page.bringToFront",{},tab.sid);
     await evaluate(tab,"location.hash="+JSON.stringify(hash));
     if (historical) {
         await waitFor(tab,'location.hash==='+JSON.stringify(hash)+' && !loading && !loadError');
