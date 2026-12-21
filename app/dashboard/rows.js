@@ -64,6 +64,7 @@ function piece(d,allow=()=>true){
 // The reader sees serialized HTTP and SSE payloads only. Scoped reads are
 // versioned locally to avoid attaching late decisions to newer state.
 let byTry={};
+const fullHistory=['publications','publication_items','publication_retirements'];
 const client={db:blank(),m:{},controls:[],deleted:new Set(),generation:0,details:new Map(),readCache:new Map()};
 let lastPatch='',streamError='';
 
@@ -130,6 +131,10 @@ function install(type,e,token){
   }
  }
  if(snapshot){
+  if(!Array.isArray(e.publication_ids)||!fullHistory.every(t=>Array.isArray(schema[t]))||
+     db.publications.size!==next.publication_ids.length||next.publication_ids.some(id=>!get(db,'publications',id)?.status)){
+   throw Error('Incomplete publication history')
+  }
   client.completeMembership=!!(e.rows&&e.keys.outputs&&e.keys.rollback_members&&Array.isArray(e.retained_points)&&
    (Object.hasOwn(e.rows,'outputs')||!e.retained_points.length)&&
    (Object.hasOwn(e.rows,'rollback_members')||!e.retained_points.length));
@@ -177,7 +182,7 @@ function mergeScope(e){
  if(e.rows?.attempts?.some(([[id]])=>!Object.hasOwn(byTry,id))){return false;}
  const db=client.db;
  for(const [t,os] of Object.entries(e.rows||{})){for(const [p,c] of os){
-  if(c===null||client.deleted.has(t+':'+rowKey(p))){continue;}
+  if(fullHistory.includes(t)||c===null||client.deleted.has(t+':'+rowKey(p))){continue;}
   const old=get(db,t,...p);
   if(!old){merge(db,e.keys,t,p,c);}
   else {for(const [k,v] of Object.entries(c)){if(!Object.hasOwn(old,k)){old[k]=norm(k,v)}}}
@@ -254,6 +259,8 @@ async function connect(fresh=false){
                 requireLogin();
             }else if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/event-stream')){
                 throw Error('Stream unavailable · HTTP '+response.status);
+            }else if(response.headers.get('X-CoreCI-Dashboard')!=='5'){
+                throw Error('Incompatible dashboard · refresh required');
             }else{
                 const decoder=new TextDecoder('utf-8',{fatal:true});
                 for await(const chunk of response.body){
@@ -287,7 +294,7 @@ async function connect(fresh=false){
 async function exchange(method,path,payload){
     const options={method,mode:'same-origin',redirect:method==='POST'?'error':'manual',cache:path.startsWith('/api/waves/')?'default':'no-store'};
     if(payload!==undefined){
-        options.headers={'Content-Type':'application/json'};
+        options.headers={'Content-Type':'application/json','X-CoreCI-Dashboard':'5'};
         options.body=json(payload);
     }
 
@@ -359,13 +366,6 @@ function detailFor(kind,id){
 
 function ensurePage(){
  if(reasonOffline()){return}
- if(page==='home'||page==='publications'&&(!id||id===last(client.m.publication_ids))){
-  // Only visible recent rows need enrichment before the stream amendment.
-  for(const pid of client.m.publication_ids.slice(-5)){
-   const p=get(client.db,'publications',pid),expected=client.m.tries.find(t=>t.publication_id===pid)?.publishes;
-   if(!p?.status||expected&&filter(client.db,'publication_items','publication_id',pid).length<expected.length){hydrate('publications',pid)}
-  }
- }
  if(page==='home'&&picked){hydrate('builds',picked);}
  if(['build','try','publication'].includes(page)){hydrate(page==='try'?'tries':page+'s',id)}
  if(page==='dispatch'){hydrate('dispatch-changes');}

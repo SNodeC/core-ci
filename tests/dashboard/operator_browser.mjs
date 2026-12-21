@@ -22,7 +22,9 @@ function scopeId() {
     return [...counts].sort((a,b)=>b[1]-a[1])[0][0];
 }
 const scope=structuredClone(snapshot);
-snapshot.rows.publications=snapshot.rows.publications.filter(([[n]])=>n!==pub);
+for(let n=5000;n<=5005;n++){
+    snapshot.rows.publications.push([[n],{...snapshot.rows.publications[0][1]}]);
+}
 snapshot.publication_ids.push(...Array.from({length:6},(_,n)=>5000+n));
 const profile=mkdtempSync(join(tmpdir(),"operator-"));
 const chrome=spawn(process.env.CHROME_BIN||"google-chrome",["--headless","--disable-background-networking","--no-first-run",
@@ -71,7 +73,7 @@ const server=createServer((req,res)=>{
     assert.equal(req.method,"GET");
     if(file==="events") {
         stream=res;
-        res.writeHead(200,{"Content-Type":"text/event-stream"});
+        res.writeHead(200,{"Content-Type":"text/event-stream","X-CoreCI-Dashboard":"5"});
         res.write(frame("snapshot",snapshot));
     } else if(["index.html","rows.js","timeline.js","app.js","style.css","geist-latin.woff2"].includes(file)) {
         res.setHeader("Content-Type",file.endsWith(".js")?"text/javascript":file.endsWith("css")?"text/css":file.endsWith("woff2")?"font/woff2":"text/html");
@@ -109,9 +111,92 @@ try {
     await command("Page.navigate",{url:"http://127.0.0.1:"+server.address().port+"/#home"});
     await wait("typeof M!=='undefined'&&M?.run==='fixture'&&!!$('h1')");
     await check("home title","document.title==='core-ci · Overview'");
+    // Exercise shipped item mapping, keyed DOM reconciliation and real Web Animations.
+    const motion=await evaluate(`(()=>{
+        const fixture=document.createElement("section");
+        fixture.style.width="400px";
+        document.body.append(fixture);
+        const facts=new Map(Array.from({length:6},(_,k)=>[k,{id:900+k,state:'enrolled'}]));
+        const renderBars=(left,right)=>{
+            const markup=[left,right].map(states=>mix(states.map((state,k)=>Object.assign(facts.get(k),{state})))).join('');
+            sync(fixture,template(fixture,markup));
+        };
+        const steps=[];
+        const check=(name,value)=>{if(!value){throw Error(name)}steps.push(name)};
+        const paused=gate(D);
+        const gateRow=last(R('dispatch_changes').sort(by('id')));
+        if(gateRow){gateRow.paused=false}
+        const initial=['enrolled','enrolled','enrolled','enrolled'];
+        const forward=['published',...initial.slice(1)];
+        const second=['published','failed',...initial.slice(2)];
+        const third=['published','published','failed','enrolled'];
+        renderBars(initial,initial);
+        const [left,right]=fixture.children;
+        const layer=(bar,state)=>bar.querySelector('[data-stage="'+state+'"]');
+        const green=layer(left,'Published');
+        const active=bar=>bar.getAnimations({subtree:true});
+        const advance=(bar,t)=>active(bar).forEach(a=>{a.pause();a.currentTime=t});
+        check('initial',!active(left).length&&green.style.width==='0%');
+        renderBars(forward,forward);
+        advance(left,90);advance(right,90);
+        const [inFlight]=green.getAnimations(),other=active(right)[0];
+        check('duration and target',inFlight.effect.getTiming().duration===300&&inFlight.effect.getKeyframes().at(-1).width==='25%');
+        renderBars(forward,forward);
+        check('unrelated',green.getAnimations()[0]===inFlight&&left.ariaLabel.includes('1 published / 4'));
+        renderBars(second,forward);
+        check('stationary destination',green.getAnimations()[0]===inFlight&&layer(left,'Waiting').getAnimations().length===0);
+        const width=getComputedStyle(green).width;
+        renderBars(third,forward);
+        check('interrupted',green.getAnimations()[0].effect.getKeyframes()[0].width===width);
+        for(const t of [0,90,240]){
+            advance(left,t);
+            const widths=[...left.children].map(layer=>parseFloat(getComputedStyle(layer).width));
+            check('ordered '+t,widths.every((w,k)=>!k||w<=widths[k-1]));
+        }
+        renderBars(['published','failed','failed','failed'],forward);
+        check('mixed retreat',!active(left).length&&green.style.width==='25%'&&layer(left,'Failed').style.width==='100%');
+        check('independent',active(right)[0]===other);
+        renderBars([...third,'enrolled'],forward);
+        check('growth retreat',!active(left).length&&green.style.width==='40%');
+        renderBars([...third,'failed'],forward);
+        advance(left,5);
+        renderBars([...third,'enrolled'],forward);
+        check('retreat relative to destination',!active(left).length);
+        const previous=playback;
+        playback={playing:false};
+        renderBars(['published'],forward);
+        check('seek',!active(left).length);
+        playback=previous;
+        check('empty',!mixStates([]).includes('%)'));
+        check('distinct',mix([facts.get(0),facts.get(0)]).includes('1 published / 1'));
+        const r=R('releases')[0],oldPage=page,oldId=id;
+        const restore={...r};
+        page='release';id=r.id;
+        for(const verification_only of [true,false]){
+            Object.assign(r,{verification_only,check_number:verification_only?1:0});
+            const key=progressLegend();
+            check('key '+verification_only,key.includes('Passed')===verification_only&&key.includes('Built')!==verification_only&&key.includes('Publishing')!==verification_only);
+        }
+        delete r.verification_only;Object.assign(r,restore);
+        page=oldPage;id=oldId;
+        if(gateRow){gateRow.paused=paused}
+        fixture.remove();
+        return steps
+    })()`);
+    console.log("Progress",motion);
+    await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    await check("reduced motion",`(()=>{
+        const node=template(document.createElement('div'),mixStates(['Waiting']));
+        document.body.append(node);
+        sync(node,template(node,mixStates(['Published'])));
+        const immediate=node.getAnimations({subtree:true}).length===0;
+        node.remove();
+        return immediate
+    })()`);
+    await command("Emulation.setEmulatedMedia",{features:[]});
     for(const [hash,text] of [["publication/"+pub,"Publication #"+pub],["wave/"+wave+"/play","Wave #"+wave]]) {
         await route(hash);
-        await wait("!!$('h1')&&$('h1').innerText.includes('Loading')");
+        await wait("!!$('h1')&&$('main').ariaBusy==='true'");
         await evaluate("getSelection().selectAllChildren($('h1'))");
         for(let n=0;n<12;n++) {
             stream.write(frame("patch",{version:++version,capacity:10+n,generated_at:example.generated_at+n}));
@@ -124,15 +209,28 @@ try {
     await wait("!!$('#cursor')");
     await check("Back label","$('[data-act=\"history:-1\"]').title.includes('Publication #"+pub+"')");
     await evaluate("$('#cursor').value=$('#cursor').max;$('#cursor').dispatchEvent(new Event('input',{bubbles:true}))");
+    if(data){
+        await check("recorded wave 26", "playback.ticks.length===146&&$('#cursor').max==='145'&&$('.mix').ariaLabel.includes('40 published / 62')&&$('.mix').ariaLabel.includes('22 unknown / 62')");
+        for(let pos=0;pos<146;pos++){
+            const result=await evaluate(`(()=>{
+                $('#cursor').value=${pos};
+                $('#cursor').dispatchEvent(new Event('input',{bubbles:true}));
+                const values=[...document.querySelectorAll('[data-key^="rs"] .tag')].map(e=>e.innerText.trim());
+                return playback.pos===${pos}&&values.length===62&&$('.mix').ariaLabel.endsWith(countStages(values))&&
+                    document.querySelectorAll('.trackrow').length===document.querySelectorAll('[data-key^="ra"]').length
+            })()`);
+            assert(result,"Recorded position "+pos);
+        }
+    }
     await check("direct end","playback.pos===playback.ticks.length-1&&+$('#cursor').value===playback.pos");
     await evaluate("handle('first');handle('next');handle('prev');handle('play')");
-    await delay(580);
+    await wait("playback.pos>0");
     await check("auto play","playback.pos>0&&playback.playing");
     await route("publications");
     await wait("page==='publications'");
     await check("return live and pinned hash","!playback&&location.hash==='#publications/5005'");
     await evaluate("getSelection().selectAllChildren($('h1'))");
-    stream.write(frame("patch",{version:++version,publication_ids:[5006],generated_at:example.generated_at+80}));
+    stream.write(frame("patch",{version:++version,publication_ids:[5006],rows:{publications:[[[5006],snapshot.rows.publications[0][1]]]},generated_at:example.generated_at+80}));
     await delay(350);
     await check("page immobile","!$('[data-key=pub5006]')&&!!$('[data-key=pub5005]')");
     await check("live during hold","$('footer').innerText.includes(tm(displayTime(),false))&&transport==='live'");
@@ -194,5 +292,5 @@ try {
     server.close();
     chrome.kill();
     await once(chrome,"exit");
-    rmSync(profile,{recursive:true,force:true});
+    rmSync(profile,{recursive:true,force:true,maxRetries:5});
 }

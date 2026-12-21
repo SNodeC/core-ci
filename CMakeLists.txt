@@ -239,8 +239,13 @@ if(CORECI_WITH_SNODEC)
                     ${NODE_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard/operator_browser.mjs
             )
+            add_test(
+                NAME Y_DispatchBrowser
+                COMMAND ${NODE_EXECUTABLE}
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard/dispatch.mjs
+            )
             set_tests_properties(
-                Y_OperatorBrowser
+                Y_OperatorBrowser Y_DispatchBrowser
                 PROPERTIES
                     LABELS "browser" TIMEOUT 90 ENVIRONMENT
                     "CHROME_BIN=${CHROME_BROWSER};TMPDIR=${CMAKE_BINARY_DIR}"

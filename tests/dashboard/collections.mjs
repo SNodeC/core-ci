@@ -125,10 +125,12 @@ export async function collections({tab,routes,route,click,key,command,evaluate,w
     if (mode==="live") {
         await route(tab,"#home");
         assert(await read(()=>roots().some(g=>g.open && g.children.length===2 && next(g.root).includes("Compiler failed"))));
+        const compact=await evaluate(tab,"matchMedia('(max-width:1050px)').matches");
+        if(compact){await click(tab,'.global summary');}
         await click(tab,'[data-act="search"]');
         await waitFor(tab,'dialog.open && document.activeElement.id==="query"');
         await key(tab,"Escape",27);
-        await waitFor(tab,'!dialog.open && document.activeElement.dataset.act==="search"');
+        await waitFor(tab,compact?'!dialog.open && document.activeElement.matches(".global summary")':'!dialog.open && document.activeElement.dataset.act==="search"');
         await click(tab,'.navToggle');
         await waitFor(tab,'activeMenu==="menu" && document.querySelector("#primaryNavigation").contains(document.activeElement)');
         await key(tab,"Escape",27);

@@ -64,7 +64,7 @@ function beginPlayback(){
 
 function playbackPage(){
  let z=playback;
- if(z.unknown){return notice('Recorded time bounds unavailable. Earlier history is unknown.')+route('wave/'+id,'Return to wave','btn');}
+ if(z.unknown){return head('Wave #'+id+' playback')+notice('Recorded time bounds unavailable. Earlier history is unknown.')+route('wave/'+id,'Return to wave','btn');}
  let {d,w,ls,changes,sels,writers,avail,dispatch,acks,controls,startAt,end,ticks,pos}=z,t=ticks[pos];
  const timed=(ls,k)=>ls.filter(x=>x[k]!=null&&x[k]<=t).sort((a,b)=>by(k)(a,b)||by('id')(a,b));
  const recent=(ls,k='at')=>last(timed(ls,k));
@@ -88,7 +88,11 @@ function playbackPage(){
    subline('Reserved '+tm(a.dispatched_at,false),started?'Claimed '+tm(a.claimed_at,false):''),
    subline('Operation attempt '+a.number,parents.map(p=>'Parent #'+p).join(' · ')+(inputs.length?' Frozen '+inputs.join(', '):'')))
  };
- const playbackItems=list(states,s=>{
+ const shown=new Map(states.map(s=>[s.item_id,s]));
+ const scope=uniq(w.items);
+ const playbackItems=list(scope,key=>{
+  const s=shown.get(key);
+  if(!s){return row('rs'+key,'Build #'+key,status('Unknown'),'','');}
   let i=get(d,'items',s.item_id),a=attempts.find(a=>a.id===s.attempt_id),acked=acks.find(x=>x.state_change_id===s.id&&x.acknowledged_at!=null&&x.acknowledged_at<=t);
   const name=recordedStage(s,a,t);
   return row('rs'+i.id,subline(short(repo(d,rel(d,i)))+' · '+esc(targ(d,i).name),esc(s.reason)||'State #'+s.id),schemes[name]?status(name):tag(name),acked?'Acknowledged · '+tm(acked.acknowledged_at,false):'',tm(s.at,false))
@@ -97,7 +101,10 @@ function playbackPage(){
   subline(h.output_id?'Selected #'+h.output_id:'No output selected',h.producer_id?'Producer item #'+h.producer_id:''),tm(h.bound_at,false)));
  let controlBar='<div class="player" data-key="player">'+tools(btn(ic('skip-back'),'first','btn compact','Start of wave'),btn(ic('step-back'),'prev','btn compact','Previous recorded second'),btn(ic(z.playing?'pause':'play',16)+(z.playing?'Pause':'Play'),'play','btn primary compact'),btn(ic('step-forward'),'next','btn compact','Next recorded second'),btn(ic('skip-forward'),'last','btn compact','End of captured history'))+'<input type="range" min="0" max="'+(ticks.length-1)+'" step="1" value="'+pos+'" aria-label="Recorded second" id="cursor">'+subline(code(tm(t)),zone+' · '+(pos+1)+' / '+ticks.length+' moments')+'</div>';
  return head('Wave #'+w.id+' '+tag('Playback','violet','history'),title(w.kind)+' · '+z.origin,route('wave/'+id,'Return to wave','btn'),crumbs(homeLink(),route('waves','Waves')))+
- section('moments','Recorded moments',controlBar+def([['Dispatch',gateAt?(gateAt.paused?'Paused':'Open'):'Unknown'],['Wave control',!z.knownControls||!same(controls.length,w.sequence??0)?'Unknown':title(control(id,controls,t))],['Visible tries',ls.length<w.attempts.length?attempts.length+' known · incomplete':attempts.length],['Last recorded writer transition',recent(writers)?.state||'No evidence yet']]),small('One step per recorded second with changes'))+
+ section('moments','Recorded moments',controlBar+mixStates(scope.map(key=>{
+  const state=shown.get(key);
+  return recordedStage(state,state&&get(d,'attempts',state.attempt_id),t)
+ }),'Recorded item states')+def([['Dispatch',gateAt?(gateAt.paused?'Paused':'Open'):'Unknown'],['Wave control',!z.knownControls||!same(controls.length,w.sequence??0)?'Unknown':title(control(id,controls,t))],['Visible tries',ls.length<w.attempts.length?attempts.length+' known · incomplete':attempts.length],['Last recorded writer transition',recent(writers)?.state||'No evidence yet']]),small('One step per recorded second with changes'))+
  notice('Read-only playback. Undated evidence has no position. Earlier history is unknown. Events in the same second are grouped. '+(w.running?'Captured through ':w.settled_at!=null?'Settled at ':'Settlement unknown · last activity ')+tm(end)+' · '+zone+'.')+
  executionChart(z,t,tracks)+
  section('transitions','Writer transitions',list(timed(writers,'at'),h=>row('wr'+h.id,'Document #'+h.document_id,writerBadge(h.state),esc(h.reason),tm(h.at,false))))+

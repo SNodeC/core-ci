@@ -177,7 +177,7 @@ function control(view,prefix) {
 }
 
 await scenario("A2 selected dispatch desire survives another operator",async ()=>{
-    const act=control(run("settings()"),"dispatch");
+    const act=control(run("shell()"),"dispatch");
     patch({rows:{dispatch_changes:[[[999],{paused:true}]]}});
     context.act=act;
     run("handle(act)");
@@ -245,7 +245,7 @@ await scenario("B1 complete empty plan, key-only retirement and replacement",()=
     delete s.rows.publication_items;
     delete s.rows.publication_retirements;
     deliver("snapshot",s);
-    assert.doesNotMatch(run("publicationFacts(H('publications',1)).label"),/empty plan/i);
+    assert.match(run("publicationFacts(H('publications',1)).label"),/empty plan/i);
     piece("/api/publications/1",{keys:s.keys,rows:{publications:s.rows.publications}});
     assert.match(run("hydrate('publications',1);publicationFacts(H('publications',1)).label"),/empty plan/i);
     patch({rows:{publication_retirements:[[[1,8],{}]]}});
@@ -254,7 +254,7 @@ await scenario("B1 complete empty plan, key-only retirement and replacement",()=
     run("mergeScope({keys:M.keys,rows:{publication_retirements:[[[1,8],{}]]}})");
     assert(!run("H('publication_retirements',1,8)"));
     deliver("snapshot",s);
-    assert.doesNotMatch(run("publicationFacts(H('publications',1)).label"),/empty plan/i);
+    assert.match(run("publicationFacts(H('publications',1)).label"),/empty plan/i);
 });
 await scenario("A3 R10 remains attached through unrelated commits",async ()=>{
     let reply;
@@ -355,6 +355,33 @@ await scenario("A2 stale action and cancellation guard",async ()=>{
     await run("send()");
     assert.equal(requests.filter(r=>r[1]).length,0);
     assert.match(run("$('.formerror').textContent"),/canceled intent/i);
+});
+
+await scenario("R5 rejects an R4 directory atomically",()=>{
+    for(const broken of ["directory","keys"]){
+        const s=base();
+        if(broken==="directory"){s.publication_ids.push(100);}else{delete s.keys.publication_items;delete s.rows.publication_items;}
+        context.incomplete=s;
+        assert.throws(()=>run("install('snapshot',incomplete,'fixture:1')"),/Incomplete publication/);
+        assert.equal(run("client.m===M&&M.publication_ids.length===1"),true);
+    }
+});
+await scenario("Run destinations use the configured web base and exact decimal ID",()=>{
+    const s=base();
+    s.workflow_repository="owner/project+test";
+    s.github_web_base="https://github.example.org:8443/hosted";
+    for(const [,a] of s.rows.attempts){a.run_id="18446744073709551614";}
+    deliver("snapshot",s);
+    piece("/api/publications/1",{keys:s.keys,rows:s.rows});
+    for(const code of ["id=1;tryPage()","id=1;buildPage()","id=1;publication()","inspector(H('items',1))"]){
+        assert.match(run(code),/href="https:\/\/github.example.org:8443\/hosted\/owner\/project%2Btest\/actions\/runs\/18446744073709551614"/);
+    }
+    for(const run_id of ["-1","0","4x","1e4","../5","18446744073709551616"]){
+        context.bad=run_id;
+        assert.doesNotMatch(run("runLink({run_id:bad})"),/href/);
+    }
+    assert.doesNotMatch(run("delete M.github_web_base;runLink({run_id:'1'})"),/href/);
+    assert.deepEqual(requests,[]);
 });
 
 if(directory) {

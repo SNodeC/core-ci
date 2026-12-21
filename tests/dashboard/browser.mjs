@@ -191,7 +191,7 @@ async function callback(tab,attempt,route,extra={}) {
     assert.equal(value.status,200,value.body);
 }
 async function operate(tab,name,body) {
-    const value=await evaluate(tab,`fetch('/api/'+${JSON.stringify(name)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(body)})}).then(async r=>({status:r.status,body:await r.text()}))`,true);
+    const value=await evaluate(tab,`fetch('/api/'+${JSON.stringify(name)},{method:'POST',headers:{'Content-Type':'application/json','X-CoreCI-Dashboard':'5'},body:JSON.stringify(${JSON.stringify(body)})}).then(async r=>({status:r.status,body:await r.text()}))`,true);
     assert.equal(value.status,200,value.body);
 }
 async function capture(tab,name,viewport=false) {

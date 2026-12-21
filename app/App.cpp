@@ -21,6 +21,7 @@
 #include <log/LogScopeOwner.h>
 #include <log/Logger.h>
 #include <map>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -136,6 +137,32 @@ namespace coreci::app {
                     }
                 }
                 base = gh::httpsUrl(config.get("github-api-url"));
+                Options scheduling;
+                auto& web = scheduling.githubWebBase;
+                web = config.get("github-web-base");
+                if (!web.empty()) {
+                    web.erase(web.find_last_not_of('/') + 1);
+                    const auto url = gh::httpsUrl(web);
+                    bool safe = url && url->host.size() <= 253 && url->host.find('.') != std::string::npos &&
+                                url->host.find_last_not_of("0123456789") > url->host.rfind('.');
+                    if (url) {
+                        for (auto label : std::views::split(url->host, '.')) {
+                            const std::string_view name(label.begin(), label.end());
+                            safe &= !name.empty() && name.size() <= 63 && !name.starts_with('-') && !name.ends_with('-') &&
+                                    name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") ==
+                                        std::string::npos;
+                        }
+                        for (auto segment : std::views::split(std::string_view(url->path).substr(!url->path.empty()), '/')) {
+                            const std::string_view path(segment.begin(), segment.end());
+                            safe &= !path.empty() && path != "." && path != ".." &&
+                                    path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~") ==
+                                        std::string::npos;
+                        }
+                    }
+                    if (!safe) {
+                        Config::invalid("github-web-base", valid);
+                    }
+                }
                 if (base) {
                     while (!base->path.empty() && base->path.back() == '/') {
                         base->path.pop_back();
@@ -160,7 +187,6 @@ namespace coreci::app {
                 if (!Dashboard::assetsAvailable(config.get("dashboard-assets"))) {
                     Config::invalid("dashboard-assets (" + config.get("dashboard-assets") + ")", valid);
                 }
-                Options scheduling;
                 scheduling.slots = static_cast<unsigned>(config.number("github_slots", 1, 1000, valid));
                 scheduling.batch = config.number("batch-delay", 0, 86400, valid);
                 scheduling.queue = config.number("queue-deadline", 1, 86400, valid);

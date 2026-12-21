@@ -8,6 +8,8 @@ import {context,run,deliver} from "./reader.mjs";
 const tables="attempts documents requests publications publication_items state_acknowledgements item_state_changes items releases packages targets repositories dispatch_changes".split(" ");
 const keys=Object.fromEntries(tables.map(t=>[t,["id"]]));
 keys.disabled_rebuilds=["consumer_id","provider_id"];
+keys.publication_items=["publication_id","position"];
+keys.publication_retirements=["publication_id","output_id"];
 
 function outcomes() {
     return JSON.parse(run("json(M.tries.slice(0,2).map(t=>H('attempts',t.id)?.outcome))"));

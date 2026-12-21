@@ -49,7 +49,11 @@ def local(build, names='a', clock='wall', dependencies=False, configure=None, **
 
 
 def routing(build):
-    with local(build) as fx:
+    with local(build, **{'github-web-base':'https://github.example.org:8443/hosted///'}) as fx:
+        assert snapshot(fx)['github_web_base']=='https://github.example.org:8443/hosted'
+        stale = {'Content-Type':'application/json','Origin':fx.app,'X-CoreCI-Dashboard':'4'}
+        assert fx.request('/api/dispatch-paused', b'{"paused":true}', stale).status == 409
+        assert not fx.status()['paused']
         for tag in ('v1.0.0', 'check/v1.0.0'):
             assert fx.webhook('owner/a', tag) == 200
             run, task = fx.dispatches.get(timeout=12)
