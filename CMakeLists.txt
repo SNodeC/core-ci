@@ -297,6 +297,7 @@ if(CORECI_WITH_SNODEC)
         transition_loss
         verification
         cutover
+        legacy_writer
         unknown_shape
         verification_retry
     )

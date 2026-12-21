@@ -912,6 +912,9 @@ namespace coreci {
                        return release(s, out->request->node->item).check_number != 0;
                    });
         }
+        bool definitive(const Attempt* a) {
+            return a->outcome == Outcome::Failed || (a->run_state == RunState::Superseded && !a->claimed_at);
+        }
         void archive(Changes& s, Item i) {
             i.state = ItemState::Archived;
             i.reason = "Legacy Check publication discontinued";
@@ -923,7 +926,7 @@ namespace coreci {
         void releaseEntries(Changes& s, const Stored<Publication>& p) {
             for (const auto* build : p.plan) {
                 auto i = s.get<Item>(build->document->request->item_id);
-                if (i.attempt_id == build->id && i.disposition == Disposition::PublicationFailed) {
+                if (i.attempt_id == build->id && i.disposition == Disposition::PublicationFailed && build->entry->publication_id == p.id) {
                     i.disposition = Disposition::None;
                     s.put(i);
                 }
@@ -1100,7 +1103,8 @@ namespace coreci {
             const auto& d = *a.document;
             if (!a.settled && !d.request && a.run_state == RunState::Completed &&
                 due(*a.completed_at + (a.outcome ? std::min<Time>(900, 60 * a.number) : opts.grace), now, result)) {
-                if (a.outcome && a.number >= 4) {
+                const bool obsolete = d.publication && legacyPlan(s, *d.publication);
+                if (a.outcome && a.number >= 4 && (!obsolete || std::ranges::all_of(d.attempts, definitive))) {
                     const auto reason = a.reason;
                     s.actor = {{}, {a.id}};
                     if (d.kind == Kind::Publish) {
@@ -1111,9 +1115,13 @@ namespace coreci {
                         const auto* frozen = d.publication;
                         for (const auto* build : frozen->plan) {
                             auto i = s.get<Item>(build->document->request->item_id);
-                            i.disposition = Disposition::PublicationFailed;
-                            s.classifications[i.id] = "publication_failed";
-                            s.put(i);
+                            if (!obsolete) {
+                                i.disposition = Disposition::PublicationFailed;
+                                s.classifications[i.id] = "publication_failed";
+                                s.put(i);
+                            } else if (release(s, i).check_number) {
+                                archive(s, i);
+                            }
                         }
                         for (const auto* out : frozen->retirements) {
                             s.erase<Mark>(out->id);
@@ -1146,17 +1154,29 @@ namespace coreci {
     }
     void Scheduler::recover(Changes& s, Time now) const {
         std::set<Id> committed;
+        for (const auto& [id, p] : s.base.rows<Publication>()) {
+            if (p.status == PublicationStatus::Failed && legacyPlan(s, p) &&
+                std::ranges::all_of(s.base.rows<Document>().at(p.document_id).attempts, definitive)) {
+                releaseEntries(s, p);
+            }
+        }
         for (auto id : s.base.writers) {
             const auto& p = s.base.rows<Publication>().at(id);
             const auto& attempts = s.base.rows<Document>().at(p.document_id).attempts;
-            const bool unsent = std::ranges::all_of(attempts, [](const auto* a) {
+            const auto pending = [](const Attempt* a) {
                 return a->dispatch_state == Dispatch::Pending && !a->run_id && !a->uncertain && !a->claimed_at && !a->outcome;
-            });
-            const bool obsolete = legacyPlan(s, p);
-            if ((unsent && (obsolete || (!p.retirements.empty() && !retryEligible(s, p)))) ||
-                (obsolete && p.status == PublicationStatus::Retry && std::ranges::all_of(attempts, [](const auto* a) {
-                     return a->settled && a->outcome == Outcome::Failed;
-                 }))) {
+            };
+            const auto* last = attempts.back();
+            const bool manual =
+                p.status == PublicationStatus::Retry ||
+                (last->event_id && s.get<WaveEvent>(*last->event_id).requested_action == RequestedAction::Retry && pending(last));
+            const bool unsent = std::ranges::all_of(attempts, pending);
+            if ((legacyPlan(s, p) && (unsent || (manual && std::ranges::all_of(attempts,
+                                                                               [&](const auto* a) {
+                                                                                   return (a == last && pending(a)) ||
+                                                                                          (a->settled && definitive(a));
+                                                                               })))) ||
+                (unsent && !p.retirements.empty() && !retryEligible(s, p))) {
                 Publication stopped = p;
                 stopped.status = PublicationStatus::Ineligible;
                 stopped.pending_event_id.reset();

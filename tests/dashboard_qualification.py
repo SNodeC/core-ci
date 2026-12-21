@@ -829,6 +829,123 @@ def cutover(build):
             assert fx.dispatches.empty()
 
 
+def legacy_writer(build):
+    for phase in ("terminal", "claimed", "rejection", "check", "stable", "queued", "reserved", "422-queued", "422-reserved"):
+        names = "a" if phase == "check" else "ab"
+        with local(build, names=names, clock=True, **{"batch-delay": "30"}) as fx:
+            def dispatch():
+                return fx.dispatches.get(timeout=12)
+
+            def convert(reserved=False):
+                fx.process.terminate()
+                fx.process.wait(timeout=10)
+                if phase != "stable":
+                    fx.sql("UPDATE releases SET check_number=1 WHERE id=1")
+                    fx.tags["owner/a"] = {"check/v1.0.0": "b"*40}
+                if reserved:
+                    # Restore the exact reservation before the simulator's first handoff.
+                    fx.sql("UPDATE attempts SET dispatch_state='pending', run_id=NULL WHERE number=5")
+                restart(fx)
+
+            for name in names:
+                assert fx.webhook("owner/" + name) == 200
+                finish_build(fx, *dispatch())
+            refused = phase.startswith("422")
+            if refused:
+                fx.dispatch_status = 422
+            fx.advance(31)
+            for number in range(1, 5):
+                if refused:
+                    where = f" FROM attempts WHERE id={len(names)+number}"
+                    for failure in range(1, 5):
+                        assert eventually(lambda: fx.sql("SELECT dispatch_failures"+where) == str(failure))
+                        if failure < 4:
+                            fx.advance(2**failure+1)
+                    assert fx.sql("SELECT run_id,claimed_at,uncertain,outcome"+where) == "NULL\tNULL\t0\tfailed"
+                    writer = fx.dispatch_posts[-1][0]
+                else:
+                    run, writer = dispatch()
+                    fields = publication_fields(fx, writer, run)
+                    if number == 4 and phase in ("claimed", "rejection"):
+                        convert()
+                    if number == 4 and phase == "rejection":
+                        result = json.loads(fields["result"])
+                        result["items"][0].update(outcome="failed", failure="artifact-invalid", reason="bad artifact", inventory=[])
+                        fields["result"] = json.dumps(result)
+                    else:
+                        fields = dict(attempt=number, run_id=run, run_attempt=1, status="finished",
+                                      outcome="failed", failure="writer-failure", reason="signing error")
+                    for _ in range(2):
+                        assert fx.callback(writer, "report", **fields).status == 200
+                    assert fx.callback(writer, "report", **dict(fields, run_id=run+999)).status == 409
+                    fx.runs[run].update(status="completed", conclusion="failure")
+                if number == 1:
+                    frozen = fx.plan_bytes(writer)
+                assert fx.plan_bytes(writer) == frozen
+                if number == 4:
+                    post(fx, "dispatch-paused", dict(paused=True))
+                fx.advance(60*number+3)
+                fx.status()
+
+            target = dict(publication=writer["publication_id"])
+            status = "published" if phase == "rejection" else "failed"
+            assert eventually(lambda: fx.sql("SELECT status FROM publications") == status)
+            fx.dispatch_status = 200
+            reserved = phase.endswith("reserved")
+            if reserved or phase.endswith("queued"):
+                assert post(fx, "retry", target)["plan_disposition"] == "retry"
+                status = "ineligible"
+                if reserved:
+                    post(fx, "dispatch-paused", dict(paused=False))
+                    run, manual = dispatch()
+                    assert fx.plan_bytes(manual) == frozen and manual["attempt"] == "5"
+                    post(fx, "dispatch-paused", dict(paused=True))
+            if phase == "terminal":
+                item = fx.status()["items"][0]
+                post(fx, "acknowledge", dict(item=item["id"], state_change=item["state_change"]))
+                ack = fx.sql("SELECT * FROM state_acknowledgements")
+                assert ack
+
+            count = len(fx.dispatch_posts)
+            convert(reserved)
+            restart(fx)
+            assert len(fx.dispatch_posts) == count
+            assert fx.sql("SELECT status FROM publications") == status
+            assert fx.plan_bytes(writer) == frozen and not fx.sql("SELECT * FROM retention_marks")
+            if phase == "terminal":
+                assert fx.sql("SELECT * FROM state_acknowledgements") == ack
+            if reserved:
+                assert fx.sql("SELECT run_state,settled FROM attempts WHERE number=5") == "superseded\t1"
+                assert fx.callback(manual, "claim", attempt=5, run_id=run, run_attempt=1).status == 409
+            if phase == "stable":
+                assert post(fx, "retry", target)["plan_disposition"] == "retry"
+            else:
+                post(fx, "retry", target, 400, "not_failed")
+            post(fx, "dispatch-paused", dict(paused=False))
+            if phase == "rejection":
+                assert fx.sql("SELECT result FROM publication_items ORDER BY position").split() == ["rejected", "published"]
+                states = ["failed", "published"]
+            else:
+                states = ["archived"]
+                if len(names) == 2:
+                    run, new = dispatch()
+                    if phase == "stable":
+                        assert fx.plan_bytes(new) == frozen
+                        states = ["published"]
+                    else:
+                        assert [i["package"] for i in fx.plan(new)["items"]] == ["b"]
+                    published(fx, run, new)
+                    states.append("published")
+            times = "SELECT id,settled_at FROM wave_events ORDER BY id"
+            assert eventually(lambda: "NULL" not in fx.sql(times)), fx.sql(times)
+            settled = fx.sql(times)
+            restart(fx)
+            assert fx.sql(times) == settled
+            assert fx.sql("SELECT state FROM items ORDER BY id").split() == states
+            assert fx.dispatches.empty() and not fx.sql("SELECT * FROM retention_marks")
+            print(phase, states, "settled", flush=True)
+
+
 def verification_retry(build):
     from scheduler_http import native_inventory
     with local(build) as fx:

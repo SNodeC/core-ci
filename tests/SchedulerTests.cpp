@@ -2253,6 +2253,174 @@ namespace {
                   << std::endl;
     }
 
+    void reload(Scenario& s) {
+        auto durable = std::move(s.state.tables);
+        std::destroy_at(&s.state);
+        std::construct_at(&s.state);
+        const auto install = [&](const auto& rows) {
+            for (const auto& [key, record] : rows) {
+                using R = typename std::decay_t<decltype(record)>::Row;
+                static_cast<R&>(std::get<Rows<R>>(s.state.tables)[key]) = static_cast<const R&>(record);
+            }
+        };
+        std::apply(
+            [&](const auto&... rows) {
+                (install(rows), ...);
+            },
+            durable);
+        s.state.object<Control>(controlName).version = 31;
+        s.state.index();
+
+        Changes cut(s.state);
+        s.scheduler.recover(cut, s.now);
+        cut.finish(s.now);
+        cut.apply(s.state);
+    }
+
+    enum class Cut { Claimed, Terminal, Queued, Reserved, Sent, Uncertain, Rejected };
+
+    void legacyWriter(bool isCheck, bool mixed, bool declined, Cut cut) {
+        Scenario s(2, 30);
+        s.add("a", {});
+        if (mixed) {
+            s.add("b", {});
+        }
+        s.load();
+        s.build(1);
+        if (mixed) {
+            s.build(2);
+        }
+        s.now += 31;
+        s.turn();
+        const Id first = mixed ? 3 : 2;
+        const auto frozen = s.op(first);
+        const auto retry = [&] {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.action(tx, "retry", {{"publication", frozen.at("operation")}}, "operator");
+                })
+                .code;
+        };
+        const auto handoff = [&](Id id) {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.handoff(tx, id);
+                })
+                .code;
+        };
+        const auto convert = [&] {
+            s.state.object<Release>(1).check_number = isCheck;
+            reload(s);
+        };
+
+        for (Id n = 1; n <= 4; ++n) {
+            const Id aid = first + n - 1;
+            CHECK_EQ(s.op(aid), frozen);
+            if (declined) {
+                for (int d = 1; d <= 4; ++d) {
+                    CHECK_EQ(handoff(aid), 200);
+                    s.apply([&](Changes& tx) {
+                        return s.scheduler.dispatchFailed(tx, aid, 422, s.now);
+                    });
+                    s.now += 1 << d;
+                }
+                const auto& a = s.state.get<Attempt>(aid);
+                CHECK(!a.run_id && !a.claimed_at && !a.uncertain && a.outcome == Outcome::Failed);
+            } else {
+                CHECK_EQ(handoff(aid), 200);
+                const auto plan = s.claim(aid);
+                if (n == 4 && (cut == Cut::Claimed || cut == Cut::Rejected)) {
+                    convert();
+                }
+                if (n == 4 && cut == Cut::Rejected) {
+                    s.report(aid, s.publicationResult(plan, "a", "artifact-invalid"));
+                } else {
+                    s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+                }
+                s.complete(aid);
+            }
+            s.now += 60 * n;
+            s.turn();
+        }
+        const Id manual = first + 4;
+        if (cut == Cut::Queued || cut == Cut::Reserved || cut == Cut::Sent || cut == Cut::Uncertain) {
+            CHECK_EQ(retry(), 200);
+            if (cut != Cut::Queued) {
+                s.turn();
+                CHECK_EQ(s.op(manual), frozen);
+                CHECK(s.state.get<Attempt>(manual).event_id);
+                if (cut != Cut::Reserved) {
+                    CHECK_EQ(handoff(manual), 200);
+                    if (cut == Cut::Uncertain) {
+                        s.apply([&](Changes& tx) {
+                            return s.scheduler.dispatchFailed(tx, manual, 503, s.now);
+                        });
+                    }
+                }
+            }
+        }
+        convert();
+        const auto status = [&] {
+            return s.state.get<Publication>(1).status;
+        };
+        if (cut == Cut::Sent || cut == Cut::Uncertain) {
+            CHECK_EQ(status(), PublicationStatus::Active);
+            CHECK_EQ(s.state.slots, 1U);
+            CHECK_EQ(handoff(manual), cut == Cut::Sent ? 409 : 200);
+            s.publish(manual);
+        } else if (cut == Cut::Reserved || cut == Cut::Queued) {
+            CHECK_EQ(status(), PublicationStatus::Ineligible);
+            CHECK_EQ(s.state.slots, 0U);
+            if (cut == Cut::Reserved) {
+                CHECK_EQ(handoff(manual), 409);
+                CHECK_EQ(s.state.get<Attempt>(manual).run_state, RunState::Superseded);
+            }
+        } else if (cut == Cut::Rejected) {
+            CHECK_EQ(status(), PublicationStatus::Published);
+            CHECK_EQ(s.state.get<Item>(1).state, ItemState::Failed);
+            CHECK_EQ(s.state.get<PlanItem>({1, 0}).result, PublicationItemResult::Rejected);
+        } else {
+            CHECK_EQ(status(), PublicationStatus::Failed);
+            CHECK(!s.state.get<Publication>(1).reason.empty());
+        }
+
+        for (int pass = 0; pass < 2; ++pass) {
+            s.now += 10000;
+            reload(s);
+            s.turn();
+            CHECK_EQ(s.op(first), frozen);
+            if (isCheck) {
+                CHECK_EQ(retry(), 400);
+                if (status() != PublicationStatus::Published) {
+                    CHECK_EQ(s.state.get<Item>(1).state, ItemState::Archived);
+                    if (mixed && pass == 0) {
+                        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+                        const auto& plan = s.state.rows<Publication>().at(2).plan;
+                        CHECK_EQ(plan.size(), 1U);
+                        CHECK_EQ(plan.front()->id, 2U);
+                        s.publish(*s.state.open.begin());
+                    }
+                }
+                if (mixed) {
+                    CHECK_EQ(s.state.get<Item>(2).state, ItemState::Published);
+                }
+                CHECK(s.state.open.empty() && s.state.rows<Mark>().empty());
+                for (const auto& [id, wave] : s.state.rows<WaveEvent>()) {
+                    CHECK(wave.settled_at);
+                }
+            } else {
+                CHECK_EQ(s.state.get<Item>(1).disposition, Disposition::PublicationFailed);
+                CHECK_EQ(s.state.rows<Publication>().size(), 1U);
+            }
+        }
+        if (!isCheck) {
+            CHECK_EQ(retry(), 200);
+            s.turn();
+            CHECK_EQ(s.op(manual), frozen);
+            s.publish(manual);
+        }
+    }
+
     void graphProbe(bool first, bool cycle, bool includeCheck, bool usable) {
         Scenario s(4, 0);
         s.add("provider", cycle ? std::vector<Text>{"consumer"} : std::vector<Text>{});
@@ -2339,6 +2507,18 @@ namespace {
 } // namespace
 
 int main() {
+    for (bool mixed : {false, true}) {
+        for (auto cut : {Cut::Terminal, Cut::Claimed, Cut::Rejected}) {
+            legacyWriter(true, mixed, false, cut);
+        }
+        for (bool declined : {false, true}) {
+            for (auto cut : {Cut::Queued, Cut::Reserved, Cut::Sent, Cut::Uncertain}) {
+                legacyWriter(true, mixed, declined, cut);
+            }
+        }
+    }
+    legacyWriter(false, true, false, Cut::Terminal);
+
     displacement("mqttsuite", "1.5.0", 40, "publish", false);
     displacement("snode.c-idp", "2.3.0", 26, "publish", false);
     displacement("mqttsuite", "1.5.0", 3, "publish", true);
