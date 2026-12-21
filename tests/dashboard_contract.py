@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent / 'dashboard'))
 from database import database, eventually
 from fixture import fixture
-from scheduler_http import finish_build, publication_fields
+from scheduler_http import finish_build, publication_fields, sse_clock
 from waves_history import snapshot
 
 
@@ -900,13 +900,15 @@ def loss(build):
 
 
 def mixed(build):
-    with local(build, names='ab', clock=True, **{'batch-delay':'30'}) as fx:
+    with local(build, names='ab', clock=True, **{'batch-delay':'30'}) as fx, sse_clock(fx) as (freeze, wall):
+        freeze()
         for name in ('a', 'b'):
             assert fx.webhook('owner/' + name) == 200
             finish_build(fx, *fx.dispatches.get(timeout=12))
-        fx.advance(29)
+        assert fx.sql("SELECT COUNT(DISTINCT completed_at) FROM attempts") == '1'
+        freeze(wall + 29_000_000_000)
         assert not fx.status()['publications']
-        fx.advance(1)
+        freeze(wall + 30_000_000_000)
         run, pub = fx.dispatches.get(timeout=12)
         report = publication_fields(fx, pub, run)
         result = json.loads(report['result'])
