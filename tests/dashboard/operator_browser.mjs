@@ -117,9 +117,9 @@ try {
         const fixture=document.createElement("section");
         fixture.style.width="400px";
         document.body.append(fixture);
-        const facts=new Map(Array.from({length:12},(_,k)=>[k,{id:900+k,state:'enrolled'}]));
+        const facts=new Map(Array.from({length:80},(_,k)=>[k,{id:900+k,state:'enrolled'}]));
         const renderBars=(left,right)=>{
-            const markup=[left,right].map((states,index)=>mix(states.map((state,k)=>Object.assign(facts.get(k+index*6),{state})))).join('');
+            const markup=[left,right].map((states,index)=>mix(states.map((state,k)=>Object.assign(facts.get(k+index*40),{state})))).join('');
             sync(fixture,template(fixture,markup));
         };
         const steps=[];
@@ -170,6 +170,45 @@ try {
         playback=previous;
         check('empty',!mixStates([]).includes('%)'));
         check('distinct',mix([facts.get(0),facts.get(0)]).includes('1 published / 1'));
+        // One clock for both bars and every generation of animations.
+        const starts=new Map();
+        const tick=t=>{
+            for(const a of active(fixture)){
+                if(!starts.has(a)){starts.set(a,t);a.pause()}
+                a.currentTime=t-starts.get(a);
+            }
+            const values=[...left.children].map(edge=>parseFloat(getComputedStyle(edge).width));
+            check('ordered at '+t,values.every((v,k)=>!k||v<=values[k-1]));
+        };
+        const population=(p,f)=>[...Array(p).fill('published'),...Array(f).fill('failed'),...Array(40-p-f).fill('enrolled')];
+        renderBars(population(0,1),initial);
+        renderBars(population(8,1),forward);
+        tick(0);
+        const first=green.getAnimations()[0];
+        tick(150);
+        const failed=layer(left,'Failed'),before=getComputedStyle(failed).width;
+        renderBars(population(8,2),forward);
+        tick(150);
+        check('preserved trajectory',green.getAnimations()[0]===first&&first.currentTime===150);
+        check('new failure from displayed',failed.getAnimations()[0].effect.getKeyframes()[0].width===before);
+        check('immediate failure count',left.ariaLabel.includes('2 failed / 40'));
+        tick(299);tick(300);
+        const rightEdge=e=>parseFloat(getComputedStyle(e).width)/parseFloat(getComputedStyle(left).width);
+        check('failures remain visible',Math.abs(rightEdge(green)-.2)<.0001&&rightEdge(failed)>rightEdge(green));
+        tick(450);
+        check('second deadline',Math.abs(rightEdge(failed)-.25)<.0001);
+        renderBars(population(12,2),forward);
+        tick(500);tick(572);
+        renderBars(population(12,3),forward);
+        tick(572);tick(600);
+        const continuing=failed.getAnimations()[0];
+        renderBars([...population(12,3).slice(0,39),'archived'],forward);
+        tick(600);tick(620);
+        check('preserved intermediate trajectory',failed.getAnimations()[0]===continuing);
+        renderBars([...population(13,3).slice(0,39),'archived'],forward);
+        tick(620);tick(659);
+        renderBars([...population(13,4).slice(0,39),'archived'],forward);
+        tick(659);tick(800);tick(872);tick(920);tick(959);
         const evidence=${proof?readFileSync(proof,"utf8"):"[]"};
         if(evidence.length){
             const [failed,passed]=evidence;

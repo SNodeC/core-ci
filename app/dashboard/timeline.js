@@ -15,8 +15,10 @@ function recordedStage(change,attempt,end){
 
 const recordedCause=s=>s.disposition==='publication failed'?'Publication writer failed':recordedStage(s)==='Rejected'?'Artifact rejected':'';
 
+const through=(ls,t,k='at')=>ls.filter(x=>x[k]!=null&&x[k]<=t).sort((a,b)=>by(k)(a,b)||by('id')(a,b));
+
 function recordedStages(d,w,heads,end){
- const changes=rows(d,'writer_state_changes').filter(h=>h.at!=null&&h.at<=end).sort((a,b)=>a.at-b.at||by('id')(a,b));
+ const changes=through(rows(d,'writer_state_changes'),end);
  const writers=new Map(changes.map(h=>[h.document_id,h.state]));
  const active=new Set(rows(d,'publications').filter(p=>writers.get(p.document_id)==='active').map(p=>p.id));
  const publishing=new Set(rows(d,'publication_items').filter(e=>active.has(e.publication_id)).map(e=>e.attempt_id));
@@ -31,15 +33,10 @@ function recordedStages(d,w,heads,end){
 }
 
 function settlementStates(w,body){
- const items=uniq(w.items);if(!body?.rows){return items.map(()=> 'Unknown');}
  const end=w.settled_at??w.last;
- if(end==null){return items.map(()=> 'Unknown');}
+ if(!body?.rows||end==null){return uniq(w.items).map(()=> 'Unknown');}
  const d=blank(body.keys);consume(d,body);
- const heads=new Map(),scope=new Set(items);
- for(const h of rows(d,'item_state_changes')){if(scope.has(h.item_id)&&h.at!=null&&h.at<=end){
-  const old=heads.get(h.item_id);
-  if(!old||h.at>old.at||h.at===old.at&&BigInt(h.id)>BigInt(old.id)){heads.set(h.item_id,h)}
- }}
+ const heads=new Map(through(rows(d,'item_state_changes'),end).map(h=>[h.item_id,h]));
  return recordedStages(d,w,heads,end)
 }
 const waveReadPath=w=>'/api/waves/'+w.id+'?representation=2';
@@ -84,9 +81,8 @@ function playbackPage(){
  let z=playback;
  if(z.unknown){return head('Wave #'+id+' playback')+notice('Recorded time bounds unavailable. Earlier history is unknown.')+route('wave/'+id,'Return to wave','btn');}
  let {d,w,ls,changes,sels,writers,avail,dispatch,acks,controls,startAt,end,ticks,pos}=z,t=ticks[pos];
- const timed=(ls,k)=>ls.filter(x=>x[k]!=null&&x[k]<=t).sort((a,b)=>by(k)(a,b)||by('id')(a,b));
- const recent=(ls,k='at')=>last(timed(ls,k));
- const latestBy=(ls,key,k='at')=>Object.values(Object.fromEntries(timed(ls,k).map(x=>[typeof key==='function'?key(x):x[key],x])));
+ const recent=(ls,k='at')=>last(through(ls,t,k));
+ const latestBy=(ls,key,k='at')=>Object.values(Object.fromEntries(through(ls,t,k).map(x=>[typeof key==='function'?key(x):x[key],x])));
  const attempts=ls.filter(a=>a.dispatched_at!=null&&a.dispatched_at<=t),states=latestBy(changes,'item_id').filter(s=>s.at>=startAt||attempts.some(a=>itemOf(d,a)?.id===s.item_id)),seen=states.map(s=>s.item_id);
  const picks=latestBy(sels.filter(h=>seen.includes(h.item_id)),h=>json([h.item_id,h.prerequisite]),'bound_at'),gateAt=recent(dispatch,'changed_at');
  let members=latestBy(avail.filter(h=>w.attempts.includes(h.attempt_id)||picks.some(x=>x.output_id===h.output_id)||attempts.some(a=>frozenIds(d,a).includes(h.output_id))),'output_id');
@@ -123,7 +119,7 @@ function playbackPage(){
  section('moments','Recorded moments',controlBar+mixStates(labels,'Recorded item states')+def([['Dispatch',gateAt?(gateAt.paused?'Paused':'Open'):'Unknown'],['Wave control',!z.knownControls||!same(controls.length,w.sequence??0)?'Unknown':title(control(id,controls,t))],['Visible tries',ls.length<w.attempts.length?attempts.length+' known · incomplete':attempts.length],['Last recorded writer transition',recent(writers)?.state||'No evidence yet']]),small('One step per recorded second with changes'))+
  notice('Read-only playback. Undated evidence has no position. Earlier history is unknown. Events in the same second are grouped. '+(w.running?'Captured through ':w.settled_at!=null?'Settled at ':'Settlement unknown · last activity ')+tm(end)+' · '+zone+'.')+
  executionChart(z,t,tracks)+
- section('transitions','Writer transitions',list(timed(writers,'at'),h=>row('wr'+h.id,'Document #'+h.document_id,writerBadge(h.state),esc(h.reason),tm(h.at,false))))+
+ section('transitions','Writer transitions',list(through(writers,t),h=>row('wr'+h.id,'Document #'+h.document_id,writerBadge(h.state),esc(h.reason),tm(h.at,false))))+
  section('recorded','Recorded item states',playbackItems)+section('execution','External execution',list(tracks,showAttempt))+
  section('selections','Selection and binding evidence',evidence)+section('outputs','Output availability',list(members,h=>row('ma'+h.output_id,'Output #'+h.output_id,h.available?'Effective':'Removed',h.publication_id?'Publication #'+h.publication_id:'Restore #'+h.restore_id,tm(h.at))))
 }

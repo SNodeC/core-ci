@@ -887,10 +887,31 @@ function updateBar(bar,next){
  const snap=playback&&!playback.playing||matchMedia('(prefers-reduced-motion: reduce)').matches||
   layers.some((layer,k)=>parseFloat(widths[k])<parseFloat(layer.style.width));
  const starts=layers.map(layer=>getComputedStyle(layer).width);
+ const scale=parseFloat(getComputedStyle(bar).width)/100;
+ const paths=layers.map((layer,k)=>{
+  const motion=!snap&&layer.style.width===widths[k]?layer.getAnimations()[0]:null;
+  const future=motion?.effect.getKeyframes().slice(1).map(f=>[f.computedOffset-motion.currentTime/300,parseFloat(f.width)]).filter(([t])=>t>0);
+  return future?.length?[[0,parseFloat(starts[k])/scale],...future]:[]
+ });
+ // Sample unchanged trajectories at every bend. Between these offsets all edges are linear.
+ const offsets=uniq(paths.flat().map(([t])=>t).filter(t=>t>0&&t<1)).sort((a,b)=>a-b);
+ const frames=layers.map(()=>[]);
+ for(const offset of offsets){
+  const fixed=paths.map((path,k)=>{
+   const j=path.findIndex(([t])=>t>=offset);
+   const [a,x]=path[j-1]||[],[b,y]=path[j]||[];
+   return j>0?x+(y-x)*(offset-a)/(b-a):layers[k].style.width===widths[k]?parseFloat(widths[k]):null
+  });
+  layers.forEach((layer,k)=>{
+   const high=fixed.slice(0,k).findLast(v=>v!=null)??100,low=fixed.slice(k+1).find(v=>v!=null)??0;
+   const start=Math.max(low,parseFloat(starts[k])/scale),end=Math.min(high,parseFloat(widths[k]));
+   frames[k].push({offset,width:(start+(end-start)*offset)+'%'})
+  })
+ }
  layers.forEach((layer,k)=>{
   if(snap||layer.style.width!==widths[k]){
    for(const motion of layer.getAnimations()){motion.cancel()}
-   if(!snap){layer.animate([{width:starts[k]},{width:widths[k]}],300)}
+   if(!snap&&scale){layer.animate([{width:starts[k]},...frames[k],{width:widths[k]}],300)}
   }
  })
 }
