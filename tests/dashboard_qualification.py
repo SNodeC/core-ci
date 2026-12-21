@@ -737,6 +737,54 @@ def verification(build):
         assert fx.sql("SELECT COUNT(*) FROM publications")=="0" and fx.dispatches.empty()
 
 
+    def matrix(fx):
+        base = fx.catalog["targets"][0]
+        fx.catalog["targets"].extend([dict(base, id="t3"), dict(base, id="t4", family="rpm", disttag="fc43")])
+        fx.sources["owner/a"]["targets"] = ["t1", "t2"]
+        fx.sources["owner/b"].update(targets=["t1", "t2", "t3", "t4"], build=dict(deb="ci/deb.sh"))
+
+    with local(build, names="ab", dependencies=True, configure=matrix, clock=True, **{"batch-delay": "20"}) as fx:
+        assert fx.webhook("owner/a") == 200
+        for _ in range(2):
+            finish_build(fx, *fx.dispatches.get(timeout=12))
+        fx.advance(25)
+        published(fx, *fx.dispatches.get(timeout=12))
+
+        post(fx, "dispatch-paused", dict(paused=True))
+        assert fx.webhook("owner/b", "check/v1.0.0") == 200
+        event = int(fx.sql("SELECT id FROM wave_events WHERE release_id=2"))
+        settled = f"SELECT settled_at FROM wave_events WHERE id={event}"
+        assert fx.sql(settled) == "NULL" and fx.dispatches.empty()
+        post(fx, "dispatch-paused", dict(paused=False))
+        first, second = sorted((fx.dispatches.get(timeout=12) for _ in range(2)), key=lambda pair: pair[1]["target"])
+        finish_build(fx, *first)
+        run, job = second
+        owner = dict(attempt=1, run_id=run, run_attempt=1)
+        assert fx.callback(job, "claim", **owner).status == 200
+        for _ in range(2):
+            assert fx.callback(job, "report", **owner, status="finished", outcome="failed", reason="compile").status == 200
+        fx.runs[run].update(status="completed", conclusion="failure")
+
+        states = "SELECT IF(disposition='',state,disposition) FROM items WHERE release_id=2 ORDER BY id"
+        expected = ["passed", "failed", "blocked", "unsupported"]
+        assert fx.sql(states).split() == expected, fx.sql(states)
+        assert fx.sql(settled) == "NULL"
+        restart(fx)
+        assert fx.sql(settled) == "NULL" and fx.sql(states).split() == expected
+        for policy in ("paused", "active", "canceled"):
+            post(fx, "wave-dispatch", dict(wave=event, dispatch=policy))
+            if policy != "canceled":
+                assert fx.sql(settled) == "NULL"
+        assert eventually(lambda: fx.sql(settled) != "NULL")
+        timestamp = fx.sql(settled)
+        for _ in range(2):
+            restart(fx)
+            assert fx.sql(settled) == timestamp
+            assert fx.sql("SELECT COUNT(*) FROM publications") == "1"
+            assert fx.sql("SELECT COUNT(*) FROM attempts") == "5"
+            assert fx.sql("SELECT COUNT(*) FROM passes WHERE NOT scanned") == "0" and fx.dispatches.empty()
+
+
 def cutover(build):
     old = ("ALTER TABLE releases DROP COLUMN verification_only; "
            "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed') NOT NULL; "
