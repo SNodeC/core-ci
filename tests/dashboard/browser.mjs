@@ -561,6 +561,9 @@ async function live(controller,cached,routes,build) {
             while (reading() && Date.now()<deadline) { await delay(10); }
             assert(!reading());
             console.log("SIM_ADVANCE "+Math.min(900,60*writer.number));
+            // The same pass may replace an expired unclaimed build. Read its
+            // owner only after the stream has delivered the writer settlement.
+            await waitFor(controller,"H('attempts',"+writer.id+")?.settled");
         }
         await delay(700);
         await sampleAll();
