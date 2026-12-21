@@ -2432,6 +2432,47 @@ namespace {
         }
     }
 
+    void concurrentExpiry(bool legacyPlan) {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.add("b", {});
+        s.tags.clear();
+        s.load();
+        admitFixture(s, "a", "v1.0.0", 'a');
+        s.build(1);
+        for (Id n = 1; n <= 4; ++n) {
+            const auto aid = n + 1;
+            s.claim(aid);
+            if (n == 4) {
+                admitFixture(s, "b", "v1.0.0", 'b');
+                if (legacyPlan) {
+                    s.state.object<Release>(1).check_number = 1;
+                    reload(s);
+                }
+            }
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.now += n == 4 ? s.options.queue + 1 : 60 * n;
+            s.turn();
+        }
+        CHECK_EQ(s.state.get<Publication>(1).status, PublicationStatus::Failed);
+        const auto& original = s.state.get<Item>(1);
+        CHECK_EQ(original.state, legacyPlan ? ItemState::Archived : ItemState::Built);
+        CHECK_EQ(original.disposition, legacyPlan ? Disposition::None : Disposition::PublicationFailed);
+        CHECK_EQ(s.state.get<Attempt>(6).run_state, RunState::Superseded);
+        CHECK_EQ(s.state.get<Item>(2).attempt_id, 7U);
+        const auto* change = s.state.byId.at(2)->history.back();
+        const Changes committed(s.state);
+        CHECK_EQ(change->attempt_id, 7U);
+        CHECK_EQ(committed.parents<StateParent>(change->id), std::set<Id>{7});
+        CHECK_EQ(s.state.rows<Attempt>().at(7).parents, std::set<Id>{6});
+        CHECK_EQ(s.op(6), s.op(7));
+        s.drain();
+        reload(s);
+        s.turn();
+        CHECK_EQ(s.state.get<Item>(2).state, ItemState::Published);
+        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+    }
+
     void stableSelections(bool replace) {
         Scenario s(6, 0);
         s.add("sdk", {});
@@ -2708,6 +2749,8 @@ namespace {
 } // namespace
 
 int main() {
+    concurrentExpiry(false);
+    concurrentExpiry(true);
     for (bool first : {true, false}) {
         stableSelections(first);
         for (bool reciprocal : {false, true}) {

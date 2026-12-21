@@ -994,6 +994,54 @@ def legacy_writer(build):
             print(phase, states, "settled", flush=True)
 
 
+    # Two deadlines in one pass. Neither the failed writer nor the fenced
+    # reservation owns the other operation's history.
+    def matrix(fx):
+        base = fx.catalog["targets"][0]
+        fx.catalog["targets"] = [dict(base, id="t" + str(n), family="deb" if n == 1 else "rpm") for n in range(1, 41)]
+        fx.sources["owner/b"].update(targets=[t["id"] for t in fx.catalog["targets"]], build=dict(deb="ci/deb.sh"))
+
+    with local(build, names="abc", clock="wall", configure=matrix, **{"queue-deadline": "600", "run-poll": "86400"}) as fx:
+        assert fx.webhook("owner/a") == 200
+        finish_build(fx, *fx.dispatches.get(timeout=12))
+        for number in range(1, 5):
+            run, writer = fx.dispatches.get(timeout=12)
+            assert int(writer["attempt"]) == number
+            owner = dict(attempt=number, run_id=run, run_attempt=1)
+            assert fx.callback(writer, "claim", **owner).status == 200
+            if number == 4:
+                assert fx.webhook("owner/c") == 200
+                _, unrelated = fx.dispatches.get(timeout=12)
+                assert eventually(lambda: fx.sql("SELECT run_id IS NOT NULL FROM attempts WHERE id=6") == "1")
+
+            assert fx.callback(writer, "report", **owner, status="finished", outcome="failed",
+                               failure="writer-failure", reason="signing failed").status == 200
+            fx.runs[run].update(status="completed", conclusion="failure")
+            if number < 4:
+                fx.advance(60 * number + 1)
+                fx.status()
+
+        fx.advance(900)
+        assert fx.webhook("owner/b", "check/v2.0.0") == 200
+        assert eventually(lambda: fx.sql("SELECT COUNT(*) FROM items WHERE disposition='unsupported'") == "39")
+        assert sum(row.get("disposition") == "unsupported" for _, row in snapshot(fx)["rows"]["items"]) == 39
+        assert fx.sql("SELECT status FROM publications") == "failed"
+        assert fx.sql("SELECT run_state FROM attempts WHERE id=6") == "superseded"
+        assert fx.sql("SELECT parent_attempt_id FROM item_state_change_parents p JOIN item_state_changes c "
+                      "ON c.id=p.state_change_id WHERE c.item_id=2 AND c.attempt_id=7") == "7"
+        jobs = [fx.dispatches.get(timeout=12) for _ in range(2)]
+        repeats = [job for _, job in jobs if job["request_id"] == unrelated["request_id"]]
+        assert len(repeats) == 1 and fx.plan_bytes(repeats[0]) == fx.plan_bytes(unrelated)
+        for run, job in jobs:
+            finish_build(fx, run, job)
+        published(fx, *fx.dispatches.get(timeout=12))
+        restart(fx)
+        assert fx.sql("SELECT COUNT(*) FROM items WHERE state='passed'") == "1"
+        assert fx.sql("SELECT COUNT(*) FROM outputs") == "1"
+        assert fx.sql("SELECT disposition FROM items WHERE id=1") == "publication failed"
+        assert fx.dispatches.empty()
+
+
 def verification_retry(build):
     from scheduler_http import native_inventory
     with local(build) as fx:
