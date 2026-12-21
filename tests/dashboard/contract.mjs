@@ -150,14 +150,14 @@ try {
             key==="wave-dispatch" ? '{"wave":'+first+',"dispatch":"paused","expected_sequence":'+second+'}' : postTargets[key];
         assert(wire);
         context.source=wire;
-        for (status of [200,"lost","timeout",409,401,403,307,308,503]) {
+        for (status of [200,"lost","timeout",400,404,409,401,403,307,308,503]) {
             const before=posts.length;
             context.operation=key;
             await run(`(()=>{
                 const payload=parseWire(source);
                 $('#repository').value=payload.repo;
                 $('#tag').value=payload.tag;
-                modal={name:operation,observed:client.m,payload};
+                modal={name:operation,payload};
 
                 return send();
             })()`);
@@ -168,11 +168,12 @@ try {
         }
     }
     const sent=posts.length;
-    run("modal={name:'retry',observed:client.m,payload:{expected_canceled_event_id:71}}");
-    deliver("patch",{version:19,actions:{1:[]}},"r1:19");
+    run("handle('wave:paused:'+(M.waves[2].sequence??0)+':2')");
+    deliver("patch",{version:19,waves:{2:{...run("M.waves[2]"),running:false}}},"r1:19");
     await run("send()");
-    assert.match(run("$('.formerror').textContent"),/Committed state changed/);
+    assert.match(run("$('.formerror').textContent"),/wave is closed/);
     assert.equal(posts.length,sent);
     console.log({posts:posts.length,acknowledgments:posts.filter(([p])=>p==="/api/acknowledge").length,automaticResends:0});
 } finally { server.close(); }
 
+await import("./operator.mjs");

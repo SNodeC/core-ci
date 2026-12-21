@@ -716,7 +716,9 @@ def check_titles(build, names, omitted):
         for run, request in builds:
             wire = fx.plan(request)
             name = wire["repository"].split("/")[1]
-            assert request["title"] == f"Build package · {name} 1.0.0 · Test Linux stable · test · attempt 1"
+            assert set(request) == {"title", "target", "request_id", "attempt"}
+            assert request["title"] == (f"Build package · {name} v1.0.0 · Stable · r{wire['revision']}"
+                                        " · Test Linux stable test · attempt 1")
             finish_build(fx,run,request)
         requests = {request["request_id"] for _, request in builds}
 
@@ -737,6 +739,19 @@ def check_titles(build, names, omitted):
         shown = [name for name in names if name+" 1.0.0" in title]
         assert len(shown) == 3 and omitted in title
         assert "Test Linux stable" not in title
+
+
+def check_build_title(build):
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        fx.registry["repositories"] = ["owner/a"]
+        fx.sources["owner/a"].update(depends_on=[], targets=["t1"])
+        fx.tags["owner/a"] = {"check/v1.0.0": "a"*40}
+        fx.ready()
+        _, request = fx.dispatches.get(timeout=12)
+        plan = fx.plan(request)
+        assert plan["version"] == "1.0.0" and "title" not in plan
+        assert request["title"].startswith(f"Build package · a v1.0.0 · Check 1 · r{plan['revision']} · ")
+        assert request["title"].endswith(" · attempt 1")
 
 
 def check_deadline_race(build):
@@ -1167,7 +1182,8 @@ def native_inventory(fx, values):
 def publication_fields(fx, values, run, outcome="published"):
     plan = fx.plan(values)
     owner = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
-    assert fx.callback(values, "claim", **owner).status == 200
+    claim = fx.callback(values, "claim", **owner)
+    assert claim.status == 200, (run, owner["attempt"], claim.status, claim.read()[:512])
     items = []
     for item in plan["items"]:
         splits = []
@@ -1532,6 +1548,7 @@ if __name__ == "__main__":
     elif mode == "DashboardGuidance":
         check_dashboard_guidance(build)
     elif mode == "DispatchTitles":
+        check_build_title(build)
         check_titles(build, ["alpha","beta","gamma","delta"], "+1 release (1 build)")
         check_titles(build, ["alpha","beta","gamma","delta","epsilon"], "+2 releases (2 builds)")
     elif mode == "ClaimDeadline":

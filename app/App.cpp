@@ -48,8 +48,11 @@ namespace coreci::app {
                 const Text repo = input.at("repository"), dist = target.at("distribution");
                 const auto& env = state.get<Target>(doc.request->node->item.target_id).environment;
                 const auto label = env && env->value("distribution", "") == dist ? env->value("distribution_label", dist) : dist;
-                caption += sep + repo.substr(repo.find('/') + 1) + " " + input.at("version").get<Text>() + sep + label + " " +
-                           target.at("release").get<Text>() + sep + target.at("arch").get<Text>();
+                const auto check = state.get<Release>(doc.request->node->item.release_id).check_number;
+                const auto channel = check ? "Check " + std::to_string(check) : "Stable";
+                caption += sep + repo.substr(repo.find('/') + 1) + " v" + input.at("version").get<Text>() + sep + channel + sep + "r" +
+                           std::to_string(doc.request->revision) + sep + label + " " + target.at("release").get<Text>() + " " +
+                           target.at("arch").get<Text>();
             } else {
                 caption += sep + "publication " + std::to_string(doc.publication->id);
                 std::map<Text, std::size_t> releases;

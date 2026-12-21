@@ -1,0 +1,428 @@
+// Run each scenario independently. The optional directory holds local relational exports only.
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {context,run,deliver} from "./reader.mjs";
+
+const source=JSON.parse(readFileSync(new URL("../../docs/dashboard-api/writer.json",import.meta.url))).after;
+const base=()=>structuredClone({...source,run:"fixture",version:1});
+const directory=process.env.CORECI_OPERATOR_ROWS;
+const read=name=>JSON.parse(readFileSync(directory+"/"+name+".json"));
+const failures=[];
+const requests=[];
+const patch=changes=>deliver("patch",{version:2,...changes},"fixture:2");
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+
+async function scenario(name,verify) {
+    try {
+        requests.length=0;
+        context.network=async (path,options)=>{
+            requests.push([path,options.body]);
+            return Response.json({message:"ok",error:false});
+        };
+        deliver("snapshot",base());
+        run("page='home';id=0;sub=undefined;playback=modal=pendingCommand=null;selected.clear()");
+        await verify();
+        console.log("PASS",name);
+    } catch (error) {
+        console.error("FAIL",name,error.message.slice(0,170),error.stack.split("\n")[1]?.slice(0,120));
+        failures.push(name);
+    }
+}
+
+function piece(path,data) {
+    context.scope=data;
+    context.path=path;
+    run("(path.startsWith('/api/waves/')?historical:client.readCache).set(client.generation+'/'+M.run+':'+path,{data:scope,status:200,path})");
+}
+
+await scenario("A4 R11 offer without list GET",()=>{
+    const buttons=run("itemButtons(H('items',1))");
+    assert.equal(requests.length,0);
+    assert.match(buttons,/data-act="rebuild[^>]+(?<!aria-disabled="true")>Rebuild/);
+});
+await scenario("A2 unrelated patch and double confirmation",async ()=>{
+    run("handle('reconcile')");
+    patch({capacity:33});
+    await Promise.all([run("send()"),run("send()")]);
+    assert.deepEqual(requests,[["/api/reconcile","{}"]]);
+});
+await scenario("A2 retained action and relevant sequence",async ()=>{
+    const s=base();
+    Object.assign(s.waves[2],{running:true,sequence:4,dispatch:"active"});
+    deliver("snapshot",s);
+    run("page='wave';id=2;handle('wave:paused:4:2')");
+    patch({waves:{2:{...s.waves[2],sequence:5,dispatch:"active"}}});
+    await run("send()");
+    assert.equal(requests.length,0);
+    assert.match(run("$('.formerror').textContent"),/sequence/i);
+
+    deliver("patch",{version:3,waves:{2:{...s.waves[2],sequence:6,dispatch:"canceled"}}},"fixture:3");
+    await run("send()");
+    assert.equal(requests.length,0);
+    assert.match(run("$('.formerror').textContent"),/closed/i);
+});
+await scenario("A2 same wave policy keeps original sequence",async ()=>{
+    const s=base();
+    Object.assign(s.waves[2],{running:true,sequence:4,dispatch:"active"});
+    deliver("snapshot",s);
+    run("page='wave';id=2;handle('wave:paused:4:2')");
+    patch({waves:{2:{...s.waves[2],sequence:5,dispatch:"paused",running:false}}});
+    await run("send()");
+    assert.equal(requests.length,1);
+    assert.deepEqual(JSON.parse(requests[0][1]),{wave:2,dispatch:"paused",expected_sequence:4});
+});
+await scenario("A2 polling an existing attempt keeps the current offer",async ()=>{
+    const s=base();
+    piece("/api/builds/1",{keys:s.keys,rows:s.rows,actions:["rebuild"]});
+    context.act=control(run("page='build';id=1;ensurePage();itemButtons(H('items',1))"),"rebuild:");
+    await run("handle(act)");
+    patch({rows:{attempts:[[[1],{poll_at:123}]]}});
+    await run("send()");
+    assert.deepEqual(requests.map(r=>r[0]),["/api/rebuild"]);
+});
+await scenario("C4 K1 applicable consequences and collapsed evidence",()=>{
+    run("page='wave';id=2;handle('wave:canceled:0:2')");
+    const content=run("dialog.innerHTML");
+    assert.doesNotMatch(content,/restore|<details[^>]+ open/i);
+    assert.match(content,/Wave #2/i);
+});
+await scenario("B1 null result is unresolved",()=>{
+    patch({rows:{publication_items:[[[1,0],{result:null}]]}});
+    assert.equal(run("publicationFacts(H('publications',1)).rejected"),null);
+});
+await scenario("B1 sparse positions cannot establish zero",()=>{
+    const s=base();
+    s.tries=s.tries.filter(t=>!t.publication_id);
+    s.rows.publication_items[0][0][1]=3;
+    deliver("snapshot",s);
+    assert.equal(run("publicationFacts(H('publications',1)).rejected"),null);
+});
+await scenario("B1 H1 H2 directory, pinned page and writer exception",()=>{
+    patch({publication_ids:Array.from({length:72},(_,n)=>n+2),rows:{publications:[[[1],{status:"retry"}]]}});
+    const recent=run("feedPane()");
+    assert.equal(recent.match(/data-key="pub\d+"/g).length,6);
+    assert.match(recent,/data-key="pub1"/);
+    const list=run("page='publications';id=51;publications()");
+    assert.equal(list.match(/data-key="pub\d+"/g).length,25);
+    assert.match(list,/pub51/);
+    assert.doesNotMatch(list,/pub52/);
+    assert.match(list,/not loaded/i);
+});
+await scenario("H3 outputs pinned ID",()=>{
+    const s=base();
+    s.rows.outputs=Array.from({length:112},(_,i)=>[[i+1],s.rows.outputs[0][1]]);
+    deliver("snapshot",s);
+    const list=run("page='outputs';sub='77';outputs()");
+    assert.equal(list.match(/data-key="out\d+"/g).length,50);
+    assert.match(list,/out77/);
+    assert.doesNotMatch(list,/out78/);
+});
+await scenario("E4 E6 J10 timing and conclusion",()=>{
+    assert.match(run("dur(604800)"),/7 d/);
+    assert.match(run("dur(288)"),/4 min 48 s/);
+    patch({rows:{attempts:[[[1],{conclusion:null}]]}});
+    assert.match(run("id=1;tryPage()"),/not observed/i);
+});
+await scenario("E7 writer backoff is not report grace",()=>{
+    assert.equal(run("attemptDeadline({completed_at:123,outcome:'failed'},'publish')"),undefined);
+});
+await scenario("G1 evaluation without output",()=>{
+    const s=base();
+    s.rows.releases.push([[2],{...s.rows.releases[0][1],version:"1.0.1"}]);
+    s.rows.items.push([[2],{...s.rows.items[0][1],release_id:2,attempt_id:null}]);
+    s.rows.prerequisite_selections=[[[1],{item_id:2,prerequisite:"a",producer_id:1,output_id:null}]];
+    deliver("snapshot",s);
+    assert.equal(run("releaseRelations(H('releases',1)).dependent.size"),0);
+    patch({rows:{prerequisite_selections:[[[2],{item_id:2,prerequisite:"a",producer_id:1,output_id:1}]]}});
+    assert.equal(run("releaseRelations(H('releases',1)).dependent.size"),1);
+});
+await scenario("G2 J5 catalog and crumb",()=>{
+    const s=base();
+    s.rows.targets[0][1].environment.distribution_label="Example OS";
+    deliver("snapshot",s);
+    assert.match(run("brief(H('targets',1))"),/Example OS/);
+    assert.match(run("id=1;releasePage().split('pagehead')[0]"),/v1.0.0/);
+});
+await scenario("F1 F3 attention counts and location",()=>{
+    assert.match(run("attention()"),/Open \d+ groups/);
+    run("handle('all')");
+    assert.match(context.location.hash,/attention\/0\/all/);
+});
+await scenario("C4 G1 wave attribution and pass",()=>{
+    const s=base();
+    s.rows.releases[0][1].admitted_by="webhook";
+    deliver("snapshot",s);
+    const view=run("id=2;wavePage()");
+    assert.match(view,/Admission via webhook/);
+    assert.doesNotMatch(view,/#unknown/);
+    assert.match(run("id=1;buildPage()"),/Pass #3/);
+});
+await scenario("D1 D2 D3 foreign output and direct End",()=>{
+    const s=base();
+    const history=structuredClone(s);
+    history.rows.frozen_bindings=[[[1,9201],{position:0}]];
+    history.rows.outputs=[];
+    history.rows.availability_changes=[[[91],{output_id:7,at:s.waves[2].at-1,available:true}]];
+    history.rows.prerequisite_selections=[[[4],{item_id:1,bound_at:s.waves[2].at,prerequisite:"p",output_id:null}]];
+    piece("/api/waves/2?representation=2",history);
+    piece("/api/dispatch-changes",{keys:s.keys,rows:{}});
+    run("id=2;page='wave';beginPlayback();playback.pos=playback.ticks.length-1");
+    assert.match(run("playbackPage()"),/#9201/);
+    assert(run("playback.ticks.every((t,i,ts)=>!i||t>ts[i-1])"));
+});
+function control(view,prefix) {
+    const value=view.match(new RegExp('data-act="('+prefix+'[^"]*)"'));
+    assert(value);
+    return value[1].replaceAll("&amp;","&").replaceAll("&quot;",'"');
+}
+
+await scenario("A2 selected dispatch desire survives another operator",async ()=>{
+    const act=control(run("settings()"),"dispatch");
+    patch({rows:{dispatch_changes:[[[999],{paused:true}]]}});
+    context.act=act;
+    run("handle(act)");
+    assert.equal(run("modal.payload.paused"),true);
+    await run("send()");
+    assert.deepEqual(requests,[["/api/dispatch-paused",'{"paused":true}']]);
+});
+await scenario("A2 A3 guarded repeat across unrelated updates",async ()=>{
+    const s=base();
+    const response={keys:s.keys,rows:{attempts:[s.rows.attempts[0]]},actions:["rebuild"],expected_canceled_event_id:71};
+    let reply;
+    context.network=(path,options)=>{
+        requests.push([path,options.body]);
+        return options.method==="POST"?Promise.resolve(Response.json({error:false,message:"ok"})):new Promise(resolve=>{reply=resolve;});
+    };
+    context.act=control(run("itemButtons(H('items',1))"),"rebuild:");
+    const opening=run("handle(act)");
+    patch({capacity:12});
+    reply(Response.json(response));
+    await opening;
+    await settle();
+    assert.equal(run("modal.payload.expected_canceled_event_id"),71);
+    deliver("patch",{version:3,capacity:13},"fixture:3");
+    await run("send()");
+    assert.deepEqual(requests.map(r=>r[0]),["/api/builds/1","/api/rebuild"]);
+    assert.deepEqual(JSON.parse(requests[1][1]),{item:run("itemKey(D,H('items',1))"),request:s.rows.documents[0][1].operation,attempt:1,expected_canceled_event_id:71});
+});
+await scenario("A2 changed writer cannot inherit identity",async ()=>{
+    const s=base();
+    piece("/api/publications/1",{keys:s.keys,rows:s.rows,actions:["retry"]});
+    context.act=control(run("page='publication';id=1;ensurePage();publication()"),"pubretry:");
+    patch({tries:[{...s.tries.at(-1),id:700,publication_id:1}],rows:{publications:[[[1],{status:"active"}]]}});
+    await run("handle(act)");
+    await run("send()");
+    assert(!requests.some(r=>r[1]));
+});
+await scenario("A2 restore membership change requires another confirmation",async ()=>{
+    const s=base();
+    piece("/api/publications/1",{keys:s.keys,rows:s.rows,restore:{point_id:1,allowed:true}});
+    context.act=control(run("page='point';id=1;ensurePage();pointPage()"),"restore:");
+    await run("handle(act)");
+    patch({rows:{outputs:[[[1],{effective:false}]]}});
+    await run("send()");
+    assert(!requests.some(r=>r[1]));
+    assert.match(run("dialog.innerHTML"),/reinstate[^<]*1/i);
+    await run("send()");
+    assert.equal(requests.filter(r=>r[1]).length,1);
+});
+await scenario("A2 A3 state record changed during held confirmation",async ()=>{
+    const s=base();
+    s.failures={1:{attention:true}};
+    s.actions={1:["acknowledge"]};
+    deliver("snapshot",s);
+    context.act=control(run("itemButtons(H('items',1))"),"ack:");
+    await run("handle(act)");
+    patch({rows:{item_state_changes:[[[900],{item_id:1,state:"failed",at:123}]]}});
+    await run("send()");
+    assert.equal(requests.filter(r=>r[1]).length,0);
+    assert.match(run("$('.formerror').textContent"),/state record/i);
+});
+
+await scenario("B1 complete empty plan, key-only retirement and replacement",()=>{
+    const s=base();
+    s.tries=s.tries.map(t=>({...t,publishes:[]}));
+    delete s.rows.publication_items;
+    delete s.rows.publication_retirements;
+    deliver("snapshot",s);
+    assert.doesNotMatch(run("publicationFacts(H('publications',1)).label"),/empty plan/i);
+    piece("/api/publications/1",{keys:s.keys,rows:{publications:s.rows.publications}});
+    assert.match(run("hydrate('publications',1);publicationFacts(H('publications',1)).label"),/empty plan/i);
+    patch({rows:{publication_retirements:[[[1,8],{}]]}});
+    assert.match(run("publicationFacts(H('publications',1)).label"),/retirement only/i);
+    deliver("patch",{version:3,rows:{publication_retirements:[[[1,8],null]]}},"fixture:3");
+    run("mergeScope({keys:M.keys,rows:{publication_retirements:[[[1,8],{}]]}})");
+    assert(!run("H('publication_retirements',1,8)"));
+    deliver("snapshot",s);
+    assert.doesNotMatch(run("publicationFacts(H('publications',1)).label"),/empty plan/i);
+});
+await scenario("A3 R10 remains attached through unrelated commits",async ()=>{
+    let reply;
+    context.network=path=>{
+        requests.push(path);
+        return new Promise(resolve=>{reply=resolve;});
+    };
+    const read=run("readHistory('dispatch-changes')");
+    patch({capacity:12});
+    reply(Response.json({keys:{dispatch_changes:["id"]},rows:{}}));
+    await settle();
+    assert.equal(run("readHistory('dispatch-changes')")===read,true);
+    assert.equal(requests.length,1);
+});
+await scenario("A2 frozen bulk survives one skipped state",async ()=>{
+    const pairs=[{item:"a/1.0.0/t1",state_change:17},{item:"b/1.0.0/t2",state_change:19}];
+    context.pairs=pairs;
+    run("selected=new Map([[1,pairs[0]],[2,pairs[1]]])");
+    context.act=control(run("attention()"),"bulk:");
+    run("handle(act)");
+    patch({actions:{1:[]}});
+    context.network=async (path,options)=>{
+        requests.push([path,options.body]);
+        return Response.json({error:false,acknowledged:1,skipped:[pairs[0]],message:""});
+    };
+    await run("send()");
+    assert.deepEqual(JSON.parse(requests[0][1]),{items:pairs});
+    assert.equal(run("commands[0].response.skipped[0].state_change"),17);
+});
+await scenario("B3 source settlement and rollback identity",()=>{
+    assert.match(run("points()"),/Source .*Publication #1.*settled/);
+    patch({rows:{publications:[[[1],{settled_at:null}]]}});
+    assert.doesNotMatch(run("points()"),/settled/);
+});
+await scenario("C2 C3 shared work and recorded blocker",()=>{
+    const s=base();
+    s.rows.items.push([[8],{...s.rows.items[0][1],attempt_id:null,state:"enrolled",disposition:"blocked",reason:"needs package a"}]);
+    s.rows.item_state_changes.push([[300],{item_id:8,blocker_id:1,at:1,state:"enrolled",disposition:"blocked"}]);
+    s.failures={8:{attention:false}};
+    Object.assign(s.waves[2],{running:true,items:[1,8]});
+    s.waves[9]={...s.waves[2],id:9};
+    deliver("snapshot",s);
+    assert.match(run("wavesPage()"),/Distinct items<\/dt><dd>2/);
+    assert.match(run("page='wave';id=2;wavePage()"),/1 blocked.*needs package a.*#build\/1/);
+});
+
+await scenario("J4 J5 consistent parent and version",()=>{
+    assert.match(run("page='release';id=1;releasePage()"),/#repositories.*#repo\/1.*v1.0.0/);
+    assert.match(run("page='try';tryPage()"),/#slots.*Executions/);
+    assert.match(run("page='try';id=6;tryPage()"),/#slots.*Executions/);
+});
+await scenario("J6 J7 J8 execution naming and ordinals",()=>{
+    assert.match(run("slotsPage()"),/<h1>Executions/);
+    assert.match(run("tryRow(H('attempts',1))"),/Try #1 · build try 1 · operation attempt 1/);
+    assert.doesNotMatch(run("id=2;wavePage()"),/Starting event|#unknown/);
+});
+await scenario("J9 point noun and restore verb",()=>{
+    assert.match(run("page='point';id=1;pointPage()"),/Restore feed/);
+});
+await scenario("J12 destination on bar and count",()=>{
+    const view=run("repositoryProgress()");
+    assert.match(view,/aria-label="Open repository /);
+    assert.match(view,/aria-label="Open release /);
+});
+await scenario("J13 J15 unchanged primary routes and inspector",()=>{
+    for(const name of ["home","repositories","distributions","waves","slots","publications","attention","controls"]) {
+        assert(run("navPanel()").includes('href="#'+name+'"'));
+    }
+    assert(run("inspector(H('items',1))").includes("Open build"));
+});
+await scenario("K2-K6 diagnostics through Controls",()=>{
+    assert.doesNotMatch(run("foot()"),/SSE |#connection|#gaps|#reads/);
+    const controls=run("page='controls';settings()");
+    for(const name of ["connection","reads","gaps"]) {
+        assert(controls.includes('href="#'+name+'"'));
+    }
+    assert.match(run("connection()"),/View rows/);
+});
+await scenario("E4 missing conclusion column",()=>{
+    const s=base();
+    delete s.rows.attempts[0][1].conclusion;
+    deliver("snapshot",s);
+    assert.match(run("id=1;tryPage()"),/conclusion<\/dt><dd>not loaded/i);
+});
+await scenario("E7 one phase per claimed attempt",()=>{
+    patch({rows:{attempts:[[[1],{settled:false,run_state:"claimed",completed_at:null,outcome:null,reason:""}]]}});
+    const content=run("tryRow(H('attempts',1))");
+    assert.match(content,/Executing/);
+    assert.doesNotMatch(content,/awaiting report/i);
+});
+await scenario("A2 stale action and cancellation guard",async ()=>{
+    const s=base(),d={keys:s.keys,rows:{attempts:[s.rows.attempts[0]]},actions:["rebuild"],expected_canceled_event_id:71};
+    piece("/api/builds/1",d);
+    context.act=control(run("page='build';id=1;ensurePage();itemButtons(H('items',1))"),"rebuild:");
+    await run("handle(act)");
+    patch({waves:{71:{...s.waves[2],id:71,repeated_attempt_id:1,dispatch:"canceled"}}});
+    piece("/api/builds/1",{...d,expected_canceled_event_id:72});
+    await run("send()");
+    assert.equal(requests.filter(r=>r[1]).length,0);
+    assert.match(run("$('.formerror').textContent"),/canceled intent/i);
+});
+
+if(directory) {
+    const snapshot={...base(),...read("baseline"),generated_at:1797848640};
+    await scenario("F2 F4 J11 exact target with independent retry offers",()=>{
+        deliver("snapshot",snapshot);
+        const view=run("page='attention';problemMode='open';attention()");
+        assert.equal(view.match(/5 open records on this target/g)?.length,5);
+        const offers=view.match(/data-act="retry:[^"]+"[^>]*>/g);
+        assert.equal(offers?.length,5);
+        assert(offers.every(tag=>!tag.includes("aria-disabled")));
+        assert.equal(view.match(/>Retry<\/button>/g)?.length,5);
+        assert.match(view,/sid riscv64/);
+        assert.doesNotMatch(view,/timed out|timeout cause/i);
+        assert.equal(requests.length,0);
+    });
+    for (const key of [26,33,35,39,"39-extended"]) {
+        const n=parseInt(key);
+        await scenario("D1 B2 replay "+key,()=>{
+            const s=structuredClone(snapshot),w=s.waves[n];
+            if (n===39) {
+                w.running=false;
+                w.settled_at=null;
+            }
+            const dispatch=read("dispatch-changes");
+            if(key==="39-extended") {
+                w.last+=3;
+                for(let offset=0;offset<3;offset++) {
+                    (dispatch.rows.dispatch_changes??=[]).push([[10000+offset],{changed_at:w.last-offset,paused:offset===1}]);
+                }
+            }
+            deliver("snapshot",s);
+            piece("/api/waves/"+n+"?representation=2",read("waves"+n));
+            piece("/api/dispatch-changes",dispatch);
+            run("id="+n+";page='wave';beginPlayback()");
+            const steps=run("playback.ticks.length");
+            console.log({n,steps,states:run("countStages(waveProgress(M.waves[id]).states)")});
+            assert.equal(steps,({26:146,33:83,35:44,39:56,"39-extended":59})[key]);
+            for(let pos=steps-1;pos>=0;--pos) {
+                run("playback.pos="+pos);
+                const view=run("playbackPage()");
+                assert(view.includes((pos+1)+" / "+steps+" moments"));
+                assert(view.includes('value="'+pos+'"'));
+                assert.equal((view.match(/class="trackrow"/g)||[]).length,(view.match(/data-key="ra\d+"/g)||[]).length);
+            }
+        });
+    }
+    for(const [n,pattern] of [[1,/unresolved/i],[100,/Try #/],[520,/Rejected entries<\/dt><dd>0/],[528,/retirement.only/i]]) {
+        await scenario("B1 detail "+n,()=>{
+            const s=structuredClone(snapshot);
+            const detail=read("publications"+n);
+            if(n===100) {
+                s.rows.attempts=s.rows.attempts.filter(([[a]])=>a!==detail.rows.publication_items[0][1].attempt_id);
+            }
+            deliver("snapshot",s);
+            piece("/api/publications/"+n,detail);
+            assert.match(run("page='publication';id="+n+";ensurePage();bind();publication()"),pattern);
+        });
+    }
+    for(const n of [3087,2293]) {
+        await scenario("E2 E3 E5 execution "+n,()=>{
+            deliver("snapshot",snapshot);
+            piece("/api/tries/"+n,read("tries"+n));
+            const view=run("page='try';id="+n+";ensurePage();bind();tryPage()");
+            assert.match(view,n===3087?/GitHub failed · no accepted report/:/6 h/);
+            assert.match(view,n===3087?/#try\/3088/:/cancelled/);
+            assert.match(view,/core-ci observation/i);
+        });
+    }
+}
+assert.deepEqual(failures,[]);

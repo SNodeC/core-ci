@@ -163,7 +163,7 @@ export async function collections({tab,routes,route,click,key,command,evaluate,w
         await route(tab,"#try/"+tries[2].id);
         assert(await read(()=>H("attempts",id).outcome==="failed" && $("main").innerText.includes("seed compilation failed")));
         await route(tab,"#try/"+tries[3].id);
-        assert.equal(await read(()=>bindings(D,H("attempts",id).document_id).length),4);
+        assert.equal(await read(()=>frozenIds(D,H("attempts",id)).length),4);
         await click(tab,'details[data-key^="frozen"] summary');
         assert.equal(await read(()=>document.querySelectorAll('details[open] [data-key^="bind"] a').length),4);
         await route(tab,"#try/"+tries[4].id);

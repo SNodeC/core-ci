@@ -4,7 +4,7 @@ let picked=0,cursorItem=0,highlight='',collapsed=new Set(),lastActive=null;
 const stableTag=t=>typeof t==='string'&&/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(t);
 const rel=(d,i)=>get(d,'releases',i.release_id),pkg=(d,r)=>get(d,'packages',r.package_id),repo=(d,r)=>get(d,'repositories',pkg(d,r).repository_id),targ=(d,i)=>get(d,'targets',i.target_id),itemOf=(d,a)=>get(d,'items',get(d,'requests',a?.document_id)?.item_id),doc=(d,a)=>get(d,'documents',a?.document_id),outItem=(d,o)=>itemOf(d,{document_id:o.request_id}),latest=(d,i)=>last(filter(d,'item_state_changes','item_id',i.id).sort(by('id'))),busy=a=>!!a&&['claimed','dispatched'].includes(a.run_state),working=i=>['enrolled','processing','built'].includes(i.state)&&!['blocked','unsupported','publication failed'].includes(i.disposition),problem=i=>i.state==='failed'||['blocked','unsupported','publication failed'].includes(i.disposition),gate=d=>last(rows(d,'dispatch_changes').sort(by('id')))?.paused||false;
 const itemKey=(d,i)=>{let r=rel(d,i);return [pkg(d,r).name,r.version+(r.check_number?'+check.'+r.check_number:''),targ(d,i).name].join('/')};
-const cmp=(a,b)=>a.localeCompare(b,'en',{numeric:true}),satisfies=(v,range)=>range.split(',').every(t=>{let [,op,w]=t.trim().match(/^(>=|<=|==|>|<)([\d.]+)$/)||[];let c=cmp(v,((w||'').split('.').concat('0','0')).slice(0,3).join('.'));return {'>=':c>=0,'<=':c<=0,'==':c===0,'>':c>0,'<':c<0}[op]});
+const cmp=(a,b)=>a.localeCompare(b,'en',{numeric:true});
 
 function latestRel(d,rid,check=false){return rows(d,'releases').filter(r=>repo(d,r).id===rid&&!!r.check_number===check).sort((a,b)=>check?(b.admitted_at-a.admitted_at||by('id',-1)(a,b)):cmp(b.version,a.version))[0]}
 const enabled=(d,c,p)=>!get(d,'repositories',p).propagation_paused&&!get(d,'disabled_rebuilds',c,p);
@@ -13,7 +13,6 @@ const parentIds=(d,t,k,id)=>filter(d,t,k,id).map(h=>h.parent_attempt_id);
 function available(d,o){
  return !!o?.effective&&!get(d,'retention_marks',o.id)
 }
-const bindings=(d,id)=>filter(d,'frozen_bindings','request_id',id).sort(by('position')).map(b=>get(d,'outputs',b.output_id));
 const dict=a=>Object.fromEntries(a.map(h=>[h.id,h]));
 
 function rotationOwner(d,id){return rows(d,'publications').find(p=>p.rotate_point===id&&['active','retry'].includes(p.status))}
@@ -24,7 +23,7 @@ const reasons={
  not_actionable:'This problem no longer requires attention.',writer_busy:'Another writer owns the feed.',
  not_failed:'Only a failed publication with its original failed writer can be retried.',
  restore_pending:'A restore already owns the dispatch gate.',stale_attempt:'The selected operation or attempt has changed.',
- state_changed:'The selected state record has changed.',stale_sequence:'Wave changed. Review the current policy.',
+ state_changed:'The selected state record has changed.',stale_sequence:'Wave sequence changed. Review the current policy.',
  wave_closed:'This wave is closed.',rotation_in_progress:'A publication reserves this point for rotation.',
  ineligible_rollback_point:'This point is no longer retained.',
  canceled_intent_changed:'The canceled intent changed. Review the current target before submitting again.'
@@ -36,11 +35,23 @@ function publicationIndex(){
 }
 
 function publicationFacts(p){
- const plan=M.tries.find(t=>t.publication_id===p.id)?.publishes,entries=Fx('publication_items','publication_id',p.id);
- const size=plan?.length??(entries.length||null);
- const complete=!!p.status&&size!=null&&size===entries.length&&(!plan||plan.every(n=>entries.some(e=>e.attempt_id===n)))&&entries.every(e=>Object.hasOwn(e,'result'));
- return {entries,size,complete,rejected:complete?entries.filter(e=>e.result==='rejected').length:null}
+ const plan=M.tries.find(t=>t.publication_id===p.id)?.publishes;
+ const entries=Fx('publication_items','publication_id',p.id).sort(by('position'));
+ const retirements=Fx('publication_retirements','publication_id',p.id);
+ const scope=client.details.get('publications/'+p.id)?.keys;
+ const size=plan?.length??(scope?.publication_items?entries.length:null);
+ const positions=entries.every((e,n)=>same(e.position,n));
+ const complete=!!p.status&&positions&&size===entries.length&&(!plan||plan.every(a=>entries.some(e=>e.attempt_id===a)));
+ const resolved=complete&&entries.every(e=>e.result!=null);
+ const label=!complete?'Plan not loaded':size?size+(size===1?' entry':' entries'):retirements.length?'Retirement only':scope?.publication_retirements?'Empty plan':'No artifacts · retirements not loaded';
+ return {entries,retirements,size,label,complete,rejected:resolved?entries.filter(e=>e.result==='rejected').length:null}
 }
+
+const resultLabel=e=>e.result??(Object.hasOwn(e,'result')?'Unresolved result':'Result not loaded');
+const pointSource=p=>{
+ const t=H('publications',p.publication_id)?.settled_at;
+ return p.publication_id?'Source '+plink(p.publication_id)+(t!=null?' · settled '+tm(t):''):''
+};
 
 function restoreIndex(){
  const list=dict(R('restores'));
@@ -64,7 +75,17 @@ function batchLabel(){
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x])),title=s=>s?s[0].toUpperCase()+s.slice(1):'Unknown';
 const ic=(name,size=17)=>'<svg width="'+size+'" height="'+size+'" class="icon" aria-hidden="true"><use href="#i-'+name+'"></use></svg>';
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone,timeFmt=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}),dateFmt=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric'});
-const tm=(t,full=true)=>t==null?'Unknown':(full?dateFmt.format(t*1000)+' · ':'')+timeFmt.format(t*1000),dur=n=>n==null||isNaN(n)?'Unknown':n<60?Math.round(n*10)/10+'s':n<3600?Math.floor(n/60)+'m '+String(Math.floor(n%60)).padStart(2,'0')+'s':Math.floor(n/3600)+'h '+Math.floor(n%3600/60)+'m';
+const tm=(t,full=true)=>t==null?'Unknown':(full?dateFmt.format(t*1000)+' · ':'')+timeFmt.format(t*1000);
+function durationText(n){
+ const units=[[86400,'d'],[3600,'h'],[60,'min'],[1,'s']],parts=[];
+ for(const [scale,name] of units){
+  const count=scale===1?Math.round(n*10)/10:Math.floor(n/scale);
+  if(count){parts.push(count+' '+name)}
+  n%=scale
+ }
+ return parts.join(' ')||'0 s'
+}
+const dur=n=>n==null||isNaN(n)?'Unknown':'<span '+hint(n+' seconds')+'>'+durationText(n)+'</span>';
 const diff=(a,b)=>a==null||b==null?'Unknown':dur(b-a);
 let issues={},D,M,H,Fx,R,Ats,Ws,id,sub,page,check=false,problemMode='open',selected=new Map(),mode={},modal=null,playback=null,activeMenu='',pendingView=false;
 
@@ -89,7 +110,7 @@ const action=(body,act,cls='btn',disabled='')=>btn(body,act,cls,'',commandBlock(
 const tag=(s,cls='neutral',ico='')=>'<span class="tag '+cls+'">'+(ico?ic(ico,14):'')+s+'</span>',num=s=>'<span class="number">'+s+'</span>',code=s=>'<code>'+esc(s)+'</code>',small=s=>s?'<small>'+s+'</small>':'',strong=s=>'<strong>'+s+'</strong>',subline=(a,b)=>'<div class="stack">'+a+small(b)+'</div>',tools=(...a)=>'<div class="tools">'+a.join('')+'</div>',gap=(text,path='gaps')=>route(path,ic('circle-help',15)+text,'gap');
 const row=(k,...c)=>'<div class="row" data-key="'+k+'">'+c.filter(Boolean).map(s=>'<div>'+s+'</div>').join('')+'</div>';
 const notice=(text,type='',icon='info')=>'<div class="notice '+type+'">'+ic(icon,17)+'<div>'+text+'</div></div>';
-const section=(s,content,options='',cls='',key=s.replace(/[^\w]+/g,'').slice(0,20),path='')=>!content?'':'<section class="panel '+cls+'" data-key="'+key+'">'+(s?'<div class="panelhead"><h2>'+(path?route(path,s,'cardHeading'):s)+'</h2>'+options+'</div>':'')+content+'</section>';
+const section=(key,s,content,options='',cls='',path='')=>!content?'':'<section class="panel '+cls+'" data-key="'+key+'">'+(s?'<div class="panelhead"><h2>'+(path?route(path,s,'cardHeading'):s)+'</h2>'+options+'</div>':'')+content+'</section>';
 const def=(pairs)=>'<dl>'+pairs.filter(([k,v])=>v!==undefined&&v!==''&&v!==null).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>';
 const fold=(k,name,body,open=false)=>body?'<details data-key="'+k+'" '+(open?'open':'')+'><summary>'+name+ic('chevron-down',16)+'</summary>'+body+'</details>':'';
 const raw=(v,name='Relational evidence',k='evidence')=>fold(k,name,'<pre>'+esc(json(v,null,2))+'</pre>');
@@ -104,14 +125,14 @@ const distro=[
 '<path fill="#3268a2" d="M1 22V12a11 11 0 1 1 11 11H2z"/><path d="M18 7c-1-3-6-2-6 2v7a3.3 3.3 0 1 1-3-3.5h7" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/>',
 '<path d="M12 8Q3 7 3 1q7-1 9 4 2-5 9-4-1 6-9 7" fill="#50912b" stroke="#234122"/>'+[[8,10],[16,10],[12,19],[7,15],[17,15],[12,13]].map(([x,y])=>'<ellipse cx="'+x+'" cy="'+y+'" rx="3.5" ry="3.7" fill="#d32155" stroke="#58142a" stroke-width="1"/>').join('')
 ].map(v=>'<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">'+v+'</svg>');
-const short=r=>r.name.split('/').pop(),vName=r=>'v'+r.version+(r.check_number?' · Check '+r.check_number:''),lName=r=>short(repo(D,r))+' '+vName(r),rlink=(r,body)=>route('release/'+r.id,body||lName(r),'textlink'),ilink=(i,body)=>route('build/'+i.id,body||short(repo(D,rel(D,i)))+' · '+targ(D,i).name,'textlink'),wlink=w=>route('wave/'+w,'Wave #'+w,'textlink'),plink=p=>route('publication/'+p,'Publication #'+p,'textlink'),alink=a=>route('try/'+a,'Try #'+a,'textlink');
-const rlist=r=>Fx('items','release_id',r.id),brief=t=>t?.environment?esc((t.environment.distribution||'Unknown')+' '+(t.environment.release??'Unknown')+' · '+(t.environment.arch||t.name)):'Target unavailable';
+const short=r=>r.name.split('/').pop(),vName=r=>'v'+r.version+(r.check_number?' · Check '+r.check_number:''),lName=r=>short(repo(D,r))+' '+vName(r),rlink=(r,body)=>route('release/'+r.id,body||lName(r),'textlink'),ilink=(i,body)=>route('build/'+i.id,body||short(repo(D,rel(D,i)))+' · '+brief(targ(D,i)),'textlink'),wlink=w=>route('wave/'+w,'Wave #'+w,'textlink'),plink=p=>route('publication/'+p,'Publication #'+p,'textlink'),alink=a=>route('try/'+a,'Try #'+a,'textlink');
+const rlist=r=>Fx('items','release_id',r.id),brief=t=>t?.environment?esc((t.environment.distribution_label||t.environment.distribution||'Unknown')+' '+(t.environment.release??'Unknown')+' '+(t.environment.arch||t.name)):'Target unavailable';
 const itemWaves=i=>i.pending_event_id||Fx('item_pending_parents','item_id',i.id).length?uniq([...arr(i.pending_event_id),...parentIds(D,'item_pending_parents','item_id',i.id).flatMap(a=>byTry[a]?.waves||[])]):byTry[i.attempt_id]?.waves||[];
 const wctrl=w=>M.waves[w]?.dispatch??'active';
 const ongoing=()=>Ws.filter(w=>w.running),capacityNow=()=>Ats.filter(busy),writerNow=()=>Ats.find(a=>!a.settled&&doc(D,a).kind!=='build');
 const schemes={
  'Published':['green','check','Published to the feed'],
- 'Building':['blue','loader-circle','Execution in progress · awaiting the build report'],
+ 'Building':['blue','loader-circle','Executing'],
  'External queue':['blue','clock-3','Reserved · awaiting external claim'],
  'Queued':['softblue','list','Ready · waiting for dispatch capacity'],
  'Waiting':['gray','ellipsis','Waiting for prerequisite selection'],
@@ -139,9 +160,9 @@ function next(i,label=stage(i)){
  const a=H('attempts',i.attempt_id);
  if(label==='External queue'&&a?.uncertain){return 'Delivery uncertain · observing this attempt';}
  if(label==='External queue'&&a?.dispatch_state==='pending'){return 'Reserved · awaiting committed send';}
- if(label==='Held'){return gate(D)?'Global pause · resume dispatch to continue':'Wave paused · continue an owning wave';}
+ if(label==='Held'){return gate(D)?'Global dispatch paused':'Owning wave paused';}
  if(label==='Built'){const t=evaluationTime(i);return i.reason||(t==null?'Batch evaluation time unknown':t>now?'Earliest batch evaluation '+tm(t,false):'Awaiting an eligible writer and capacity')}
- if(label==='Publishing'&&writerNow()?.completed_at){return 'Workflow finished · publication report outstanding';}
+ if(label==='Publishing'&&writerNow()?.completed_at){return writerWait(writerNow());}
  return ['Blocked','Waiting','Failed','Rejected','Unsupported'].includes(label)&&i.reason?i.reason:schemes[label][2]
 }
 
@@ -176,8 +197,9 @@ function issueRow(g,full=false){
  let line='<div class="issue" data-key="issue-'+i.id+'">'+check(i)+'<span class="alertmark">'+(problem(i)?ic('circle-x',20):ic('git-branch',19))+'</span><div class="stack grow">'+ilink(i,strong(groupName(i))+' <span class="muted sep">/</span> '+brief(targ(D,i)))+small(problem(i)?esc(i.reason):'Recorded prerequisite · now '+stage(i).toLowerCase())+'</div>'+(!full&&children.length?route('attention/'+i.id,tag(children.length+' blocked','amber','git-branch')):'')+(full?(problem(i)?ackLabel(i):status(stage(i))):'')+route('build/'+i.id,ic('chevron-right',17),'drill','Inspect '+itemKey(D,i))+'</div>';
  if(full){
   line+=children.map(c=>'<div class="issue child" data-key="child-'+c.id+'">'+check(c)+ic('corner-down-right',16)+subline(ilink(c,groupName(c)),esc(c.reason))+ackLabel(c)+'</div>').join('');
-  let h=H('state_acknowledgements',info.state_change);
-  line+=tools(h?small(esc(h.acknowledged_by)+' · '+tm(h.acknowledged_at)):'',itemButtons(i));
+  const h=H('state_acknowledgements',info.state_change),attempt=H('attempts',i.attempt_id);
+  const related=R('items').filter(j=>issues[j.id]?.attention&&j.target_id===i.target_id).length;
+  line+=tools(related>1?small(related+' open records on this target'):'',attempt?alink(attempt.id)+small(esc(attempt.conclusion)):'',h?small(esc(h.acknowledged_by)+' · '+tm(h.acknowledged_at)):'',itemButtons(i));
  }
  return '<div class="issuegroup" data-key="group-'+i.id+'">'+line+'</div>'
 }
@@ -186,9 +208,9 @@ function slots(summary=true){
  let a=capacityNow(),wr=writerNow(),vals=a.map(x=>doc(D,x).kind!=='build'?'Writer':x.claimed_at?'Running':'External queue');
  while(vals.length<M.capacity){vals.push('Free');}
  let bar=vals.map((s,n)=>{let cl={'Running':'run','Writer':'write','External queue':'wait','Free':'free'}[s];return a[n]?route('try/'+a[n].id,'','slot '+cl,s+' · '+tryName(a[n])):'<span class="slot free" data-tip="Free capacity"></span>'}).join('');
- return section(ic('cpu',19)+'Execution slots','<div class="slotbox"><div class="slots">'+bar+'</div><div class="slotkeys">'+['Running','External queue','Writer','Free'].map((s,j)=>'<span><i class="dot d'+j+'"></i>'+vals.filter(x=>x===s).length+' '+s.toLowerCase()+'</span>').join('')+'</div></div><div class="writer">'+ic('database',16)+'Feed writer '+(wr?route('try/'+wr.id,wr.completed_at?'Report pending':tryName(wr),'textlink'):'Idle')+'</div>',tools('<span class="fraction"><b>'+a.length+'</b> / '+M.capacity+'</span>',summary?route('slots',ic('chevron-right'),'drill','View execution slots'):''),'slotscard'+(summary?'':' fixedSlots'),'capacity')
+ return section('capacity',ic('cpu',19)+'Execution slots','<div class="slotbox"><div class="slots">'+bar+'</div><div class="slotkeys">'+['Running','External queue','Writer','Free'].map((s,j)=>'<span><i class="dot d'+j+'"></i>'+vals.filter(x=>x===s).length+' '+s.toLowerCase()+'</span>').join('')+'</div></div><div class="writer">'+ic('database',16)+'Feed writer '+(wr?route('try/'+wr.id,wr.completed_at?writerWait(wr):tryName(wr),'textlink'):'Idle')+'</div>',tools('<span class="fraction"><b>'+a.length+'</b> / '+M.capacity+'</span>',summary?route('slots',ic('chevron-right'),'drill','View execution slots'):''),'slotscard'+(summary?'':' fixedSlots'))
 }
-const tryName=a=>{let t=byTry[a.id];return t.item_id?groupName(H('items',t.item_id))+' · '+targ(D,H('items',t.item_id)).name:t.publication_id?'Publication #'+t.publication_id:'Restore #'+(Fx('restores','document_id',t.document_id)[0]?.id??M.waves[t.event_id]?.restore_id??'unknown')};
+const tryName=a=>{let t=byTry[a.id];return t.item_id?groupName(H('items',t.item_id))+' · '+brief(targ(D,H('items',t.item_id))):t.publication_id?'Publication #'+t.publication_id:'Restore · Try #'+t.id};
 
 function waveTitle(w){return w.kind==='admission'&&w.release_id?lName(H('releases',w.release_id)):w.kind==='retry'&&w.repeated_attempt_id?((w.requested_action??H('wave_events',w.id)?.requested_action)?title(w.requested_action??H('wave_events',w.id).requested_action):'Retry / rebuild')+' · Try #'+w.repeated_attempt_id:title(w.kind)}
 
@@ -218,17 +240,18 @@ function seg(pairs,value){return '<div class="seg">'+pairs.map(([s,k])=>btn(s,k,
 const homeLink=()=>route('home','Overview'),controlsLink=()=>route('controls','Controls'),pubLink=()=>route('publications','Publications'),repoLink=r=>route('repo/'+r.id,short(r));
 const countState=is=>{let counts={};for(const i of is){let s=stage(i);counts[s]=(counts[s]||0)+1}return Object.entries(counts).map(([s,n])=>n+' '+s.toLowerCase()).join(' · ')};
 const pad=s=>s?'<div class="pad">'+s+'</div>':'',flow=s=>s?'<div class="flow">'+s+'</div>':'';
-const list=(ls,fn)=>ls.map(fn).join(''),readout=(t,a)=>a.length?raw(piece(D,(table,x)=>table===t&&a.includes(x)),'View '+t+' rows',t):'';
+const list=(ls,fn)=>ls.map(fn).join('');
 const jump=(path,name)=>route(path,name+ic('chevron-right',14),'more');
 
 function itemButtons(i){
- const d=itemDetail(i),allowed=d.actions||[],p=issues[i.id],can=x=>allowed.includes(x),why=x=>can(x)?'':d.pending?'Waiting for current decision':refusal(d.refusals?.[x]?.code);
- const a=H('attempts',i.attempt_id),guard=d.expected_canceled_event_id;
- const token=':'+i.id+':'+(i.attempt_id??0)+':'+(guard??'');
- const exact=(!a||!doc(D,a)?.operation||a.number==null)?'The operation and attempt number are unavailable.':'';
- if(page==='try'){return action(ic('rotate-ccw',14)+'Retry','retry'+token,'btn compact primary',why('retry')||exact);}
- return tools(p?action('Acknowledge','ack:'+i.id+':'+p.state_change,'btn compact',!p.state_change?'The current state identity is missing.':can('acknowledge')?'':p.acknowledged?'Already acknowledged for this exact state.':why('acknowledge')):'',
- i.state==='failed'||can('retry')?action(ic('rotate-ccw',14)+'Retry','retry'+token,'btn compact primary',why('retry')||exact):'',
+ const d=client.details.get(page==='try'?'tries/'+id:'builds/'+i.id),p=issues[i.id],can=x=>M.actions[i.id]?.includes(x);
+ const why=x=>can(x)?'':refusal(d?.refusals?.[x]?.code);
+ const a=H('attempts',i.attempt_id),target={item:itemKey(D,i),request:doc(D,a)?.operation,attempt:a?.number};
+ const token=':'+i.id+':'+(i.attempt_id??0)+':'+encodeURIComponent(json({...target,guard:d?d.expected_canceled_event_id??0:null}));
+ const exact=i.attempt_id?'':'Attempt unavailable.';
+ if(page==='try'){return action(ic('rotate-ccw',14)+'Retry','retry'+token,'btn compact',why('retry')||exact);}
+ return tools(p?action('Acknowledge','ack:'+i.id+':'+p.state_change+':'+encodeURIComponent(target.item),'btn compact',!p.state_change?'The current state identity is missing.':can('acknowledge')?'':p.acknowledged?'Already acknowledged for this exact state.':why('acknowledge')):'',
+ i.state==='failed'||can('retry')?action(ic('rotate-ccw',14)+'Retry','retry'+token,'btn compact',why('retry')||exact):'',
  !p||can('rebuild')?action('Rebuild','rebuild'+token,'btn compact',why('rebuild')||exact):'',
  i.disposition==='publication failed'?Fx('publication_items','attempt_id',i.attempt_id).slice(-1).map(e=>route('publication/'+e.publication_id,'Batch #'+e.publication_id,'btn compact')).join(''):'')
 }
@@ -237,10 +260,10 @@ function attention(){
  let gs=roots(),open=gs.filter(g=>g.open),all=gs.flatMap(g=>g.all),other=all.filter(i=>issues[i.id].acknowledged),sup=all.filter(i=>issues[i.id].superseded_by);
  let view=id?gs.filter(g=>g.root.id===id):problemMode==='open'?open:problemMode==='all'?gs:gs.filter(g=>g.all.some(i=>(problemMode==='acked'?other:sup).includes(i)));
  let available=view.flatMap(g=>g.all.filter(i=>issues[i.id].attention));
- let opts=available.length||selected.size?tools(available.length?btn('Select all open','selectall','btn compact'):'',selected.size?btn('Clear','clear','btn compact'):'',action('Acknowledge selected ('+selected.size+')','bulk','btn primary',selected.size?'':'Select one or more open records first.')):'';
+ let opts=available.length||selected.size?tools(available.length?btn('Select all open','selectall','btn compact'):'',selected.size?btn('Clear','clear','btn compact'):'',action('Acknowledge selected ('+selected.size+')','bulk:'+encodeURIComponent(json([...selected.values()])),'btn primary',selected.size?'':'Select one or more open records first.')):'';
  return head(id?'Root cause':'Attention',open.length+' open causes · '+all.filter(i=>issues[i.id].attention).length+' open records',opts,crumbs(homeLink(),id?route('attention','Attention'):''))+
- (id?'':flow(seg([['Open '+open.length,'open'],['Acknowledged '+other.length,'acked'],['Superseded '+sup.length,'sup'],['All causes '+gs.length,'all']],problemMode)))+
- section('Root causes and impact',list(view,g=>issueRow(g,true))||notice('No matching causes.','ok','circle-check'),'','attention')+
+ (id?'':flow(seg([['Open '+open.length+' groups','open'],['Acknowledged '+other.length+' records','acked'],['Superseded '+sup.length+' records','sup'],['All '+gs.length+' groups','all']],problemMode)))+
+ section('groups','Root causes and impact',list(view,g=>issueRow(g,true))||notice('No matching causes.','ok','circle-check'),'','attention')+
  notice('Acknowledgement applies to the selected state records only. Failures stay visible and blocked builds still require their prerequisites.')
 }
 const releaseMeta=r=>'Release #'+r.id+' · '+code(r.source_commit.slice(0,9));
@@ -252,19 +275,19 @@ function gridSwitch(r,open){
 
 function stableProgress(r){
  const items=rlist(r),done=items.filter(i=>i.state==='published').length;
- return items.length?route('release/'+r.id,mix(items)+'<span><b>'+done+'</b> / '+items.length+' published</span>','stableProgress',countState(items)):'<span class="muted">No builds</span>'
+ return items.length?route('release/'+r.id,mix(items)+'<span><b>'+done+'</b> / '+items.length+' published</span>','stableProgress','Open release '+lName(r)+' · '+countState(items)):'<span class="muted">No builds</span>'
 }
 
 function repository(){
  let rep=H('repositories',id),ls=R('releases').filter(l=>repo(D,l)===rep).sort(by('admitted_at',-1)),current=latestRel(D,id),is=ls.flatMap(rlist),g=roots().filter(g=>g.open&&g.all.some(i=>is.includes(i)));
  const stable=ls.filter(r=>!r.check_number);
  return head(brand(rep,21)+short(rep),esc(rep.name)+' · '+esc(rep.branch),tools(route('rebuilds/'+id,'Rebuild settings','btn'),action(ic('plus',16)+'Admit tag','admit:'+id,'btn primary')),crumbs(homeLink(),route('repositories','Repositories')))+
- (current?section(route('release/'+current.id,'<span class="textlink">'+vName(current)+'</span> · Current stable release','cardHeading'),matrix([current]),small(releaseMeta(current)),'matrix stableRelease','Currentstablerelease'):'')+
- section('Needs attention',list(g,a=>issueRow(a)),jump('attention','Review all'),'','Needsattention','attention')+
- section('Stable releases',list(stable,r=>row('release'+r.id,subline(rlink(r,vName(r)),releaseMeta(r)),stableProgress(r),subline('Admitted',tm(r.admitted_at)))),'','stableList')+
- section('Check runs',list(ls.filter(r=>r.check_number),r=>row('release'+r.id,subline(rlink(r,vName(r)),releaseMeta(r)),stableProgress(r),subline('Admitted',tm(r.admitted_at)),route('release/'+r.id,ic('chevron-right'),'drill','Open '+lName(r)))),'','checkList')+
- section('Repository declaration',def([['Repository ID',rep.id],['Package',rep.declaration?.package||'Unknown'],['Supported versions',esc(rep.declaration?.releases)],['New downstream triggers',rep.propagation_paused?'Off':'On']])+raw(rep.declaration,'Current declaration · future admissions only'))+
- section('Waves',list(Ws.filter(w=>w.repositories.includes(id)),waveRow),'','','Waves','waves')
+ (current?section('stable',route('release/'+current.id,'<span class="textlink">'+vName(current)+'</span> · Current stable release','cardHeading'),matrix([current]),small(releaseMeta(current)),'matrix stableRelease'):'')+
+ section('attention','Needs attention',list(g,a=>issueRow(a)),jump('attention','Review all'),'','attention')+
+ section('stable-list','Stable releases',list(stable,r=>row('release'+r.id,subline(rlink(r,vName(r)),releaseMeta(r)),stableProgress(r),subline('Admitted',tm(r.admitted_at)))),'','stableList')+
+ section('checks','Check runs',list(ls.filter(r=>r.check_number),r=>row('release'+r.id,subline(rlink(r,vName(r)),releaseMeta(r)),stableProgress(r),subline('Admitted',tm(r.admitted_at)),route('release/'+r.id,ic('chevron-right'),'drill','Open '+lName(r)))),'','checkList')+
+ section('declaration','Repository declaration',def([['Repository ID',rep.id],['Package',rep.declaration?.package||'Unknown'],['Supported versions',esc(rep.declaration?.releases)],['New downstream triggers',rep.propagation_paused?'Off':'On']])+raw(rep.declaration,'Current declaration · future admissions only'))+
+ section('waves','Waves',list(Ws.filter(w=>w.repositories.includes(id)),waveRow),'','','waves')
 }
 
 function releaseRelations(r){
@@ -283,7 +306,7 @@ function releaseRelations(r){
   const key=json([pick.item_id,pick.prerequisite]),old=picks.get(key);
   if(!old||pick.id>old.id){picks.set(key,pick);}
  }
- for(const pick of picks.values()){record(H('items',pick.item_id),H('items',pick.producer_id),'selected');}
+ for(const pick of picks.values()){if(pick.output_id!=null){record(H('items',pick.item_id),H('items',pick.producer_id),'selected');}}
  for(const item of R('items')){
   const attempt=H('attempts',item.attempt_id);
   if(attempt?.document_id!=null){requests.set(attempt.document_id,item);}
@@ -305,22 +328,23 @@ function impact(r,down,relations=releaseRelations(r)){
  });
  if(!down){for(const dep of r.declaration?.depends_on||[]){
   if(entries.some(e=>pkg(D,e.release).name===dep.package)){continue;}
-  const compatible=R('releases').some(o=>pkg(D,o).name===dep.package&&satisfies(o.version,dep.version));
-  body+=notice(esc(dep.package+' '+dep.version)+(compatible?' · No selection or binding recorded':' · No compatible release'),'warn');
+  body+=notice(esc(dep.package+' '+dep.version)+' · No selection or binding recorded','warn');
  }}
- return section(down?'Dependent releases':'Depending releases',body,'','relationList')
+ return section(down?'dependent':'depending',down?'Dependent releases':'Depending releases',body,'','relationList')
 }
 
 function releasePage(){
  const open=mode['release:'+id]??true;
  let r=H('releases',id),p=repo(D,r),is=rlist(r),ws=Ws.filter(w=>w.release_id===id||is.some(i=>w.items.includes(i.id)));
  let groups=roots().filter(g=>g.open&&g.all.some(i=>is.includes(i))),relations=releaseRelations(r);
- return head(lName(r),countState(is),tools(action('Reconcile','reconcile','btn'),action(ic('plus',16)+'Admit tag','admit:'+p.id,'btn primary')),crumbs(homeLink(),repoLink(p),'Release #'+id))+
+ const links=impact(r,true,relations)+impact(r,false,relations);
+ const admission=section('admission','Admission',def([['Package',pkg(D,r).name],['Version',r.version],['Check',r.check_number||'Stable'],['Admitted',tm(r.admitted_at)],['Admitted by',esc(r.admitted_by)],['Pinned source',code(r.source_commit)],['Pinned CI commit',r.declaration?.ci_commit?code(r.declaration.ci_commit):'Unknown'],['Pinned CI tree',r.declaration?.tree?code(r.declaration.tree):'Unknown'],['CI branch',esc(r.declaration?.branch)||'Unknown']])+raw(r.declaration,'Pinned declaration and build hooks'));
+ const waves=section('causal','Causal waves',list(ws,waveRow),'','','waves');
+ const column=body=>'<div class="releaseCardColumn">'+body+'</div>';
+ return head(lName(r),countState(is),tools(action('Reconcile','reconcile','btn'),action(ic('plus',16)+'Admit tag','admit:'+p.id,'btn primary')),crumbs(homeLink(),route('repositories','Repositories'),repoLink(p),esc(vName(r))))+
  (r.check_number?notice('Check outputs can satisfy dependencies. Publishing this check does not automatically enroll downstream work.'):'')+
- (is.length?section('Target matrix','<div id="matrix-'+id+'"'+(open?'':' hidden')+'>'+(open?matrix([r]):'')+'</div>',gridSwitch(r,open),'matrix targetPanel'):'')+section('Needs attention',list(groups,g=>issueRow(g)),jump('attention','Review causes'),'','Needsattention','attention')+
- impact(r,true,relations)+
- section('Admission',def([['Package',pkg(D,r).name],['Version',r.version],['Check',r.check_number||'Stable'],['Admitted',tm(r.admitted_at)],['Admitted by',esc(r.admitted_by)],['Pinned source',code(r.source_commit)],['Pinned CI commit',r.declaration?.ci_commit?code(r.declaration.ci_commit):'Unknown'],['Pinned CI tree',r.declaration?.tree?code(r.declaration.tree):'Unknown'],['CI branch',esc(r.declaration?.branch)||'Unknown']])+raw(r.declaration,'Pinned declaration and build hooks'))+
- impact(r,false,relations)+section('Causal waves',list(ws,waveRow),'','','Causalwaves','waves')
+ (is.length?section('matrix','Target matrix','<div id="matrix-'+id+'"'+(open?'':' hidden')+'>'+(open?matrix([r]):'')+'</div>',gridSwitch(r,open),'matrix targetPanel'):'')+section('attention','Needs attention',list(groups,g=>issueRow(g)),jump('attention','Review causes'),'','attention')+
+ '<div class="releaseCardPair" data-key="version-context">'+column(links||admission)+column(links?admission+waves:waves)+'</div>'
 }
 const outputLink=(id,alias)=>route('output/'+id,alias||'Output #'+id,'textlink');
 
@@ -329,25 +353,31 @@ function outRow(o){
 }
 const membership=o=>H('retention_marks',o.id)?tag('Pending retirement','amber'):available(D,o)?tag('Available','green','check'):o.effective===false?tag('Outside feed'):tag('Unknown');
 
+const writerWait=a=>a.outcome?'Writer backoff':'Awaiting report';
+const observedOutcome=a=>a.outcome?title(a.outcome):a.run_state==='superseded'?'Withdrawn':
+ a.conclusion==='failure'&&a.report_digest===null?'GitHub failed · no accepted report':a.report_digest===null?'No accepted report':'Outcome unavailable';
+
 function attemptStage(a){
- if(a.settled){return tag(title(a.outcome||a.run_state),a.outcome==='failed'?'red':a.outcome?'green':'neutral');}
+ if(a.settled){return tag(observedOutcome(a),a.outcome==='failed'||a.conclusion==='failure'?'red':a.outcome?'green':'neutral');}
  if(a.uncertain){return tag('Delivery uncertain','amber','clock-3');}
  if(a.dispatch_state==='pending'){return tag('Reserved','blue','clock-3');}
- if(a.completed_at){return tag('Awaiting report','amber','clock-3');}
+ if(a.completed_at){return tag(writerWait(a),'amber','clock-3');}
  return tag(a.claimed_at?'Executing':'External queue','blue',a.claimed_at?'activity':'clock-3')
 }
 
 function tryRow(a){
- let t=byTry[a.id],req=H('requests',a.document_id),kind=doc(D,a).kind,done=a.settled,elapsed=!done&&!reasonOffline();
- return row('try'+a.id,subline(route('try/'+a.id,tryName(a),'textlink'),'Try #'+a.id+' · '+(req?'r'+req.revision+' · item try '+t.number:title(kind))+' · operation attempt '+a.number),subline(attemptStage(a),esc(a.reason)||(!a.settled?(a.completed_at?'Feed outcome pending':a.claimed_at?'Awaiting report':'Awaiting claim'):'')),subline(a.claimed_at?'Execution':'Queue',a.claimed_at?diff(a.claimed_at,a.completed_at|| (elapsed?now:null)):diff(a.dispatched_at,elapsed?now:null)),subline(a.run_id?'Run '+a.run_id:'Run ID unknown',tm(a.dispatched_at)))
+ const t=byTry[a.id],req=H('requests',a.document_id),start=a.claimed_at??a.dispatched_at;
+ return row('try'+a.id,subline(route('try/'+a.id,tryName(a),'textlink'),'Try #'+a.id+(req?' · build try '+t.number:'')+' · operation attempt '+a.number),
+  subline(attemptStage(a),esc(a.reason)),subline(a.completed_at?(a.claimed_at?'Claim to completion':'Reservation to completion'):a.claimed_at?'Since claim':'Since reservation',diff(start,a.completed_at??(a.settled?null:displayTime()))),
+  subline(a.run_id?'Run '+a.run_id:'Run ID unavailable','Reserved '+tm(a.dispatched_at)))
 }
 
 function slotsPage(){
  const is=R('items'),wr=writerNow(),pending=is.filter(i=>working(i)&&i.state!=='processing'&&!['Publishing','Withdrawn'].includes(stage(i))).sort(by('enrolled_at'));
- return head('Execution slots',capacityNow().length+' of '+M.capacity+' occupied · '+pending.length+' other items in progress',route('dispatch','Dispatch history','btn'),crumbs(homeLink()))+slots(false)+
- section('Occupied slots',list(capacityNow(),tryRow),gap('Runner identity unavailable'))+
- section('Unsettled feed writer',wr&&!busy(wr)?tryRow(wr):'')+
- section('Outstanding work',list(pending,i=>row('pending'+i.id,subline(ilink(i),vName(rel(D,i))),status(stage(i)),esc(next(i)),tm(i.enrolled_at))),small('Enrollment order · writer gets priority'))+
+ return head('Executions',capacityNow().length+' of '+M.capacity+' occupied · '+pending.length+' other items in progress',route('dispatch','Dispatch history','btn'),crumbs(homeLink()))+slots(false)+
+ section('occupied','Occupied slots',list(capacityNow(),tryRow),gap('Runner identity unavailable'))+
+ section('unsettled','Unsettled feed writer',wr&&!busy(wr)?tryRow(wr):'')+
+ section('outstanding','Outstanding work',list(pending,i=>row('pending'+i.id,subline(ilink(i),vName(rel(D,i))),status(stage(i)),esc(next(i)),tm(i.enrolled_at))),small('Enrollment order · writer gets priority'))+
  notice('Slot blocks represent occupied capacity. '+gap('Runner names, live build steps and completion forecasts are unavailable.'))
 }
 
@@ -361,34 +391,40 @@ function subjectEvidence(h){
 
 function buildPage(){
  let i=H('items',id),r=rel(D,i),p=repo(D,r),a=H('attempts',i.attempt_id),t=targ(D,i),h=latest(D,i)||{},ack=H('state_acknowledgements',h.id),g=roots().find(g=>g.all.includes(i)),tries=M.tries.filter(t=>t.item_id===id).map(t=>H('attempts',t.id)||{id:t.id,unloaded:true}),outs=R('outputs').filter(o=>outItem(D,o)===i),pubs=R('publication_items').filter(e=>tries.some(t=>t.id===e.attempt_id)),reqs=Fx('requests','item_id',id);
- return head(brief(t),lName(r)+' · Build #'+id,itemButtons(i),crumbs(homeLink(),repoLink(p),rlink(r,vName(r)),'Build'))+
- section('Current state',def([['State',status(stage(i))],['Recorded state',title(i.state)+(i.disposition?' · '+i.disposition:'')],['Revision',i.selected_revision||'Unallocated'],['Next revision',i.next_revision],['Latest try',i.attempt_id?alink(i.attempt_id):'None'],['Try completed',a?.completed_at!=null?tm(a.completed_at)+' '+zone:''],['State record',h.id?'#'+h.id:'Unknown'],['Reason code',h.reason_code&&code(h.reason_code)],['Attention',ackLabel(i)],['Blocking producer',h.blocker_id&&H('items',h.blocker_id)?ilink(H('items',h.blocker_id)):null],['Blocking evidence',subjectEvidence(h)],['Acknowledged',ack&&tm(ack.acknowledged_at)+' · '+esc(ack.acknowledged_by)],['Provenance',itemWaves(i).map(wlink).join(' · ')]] )+notice(esc(next(i)),problem(i)?'warn':''))+
- (g?section(g.root===i?'Impact':'Root cause',issueRow(g),jump('attention/'+g.root.id,'Review group'),'',g.root===i?'Impact':'Rootcause','attention/'+g.root.id):'')+
- section('Build tries',list(tries,a=>a.unloaded?row('try'+a.id,alink(a.id),'Outcome unknown'):tryRow(a)))+
- section('Published revisions',list(outs,outRow))+
- section('Publication entries',list(pubs,e=>row('pub'+e.publication_id,plink(e.publication_id),alink(e.attempt_id),title(e.result||(H('publications',e.publication_id).status==='failed'?'no accepted result':'awaiting result')),esc(e.reason))))+
- section('Immutable requests',list(reqs,q=>fold('req'+q.document_id,'Revision '+q.revision+' · '+doc(D,q).operation,def([['Document ID',q.document_id],['Build identity',code(q.identity)],['Path prefix',code(q.path_prefix)],['Family',q.family],['Registered',q.registered?'Yes':'No']])+bindingEvidence(q))))+
- section('State history',list(Fx('item_state_changes','item_id',i.id).sort(by('at')),s=>{
+ return head(brief(t),lName(r)+' · Build #'+id,itemButtons(i),crumbs(homeLink(),route('repositories','Repositories'),repoLink(p),rlink(r,vName(r)),'Build'))+
+ section('current','Current state',def([['State',status(stage(i))],['Recorded state',title(i.state)+(i.disposition?' · '+i.disposition:'')],['Revision',i.selected_revision||'Unallocated'],['Next revision',i.next_revision],['Latest try',i.attempt_id?alink(i.attempt_id):'None'],['Completion observed',a?.completed_at!=null?tm(a.completed_at)+' '+zone:''],['State record',h.id?'#'+h.id:'Unknown'],['Reason code',h.reason_code&&code(h.reason_code)],['Attention',ackLabel(i)],['Blocking producer',h.blocker_id&&H('items',h.blocker_id)?ilink(H('items',h.blocker_id)):null],['Blocking evidence',subjectEvidence(h)],['Acknowledged',ack&&tm(ack.acknowledged_at)+' · '+esc(ack.acknowledged_by)],['Provenance',itemWaves(i).map(wlink).join(' · ')]] )+notice(esc(next(i)),problem(i)?'warn':''))+
+ (g?section('impact',g.root===i?'Impact':'Root cause',issueRow(g),jump('attention/'+g.root.id,'Review group'),'','attention/'+g.root.id):'')+
+ section('tries','Build tries',list(tries,a=>a.unloaded?row('try'+a.id,alink(a.id),'Outcome unknown'):tryRow(a)))+
+ section('revisions','Published revisions',list(outs,outRow))+
+ section('entries','Publication entries',list(pubs,e=>row('pub'+e.publication_id,plink(e.publication_id),alink(e.attempt_id),title(resultLabel(e)),esc(e.reason))))+
+ section('requests','Immutable requests',list(reqs,q=>fold('req'+q.document_id,'Revision '+q.revision+' · '+doc(D,q).operation,def([['Document ID',q.document_id],['Build identity',code(q.identity)],['Path prefix',code(q.path_prefix)],['Family',q.family],['Registered',q.registered?'Yes':'No']])+bindingEvidence(q))))+
+ section('states','State history',list(Fx('item_state_changes','item_id',i.id).sort(by('at')),s=>{
  let z=H('state_acknowledgements',s.id);return row('s'+s.id,subline('#'+s.id+' · '+title(s.state),esc(s.disposition||s.reason)),subline(esc(s.reason)||'State recorded',z?'Acknowledged '+tm(z.acknowledged_at)+' by '+esc(z.acknowledged_by):''),s.attempt_id?alink(s.attempt_id):s.event_id?wlink(s.event_id):'',tm(s.at))
- }))+section('Target & identity',def([['Item key',code(itemKey(D,i))],['Environment',code(t.name)],['Target ID',t.id],['Enrolled',tm(i.enrolled_at)],['Eligible',i.eligible?'Yes':'No'],['Queue order',stage(i)==='Queued'?code('['+i.release_id+', '+i.id+']')+' '+gap('G11 · Rank unavailable'):''],['Last successful build',dur(M.last_build_seconds[pkg(D,r).name+'/'+t.name])]])+raw(t.environment,'Catalog environment')+readout('items',[i])+pad(tools(rlink(r,'View release dependencies and dependents'),route('reads/'+i.id,'Public history and badge','btn compact'))))
+ }))+section('identity','Target & identity',def([['Item key',code(itemKey(D,i))],['Environment',code(t.name)],['Target ID',t.id],['Enrolled',tm(i.enrolled_at)],['Eligible',i.eligible?'Pass #'+i.eligible+' · '+title(i.disposition||i.state):'No pass recorded'],['Queue order',stage(i)==='Queued'?code('['+i.release_id+', '+i.id+']')+' '+gap('Rank unavailable'):''],['Last successful build',dur(M.last_build_seconds[pkg(D,r).name+'/'+t.name])]])+raw(t.environment,'Catalog environment')+pad(tools(rlink(r,'View release dependencies and dependents'),route('reads/'+i.id,'Public history and badge','btn compact'))))
 }
 
 function bindingEvidence(q){
  let b=Fx('frozen_bindings','request_id',q.document_id).sort(by('position'));
- return b.length?fold('frozen'+q.document_id,'Frozen input evidence · '+b.length+' outputs',list(b,x=>{let o=H('outputs',x.output_id);return row('bind'+x.output_id,outputLink(x.output_id),code(H('requests',o.request_id).identity),Fx('inventory','output_id',x.output_id).map(v=>code(v.path)+'<br>'+code(v.served_sha256)).join('<br>'))})):''}
+ return b.length?fold('frozen'+q.document_id,'Frozen input evidence · '+b.length+' outputs',list(b,x=>{let o=H('outputs',x.output_id);return row('bind'+x.output_id,outputLink(x.output_id),o?code(H('requests',o.request_id)?.identity):'Output details not loaded',Fx('inventory','output_id',x.output_id).map(v=>code(v.path)+'<br>'+code(v.served_sha256)).join('<br>'))})):''}
 
 function tryPage(){
  let a=H('attempts',id),tr=byTry[id],req=H('requests',a.document_id),i=itemOf(D,a),r=i&&rel(D,i),p=tr.publication_id,restore=Fx('restores','document_id',a.document_id)[0],acts=Fx('attempt_actions','attempt_id',id);
  let child=Fx('attempt_parents','parent_attempt_id',id).map(x=>x.attempt_id),timings=Fx('attempt_timings','attempt_id',id);
- return head('Try #'+id+' '+attemptStage(a),tryName(a),i&&i.attempt_id===id?itemButtons(i):'',crumbs(homeLink(),i?rlink(r):pubLink(),i?ilink(i,targ(D,i).name):p?plink(p):restore?route('restore/'+restore.id,'Restore #'+restore.id):''))+
- section('Execution',def([['Kind',title(tr.kind)],['Document ID',a.document_id],['Operation',code(doc(D,a).operation)],['Operation attempt',a.number],['Item-wide ordinal',req&&tr.number],['Revision',req?.revision],['Dispatch',title(a.dispatch_state)],['External run',runLink(a)],['Delivery',a.uncertain?'Uncertain · observe the existing attempt':a.dispatch_state==='pending'?'Awaiting send decision':'Sent'],['External state',title(a.run_state)],['Conclusion',esc(a.conclusion)||'Unknown'],['Accepted outcome',a.outcome||(a.settled?'Unknown':'Awaiting report')],['Artifact',a.artifact_id?code(a.artifact_id)+' '+gap('Retrievability unknown'):''],['Settled',a.settled?'Yes':'No']])+
- (!a.settled?notice(a.completed_at?'Workflow completed. The feed writer still needs an accepted report.':a.claimed_at?'Execution in progress · awaiting signed report.':'Waiting for the external workflow to claim this operation.'):a.reason?notice(esc(a.reason),'warn'):'')+readout('attempts',[a]))+
- section('Timing',def([['Dispatched',tm(a.dispatched_at)],['Claimed',tm(a.claimed_at)],['Completed',tm(a.completed_at)],['Current deadline',!a.settled?tm(attemptDeadline(a,tr.kind)):null],['Reservation to claim',diff(a.dispatched_at,a.claimed_at)],['Execution',diff(a.claimed_at,a.completed_at)],['Reservation to finish',diff(a.dispatched_at,a.completed_at)],...timings.map(t=>[esc(title(t.name)),dur(t.seconds)])]),gap('No live steps or log stream'))+
- section('Causal ownership',def([['Waves',tr.waves.map(wlink).join(' · ')||'Unattributed'],['Parent attempts',tr.parents.map(alink).join(' · ')],['Triggered tries',child.map(alink).join(' · ')],['Publishing',tr.publishes.map(alink).join(' · ')],['Event',a.event_id&&wlink(a.event_id)]]))+
- (req?section('Frozen request',def([['Build identity',code(req.identity)],['Source commit',code(r.source_commit)],['Pinned CI commit',r.declaration?.ci_commit?code(r.declaration.ci_commit):'Unknown'],['Pinned CI tree',r.declaration?.tree?code(r.declaration.tree):'Unknown']])+bindingEvidence(req)+pad(gap('Exact workflow bytes are excluded from row transport.'))):'')+
- section('Artifact splits',list(Fx('artifact_splits','attempt_id',id),s=>fold('split'+s.id,esc(s.file),def([['Name',esc(s.name)],['Native version',esc(s.version)],['Architecture',esc(s.arch)],['Original SHA-256',code(s.sha256)],['Runtime dependencies',esc(s.runtime_dependencies.join(', '))],['Provides',esc(s.provides.join(', '))]]) )),a.artifact_id?code(a.artifact_id):'')+
- section('Operator actions',list(acts,x=>row(x.action,title(x.action),esc(x.acted_by),tm(x.acted_at))))+
- section('Publication history',list(Fx('publication_items','attempt_id',id),e=>row('p'+e.publication_id,plink(e.publication_id),e.result||(H('publications',e.publication_id).status==='failed'?'No item result':'Awaiting report'),esc(e.reason)||'')))
+ const successor=M.tries.find(t=>t.document_id===a.document_id&&t.id>a.id);
+ const threshold=attemptDeadline(a,tr.kind),end=a.completed_at??(a.settled?null:displayTime());
+ return head('Try #'+id+' '+attemptStage(a),tryName(a),i&&i.attempt_id===id?itemButtons(i):'',crumbs(homeLink(),route('slots','Executions'),i?ilink(i,lName(r)):p?plink(p):restore?route('restore/'+restore.id,'Restore #'+restore.id):''))+
+ section('execution','Execution',def([['Kind',title(tr.kind)],['Document ID',a.document_id],['Operation',code(doc(D,a).operation)],['Operation attempt',a.number],['Build try',req&&tr.number],['Next attempt',successor&&alink(successor.id)],['Revision',req?.revision],['Dispatch',title(a.dispatch_state)],['External run',runLink(a)],['Delivery',a.uncertain?'Uncertain · observe the existing attempt':a.dispatch_state==='pending'?'Awaiting send decision':'Sent'],['Core-ci run state',title(a.run_state)],['GitHub conclusion',Object.hasOwn(a,'conclusion')?esc(a.conclusion)||'not observed':'not loaded'],['Accepted outcome',a.outcome||(!a.settled?'Pending':'No accepted report')],['Artifact',a.artifact_id?code(a.artifact_id)+' '+gap('Retrievability unknown'):''],['Settled',a.settled?'Yes':'No']])+
+ (a.reason?notice(esc(a.reason),'warn'):''))+
+ section('timing','Timing',def([['Reserved',tm(a.dispatched_at)],['Claimed',tm(a.claimed_at)],['Completion observed',tm(a.completed_at)],
+  ['Reservation to claim',diff(a.dispatched_at,a.claimed_at)],[a.completed_at?'Claim to completion':'Since claim',diff(a.claimed_at,end)],[a.completed_at?'Reservation to completion':'Since reservation',diff(a.dispatched_at,end)],
+  ['Execution threshold',dur(M.timing_seconds?.execution)],[a.completed_at?'Report grace ends':a.claimed_at?'Execution threshold at':'Claim threshold at',threshold!=null?tm(threshold):null],
+  ['Remaining',threshold!=null?dur(Math.max(0,threshold-displayTime())):null],...timings.map(t=>['Reported '+esc(t.name),dur(t.seconds)])]),
+  small('core-ci observations · thresholds do not prove a GitHub timeout'))+
+ section('ownership','Causal ownership',def([['Waves',tr.waves.map(wlink).join(' · ')||'Unattributed'],['Parent attempts',tr.parents.map(alink).join(' · ')],['Triggered tries',child.map(alink).join(' · ')],['Publishing',tr.publishes.map(alink).join(' · ')],['Event',a.event_id&&wlink(a.event_id)]]))+
+ (req?section('frozen','Frozen request',def([['Build identity',code(req.identity)],['Source commit',code(r.source_commit)],['Pinned CI commit',r.declaration?.ci_commit?code(r.declaration.ci_commit):'Unknown'],['Pinned CI tree',r.declaration?.tree?code(r.declaration.tree):'Unknown']])+bindingEvidence(req)+pad(gap('Exact workflow bytes are excluded from row transport.'))):'')+
+ section('splits','Artifact splits',list(Fx('artifact_splits','attempt_id',id),s=>fold('split'+s.id,esc(s.file),def([['Name',esc(s.name)],['Native version',esc(s.version)],['Architecture',esc(s.arch)],['Original SHA-256',code(s.sha256)],['Runtime dependencies',esc(s.runtime_dependencies.join(', '))],['Provides',esc(s.provides.join(', '))]]) )),a.artifact_id?code(a.artifact_id):'')+
+ section('actions','Operator actions',list(acts,x=>row(x.action,title(x.action),esc(x.acted_by),tm(x.acted_at))))+
+ section('publications','Publication history',list(Fx('publication_items','attempt_id',id),e=>row('p'+e.publication_id,plink(e.publication_id),resultLabel(e),esc(e.reason)||'')))
 }
 
 const pointLink=p=>p?route('point/'+p.id,p.name,'textlink'):'Point unknown',resLink=r=>route('restore/'+r.id,'Restore #'+r.id,'textlink');
@@ -396,152 +432,179 @@ const writerBadge=s=>tag(s==='canceled'?'Canceled':title(s),s==='canceled'?'neut
 
 function writerInfo(p){
  let a=last(Fx('attempts','document_id',p.document_id));
- return p.status==='active'?a?.completed_at?'Workflow completed · awaiting accepted feed report':a?.claimed_at?'Writer executing · awaiting result':'Awaiting writer claim':p.status==='waiting'?'Waiting for existing builds and writer to settle':p.status==='retry'?'Awaiting writer dispatch':esc(p.reason)
+ return p.status==='active'?a?.completed_at?writerWait(a):a?.claimed_at?'Writer executing':'Awaiting writer claim':p.status==='waiting'?'Waiting for existing builds and writer to settle':p.status==='retry'?'Awaiting writer dispatch':esc(p.reason)
 }
 
 function publications(){
  let ps=publicationIndex(),rs=restoreIndex(),points=M.retained_points.map(i=>H('rollback_points',i)).reverse(),outs=R('outputs'),cur=writerNow();
  let n=outs.filter(o=>o.effective).length,can=outs.filter(o=>available(D,o)).length;
  return head('Publications','Feed membership and recovery',tools(route('points',ic('history')+'Rollback points','btn'),route('outputs','Browse outputs','btn primary')),crumbs(homeLink()))+
- section('Feed state',def([['Writer',cur?alink(cur.id):'Idle'],['Effective outputs',n],['Available',can],['Reserved for retirement',R('retention_marks').length],['Awaiting publication',R('items').filter(i=>stage(i)==='Built').length],['Retained points',points.length],['Earliest batch evaluation',batchLabel()]])+(cur?tryRow(cur):''))+
- section('Restores',list(rs,r=>row('restore'+r.id,subline(resLink(r),doc(D,r)?.operation||'Operation unknown'),writerBadge(r.status),pointLink(H('rollback_points',r.point_id)),writerInfo(r))))+
- section('Publication batches '+num(ps.length),list(ps,p=>{
-  const stat=publicationFacts(p),es=stat.entries,reject=stat.rejected;
-  if(!stat.complete){return row('pub'+p.id,subline(plink(p.id),doc(D,p)?.operation||'Open for details'),writerBadge(p.status||'unknown'),subline((stat.size??'Unknown')+' artifacts','Rejected count unknown'),route('publication/'+p.id,ic('chevron-right'),'drill','Open publication '+p.id));}
-  return row('pub'+p.id,subline(plink(p.id),doc(D,p).operation),writerBadge(p.status),subline(es.length+' artifacts',reject?reject+' rejected':writerInfo(p)),subline(p.resulting_commit?code(p.resulting_commit.slice(0,10)):['active','retry'].includes(p.status)?'Awaiting commit':'No commit',p.settled_at?tm(p.settled_at):''),route('publication/'+p.id,ic('chevron-right'),'drill','Open publication '+p.id))
+ section('feed','Feed state',def([['Writer',cur?alink(cur.id):'Idle'],['Effective outputs',n],['Available',can],['Reserved for retirement',R('retention_marks').length],['Awaiting publication',R('items').filter(i=>stage(i)==='Built').length],['Retained points',points.length],['Earliest batch evaluation',batchLabel()]])+(cur?tryRow(cur):''))+
+ section('restores','Restores',list(rs,r=>row('restore'+r.id,subline(resLink(r),doc(D,r)?.operation||'Operation unknown'),writerBadge(r.status),pointLink(H('rollback_points',r.point_id)),writerInfo(r))))+
+ section('batches','Publication batches '+num(ps.length),collection(ps,p=>{
+  const stat=publicationFacts(p);
+  return row('pub'+p.id,subline(plink(p.id),writerInfo(p)),writerBadge(p.status||'not loaded'),
+   subline(stat.label,stat.rejected==null?'Rejected count unknown':stat.rejected+' rejected'),
+   subline(p.resulting_commit?code(p.resulting_commit.slice(0,10)):'',p.settled_at?tm(p.settled_at):''),route('publication/'+p.id,ic('chevron-right'),'drill','Open publication '+p.id))
  }))
 }
 
 function writerLog(p){
- return section('Writer tries',list(Fx('attempts','document_id',p.document_id),tryRow))+section('Writer history',list(Fx('writer_state_changes','document_id',p.document_id),x=>row('writer'+x.id,writerBadge(x.state),x.attempt_id?alink(x.attempt_id):x.event_id?wlink(x.event_id):'',esc(x.reason),tm(x.at))))
+ return section('writers','Writer tries',list(Fx('attempts','document_id',p.document_id),tryRow))+section('transitions','Writer history',list(Fx('writer_state_changes','document_id',p.document_id),x=>row('writer'+x.id,writerBadge(x.state),x.attempt_id?alink(x.attempt_id):x.event_id?wlink(x.event_id):'',esc(x.reason),tm(x.at))))
 }
 
 function publication(){
- let p=H('publications',id),ls=Fx('publication_items','publication_id',id),points=Fx('rollback_points','publication_id',id);
+ let p=H('publications',id),facts=publicationFacts(p),ls=facts.entries,points=Fx('rollback_points','publication_id',id);
  const decision=detailFor('publications',id),retry=decision?.actions?.includes('retry'),guard=decision?.expected_canceled_event_id;
- return head('Publication #'+p.id+' '+writerBadge(p.status),doc(D,p).operation,action('Retry publication','pubretry:'+id+':'+(guard??''),'btn',retry?'':refusal(decision?.refusals?.retry?.code)),crumbs(homeLink(),pubLink()))+
+ return head('Publication #'+p.id+' '+writerBadge(p.status||'not loaded'),doc(D,p)?.operation,action('Retry publication','pubretry:'+id+':'+writerAttempt(id)+':'+encodeURIComponent(json({publication:doc(D,p)?.operation,guard:guard??0})),'btn',retry?'':refusal(decision?.refusals?.retry?.code)),crumbs(homeLink(),pubLink()))+
  (writerInfo(p)?notice(writerInfo(p)):'')+
- section('Feed commit',def([['Predecessor',p.predecessor?code(p.predecessor):'Unknown'],['Resulting commit',p.resulting_commit?code(p.resulting_commit):'Unresolved'],['Settled',p.settled_at?tm(p.settled_at):['active','retry'].includes(p.status)?'Pending':'Unknown'],['Rotation point',p.rotate_point],['Rollback point',points.map(pointLink).join(' · ')],['Rejected entries',publicationFacts(p).rejected??'Unknown']]))+
+ section('commit','Feed commit',def([['Predecessor',p.predecessor?code(p.predecessor):'Unknown'],['Resulting commit',p.resulting_commit?code(p.resulting_commit):'Unresolved'],['Settled',p.settled_at?tm(p.settled_at):['active','retry'].includes(p.status)?'Pending':'Unknown'],['Rotation point',p.rotate_point],['Rollback point',points.map(pointLink).join(' · ')],['Plan',facts.label],['Rejected entries',facts.rejected??'Unknown']]))+
  writerLog(p)+
- section('Artifact results '+num(ls.length),list(ls,e=>{
-  let b=H('attempts',e.attempt_id),i=itemOf(D,b),o=Fx('outputs','request_id',b.document_id)[0],q=H('requests',b.document_id);
-  return row('entry'+e.position,subline(ilink(i,groupName(i)+' · r'+q.revision),brief(targ(D,i))),alink(b.id),subline(e.result?writerBadge(e.result):p.status==='failed'?tag('No item result','red'):tag('Awaiting report','blue'),e.failure?code(e.failure)+(e.reason?' · '+esc(e.reason):''):esc(e.reason)|| (e.first_publication?'First publication':'')),o&&e.result&&e.result!=='rejected'?outputLink(o.id):ilink(i,'Inspect build'))
+ section('artifacts','Artifact results '+num(ls.length),list(ls,e=>{
+  const t=byTry[e.attempt_id],i=H('items',t?.item_id),q=H('requests',t?.document_id),o=Fx('outputs','artifact_attempt_id',e.attempt_id)[0];
+  return row('entry'+e.position,i?subline(ilink(i,groupName(i)+(q?' · r'+q.revision:'')),brief(targ(D,i))):'Build not loaded',
+   alink(e.attempt_id),subline(writerBadge(resultLabel(e)),e.failure?code(e.failure)+' '+esc(e.reason):esc(e.reason)||(e.first_publication?'First publication':'')),
+   o&&e.result==='published'?outputLink(o.id):i?ilink(i,'Inspect build'):'')
  }))+
- section('Retirements',list(Fx('publication_retirements','publication_id',id),x=>outRow(H('outputs',x.output_id))))+
- section('Operation evidence',readout('publications',[p])+readout('publication_items',ls)+(decision?raw({actions:decision.actions,refusals:decision.refusals,restore:decision.restore,expected_canceled_event_id:guard},'Publication decisions'):'')+pad('Retry uses the publication operation ID. The server rechecks the predecessor, rotation and retirement protections.'))
+ section('retirements','Retirements',list(facts.retirements,x=>H('outputs',x.output_id)?outRow(H('outputs',x.output_id)):outputLink(x.output_id)))+
+ section('operation','Operation evidence',(decision?raw({actions:decision.actions,refusals:decision.refusals,restore:decision.restore,expected_canceled_event_id:guard},'Publication decisions'):'')+pad('Retry uses the publication operation ID. The server rechecks the predecessor, rotation and retirement protections.'))
 }
 
 function output(){
  let o=H('outputs',id),q=H('requests',o.request_id),i=H('items',q.item_id),entries=Fx('inventory','output_id',id);
  return head('Output #'+id+' '+membership(o),groupName(i)+' · '+brief(targ(D,i))+' · r'+q.revision,ilink(i,'Open build'),crumbs(homeLink(),pubLink(),route('outputs','Outputs')))+
- section('Provenance',def([['Artifact try',alink(o.artifact_attempt_id)],['Request',code(doc(D,q).operation)],['Build identity',code(q.identity)],['Published',tm(o.published_at)],['Origin waves',(M.output_waves[id]||[]).map(wlink).join(' · ')],['Effective',o.effective?'Yes':'No'],['Retirement',H('retention_marks',id)?plink(H('retention_marks',id).publication_id):'None']]))+
- section('Published inventory',list(entries,e=>{let s=H('artifact_splits',e.split_id);if(!s){return row('inv'+e.id,code(e.path),'Split details unknown',code(e.served_sha256));}return fold('inv'+e.id,esc(e.path),def([['Split #'+s.id,esc(s.file)],['Native package',esc(s.name)],['Native version',esc(s.version)],['Architecture',esc(s.arch)],['Original SHA-256',code(s.sha256)],['Served SHA-256',code(e.served_sha256)],['Runtime dependencies',esc(s.runtime_dependencies.join(', '))],['Provides',esc(s.provides.join(', '))]]),true)}))+
- section('Availability history',list(Fx('availability_changes','output_id',id),e=>row('av'+e.id,e.available?'Added to feed':'Removed from feed',e.publication_id?plink(e.publication_id):route('restore/'+e.restore_id,'Restore #'+e.restore_id,'textlink'),e.attempt_id?alink(e.attempt_id):'',tm(e.at))))+
- section('Retained membership',list(Fx('rollback_members','output_id',id).filter(x=>M.retained_points.includes(x.point_id)),m=>row('member'+m.point_id,pointLink(H('rollback_points',m.point_id)))) )
+ section('provenance','Provenance',def([['Artifact try',alink(o.artifact_attempt_id)],['Request',code(doc(D,q).operation)],['Build identity',code(q.identity)],['Published',tm(o.published_at)],['Origin waves',(M.output_waves[id]||[]).map(wlink).join(' · ')],['Effective',o.effective?'Yes':'No'],['Retirement',H('retention_marks',id)?plink(H('retention_marks',id).publication_id):'None']]))+
+ section('inventory','Published inventory',list(entries,e=>{let s=H('artifact_splits',e.split_id);if(!s){return row('inv'+e.id,code(e.path),'Split details unknown',code(e.served_sha256));}return fold('inv'+e.id,esc(e.path),def([['Split #'+s.id,esc(s.file)],['Native package',esc(s.name)],['Native version',esc(s.version)],['Architecture',esc(s.arch)],['Original SHA-256',code(s.sha256)],['Served SHA-256',code(e.served_sha256)],['Runtime dependencies',esc(s.runtime_dependencies.join(', '))],['Provides',esc(s.provides.join(', '))]]),true)}))+
+ section('availability','Availability history',list(Fx('availability_changes','output_id',id),e=>row('av'+e.id,e.available?'Added to feed':'Removed from feed',e.publication_id?plink(e.publication_id):route('restore/'+e.restore_id,'Restore #'+e.restore_id,'textlink'),e.attempt_id?alink(e.attempt_id):'',tm(e.at))))+
+ section('retained','Retained membership',list(Fx('rollback_members','output_id',id).filter(x=>M.retained_points.includes(x.point_id)),m=>row('member'+m.point_id,pointLink(H('rollback_points',m.point_id)))) )
 }
 
+function collection(items,display){
+ const batches=page==='publications',size=batches?25:50,base=batches?'publications/':'outputs/'+id+'/';
+ const anchor=batches?id:idValue(sub),start=anchor?items.findIndex(i=>i.id<=anchor):0;
+ const link=(n,name)=>items[n]?route(base+items[n].id,name,'btn compact'):'';
+ const at=start<0?items.length:start;
+ return tools(at?link(Math.max(0,at-size),'Newer'):'',link(at+size,'Older'),
+  '<input id="jumpId" inputmode="numeric" aria-label="First ID" size="8" placeholder="ID">'+btn('Go','jump:'+base,'btn compact'))+
+  list(items.slice(at,at+size),display)
+}
+
+const outputList=()=>R('outputs').filter(o=>!id||repo(D,rel(D,outItem(D,o))).id===id).sort(by('id',-1));
+
 function outputs(){
- let ls=R('outputs').filter(o=>!id||repo(D,rel(D,outItem(D,o))).id===id);
- return head('Output inventory '+num(ls.length),'Membership is independent of the current build state.','',crumbs(pubLink()))+flow(tools(route('outputs','All','btn compact '+(!id?'primary':'')),...R('repositories').map(r=>route('outputs/'+r.id,short(r),'btn compact '+(id===r.id?'primary':'')))))+section('Revision history',list(ls.sort(by('published_at',-1)),outRow))
+ const ls=outputList();
+ return head('Output inventory '+num(ls.length),'Membership is independent of the current build state.','',crumbs(homeLink(),pubLink()))+flow(tools(route('outputs','All','btn compact '+(!id?'primary':'')),...R('repositories').map(r=>route('outputs/'+r.id,short(r),'btn compact '+(id===r.id?'primary':'')))))+section('revisions','Revision history',collection(ls,outRow))
 }
 
 function points(){
- return head('Rollback points','Restore a retained feed membership by name.','',crumbs(homeLink(),pubLink()))+section('Retained points',list([...M.retained_points].reverse(),n=>{let p=H('rollback_points',n);return row('point'+n,subline(pointLink(p),code(p.target_commit.slice(0,12))),p.publication_id?plink(p.publication_id):'',Fx('rollback_members','point_id',n).length+' outputs',route('point/'+n,'Inspect changes','btn compact'))}))
+ return head('Rollback points','Restore a retained feed membership by name.','',crumbs(homeLink(),pubLink()))+section('points','Retained points',list([...M.retained_points].reverse(),n=>{let p=H('rollback_points',n);return row('point'+n,subline(pointLink(p),code(p.target_commit.slice(0,12))),pointSource(p),Fx('rollback_members','point_id',n).length+' outputs',route('point/'+n,'Inspect changes','btn compact'))}))
+}
+
+function comparison(p){
+ const ids=Fx('rollback_members','point_id',p.id).map(x=>x.output_id),members=new Set(ids);
+ const add=ids.filter(x=>H('outputs',x)?.effective===false),remove=R('outputs').filter(o=>o.effective&&!members.has(o.id));
+ const restore=p.publication_id?detailFor('publications',p.publication_id)?.restore:null;
+ const complete=completePoint(p,ids),why=!M.retained_points.includes(p.id)?refusal('ineligible_rollback_point'):
+  R('restores').some(x=>['active','waiting'].includes(x.status))?refusal('restore_pending'):rotationOwner(D,p.id)?refusal('rotation_in_progress'):
+  p.publication_id&&(!restore||!same(restore.point_id,p.id))?'Point decision unavailable.':restore&&!restore.allowed?refusal(restore.code):'';
+ return {ids,add,remove,complete,why}
 }
 
 function pointPage(){
- let p=H('rollback_points',id),ids=Fx('rollback_members','point_id',id).map(x=>x.output_id),add=ids.filter(x=>H('outputs',x)?.effective===false),remove=R('outputs').filter(o=>o.effective&&!ids.includes(o.id)),running=R('restores').find(x=>['active','waiting'].includes(x.status));
- const restore=p.publication_id?detailFor('publications',p.publication_id)?.restore:null;
- const complete=completePoint(p,ids),why=!M.retained_points.includes(id)?refusal('ineligible_rollback_point'):running?refusal('restore_pending'):rotationOwner(D,id)?refusal('rotation_in_progress'):p.publication_id&&(!restore||!same(restore.point_id,id))?'Point decision unavailable.':restore&&!restore.allowed?refusal(restore.code):'';
- return head(p.name,'Rollback point #'+id,action(ic('rotate-ccw',16)+'Restore point','restore:'+id,'btn danger',why),crumbs(pubLink(),route('points','Rollback points')))+
- section('Membership comparison',def([['Target commit',code(p.target_commit)],['Source',p.publication_id&&plink(p.publication_id)],['Reserved by',rotationOwner(D,id)?plink(rotationOwner(D,id).id):null],['Target outputs',complete?ids.length:'Unknown'],['To reinstate',complete?add.length:'Unknown'],['To remove',complete?remove.length:'Unknown']]))+
+ const p=H('rollback_points',id),{ids,add,remove,complete,why}=comparison(p);
+ return head(p.name,'Rollback point #'+id,action(ic('rotate-ccw',16)+'Restore feed','restore:'+id+':'+encodeURIComponent(p.name),'btn danger',why||(!complete?'Membership incomplete':'')),crumbs(homeLink(),pubLink(),route('points','Rollback points')))+
+ section('comparison','Membership comparison',def([['Target commit',code(p.target_commit)],['Source',pointSource(p)],['Reserved by',rotationOwner(D,id)?plink(rotationOwner(D,id).id):null],['Target outputs',complete?ids.length:'Unknown'],['To reinstate',complete?add.length:'Unknown'],['To remove',complete?remove.length:'Unknown']]))+
  notice('Restore pauses dispatch, waits for current work and applies the reported membership atomically. Resume dispatch manually afterward.','warn')+
- (!complete?notice('Incomplete membership evidence. The difference is unknown.'):section('Reinstate',list(add,n=>outRow(H('outputs',n))))+section('Remove from effective feed',list(remove,outRow))+
- pad(small('Membership preview · eligibility is rechecked on submission.'))+section('Target membership',fold('members','Inspect all '+ids.length+' recorded outputs',list(ids,n=>outRow(H('outputs',n))))))
+ (!complete?notice('Incomplete membership evidence. The difference is unknown.'):section('reinstate','Reinstate',list(add,n=>outRow(H('outputs',n))))+section('remove','Remove from effective feed',list(remove,outRow))+
+ pad(small('Membership preview · eligibility is rechecked on submission.'))+section('membership','Target membership',fold('members','Inspect all '+ids.length+' recorded outputs',list(ids,n=>outRow(H('outputs',n))))))
 }
 
 function restorePage(){
  let r=H('restores',id),p=H('rollback_points',r.point_id),w=Ws.find(x=>x.restore_id===id);
  return head('Restore #'+id+' '+writerBadge(r.status),doc(D,r).operation,route('dispatch','Dispatch controls','btn'),crumbs(homeLink(),pubLink()))+
- section('Restore target',def([['Point',pointLink(p)],['Pinned commit',code(p.target_commit)],['Target outputs',M.retained_points.includes(p.id)&&client.completeMembership?Fx('rollback_members','point_id',p.id).length:'Unknown'],['Origin',w&&wlink(w.id)],['Global dispatch now',gate(D)?'Paused':'Open']]))+
+ section('target','Restore target',def([['Point',pointLink(p)],['Pinned commit',code(p.target_commit)],['Target outputs',M.retained_points.includes(p.id)&&client.completeMembership?Fx('rollback_members','point_id',p.id).length:'Unknown'],['Origin',w&&wlink(w.id)],['Global dispatch now',gate(D)?'Paused':'Open']]))+
  notice(writerInfo(r)||(gate(D)?'Restore settled. Resume dispatch manually.':'Restore settled. Dispatch is open.'))+writerLog(r)+
- section('Applied membership changes',list(Fx('availability_changes','restore_id',id),x=>row('restored'+x.id,outputLink(x.output_id),x.available?'Reinstated':'Removed',tm(x.at))))
+ section('applied','Applied membership changes',list(Fx('availability_changes','restore_id',id),x=>row('restored'+x.id,outputLink(x.output_id),x.available?'Reinstated':'Removed',tm(x.at))))
 }
 
 function settings(){
  let paused=gate(D),busyR=R('restores').some(x=>['active','waiting'].includes(x.status)),cur=last(R('dispatch_changes').sort(by('id'))),ds=page==='dispatch';
- let body=head(ds?'Global dispatch':'Controls',ds?'Global scheduling gate and change history':'Scheduling, discovery and connection',tools(action(ic(paused?'play':'pause',15)+(paused?'Resume':'Pause')+' dispatch','dispatch','btn',busyR?'A restore owns the pause until it settles.':''),ds?'':action(ic('refresh-cw',15)+'Reconcile','reconcile','btn primary')),crumbs(homeLink(),ds?controlsLink():''))+
- section('Dispatch '+tag(paused?'Paused':'Open',paused?'amber':'green'),def([['Changed',cur?tm(cur.changed_at):'No transition'],['Changed by',initiatingActor(cur)],['In slots',capacityNow().length+' / '+M.capacity],['Queued locally',R('items').filter(i=>stage(i)==='Queued').length],['Built',R('items').filter(i=>i.state==='built'&&!problem(i)).length]]),ds?'':jump('dispatch','Change history'),'','Dispatch'+(paused?'Paused':'Open'),ds?'':'dispatch');
- if(ds){return body+notice('The gate holds new builds and publications. Work already handed off, writer settlement and an admitted restore continue.')+section('Pause and resume history',list(R('dispatch_changes').sort(by('id',-1)),x=>row('dc'+x.id,tag(x.paused?'Paused':'Open',x.paused?'amber':'green'),initiatingActor(x),x.restore_id?route('restore/'+x.restore_id,'Restore #'+x.restore_id,'textlink'):'',tm(x.changed_at))))+section('Scheduling passes',list(R('passes').slice(-12),x=>row('pass'+x.id,'Pass #'+x.id,x.scanned?'Scanned':'Open · awaiting scan',Fx('pass_events','pass_id',x.id).map(e=>wlink(e.event_id)).join(' · '),tm(x.opened_at))));}
- return body+section('Operations',[
+ let body=head(ds?'Global dispatch':'Controls',ds?'Global scheduling gate and change history':'Scheduling, discovery and connection',tools(action(ic(paused?'play':'pause',15)+(paused?'Resume':'Pause')+' dispatch','dispatch:'+!paused,'btn',busyR?'A restore owns the pause until it settles.':''),ds?'':action(ic('refresh-cw',15)+'Reconcile','reconcile','btn primary')),crumbs(homeLink(),ds?controlsLink():''))+
+ section('dispatch','Dispatch '+tag(paused?'Paused':'Open',paused?'amber':'green'),def([['Changed',cur?tm(cur.changed_at):'No transition'],['Changed by',initiatingActor(cur)],['In slots',capacityNow().length+' / '+M.capacity],['Queued locally',R('items').filter(i=>stage(i)==='Queued').length],['Built',R('items').filter(i=>i.state==='built'&&!problem(i)).length]]),ds?'':jump('dispatch','Change history'),'',ds?'':'dispatch');
+ if(ds){return body+notice('The gate holds new builds and publications. Work already handed off, writer settlement and an admitted restore continue.')+section('history','Pause and resume history',list(R('dispatch_changes').sort(by('id',-1)),x=>row('dc'+x.id,tag(x.paused?'Paused':'Open',x.paused?'amber':'green'),initiatingActor(x),x.restore_id?route('restore/'+x.restore_id,'Restore #'+x.restore_id,'textlink'):'',tm(x.changed_at))))+section('passes','Scheduling passes',list(R('passes').slice(-12),x=>row('pass'+x.id,'Pass #'+x.id,x.scanned?'Scanned':'Open · awaiting scan',Fx('pass_events','pass_id',x.id).map(e=>wlink(e.event_id)).join(' · '),tm(x.opened_at))));}
+ return body+section('operations','Operations',[
  ['rebuilds','git-fork','Automatic rebuilds','Provider settings and consumer overrides'],
  ['attention','circle-alert','Attention','Open, acknowledged and superseded problems'],
- ['slots','cpu','Execution slots','Running work, external queues and feed writer'],
+ ['slots','cpu','Executions','Running work, external queues and feed writer'],
  ['reads','file-text','Read API','Status, repository projection, item history and SVG badges'],
  ['points','history','Rollback points','Compare memberships and request a restore'],
  ['connection','activity','Connection','Stream, authority, event age and wire data'],
  ['gaps','circle-help','Contract gaps','Available evidence and remaining limits']
  ].map(([p,ico,s,desc])=>route(p,ic(ico,19)+subline(strong(s),desc)+ic('chevron-right',17),'setting')).join(''))+
- section('Daemon',def([['Version',M.daemon_version],['Started',tm(M.daemon_started_at)],['Discovery',esc(discoveryLabel())],['Operator',esc(M.email)],['Workflow repository',esc(M.workflow_repository)],['Local time zone',zone],...Object.entries(M.timing_seconds||{}).map(([k,v])=>[title(k.replaceAll('_',' ')),dur(v)])]))+
- section('Command results',list(commands,(c,j)=>fold('cmd'+j,c.name+' · '+tm(c.at),'<pre>'+esc(json(c,null,2))+'</pre>')))
+ section('daemon','Daemon',def([['Version',M.daemon_version],['Started',tm(M.daemon_started_at)],['Discovery',esc(discoveryLabel())],['Operator',esc(M.email)],['Workflow repository',esc(M.workflow_repository)],['Local time zone',zone],...Object.entries(M.timing_seconds||{}).map(([k,v])=>[title(k.replaceAll('_',' ')),dur(v)])]))+
+ section('results','Command results',list(commands,(c,j)=>fold('cmd'+j,c.name+' · '+tm(c.at),'<pre>'+esc(json(c,null,2))+'</pre>')))
 }
 
 function rebuilds(){
  let ps=R('repositories'),pairs=M.dependencies;if(id){ps=ps.filter(p=>p.id===id);pairs=pairs.filter(([c,p])=>c===id||p===id)}
- function toggle(on,act,label){return action(ic(on?'toggle-right':'toggle-left',23)+(on?'Enabled':'Disabled'),act,'btn compact '+(on?'on':'off'))}
+ function toggle(on,act,label){return action(ic(on?'toggle-right':'toggle-left',23)+(on?'Enabled':'Disabled'),act+':'+!on,'btn compact '+(on?'on':'off'))}
  return head('Automatic rebuilds'+(id?' · '+short(H('repositories',id)):''),'Both permissions must be enabled for an automatic trigger.',id?route('rebuilds','All providers','btn'):'',crumbs(homeLink(),controlsLink()))+
  notice('Inhibition changes future triggers only. Re-enabling checks compatible inputs once per target.')+
- section('By provider',list(ps,p=>row('provider'+p.id,route('repo/'+p.id,brand(p)+strong(short(p)),'rname'),pairs.filter(([c,pr])=>pr===p.id&&enabled(D,c,pr)).length+' of '+pairs.filter(([c,pr])=>pr===p.id).length+' direct consumers enabled',toggle(!p.propagation_paused,'provider:'+p.id))))+
- section('Consumer and provider pairs',list(pairs,([c,p])=>{
+ section('providers','By provider',list(ps,p=>row('provider'+p.id,route('repo/'+p.id,brand(p)+strong(short(p)),'rname'),pairs.filter(([c,pr])=>pr===p.id&&enabled(D,c,pr)).length+' of '+pairs.filter(([c,pr])=>pr===p.id).length+' direct consumers enabled',toggle(!p.propagation_paused,'provider:'+p.id))))+
+ section('pairs','Consumer and provider pairs',list(pairs,([c,p])=>{
  let prov=H('repositories',p),cons=H('repositories',c),isOn=!H('disabled_rebuilds',c,p);
  return row('pair'+c+'-'+p,subline(repoLink(cons),'Consumer'),subline(repoLink(prov),'Provider'),enabled(D,c,p)?tag('Effective','green','check'):tag(prov.propagation_paused?'Provider off':'Pair off','amber'),toggle(isOn,'pair:'+c+':'+p))
  }))+
- section('Setting history',list(R('rebuild_setting_changes').filter(x=>!id||x.provider_id===id||x.consumer_id===id).sort(by('id',-1)),x=>row('setting'+x.id,subline(repoLink(H('repositories',x.provider_id)),x.consumer_id?'Consumer · '+repoLink(H('repositories',x.consumer_id)):'All consumers'),tag(x.enabled?'Enabled':'Disabled',x.enabled?'green':'neutral'),subline(esc(x.changed_by),tm(x.changed_at)),x.event_id?wlink(x.event_id):'')))
+ section('settings','Setting history',list(R('rebuild_setting_changes').filter(x=>!id||x.provider_id===id||x.consumer_id===id).sort(by('id',-1)),x=>row('setting'+x.id,subline(repoLink(H('repositories',x.provider_id)),x.consumer_id?'Consumer · '+repoLink(H('repositories',x.consumer_id)):'All consumers'),tag(x.enabled?'Enabled':'Disabled',x.enabled?'green':'neutral'),subline(esc(x.changed_by),tm(x.changed_at)),x.event_id?wlink(x.event_id):'')))
 }
 
 function workloadProgress(ids){
  const states=ids.map(i=>stage(H('items',i)));
- return '<div class="workloadProgress" data-key="workload-progress"><div class="spread"><b>Build progress</b><span>'+states.filter(s=>s==='Published').length+' / '+ids.length+' published</span></div>'+mixStates(states,'Distinct live-wave items')+'</div>'
+ return '<div class="workloadProgress" data-key="workload-progress"><div class="spread"><b>Build progress</b><span>'+states.filter(s=>s==='Published').length+' / '+ids.length+' published</span></div>'+mixStates(states,'Distinct live-wave items')+small(countStages(states))+'</div>'
 }
 
 function wavesPage(){
  let live=ongoing(),ls=Ws.filter(w=>!w.running),items=uniq(live.flatMap(x=>x.items)),tries=uniq(live.flatMap(x=>x.attempts));
  return head('Waves','Shared items and tries count once across live waves.',btn(ic('search',16)+'Find a wave','findwaves','btn'),crumbs(homeLink()))+
- section('Live workload',def([['Active histories',live.length],['Distinct items',items.length],['Distinct tries',tries.length],['Shared tries',tries.filter(i=>byTry[i].waves.length>1).length],['In slots',tries.filter(i=>busy(H('attempts',i))).length]])+(items.length?workloadProgress(items):''))+
- section('Live '+num(live.length),list(live,waveRow),'','waveRows','running')+
- section('Settled '+num(ls.length),list(ls.sort(by('id',-1)),waveRow),small('Times shown where recorded'),'waveRows','past')
+ section('workload','Live workload',def([['Open histories',live.length],['Distinct items',items.length],['Distinct tries',tries.length],['Shared tries',tries.filter(i=>byTry[i].waves.length>1).length],['Occupied slots',tries.filter(i=>busy(H('attempts',i))).length]])+(items.length?workloadProgress(items):''))+
+ section('running','Live '+num(live.length),list(live,waveRow),'','waveRows')+
+ section('past','Settled '+num(ls.length),list(ls.sort(by('id',-1)),waveRow),small('Times shown where recorded'),'waveRows')
 }
 
 function waveAuthority(w){
  let c=wctrl(w.id),why=!w.running?'The wave has settled.':c==='canceled'?'Canceled authority cannot be restored.':'';
- return section('Dispatch authority '+tag('Sequence '+(w.sequence??0),'violet'),pad('<div class="spread">'+subline(strong(title(c)+(w.held?' · '+w.held+' held':'')),c==='canceled'?'Only handed-off or independently authorized work can finish.':c==='paused'?'Sole-owned future work is held. Shared work may continue.':'Eligible work can proceed when all other gates allow it.')+tools(action(ic('pause',14)+'Pause','wave:paused:'+(w.sequence??0),'btn compact',why||(c==='paused'?'This wave is already paused.':'')),action(ic('play',14)+'Continue','wave:active:'+(w.sequence??0),'btn compact',why||(c==='active'?'The wave is already active.':'')),action('Cancel','wave:canceled:'+(w.sequence??0),'btn compact danger',why))+'</div>')+list(client.controls.filter(x=>x.event_id===w.id),x=>row('ctrl'+x.sequence,'#'+x.sequence,title(x.dispatch),esc(x.changed_by),tm(x.changed_at)))+(w.dispatch?raw({keys:{wave_changes:M.keys.wave_changes},rows:{wave_changes:client.controls.filter(x=>x.event_id===w.id).map(({event_id,sequence,...cols})=>[[event_id,sequence],cols])},waves:{[w.id]:w}},'Evidence · wave_changes','wave-changes'):''),'')
+ return section('authority','Dispatch authority '+tag('Sequence '+(w.sequence??0),'violet'),pad('<div class="spread">'+subline(strong(title(c)+(w.held?' · '+w.held+' held':'')),c==='canceled'?'Only handed-off or independently authorized work can finish.':c==='paused'?'Sole-owned future work is held. Shared work may continue.':'Eligible work can proceed when all other gates allow it.')+tools(action(ic('pause',14)+'Pause','wave:paused:'+(w.sequence??0)+':'+w.id,'btn compact',why||(c==='paused'?'This wave is already paused.':'')),action(ic('play',14)+'Continue','wave:active:'+(w.sequence??0)+':'+w.id,'btn compact',why||(c==='active'?'The wave is already active.':'')),action('Cancel','wave:canceled:'+(w.sequence??0)+':'+w.id,'btn compact danger',why))+'</div>')+list(client.controls.filter(x=>x.event_id===w.id),x=>row('ctrl'+x.sequence,'#'+x.sequence,title(x.dispatch),esc(x.changed_by),tm(x.changed_at)))+(w.dispatch?raw({keys:{wave_changes:M.keys.wave_changes},rows:{wave_changes:client.controls.filter(x=>x.event_id===w.id).map(({event_id,sequence,...cols})=>[[event_id,sequence],cols])},waves:{[w.id]:w}},'Evidence · wave_changes','wave-changes'):''),'')
 }
 
 function wavePage(){
  let w=M.waves[id],evt=H('wave_events',id),ls=w.attempts.map(a=>H('attempts',a)).filter(Boolean),shared=ls.filter(a=>byTry[a.id].waves.length>1),items=w.items.map(i=>H('items',i)),passes=Fx('pass_events','event_id',id).map(e=>H('passes',e.pass_id)).filter(x=>!x.scanned);
  if(playback){return playbackPage();}
  let problems=roots().filter(g=>g.all.some(i=>items.includes(i))),ongoing=ls.filter(a=>!a.settled),pars=R('item_pending_parents').filter(p=>w.attempts.includes(p.parent_attempt_id));
- let why=ongoing.length?ongoing.length+(ongoing.length===1?' handed-off try awaiting settlement':' handed-off tries awaiting settlement'):passes.length?'Awaiting a committed scheduling pass':wctrl(id)==='paused'?'Pending work is held until continued':'Outstanding selection, dispatch or publication';
+ const waiting=items.filter(i=>['Blocked','Waiting'].includes(stage(i))),first=waiting[0],change=first&&latest(D,first);
+ const cause=H('items',change?.blocker_id);
+ const reason=first?ilink(first,brief(targ(D,first)))+' · '+esc(next(first))+(cause?' · '+ilink(cause,stage(cause)+' build #'+cause.id):change?subjectEvidence(change):''):'';
+ let why=ongoing.length?ongoing.length+(ongoing.length===1?' handed-off try awaiting settlement':' handed-off tries awaiting settlement'):passes.length?'Awaiting a committed scheduling pass':wctrl(id)==='paused'?'Dispatch authority paused':first?countState(waiting)+' · '+reason:countState(items)||'No recorded pending cause';
  return head('Wave #'+id+' '+waveBadge(w),waveTitle(w),tools(route('wave/'+id+'/play',ic('history')+'Playback','btn primary')),crumbs(homeLink(),route('waves','Waves')))+
- section('Causal scope',def([['Started',tm(w.at)],['Last activity',tm(w.last)],['Settled',!w.running?tm(w.settled_at):null],['Requested action',(w.requested_action??evt?.requested_action)&&title(w.requested_action??evt.requested_action)],['Origin',title(w.kind)],['Started by',esc(w.started_by)||'Unknown'],['Distinct items',items.length],['Tries',ls.length+' · '+shared.length+' shared'],['Repeated attempt',w.repeated_attempt_id&&alink(w.repeated_attempt_id)],['Release',w.release_id&&rlink(H('releases',w.release_id))],['Publication',w.publication_id&&plink(w.publication_id)],['Restore target',w.restored_to_point&&esc(w.restored_to_point)],['Catalog commit',w.catalog_commit&&code(w.catalog_commit)],['Changed targets',Fx('wave_event_targets','event_id',id).map(x=>H('targets',x.target_id).name).join(', ')],['Registrations',Fx('wave_event_registrations','event_id',id).map(x=>repoLink(H('repositories',x.repository_id))+(x.registered?' registered':' removed')).join(', ')]])+(w.items.length?'<div class="workloadProgress">'+waveProgressMarkup(w)+'</div>':'')+(w.running?notice(why):notice('History settled. Open playback for the recorded outcomes. Current item state can reflect later waves.'))) +
- waveAuthority(w)+section('In flight',list(ongoing,tryRow))+section('Pending causes',list(pars,x=>row('par'+x.item_id+'-'+x.parent_attempt_id,ilink(H('items',x.item_id)),alink(x.parent_attempt_id))))+
- section('Current problems',list(problems,g=>issueRow(g)),jump('attention','Review all'),'','Currentproblems','attention')+
- section('Items now',list(uniq(items.map(i=>i.release_id)),lid=>{let r=H('releases',lid),subset=items.filter(i=>i.release_id===lid);
- return fold('wave-rel'+lid,lName(r)+small(countState(subset)),list(subset,i=>row('wi'+i.id,ilink(i,brief(targ(D,i))),status(stage(i)),esc(next(i)),i.attempt_id?alink(i.attempt_id):''))) }))+
- section('Shared work',list(shared,a=>row('shared'+a.id,alink(a.id),byTry[a.id].waves.map(wlink).join(' · '),attemptStage(a))))+
- section('Causal tries',list(ls,a=>fold('wat'+a.id,'Try #'+a.id+' · '+tryName(a)+small(byTry[a.id].parents.length?'Parents '+byTry[a.id].parents.map(n=>'#'+n).join(', '):'Starting event #'+(a.event_id??'unknown')),tryRow(a)+pad(byTry[a.id].parents.map(alink).join(' · ')))))+
- raw(evt,'Starting event')
+ section('scope','Causal scope',def([['Started',tm(w.at)],['Last activity',tm(w.last)],['Settled',!w.running?tm(w.settled_at):null],['Requested action',(w.requested_action??evt?.requested_action)&&title(w.requested_action??evt.requested_action)],['Origin',title(w.kind)],['Admission',w.kind==='admission'&&w.release_id?esc('Admission via '+(H('releases',w.release_id)?.admitted_by||'unrecorded source')):null],['Started by',esc(w.started_by)],['Distinct items',items.length],['Tries',ls.length+' · '+shared.length+' shared'],['Repeated attempt',w.repeated_attempt_id&&alink(w.repeated_attempt_id)],['Release',w.release_id&&rlink(H('releases',w.release_id))],['Publication',w.publication_id&&plink(w.publication_id)],['Restore target',w.restored_to_point&&esc(w.restored_to_point)],['Catalog commit',w.catalog_commit&&code(w.catalog_commit)],['Changed targets',Fx('wave_event_targets','event_id',id).map(x=>H('targets',x.target_id).name).join(', ')],['Registrations',Fx('wave_event_registrations','event_id',id).map(x=>repoLink(H('repositories',x.repository_id))+(x.registered?' registered':' removed')).join(', ')]])+(w.items.length?'<div class="workloadProgress">'+waveProgressMarkup(w)+'</div>':'')+(w.running?notice(why):notice('History settled. Open playback for the recorded outcomes. Current item state can reflect later waves.'))) +
+ waveAuthority(w)+section('inflight','In flight',list(ongoing,tryRow))+section('pending','Pending causes',list(pars,x=>row('par'+x.item_id+'-'+x.parent_attempt_id,ilink(H('items',x.item_id)),alink(x.parent_attempt_id))))+
+ section('problems','Current problems',list(problems,g=>issueRow(g)),jump('attention','Review all'),'','attention')+
+ section('items','Items now',list(uniq(items.map(i=>i.release_id)),lid=>{let r=H('releases',lid),subset=items.filter(i=>i.release_id===lid);
+ return fold('wave-rel'+lid,lName(r)+small(countState(subset)),list(subset,i=>row('wi'+i.id,ilink(i,brief(targ(D,i))),status(stage(i)),esc(next(i)),issues[i.id]?.blocker?ilink(H('items',issues[i.id].blocker),'Blocker #'+issues[i.id].blocker):i.attempt_id?alink(i.attempt_id):''))) }))+
+ section('shared','Shared work',list(shared,a=>row('shared'+a.id,alink(a.id),byTry[a.id].waves.map(wlink).join(' · '),attemptStage(a))))+
+ section('causal','Causal tries',list(ls,a=>fold('wat'+a.id,'Try #'+a.id+' · '+tryName(a)+small(byTry[a.id].parents.length?'Parents '+byTry[a.id].parents.map(n=>'#'+n).join(', '):byTry[a.id].waves.map(n=>'Wave #'+n).join(' · ')||'No recorded wave'),tryRow(a)+pad(byTry[a.id].parents.map(alink).join(' · ')))))+
+ raw(evt,'Wave evidence')
 }
 
 // Read-only projection. History and live rows never share object references.
 function connection(){
  let stale=now-lastEvent;
  return head('Connection','Authenticated stream · '+zone,tools(btn('Sign in','login'),btn('Reconnect','resume','btn'),btn('Fresh snapshot','fresh','btn primary')),crumbs(homeLink(),controlsLink()))+
- section('Stream health',def([['Transport',tag(title(transport),transport==='live'?'green':'amber')],['Authoritative state',transport!=='live'?'Unverified · cached view':M.discovery_ready?'Available':'Recovering'],['Last state event',dur(stale)+' ago'],['Event time',tm(lastEvent)],['Stream error',esc(streamError)],['Stream position',code(M.run+':'+M.version)],['Discovery',esc(discoveryLabel())]]))+
+ section('wire-health','Stream health',def([['Transport',tag(title(transport),transport==='live'?'green':'amber')],['Authoritative state',transport!=='live'?'Unverified · cached view':M.discovery_ready?'Available':'Recovering'],['Last state event',dur(stale)+' ago'],['Event time',tm(lastEvent)],['Stream error',esc(streamError)],['Stream position',code(M.run+':'+M.version)],['Discovery',esc(discoveryLabel())]]))+
 
- section('Wire inspector',raw(M.keys,'Primary keys','pks')+
+ section('wire','Wire inspector',raw(M.keys,'Primary keys','pks')+
+ pad('<select id="table" aria-label="View rows">'+list(Object.keys(M.keys),t=>'<option>'+esc(t)+'</option>')+'</select>'+btn('View rows','rows'))+
  (lastPatch&&transport==='live'?fold('patch','Latest received patch','<pre>'+esc(lastPatch)+'</pre>') :''))+
- section('History reads',list(apiReads,(x,j)=>row('read'+j,code('GET '+x.path),x.status+' · '+esc(x.policy))))
+ section('reads','History reads',list(apiReads,(x,j)=>row('read'+j,code('GET '+x.path),x.status+' · '+esc(x.policy))))
 }
 let sidebarPinned=true;
 try{sidebarPinned=localStorage.getItem('core-ci-sidebar')!=='collapsed'}catch{}
@@ -589,11 +652,11 @@ const previewLink=(i,s)=>btn(s,'inspect:'+i.id,'plainlink','Inspect '+itemKey(D,
 function shell(){
  const brand=route('home',logo+'core-ci','word'),toggle=navToggle(),pinned=sidebarExpanded();
  const expand=!pinned&&sidebarFits()?'<button type="button" class="navExpand iconbtn" data-key="nav-expand" data-act="expand-sidebar" aria-controls="primaryNavigation" aria-expanded="false" aria-label="Expand navigation" title="Expand navigation">'+ic('panel-right-open',20)+'</button>':'';
- return '<div class="wrap"><div class="shellBrand">'+(pinned?brand+toggle:toggle+brand+expand)+'</div>'+historyButtons()+'<div class="topright">'+btn(ic('search',15)+'<span>Go to identity</span><kbd>/</kbd>','search','searchbtn','Search by identity')+btn(ic('keyboard',18),'keys','iconbtn keyhelp','Keyboard shortcuts')+btn('<i></i>'+(playback?'Playback':title(sessionLabel()))+ic('chevron-down',13),'live','connection '+(reasonOffline()?'off':''),'Stream status')+'</div></div>'
+ return '<div class="wrap"><div class="shellBrand">'+(pinned?brand+toggle:toggle+brand+expand)+'</div>'+historyButtons()+'<div class="topright">'+btn(ic('search',15)+'<span>Go to identity</span><kbd>/</kbd>','search','searchbtn','Search by identity')+btn(ic('keyboard',18),'keys','iconbtn keyhelp','Keyboard shortcuts')+btn('<i></i>'+title(sessionLabel())+(playback?' · Playback':'')+ic('chevron-down',13),'live','connection '+(reasonOffline()?'off':''),'Connection status')+'</div></div>'
 }
 
 function foot(){
- return '<div>'+route('connection','SSE '+M.run+':'+M.version+' · '+dur(now-lastEvent)+' ago','sse')+route('dispatch',ic(gate(D)?'pause':'activity',14)+'Dispatch '+(gate(D)?'paused':'open'),'footgate')+'</div><div>'+route('gaps',ic('circle-help',14)+'Contract gaps','gapfoot')+route('controls','core-ci '+M.daemon_version,'versionfoot')+'<span class="deskClock">'+ic('clock-3',13)+code(tm(displayTime(),false))+' '+esc(zone)+'</span></div>'
+ return '<div>'+emphasis((pendingView?'Layout held · ':'')+dur(now-lastEvent)+' since update','sse')+route('dispatch',ic(gate(D)?'pause':'activity',14)+'Dispatch '+(gate(D)?'paused':'open'),'footgate')+'</div><div>'+route('controls','core-ci '+M.daemon_version,'versionfoot')+'<span class="deskClock">'+ic('clock-3',13)+code(tm(displayTime(),false))+' '+esc(zone)+'</span></div>'
 }
 
 function repositoryProgress(){
@@ -605,8 +668,8 @@ function repositoryProgress(){
   const source='<span class="commitid">'+(l?code(l.source_commit.slice(0,8)):'—')+'</span>';
   const total=items.length,done=items.filter(i=>i.state==='published').length;
   const empty=!l&&check&&latestRel(D,p.id)?'No check run admitted'+action('Reconcile','reconcile','btn compact'):'No stable release admitted';
-  const progress=total?route('repo/'+p.id,mix(items),'repoTrack',lName(l)+' · '+countState(items)):'<span class="repoTrack muted">'+(l?'No builds':empty)+'</span>';
-  const count=total?rlink(l,'<b>'+done+'</b><span> / '+total+'</span>'):'—';
+  const progress=total?route('repo/'+p.id,mix(items),'repoTrack','Open repository '+lName(l)+' · '+countState(items)):'<span class="repoTrack muted">'+(l?'No builds':empty)+'</span>';
+  const count=total?route('release/'+l.id,'<b>'+done+'</b><span> / '+total+'</span>','textlink','Open release '+lName(l)+' · '+done+' of '+total+' published'):'—';
   const active=items.filter(i=>working(i)&&stage(i)!=='Withdrawn').length;
   return '<div class="mgrid dataline" data-key="repo-'+p.id+'">'+name+label+source+progress+'<div class="published">'+count+'</div><div class="extra">'+(total?active:'—')+'</div></div>'
  });
@@ -615,7 +678,7 @@ function repositoryProgress(){
 
 function repositoryIndex(){
  return head('Repositories',R('repositories').length+' repositories · '+(check?'Latest check runs':'Current stable releases'),tools(action(ic('plus',16)+'Admit tag','admit','btn primary')),crumbs(homeLink()))+
- section('Repository releases',R('repositories').length?repositoryProgress():notice('No repositories in the registry.'),seg([['Stable','stable'],['Checks','checks']],check?'checks':'stable'))
+ section('releases','Repository releases',R('repositories').length?repositoryProgress():notice('No repositories in the registry.'),seg([['Stable','stable'],['Checks','checks']],check?'checks':'stable'))
 }
 const osIcon=os=>distro[['Debian','Ubuntu','Fedora','Raspberry Pi OS'].indexOf(os)]||'';
 const distributionPath=(name,version)=>'distribution/'+encodeURIComponent(String(name))+(version===undefined?'':'/'+encodeURIComponent(String(version)));
@@ -627,7 +690,7 @@ function distributionCatalog(){
  for(const target of R('targets')){
   const e=target.environment,name=e?.distribution;
   if(typeof name!=='string'||!name){continue;}
-  if(!catalog.has(name)){catalog.set(name,{name,targets:[],versions:new Map()});}
+  if(!catalog.has(name)){catalog.set(name,{name,label:e.distribution_label||name,targets:[],versions:new Map()});}
   const d=catalog.get(name);d.targets.push(target);
   if(e.release==null||e.release===''){continue;}
   const version=String(e.release);
@@ -643,7 +706,7 @@ const catalogItems=(targets,releases=currentStableReleases())=>{
 };
 const catalogAttention=items=>{
  const ids=new Set(items.map(i=>i.id));
- return section('Needs attention',list(roots().filter(g=>g.open&&g.all.some(i=>ids.has(i.id))),g=>issueRow(g)),jump('attention','Review all'),'','Needsattention','attention')
+ return section('attention','Needs attention',list(roots().filter(g=>g.open&&g.all.some(i=>ids.has(i.id))),g=>issueRow(g)),jump('attention','Review all'),'','attention')
 };
 
 function distroProgress(d=null){
@@ -652,9 +715,9 @@ function distroProgress(d=null){
  const body=list(catalog,entry=>{
   const items=catalogItems(entry.targets,releases),total=items.length,done=items.filter(i=>i.state==='published').length;
   const path=d?distributionPath(d.name,entry.version):distributionPath(entry.name);
-  const label=d?entry.version:entry.name;
+  const label=d?entry.version:entry.label;
   const name=route(path,(d?'':osIcon(entry.name))+strong(esc(label)),'rname');
-  const progress=total?route(path,mix(items),'repoTrack',label+' · '+countState(items)):'<span class="repoTrack muted">No builds</span>';
+  const progress=total?route(path,mix(items),'repoTrack','Open distribution '+label+' · '+countState(items)):'<span class="repoTrack muted">No builds</span>';
   const count=total?route(path,'<b>'+done+'</b><span> / '+total+'</span>'):'—';
   return '<div class="mgrid dataline" data-key="'+path+'">'+name+'<span>'+ (d?entry.targets.length:entry.versions.size)+'</span>'+progress+'<div class="published">'+count+'</div></div>'
  });
@@ -664,7 +727,7 @@ function distroProgress(d=null){
 function distributionIndex(){
  const catalog=distributionCatalog(),unknown=R('targets').filter(t=>!t.environment?.distribution);
  return head('Distributions',catalog.length+' distributions · Current stable releases','',crumbs(homeLink()))+
- section('Target catalog',catalog.length?distroProgress():notice('No distributions in the target catalog.'))+
+ section('catalog','Target catalog',catalog.length?distroProgress():notice('No distributions in the target catalog.'))+
  (unknown.length?notice(unknown.length+' catalog targets have no distribution identity.','warn'):'')
 }
 
@@ -673,11 +736,11 @@ function distributionPage(){
  if(!d){return distributionIndex();}
  const version=sub===undefined?null:d.versions.get(sub);
  if(sub!==undefined&&!version){return distributionIndex();}
- const targets=version?version.targets:d.targets,items=catalogItems(targets),base=crumbs(homeLink(),route('distributions','Distributions'),version?distributionLink(d.name):'');
+ const targets=version?version.targets:d.targets,items=catalogItems(targets),base=crumbs(homeLink(),route('distributions','Distributions'),version?distributionLink(d.name,esc(d.label)):'');
  if(!version){
   const missing=d.targets.length-[...d.versions.values()].reduce((n,v)=>n+v.targets.length,0);
-  return head(osIcon(d.name)+esc(d.name),d.versions.size+' versions · '+d.targets.length+' targets · Current stable releases','',base)+
-   section('Distribution versions',d.versions.size?distroProgress(d):notice('No version identities in the target catalog.'))+
+  return head(osIcon(d.name)+esc(d.label),d.versions.size+' versions · '+d.targets.length+' targets · Current stable releases','',base)+
+   section('versions','Distribution versions',d.versions.size?distroProgress(d):notice('No version identities in the target catalog.'))+
    (missing?notice(missing+' catalog targets have no version identity.','warn'):'')+catalogAttention(items)
  }
  const groups=currentStableReleases().map(l=>{
@@ -685,10 +748,10 @@ function distributionPage(){
   return {items:is,release:l,key:'release-'+l.id,aria:lName(l),title:'<div class="system"><b>'+route('repo/'+p.id,brand(p,17)+esc(short(p)))+'</b></div><div class="osv"><span>'+rlink(l,esc(vName(l)))+'</span></div>'}
  }).filter(g=>g.items.length);
  const included=new Set(items.map(i=>i.target_id)),unused=targets.filter(t=>!included.has(t.id));
- return head(osIcon(d.name)+esc(d.name+' '+version.version),targets.length+' targets · '+(items.length?countState(items):'No builds')+' · Current stable releases','',base)+
- section('Current stable releases',groups.length?catalogMatrix(groups,'Repository','Release'):notice('No builds for current stable releases.'),'','matrix')+
+ return head(osIcon(d.name)+esc(d.label+' '+version.version),targets.length+' targets · '+(items.length?countState(items):'No builds')+' · Current stable releases','',base)+
+ section('stable','Current stable releases',groups.length?catalogMatrix(groups,'Repository','Release'):notice('No builds for current stable releases.'),'','matrix')+
  catalogAttention(items)+
- section('Targets without current stable builds',list(unused,t=>row('target-'+t.id,subline(esc(t.name),esc(t.environment?.arch||'')))))
+ section('unused','Targets without current stable builds',list(unused,t=>row('target-'+t.id,subline(esc(t.name),esc(t.environment?.arch||'')))))
 }
 
 function matrixCellTip(i,l,t,s,label){
@@ -698,7 +761,7 @@ function matrixCellTip(i,l,t,s,label){
   'Build #'+i.id+' · '+s,
   'Revision '+(i.selected_revision||'unallocated')+' · Latest try '+(i.attempt_id?'#'+i.attempt_id:'none'),
   next(i,s),
-  a?.completed_at!=null?'Try completed '+tm(a.completed_at)+' '+zone:''
+  a?.completed_at!=null?'Completion observed '+tm(a.completed_at)+' '+zone:''
  ].filter(Boolean).join('\n')
 }
 
@@ -711,8 +774,8 @@ function matrix([l]){
  }
  return catalogMatrix([...groups.values()].map(group=>{
   const e=targ(D,group[0]).environment||{},os=e.distribution;
-  return {items:group,release:l,key:'targets-'+group[0].target_id,aria:[os,e.release].join(' '),
-   title:'<div class="system"><b>'+(os?distributionLink(os,osIcon(os)+esc(os)):'Unknown')+'</b></div><div class="osv"><span>'+(os&&e.release!=null?distributionVersionLink(os,e.release):'Unknown')+'</span></div>'}
+  return {items:group,release:l,key:'targets-'+group[0].target_id,aria:[e.distribution_label||os,e.release].join(' '),
+   title:'<div class="system"><b>'+(os?distributionLink(os,osIcon(os)+esc(e.distribution_label||os)):'Unknown')+'</b></div><div class="osv"><span>'+(os&&e.release!=null?distributionVersionLink(os,e.release):'Unknown')+'</span></div>'}
  }),'Distribution','Version',l)
 }
 
@@ -762,10 +825,8 @@ function issuePane(){
    (n?btn(ic(expanded?'chevron-down':'chevron-right',14)+n+' blocked builds','expand:'+i.id,'expand')+(expanded?'<div class="kids">'+kids+'</div>':''):'')+
    '<div class="causeTools">'+itemButtons(i)+btn(ic('panel-right-open',15),'inspect:'+i.id,'mini','Inspect build #'+i.id)+'</div></article>'
  });
- return '<section class="pane problems" data-key="attention">'+heading('circle-alert','Needs attention',num(open.length),jump('attention','Review all'),'attention')+'<div class="paneScroll">'+(rows||notice('No open root causes.','ok','circle-check'))+'</div><div class="panefoot">'+route('attention/0/acked',ic('check-check',14)+ack+' acknowledged')+route('attention/0/sup',ic('replace',14)+sup+' superseded')+'</div></section>'
+ return '<section class="pane problems" data-key="attention">'+heading('circle-alert','Needs attention',num(open.length),jump('attention','Review all'),'attention')+'<div class="paneScroll">'+(rows||notice('No open root causes.','ok','circle-check'))+'</div><div class="panefoot">'+route('attention/0/acked',ic('check-check',14)+ack+' acknowledged records')+route('attention/0/sup',ic('replace',14)+sup+' superseded records')+'</div></section>'
 }
-const durationText=x=>x==null?'—':x<60?x+'s':Math.floor(x/60)+'m '+String(x%60).padStart(2,'0')+'s';
-
 function activePane(){
  const as=capacityNow().sort(by('dispatched_at')),wr=writerNow(),pending=R('items').filter(i=>stage(i)==='Queued').length;
  let counts=[0,0,0,M.capacity-as.length],ends=displayTime(),max=Math.max(1,...as.map(a=>ends-a.dispatched_at));
@@ -774,17 +835,17 @@ function activePane(){
  let rows=list(as,a=>{
   let i=itemOf(D,a),target=i?targ(D,i):null,l=i&&rel(D,i),owner=i?short(repo(D,l)):tryName(a),writer=!i,run=!!a.claimed_at,
   handoff=ends-a.dispatched_at,queue=(a.claimed_at||ends)-a.dispatched_at,elapsed=ends-(a.claimed_at||a.dispatched_at);
-  let name=writer?'Writer':run?'Running':'Queued',label=writer?(run?'Executing · awaiting writer report':'Writer awaiting external claim'):run?'Executing · awaiting final report':'Reserved · awaiting external claim';
+  let name=writer?'Writer':run?'Running':'Queued',label=writer?(run?'Writer executing':'Writer awaiting external claim'):run?'Executing':'Reserved · awaiting external claim';
   if(a.uncertain){name='Uncertain';label='Observing the existing attempt'}
   else if(a.dispatch_state==='pending'){name='Reserved';label='Reserved · awaiting send decision'}
-  let ruler='<span class="ruler" '+hint('Since reservation '+durationText(handoff)+' · time before claim '+durationText(queue)+(run?' · execution '+durationText(elapsed):'')+' · relative to the longest current reservation')+'><i class="d1" style="width:'+100*queue/max+'%"></i><i class="d'+(writer?2:0)+'" style="width:'+100*(handoff-queue)/max+'%"></i></span>';
-  return '<a class="execrow" href="#try/'+a.id+'" data-key="exec'+a.id+'">'+code('#'+a.id)+'<strong>'+esc(owner)+'</strong><span class="execTarget">'+(target?esc(target.name):doc(D,a).kind==='restore'?'Restore':'Feed')+'</span><span class="execRun">'+(a.run_id?code(a.run_id):'Awaiting claim')+'</span><span class="workstate" '+hint(label)+'>'+compactStatus(name,writer?'violet':run?'blue':'neutral',run?writer?'upload':'loader-circle':'clock-3')+'</span>'+ruler+'<span class="elapsed">'+code(durationText(handoff))+'</span></a>'
+  let ruler='<span class="ruler" '+hint('Since reservation '+durationText(handoff)+' · time before claim '+durationText(queue)+(run?' · since claim '+durationText(elapsed):'')+' · relative to the longest current reservation')+'><i class="d1" style="width:'+100*queue/max+'%"></i><i class="d'+(writer?2:0)+'" style="width:'+100*(handoff-queue)/max+'%"></i></span>';
+  return '<a class="execrow" href="#try/'+a.id+'" data-key="exec'+a.id+'">'+code('#'+a.id)+'<strong>'+esc(owner)+'</strong><span class="execTarget">'+(target?brief(target):doc(D,a).kind==='restore'?'Restore':'Feed')+'</span><span class="execRun">'+(a.run_id?code(a.run_id):'Awaiting claim')+'</span><span class="workstate" '+hint(label)+'>'+compactStatus(name,writer?'violet':run?'blue':'neutral',run?writer?'upload':'loader-circle':'clock-3')+'</span>'+ruler+'<span class="elapsed">'+dur(elapsed)+'</span></a>'
  });
- return '<section class="pane activityPane" data-key="activity">'+heading('cpu','Execution slots','<span class="occupied">'+as.length+' / '+M.capacity+'</span>',jump('slots','All work'),'slots')+
+ return '<section class="pane activityPane" data-key="activity">'+heading('cpu','Execution slots','<span class="occupied">'+as.length+' / '+M.capacity+'</span>',jump('slots','Executions'),'slots')+
   '<div class="load"><div class="capacity">'+chips+'</div><div class="scaleKey">'+key+'</div></div>'+
   (as.length?'<div class="execrow labels"><span>Try</span><span>Work</span><span>Target</span><span class="execRun">Run ID</span><span>State</span><span class="rulerName">Wait / run</span><span class="elapsed">Elapsed</span></div>':'')+
   '<div class="paneScroll">'+(rows||notice(gate(D)?'Dispatch paused. No reservations remain.':'No execution reservations.'))+'</div>'+
-  '<div class="panefoot">'+route('slots',ic('list',15)+pending+' queued locally')+route('publications',ic('database',14)+(wr?wr.completed_at?'Writer · report pending':'Writer · '+(wr.claimed_at?'executing':'awaiting claim'):'Writer idle'))+'</div></section>'
+  '<div class="panefoot">'+route('slots',ic('list',15)+pending+' queued locally')+route('publications',ic('database',14)+(wr?wr.completed_at?writerWait(wr):'Writer · '+(wr.claimed_at?'executing':'awaiting claim'):'Writer idle'))+'</div></section>'
 }
 
 function countStages(stages){
@@ -810,12 +871,12 @@ function wavePane(){
 }
 
 function feedPane(){
- let ps=publicationIndex(),first=writerNow(),rs=R('restores').filter(x=>['active','waiting'].includes(x.status)),built=R('items').filter(i=>stage(i)==='Built').length;
+ let ps=publicationIndex().filter((p,n)=>n<5||['active','retry'].includes(p.status)),rs=R('restores').filter(x=>['active','waiting'].includes(x.status)),built=R('items').filter(i=>stage(i)==='Built').length;
  let body=list(rs,r=>'<div class="batchline">'+resLink(r)+writerBadge(r.status)+'<span>'+writerInfo(r)+'</span></div>')+
  list(ps,p=>{
-  let stats=publicationFacts(p),its=stats.entries,failed=stats.rejected,desc=writerInfo(p);
-  if(!stats.complete){return '<a class="batchline" data-key="pub'+p.id+'" href="#publication/'+p.id+'">'+emphasis('#'+p.id,'numlink')+emphasis(stats.size==null?'Unknown':stats.size+(stats.size===1?' entry':' entries'),'entrycount')+writerBadge(p.status||'unknown')+'<span class="pubdetail">Open for details</span><span class="settledAt">—</span></a>';}
-  return '<a class="batchline" data-key="pub'+p.id+'" href="#publication/'+p.id+'">'+emphasis('#'+p.id,'numlink')+emphasis(its.length+' '+(its.length===1?'entry':'entries'),'entrycount')+writerBadge(p.status)+'<span class="pubdetail">'+(failed?emphasis(failed+' rejected','rejected'):p.status==='active'?thin(first?.completed_at?'Report pending':first?.claimed_at?'Executing':'Awaiting claim'):p.status==='retry'?'Awaiting writer':p.status==='ineligible'?'Plan obsolete':p.status==='failed'?'Writer failed':code(p.resulting_commit?.slice(0,8)))+'</span><span class="settledAt">'+(p.settled_at?code(tm(p.settled_at,false)):'—')+'</span></a>'
+  const stats=publicationFacts(p),detail=writerInfo(p)||(stats.rejected==null?'Open for details':stats.rejected+' rejected');
+  return '<a class="batchline" data-key="pub'+p.id+'" href="#publication/'+p.id+'">'+emphasis('#'+p.id,'numlink')+
+   emphasis(stats.label,'entrycount')+writerBadge(p.status||'not loaded')+'<span class="pubdetail">'+detail+'</span><span class="settledAt">'+(p.settled_at?code(tm(p.settled_at,false)):'—')+'</span></a>'
  });
  return '<section class="pane feedPane" data-key="feed">'+heading('package','Publications',built?'<span class="dimtxt">'+built+' awaiting batch</span>':'',jump('publications','All batches'),'publications')+'<div class="batchline labels"><span>Batch</span><span>Plan</span><span>State</span><span>Result</span><span class="settledAt">Settled</span></div><div class="paneScroll">'+body+'</div></section>'
 }
@@ -830,7 +891,7 @@ function inspector(i){
 
 function home(){
  let paused=gate(D),busyR=R('restores').some(x=>['active','waiting'].includes(x.status)),i=H('items',picked),stretch=!!i&&peekView();
- let toolsline=tools(route('dispatch','<i></i>Dispatch '+(paused?'paused':'open'),'gate '+(paused?'paused':'')),action(ic(paused?'play':'pause',14)+(paused?'Resume':'Pause')+' dispatch','dispatch','btn',busyR?'A restore owns the dispatch pause until it finishes.':''),action(ic('plus',15)+'Admit tag','admit','btn primary'));
+ let toolsline=tools(route('dispatch','<i></i>Dispatch '+(paused?'paused':'open'),'gate '+(paused?'paused':'')),action(ic(paused?'play':'pause',14)+(paused?'Resume':'Pause')+' dispatch','dispatch:'+!paused,'btn',busyR?'A restore owns the dispatch pause until it finishes.':''),action(ic('plus',15)+'Admit tag','admit','btn primary'));
  let controls='<div class="hd mainhd"><h1>'+route('repositories','Repositories','cardHeading')+num(R('repositories').length)+'</h1>'+seg([['Stable','stable'],['Checks','checks']],check?'checks':'stable')+'</div>';
  let distributions='<section class="pane repolist distributionPane" data-key="distributions"><div class="hd mainhd"><h2>'+route('distributions','Distributions','cardHeading')+num(distributionCatalog().length)+'</h2><span class="catalogScope">Current stable releases</span>'+jump('distributions','View all')+'</div><div class="paneScroll">'+distroProgress()+'</div></section>';
  let lower='<div class="desklower" data-key="deskLower">'+issuePane()+(i&&!stretch?inspector(i):activePane())+'<div class="pairpanes" data-key="events">'+wavePane()+feedPane()+'</div></div>';
@@ -839,52 +900,16 @@ function home(){
 const runLink=a=>a?.run_id?code(a.run_id)+' · '+esc(M.workflow_repository):'Unknown';
 
 function gaps(){
- const documented=[
- [2,'Item and attempt actions','Only retry, rebuild and acknowledge appear on items. Attempt history can offer retry. An empty action array clears earlier permissions.','reads'],
- [3,'Item identity','A command uses package/version/target with +check.N on a check. Encode the complete key as one path segment for a history read.','reads'],
- [4,'Current attention','Join the latest state record to its acknowledgement. Pause and cancellation markers carry a stage and stay separate from actual failures.','attention'],
- [5,'Blocker and subject','A blocker refers to an item. A cycle lists items. A closure conflict lists outputs. A missing candidate can name a required package.','attention'],
- [7,'Stable and check tags','Zero identifies a stable admission. A positive run number identifies a check. Discovery finds check/v tags. Each changed commit starts a check. Manual admission accepts only stable tags.','home'],
- [8,'Pinned release inputs','The release declaration supplies its CI commit, tree and branch when recorded. Request bindings identify the inputs actually used.','reads'],
- [11,'Queue order','The numeric release and item IDs order comparable queued items. The next dispatch also depends on readiness, holds, capacity and the writer.','slots'],
- [15,'Retry and rebuild','Both record a retry event with a repeated attempt. The starting event records requested_action. A deliberate repeat after cancellation targets that event explicitly.','controls'],
- [16,'Publication retry','Use the operation string. A valid plan can be retried. An obsolete plan can require replanning. An accepted batch can still contain rejected entries.','publications'],
- [18,'Last successful duration','The key is package/target across versions. Use the latest successful completion, preferring the longer duration for ties. A missing value is unknown.','slots'],
- [19,'Wave directory','All starting events have summaries. Live rows and immutable settled history have distinct scopes.','waves'],
- [20,'Rollback membership','Compare complete point membership with effective outputs at the same state. The local difference gives no reservation or guarantee of eligibility.','points']
+ const limits=[
+ ['Execution','Claim and completion are local observations. Runner identity, live steps, logs, external timeout diagnostics and completion forecasts are unavailable.','slots'],
+ ['History','Equal seconds can lack cross-table order. Settlement, older causes and attribution may be unrecorded. Unloaded details can still be requested.','waves'],
+ ['Packages','Upload evidence cannot establish retrievability. Membership and selection differ. Retirement marks do not explain all protection rules.','publications'],
+ ['Commands','An offer reserves nothing. The server validates exact attempts, cancellation guards, states and wave sequences. Compare committed evidence after a lost reply.','controls'],
+ ['Timing','Thresholds and polling intervals do not establish execution times or queue rank. A writer can outlive its slot.','dispatch'],
+ ['Session','No expiry forecast is sent. Loss of authorization can end the connection.','connection']
  ];
- documented.push(
- [1,'Denied commands','Authenticated details carry refusal codes for applicable denials. Commands check the same facts again.','attention'],
- [6,'Failure classification','Typed reason codes accompany known causes. Older and unknown reasons keep their original diagnostics.','attention'],
- [9,'Batch eligibility','The later of completion plus batch delay and any retry time is the earliest evaluation. Dispatch still depends on the writer and scheduling gates.','publications'],
- [10,'Effective limits','Six runtime intervals are delivered in timing_seconds.','controls'],
- [13,'Wave settlement','New waves record first finality. Earlier histories can have only a last activity bound.','waves'],
- [14,'Dispatch provenance','A restore link resolves the initiating operator through the matching wave. Missing or conflicting links remain unknown.','dispatch'],
- [17,'Setting history','An audit row records each stored change and the event when work actually starts.','rebuilds'],
- [24,'Publication recovery','Writer retry and point restore use separate decisions. A retry can queue or invalidate the old plan.','publications'],
- [25,'Rollback rotation','Retain the three newest publication references, protected baselines and pinned points.','points'],
- [26,'Writer state','A writer awaiting a report can own the feed after releasing a slot.','slots'],
- [27,'Executor conclusion','Nullable open text is separate from the accepted attempt outcome.','slots'],
- [28,'Event kind','Retry identifies an operator retry or rebuild. Publication repair is a different event kind.','waves'],
- [29,'Cancellation','Failures remain recorded. Only sole canceled causes lose attention automatically.','attention'],
- [30,'Permissions','Detail decisions cover item, try, publication and associated point. Wave control uses running and dispatch.','controls']);
- const extensions=[
- [21,'Same-second order','Events in different tables can share a second without a known order.','waves'],
- [22,'Retention explanations','Full protection reasons are unavailable.','outputs'],
- [23,'Artifact availability','An upload does not prove an artifact can still be retrieved.','publications'],
- [31,'Session expiry','No expiry forecast is sent. The stream can close on authorization loss.','connection']];
- const controls=[[12,'Wave dispatch','Pause, Continue and Cancel send dispatch and the observed sequence. Closed waves reject changes. Handed-off work settles normally.','waves']];
- const display=xs=>list(xs,([n,label,desc,path])=>'<div class="limitrow" data-key="finding-'+n+'"><span>'+tag('G'+n,xs===controls?'violet':xs===extensions?'amber':'neutral')+'</span><strong>'+route(path,label,'textlink')+'</strong><span>'+desc+'</span></div>');
- return head('Contract gaps','Revision 4 · 31 findings and their current status',tools(route('reads','Read API','btn'),route('connection','Wire inspector','btn primary')),crumbs(homeLink(),controlsLink()))+
- section('Server evidence needed '+num(extensions.length),display(extensions))+
- section('Wave controls '+num(controls.length),display(controls))+
- section('Additional boundaries',list([
- ['Execution','Reservations identify attempts. Machine identity, physical lanes, live steps, logs and completion forecasts are unavailable. Time before claim includes local handoff delays.'],
- ['Playback','Equal-second observations can lack a shared order. Playback groups them and keeps a fixed capture while the live stream continues.'],
- ['Artifacts','Prior upload does not prove current retrievability. Exact signed document bytes belong to the workflow. The rows omit those bytes.'],
- ['Retention','A retirement mark shows planned removal. Its absence cannot explain every reason an output survived.']
- ],([n,d],k)=>'<div class="refnote" data-key="limit'+k+'">'+strong(n)+'<p>'+d+'</p></div>'))+
- section('Documented answers '+num(documented.length),display(documented))
+ return head('Contract gaps','Revision 4 · Evidence limits',tools(route('reads','Read API','btn'),route('connection','Wire inspector','btn primary')),crumbs(homeLink(),controlsLink()))+
+ section('limits','Available evidence',list(limits,([name,detail,path])=>row(path,route(path,name,'textlink'),detail)))
 }
 
 const badgePath=i=>'/api/v1/badge/'+encodeURIComponent(pkg(D,rel(D,i)).name)+'/'+encodeURIComponent(targ(D,i).name)+'.svg';
@@ -895,9 +920,9 @@ function reads(){
  const tries=M.tries.filter(t=>t.item_id===i.id),view=path=>{const r=readPath(path);return r.data??(r.pending?'Loading…':'Unavailable')};
  const owner=view('/api/dashboard/items/'+key),brief=view('/api/v1/status.json'),pub=view('/api/v1/items/'+key),repositoryData=view('/api/dashboard/repository/'+encodeURIComponent(p.name));
  return head('Read API','Server responses · raw times in epoch seconds','',crumbs(homeLink(),controlsLink()))+
- section('Item identity',pad('<select id="readItem" aria-label="Choose build identity">'+list(is,j=>'<option value="'+j.id+'" '+(i===j?'selected':'')+'>#'+j.id+' · '+esc(itemKey(D,j))+'</option>')+'</select>')+def([['Repository',repoLink(p)],['Release',rlink(r)],['Target',ilink(i,targ(D,i).name)],['State',status(stage(i))]]))+
- section('Public reads',fold('svg','GET /api/v1/badge/'+pkg(D,r).name+'/'+targ(D,i).name+'.svg',pad(tools(badgeSvg(i))+small('Greatest admission order for this package and target, with the recorded condition taking precedence.')),true)+raw(pub,'GET /api/v1/items/'+key,'hist')+raw(brief,'GET /api/v1/status.json · excerpt','statusjson'))+
- section('Authenticated reads',raw(owner,'GET /api/dashboard/items/'+key,'keyread')+raw(repositoryData,'GET /api/dashboard/repository/'+encodeURIComponent(p.name),'rread')+pad(tools(ilink(i,'Build history'),...tries.map(a=>alink(a.id)))))+
+ section('item','Item identity',pad('<select id="readItem" aria-label="Choose build identity">'+list(is,j=>'<option value="'+j.id+'" '+(i===j?'selected':'')+'>#'+j.id+' · '+esc(itemKey(D,j))+'</option>')+'</select>')+def([['Repository',repoLink(p)],['Release',rlink(r)],['Target',ilink(i,targ(D,i).name)],['State',status(stage(i))]]))+
+ section('public','Public reads',fold('svg','GET /api/v1/badge/'+pkg(D,r).name+'/'+targ(D,i).name+'.svg',pad(tools(badgeSvg(i))+small('Greatest admission order for this package and target, with the recorded condition taking precedence.')),true)+raw(pub,'GET /api/v1/items/'+key,'hist')+raw(brief,'GET /api/v1/status.json · excerpt','statusjson'))+
+ section('authenticated','Authenticated reads',raw(owner,'GET /api/dashboard/items/'+key,'keyread')+raw(repositoryData,'GET /api/dashboard/repository/'+encodeURIComponent(p.name),'rread')+pad(tools(ilink(i,'Build history'),...tries.map(a=>alink(a.id)))))+
  notice('Response excerpts illustrate the projections. State acknowledgement and historical attempt acknowledgement are separate. '+route('connection','Inspect row transport','textlink'))
 }
 
@@ -910,55 +935,32 @@ function inspect(n){
  hideTip()
 }
 
-function arrangeRelease(tmp){
- const area=document.createElement('div'),mast=document.createElement('div'),cards=document.createElement('div');
- area.className='workspace ws-release';area.dataset.key='ws-release';
- mast.className='mast';mast.dataset.key='mast';
- cards.className='docGrid docCol releaseCards';cards.dataset.key='content';
- const panels=new Map();
- for(const node of [...tmp.children]){
-  const title=node.querySelector('h2')?.textContent.trim()||'';
-  if(node.matches('.pagehead,.crumb,.matrix,.flow')){mast.append(node);continue}
-  if(title){panels.set(title,node);}
-  else {cards.append(node);}
- }
- if(panels.has('Needs attention')){cards.append(panels.get('Needs attention'));}
- const pair=document.createElement('div');pair.className='releaseCardPair';pair.dataset.key='version-context';
- const columns=panels.has('Dependent releases')||panels.has('Depending releases')?
-  [['Dependent releases','Depending releases'],['Admission','Causal waves']]:
-  [['Admission'],['Causal waves']];
- for(let n=0;n<columns.length;n++){
-  const column=document.createElement('div');column.className='releaseCardColumn';column.dataset.key='version-column-'+n;
-  for(const name of columns[n]){if(panels.has(name)){column.append(panels.get(name));}}
-  if(column.children.length){pair.append(column)}
- }
- if(pair.children.length){cards.append(pair);}
- area.append(mast,cards);tmp.replaceChildren(area)
-}
-
 function arrange(tmp){
- if(page==='release'){arrangeRelease(tmp);return}
  let make=(name,key)=>{let n=document.createElement('div');n.className=name;if(key){n.dataset.key=key;}return n};
  let area=make('workspace ws-'+page,'ws-'+page),bar=make('mast','mast'),grid=make('docGrid','content'),main=make('docCol primaryCol','primary'),aux=make('docCol secondaryCol','secondary');
- const rules={distribution:/^Needs attention/,repo:/^(Needs attention|Repository declaration)/,build:/^(Target &|Immutable requests|Impact|Root cause|Publication entries)/,try:/^(Causal ownership|Frozen request|Operator actions|Publication history)/,slots:/^Outstanding/,waves:/^Settled/,wave:playback?/^(Recorded item|Selection|Output|Writer)/:/^(Dispatch authority|Current problems|Items now|Pending causes)/,publications:/^(Feed state|Restores)/,publication:/^(Feed commit|Writer|Operation evidence)/,restore:/^(Writer|Operation evidence)/,output:/^(Availability|Retained)/,point:/^(Target membership|Remove)/,controls:/^(Dispatch|Daemon|Simulated)/,dispatch:/^Scheduling/,rebuilds:/^By provider/,connection:/^(Wire|History reads)/,gaps:/^(Documented|Local simulation)/,reads:/^Authenticated/};
- for(let node of [...tmp.children]){
-  let s=node.querySelector('h2')?.textContent.trim()||'';
-  if(node.matches('.pagehead,.crumb,.flow')||s.startsWith('Recorded moments')||page==='slots'&&node.matches('.slotscard')||page==='waves'&&s==='Live workload'||['repo','distribution'].includes(page)&&node.matches('.matrix')){bar.append(node);continue}
-  if(page==='wave'&&node.matches('details')){aux.append(node);continue}
-  if(page==='attention'&&node.matches('.notice')){aux.append(node);continue}
-  if(node.matches('.panel')&&rules[page]?.test(s)){aux.append(node);}
+ const secondary='declaration outstanding identity requests impact entries ownership frozen actions publications feed restores commit writers transitions operation availability retained membership remove daemon passes providers wire reads documented authenticated recorded selections outputs pending problems items past authority'.split(' ');
+ for(const node of [...tmp.children]){
+  const key=node.dataset.key;
+  if(node.matches('.pagehead,.crumb,.flow,.matrix,.slotscard')||['moments','workload'].includes(key)){bar.append(node)}
+  else if(secondary.includes(key)||page==='wave'&&node.matches('details')||page==='attention'&&node.matches('.notice')||
+    key==='attention'&&page!=='release'||key==='dispatch'&&page==='controls'){aux.append(node)}
   else {main.append(node)}
  }
  if(page==='attention'){
   let groups=roots(),open=groups.filter(g=>g.open);
-  aux.insertAdjacentHTML('afterbegin',section('Attention records',def([['Open causes',open.length],['Open records',Object.values(issues).filter(x=>x.attention).length],['Acknowledged',Object.values(issues).filter(x=>x.acknowledged).length],['Superseded',Object.values(issues).filter(x=>x.superseded_by).length]])));
-  if(selected.size){aux.insertAdjacentHTML('beforeend',section('Selected states '+num(selected.size),list([...selected.values()],v=>row('sel'+v.state_change,code(v.item),'#'+v.state_change))));}
+  aux.insertAdjacentHTML('afterbegin',section('counts','Attention records',def([['Open causes',open.length],['Open records',Object.values(issues).filter(x=>x.attention).length],['Acknowledged',Object.values(issues).filter(x=>x.acknowledged).length],['Superseded',Object.values(issues).filter(x=>x.superseded_by).length]])));
+  if(selected.size){aux.insertAdjacentHTML('beforeend',section('selected','Selected states '+num(selected.size),list([...selected.values()],v=>row('sel'+v.state_change,code(v.item),'#'+v.state_change))));}
  }
- if(page==='wave'&&!playback&&aux.querySelector('[data-key^="Dispatchauthority"]')){aux.prepend(aux.querySelector('[data-key^="Dispatchauthority"]'));}
- if(main.children.length){grid.append(main);}
- if(aux.children.length){grid.append(aux);}
- if(grid.children.length===1){grid.classList.add('single');}
- area.append(bar,grid);tmp.replaceChildren(area)
+ if(page==='release'){
+  main.className='docGrid docCol releaseCards';
+  area.append(bar,main)
+ }else{
+  if(main.children.length){grid.append(main);}
+  if(aux.children.length){grid.append(aux);}
+  if(grid.children.length===1){grid.classList.add('single');}
+  area.append(bar,grid)
+ }
+ tmp.replaceChildren(area)
 }
 
 let navTrail=[],navPos=-1,navSerial=0;
@@ -1009,6 +1011,7 @@ function restoreView(view){
 
 function enterHistory(){
  if(!client.m.run){return}
+ if(client.m!==M){bind()}
  const hash=location.hash,token=history.state?.coreCiNavigation;
  const known=token?.session===navSession?navTrail.findIndex(e=>e.key===token.key&&e.hash===hash):-1;
  if(navPos>=0&&known===navPos){return;} // popstate and hashchange can describe the same transition.
@@ -1021,8 +1024,12 @@ function enterHistory(){
   navTrail.push(entry);navPos=navTrail.length-1;
   history.replaceState({...history.state,coreCiNavigation:{session:navSession,key:entry.key}},'');
  }
- const entry=navTrail[navPos];navigate(entry.view);
- entry.label=($('h1 .cardHeading')||$('h1'))?.textContent.trim()||'Overview';
+ const entry=navTrail[navPos];
+ entry.loading=true;
+ navigate(entry.view);
+ const label={home:'Overview',repo:'Repository',slots:'Executions',point:'Rollback point',points:'Rollback points',reads:'Read API',gaps:'Contract gaps'}[page]||title(page);
+ entry.label=label+(id?' #'+id:'')+(sub?' · '+title(sub):'');
+ document.title='core-ci · '+entry.label;
 }
 const pages={home,reads,repositories:repositoryIndex,distributions:distributionIndex,distribution:distributionPage,repo:repository,release:releasePage,build:buildPage,try:tryPage,attention,slots:slotsPage,waves:wavesPage,wave:wavePage,publications,publication,outputs,output,points,point:pointPage,restore:restorePage,controls:settings,dispatch:settings,rebuilds,connection,gaps};
 let clickX=-1,clickY=-1,tipTimer,tipFocused=false,toastTimer,dialog=$('dialog');
@@ -1031,26 +1038,30 @@ const go=p=>{if(location.hash==='#'+p){dialog.close();modal=null;hideTip();retur
 function navigate(saved=null){
  invalidateReads();dialog.close();modal=null;hideTip();playback=null;activeMenu='';$('#popup').innerHTML='';selected.clear();problemMode='open';
  let args=location.hash.slice(1).split('/');page=Object.hasOwn(pages,args[0])?args[0]:'home';id=/^\d+$/.test(args[1])?idValue(args[1]):0;sub=args[2];
+ if(page==='outputs'&&!sub||page==='publications'&&!id){
+  const first=page==='outputs'?outputList()[0]?.id:last(M.publication_ids);
+  if(first){
+   if(page==='outputs'){sub=String(first)}else{id=first}
+   const hash='#'+page+'/'+id+(page==='outputs'?'/'+sub:'');
+   navTrail[navPos].hash=hash;history.replaceState(history.state,'',hash)
+  }
+ }
  if(page==='distribution'){
   try{id=decodeURIComponent(args[1]||'');sub=sub===undefined?undefined:decodeURIComponent(sub)}catch{page='distributions';id=0;sub=undefined}
  }
- if(page==='attention'&&!id&&['acked','sup'].includes(sub)){problemMode=sub;}
+ if(page==='attention'&&!id&&['open','acked','sup','all'].includes(sub)){problemMode=sub;}
  if(page!=='home'){picked=0;highlight=''}
  if(saved){
   check=saved.check;mode={...saved.mode};collapsed=new Set(saved.collapsed);problemMode=saved.problemMode;
   highlight=saved.highlight;cursorItem=saved.cursorItem;
   picked=page==='home'&&deskView()?saved.picked:0;
  }
- ensurePage();bind();
- if(saved){selected=new Map(saved.selected.filter(([n,v])=>issues[n]?.attention&&same(issues[n].state_change,v.state_change)));}
+ if(saved){selected=new Map(saved.selected);}
  if(picked&&!H('items',picked)){picked=0;}
 
- if(page==='wave'&&id&&sub==='play'){
-  if(saved?.playback){playback={...saved.playback,playing:false}}
- }
- render(true);
- if(saved){restoreView(saved);}else{window.scrollTo(0,0);lastActive=null}
- document.title='core-ci · '+($('h1')?.textContent||'History')
+ if(saved?.playback){playback={...saved.playback,playing:false}}
+ if(!saved){window.scrollTo(0,0);lastActive=null}
+ render(true)
 }
 
 function hideTip(){clearTimeout(tipTimer);$('#tip').hidden=true;tipFocused=false}
@@ -1062,7 +1073,7 @@ function paintTip(el){
 
 function tooltip(e,focused=false){
  let el=e.target.closest('[data-tip]');hideTip();if(!el||dialog.open){return;}
- tipTimer=setTimeout(()=>{if(!el.isConnected){return;}tipFocused=focused&&el.matches('[data-spot]');paintTip(el)},focused?80:260)
+ tipTimer=setTimeout(()=>{if(!el.isConnected){return;}tipFocused=focused;paintTip(el)},focused?80:260)
 }
 
 function toast(text,err=false){
@@ -1096,7 +1107,7 @@ function template(el,html){let c=el.cloneNode(false);c.innerHTML=html;return c}
 
 function stable(el,proposed,banner){
  let focus=document.activeElement,under=clickX>=0?document.elementFromPoint(clickX,clickY):null;
- if(dialog.open||window.getSelection()?.toString()){return false;}
+ if(window.getSelection()?.toString()&&!el.isEqualNode(proposed)){return false;}
  let scrollers=[...el.querySelectorAll('.paneScroll,.docCol,pre,.tracks,.catalogStack')].filter(s=>s.scrollTop||s.scrollLeft);
  if(!scrollers.length&&!el.contains(under)&&!el.contains(focus)&&scrollY<2){return true;}
  let tests=[],probe=p=>p&&el.contains(p)?p.closest('a,button,input,summary,[data-key]'):null;
@@ -1107,13 +1118,7 @@ function stable(el,proposed,banner){
  proposed.style.cssText='position:fixed;top:'+box.top+'px;left:'+box.left+'px;margin:0;width:'+box.width+'px;visibility:hidden;pointer-events:none;z-index:-10';
  if(deskView()){proposed.style.height=box.height+'px';}
  document.body.append(proposed);
- const corresponding=src=>{
-  let path=[],p=src;
-  while(p&&p!==el){path.push([Array.from(p.parentNode.children).indexOf(p),nodeKey(p),p.nodeName]);p=p.parentElement}
-  let to=proposed;
-  for(let [n,key,tag] of path.reverse()){to=to.children[n];if(!to||nodeKey(to)!==key||to.nodeName!==tag){return null}}
-  return to
- };
+ const corresponding=src=>viewNode(viewPath(src,el),proposed);
  for(const d of el.querySelectorAll('details')){let copy=corresponding(d);if(copy){copy.open=d.open}}
  let unmoved=scrollers.every(s=>{
   let copy=corresponding(s);if(!copy){return false;}copy.scrollTop=s.scrollTop;copy.scrollLeft=s.scrollLeft;
@@ -1147,13 +1152,15 @@ function currentPage(){
     const table={repo:'repositories',rebuilds:'repositories',release:'releases',build:'items',try:'attempts',publication:'publications',
         output:'outputs',point:'rollback_points',restore:'restores',wave:'wave_events'}[page];
     const missing=table&&!H(table,id)&&!(page==='wave'&&M.waves[id]||page==='rebuilds'&&!id);
-    const waiting=[...client.readCache.values()].some(read=>read.pending);
-    let status='';
+    const target=page==='restore'?Ws.find(w=>w.restore_id===id):null;
+    const waiting=target?historical.get(waveReadKey(target))?.pending:['publication','try','build'].includes(page)&&readHistory(page==='try'?'tries':page+'s',id).pending;
+    let status='',loading=waiting;
     if(page==='wave'&&M.waves[id]&&!playback){
         const wave=M.waves[id];
         const piece=wave.running?null:readHistory('waves',id);
         const dispatch=sub==='play'?readHistory('dispatch-changes'):null;
         if(piece?.pending||dispatch?.pending){
+            loading=true;
             status='Loading history…';
         }else if(piece&&!piece.data||dispatch&&!dispatch.data){
             status='History unavailable';
@@ -1164,13 +1171,16 @@ function currentPage(){
         status=waiting?'Loading…':'Identity unavailable';
     }
 
+    navTrail[navPos].loading&&=loading;
     return status?head(status,'','',crumbs(homeLink())):pages[page]();
 }
 
 function render(force=false,manual=false){
  if(!client.m.run){return}
+ const visit=navTrail[navPos],arriving=force||visit.loading;
  ensurePage();bind();let main=$('main'),scroll=scrollY,html=currentPage(),head=$('header'),footer=$('footer'),banner=$('#banner'),pause=gate(D);
  let warning=reasonOffline()?notice(esc(reasonOffline())+' · last received '+tm(lastEvent)+' '+zone+' '+route('connection','Connection controls','textlink'),'warn'):pause?notice('Global dispatch paused · observation and admitted restores continue. '+route('dispatch','View dispatch','textlink'),'warn','pause'):'';
+ if(dialog.open&&modal?.check&&!pendingCommand){$('.formerror').textContent=modal.check()||''}
  if(pendingCommand){warning+=notice('Submitting '+esc(pendingCommand.name)+'…')}
  if(commands.some(c=>c.unknown)){warning+=notice('Outcome unknown · '+route('controls','Review committed evidence and command details','textlink'),'warn')}
  const reads=[...client.readCache.values()];
@@ -1179,23 +1189,27 @@ function render(force=false,manual=false){
  main.setAttribute('aria-busy',String(reads.some(r=>r.pending)));
  let tmp=template(main,html),nextBanner=template(banner,warning);
  if(page!=='home'&&deskView()){arrange(tmp);}
- if(!force&&!manual&&!stable(main,tmp,nextBanner)){pendingView=true;$('#defer').hidden=false;return}
- pendingView=false;$('#defer').hidden=true;
- if(force){main.replaceChildren(...tmp.childNodes);}else {sync(main,tmp);}
+ pendingView=!force&&(!arriving||visit.loading)&&!manual&&!stable(main,tmp,nextBanner);
+ $('#defer').hidden=!pendingView;
  sync(head,template(head,shell()));const nav=$('#primaryNavigation');
  sync(nav,template(nav,'<nav aria-label="Main navigation">'+navPanel()+'</nav>'+progressLegend()));
- updateNavigation();sync(footer,template(footer,foot()));sync(banner,nextBanner);
+ updateNavigation();sync(footer,template(footer,foot()));
+ if(activeMenu==='live'){popup('live',true)}
+ if(pendingView){return}
+ sync(banner,nextBanner);
+ if(force){main.replaceChildren(...tmp.childNodes);}else {sync(main,tmp);}
+ if(arriving&&!visit.loading&&visit.view){restoreView(visit.view)}
  observeWaveBars(main);
- if(!force&&scrollY!==scroll){window.scrollTo(0,scroll);}
+ if(!arriving&&scrollY!==scroll){window.scrollTo(0,scroll);}
  if(!force&&$('#tip')&&!$('#tip').hidden){let current=(tipFocused?document.activeElement:document.elementFromPoint(clickX,clickY))?.closest('[data-tip]');if(current){if(current.matches('[data-spot]')){paintTip(current);}else {$('#tip').textContent=current.dataset.tip}}else {hideTip()}}
 }
 
-function popup(name){
+function popup(name,update=false){
  if(name==='menu'&&sidebarExpanded()){return;}
  const before=activeMenu;
- activeMenu=activeMenu===name?'':name;
- const content=activeMenu==='live'?'<div class="popover live"><div class="pad">'+strong('SSE · '+title(transport))+small((transport!=='live'?'Cached state only':M.discovery_ready?'Committed state available':'Recovering')+' · '+dur(now-lastEvent)+' since event')+small(tm(now)+' · '+zone)+'</div>'+list([['connection','Connection'],['gaps','Contract gaps']],([k,n])=>route(k,n+ic('chevron-right',14)))+'</div>':'';
- $('#popup').innerHTML=content;updateNavigation();
+ if(!update){activeMenu=activeMenu===name?'':name}
+ const content=activeMenu==='live'?'<div class="popover live"><div class="pad">'+strong(title(sessionLabel()))+small((transport!=='live'?'Cached state only':M.discovery_ready?'Committed state available':'Recovering')+' · '+dur(now-lastEvent)+' since event')+small(tm(now)+' · '+zone)+'</div>'+list([['connection','Connection'],['gaps','Contract gaps']],([k,n])=>route(k,n+ic('chevron-right',14)))+'</div>':'';
+ const box=$('#popup');sync(box,template(box,content));updateNavigation();
  if(activeMenu==='menu'){($('#primaryNavigation a.active')||$('#primaryNavigation a'))?.focus({preventScroll:true});}
  else if(before==='menu'&&$('#primaryNavigation').contains(document.activeElement)){$('.navToggle')?.focus({preventScroll:true})}
 }
@@ -1205,9 +1219,9 @@ function openDialog(label,body,button='',sensitive=false){
  dialog.setAttribute('aria-labelledby','modalname');if(!dialog.open){dialog.showModal()}
 }
 
-function confirmAction(label,name,payload,details,sensitive=false){
- modal={name,payload,observed:M};
- openDialog(label,'<p>'+details+'</p>'+fold('intent','POST /api/'+name,'<pre>'+esc(json(payload,null,2))+'</pre>',true),label,sensitive)
+function confirmAction(label,name,payload,details,sensitive=false,check=null){
+ modal={name,payload,check};
+ openDialog(label,'<p>'+details+'</p>'+fold('intent','POST /api/'+name,'<pre>'+esc(json(payload,null,2))+'</pre>'),label,sensitive)
 }
 const unresolvedKey='core-ci.pending';
 
@@ -1256,21 +1270,21 @@ function reconcileCommands(){
 
 async function send(){
     const form=modal;
-    if(form&&!pendingCommand&&!form.sending){
+    if(form?.name&&!pendingCommand){
+        if(client.m!==M){bind()}
         const {name}=form;
-        const payload=name==='admit-tag'?{repo:$('#repository').value,tag:$('#tag').value.trim()}:form.payload;
-        let error=commandBlock();
+        const payload=!form.payload?{repo:$('#repository').value,tag:$('#tag').value.trim()}:form.payload;
+        let error=commandBlock()||form.check?.();
         if(location.protocol!=='https:'){error='Commands require the authenticated HTTPS origin.'}
         if(name==='admit-tag'&&!stableTag(payload.tag)){
             error='Enter a stable vMAJOR.MINOR.PATCH tag. Reconcile discovers checks.';
-        }else if(form.observed!==client.m){
-            error='Committed state changed. Review the current offer and confirm again.';
         }
 
         if(error){
             $('.formerror').textContent=error;
+        }else if(!form.payload){
+            confirmAction('Admit tag',name,payload,'Admit '+esc(payload.repo+' '+payload.tag)+' and evaluate its targets.');
         }else{
-            form.sending=true;
             const button=dialog.querySelector('[data-act="confirm"]');
             button.disabled=true;
             button.textContent='Submitting…';
@@ -1304,7 +1318,8 @@ async function send(){
                 requireLogin();
             }else{
                 const summary=data?.skipped?data.acknowledged+' acknowledged · '+data.skipped.length+' skipped':data?.plan_disposition;
-                const result=receipt.unknown?'Outcome unknown. Review committed evidence.':data.message||summary||'Command accepted.';
+                const message=[data?.message,data?.code&&refusal(data.code)].filter(Boolean).join(' · ');
+                const result=receipt.unknown?'Outcome unknown. Review committed evidence.':summary||message||'Command accepted.';
                 toast(title(name)+' · '+(reply.status||'No reply')+' · '+result,receipt.unknown||data?.error);
                 if(receipt.unknown){connect(true)}
                 else{refresh()}
@@ -1315,8 +1330,8 @@ async function send(){
 
 function admit(rid){
  let rs=R('repositories'),r=latestRel(D,rid||rs[0]?.id),p=r?repo(D,r):H('repositories',rid)||rs[0];if(!p){return toast('No registered repository.',true);}
- modal={name:'admit-tag',observed:M};
- openDialog('Admit tag','<label>Repository<select id="repository">'+list(rs,v=>'<option '+(p===v?'selected':'')+'>'+esc(v.name)+'</option>')+'</select></label><label>Tag<input type="text" id="tag" spellcheck="false" value=""></label><p class="muted" id="range">Declared range '+esc(p.declaration?.releases||'Unknown')+'</p><p>Only a stable tag such as '+code('vMAJOR.MINOR.PATCH')+' can be admitted here. Reconcile discovers changed check tags.</p>','Admit tag')
+ modal={name:'admit-tag'};
+ openDialog('Admit tag','<label>Repository<select id="repository">'+list(rs,v=>'<option '+(p===v?'selected':'')+'>'+esc(v.name)+'</option>')+'</select></label><label>Tag<input type="text" id="tag" spellcheck="false" value=""></label><p class="muted" id="range">Declared range '+esc(p.declaration?.releases||'Unknown')+'</p><p>Only a stable tag such as '+code('vMAJOR.MINOR.PATCH')+' can be admitted here. Reconcile discovers changed check tags.</p>','Review tag')
 }
 
 function results(q){
@@ -1325,12 +1340,12 @@ function results(q){
  R('repositories').forEach(r=>add('repo/'+r.id,short(r),'Repository · '+r.name));
  add('distributions','Distributions','Target catalog','layers');
  for(const d of distributionCatalog()){
-  add(distributionPath(d.name),d.name,'Distribution · '+d.targets.length+' targets','layers');
-  for(const v of d.versions.values()){add(distributionPath(d.name,v.version),d.name+' '+v.version,'Distribution version · '+v.targets.length+' targets','layers')}
+  add(distributionPath(d.name),d.label,'Distribution · '+d.targets.length+' targets','layers');
+  for(const v of d.versions.values()){add(distributionPath(d.name,v.version),d.label+' '+v.version,'Distribution version · '+v.targets.length+' targets','layers')}
  }
  Ws.slice().reverse().forEach(w=>add('wave/'+w.id,'Wave #'+w.id+' · '+waveTitle(w),w.running?'Live':'Settled','layers'));
  R('releases').slice().reverse().forEach(r=>add('release/'+r.id,lName(r),'Release #'+r.id+' · '+r.source_commit,'tag'));
- publicationIndex().forEach(p=>add('publication/'+p.id,'Publication #'+p.id,(doc(D,p)?.operation||'Open history')+' · '+(p.status||'Unknown'),'package'));
+ publicationIndex().forEach(p=>add('publication/'+p.id,'Publication #'+p.id,(doc(D,p)?.operation||'Open history')+' · '+(p.status||'not loaded'),'package'));
  restoreIndex().forEach(r=>add('restore/'+r.id,'Restore #'+r.id,doc(D,r)?.operation||r.status,'history'));
  R('rollback_points').forEach(p=>add('point/'+p.id,p.name,'Point #'+p.id+' · '+p.target_commit,'history'));
  R('items').forEach(i=>add('build/'+i.id,'Build #'+i.id+' · '+groupName(i),itemKey(D,i),'cpu'));
@@ -1345,14 +1360,53 @@ function search(init=''){
  openDialog('Find an identity','<input autocomplete="off" id="query" type="search" aria-label="Search" placeholder="Repository, release, wave, try, publication, run…" value="'+init+'"><div id="results">'+results(init)+'</div>');$('#query').focus()
 }
 
-// The selected immutable operation owns the attempt number. The optional
-// guard belongs to the displayed action, never to a later refresh.
-function exactBuildCommand(i,a,z){
- return {item:itemKey(D,i),request:doc(D,a)?.operation,attempt:a?.number,...(z?{expected_canceled_event_id:idValue(z)}:{})}
+const writerAttempt=n=>last(client.m.tries.filter(t=>same(t.publication_id,n)))?.id;
+
+async function repeat(k,n,attempt,selected){
+ const writer=k==='pubretry',verb=writer?'retry':k;
+ const kind=writer?'publications':page==='try'?'tries':'builds',key=kind==='tries'?attempt:n;
+ const intent=modal={};
+ const current=()=>writer?writerAttempt(n)===attempt:H('items',n)?.attempt_id===attempt&&M.actions[n]?.includes(verb);
+ const scope=readHistory(kind,key);
+ await scope.ready;
+ if(intent===modal){
+  if(client.m!==M){bind()}
+  const detail=detailFor(kind,key),a=H('attempts',attempt),guard=detail?.expected_canceled_event_id;
+  const target=writer?{publication:doc(D,H('publications',n))?.operation}:{item:H('items',n)&&itemKey(D,H('items',n)),request:doc(D,a)?.operation,attempt:a?.number};
+  const check=()=>{
+   const d=detailFor(kind,key),row=H('attempts',attempt);
+   const stillExact=writer?doc(D,H('publications',n))?.operation===target.publication:
+    doc(D,row)?.operation===target.request&&same(row?.number,target.attempt)&&H('items',n)&&itemKey(D,H('items',n))===target.item;
+   return !stillExact||!current()?'Selected attempt or offer changed. Choose again.':!d?.actions?.includes(verb)?refusal(d?.refusals?.[verb]?.code):
+    !same(guard,d.expected_canceled_event_id)?refusal('canceled_intent_changed'):''
+  };
+  const changed=Object.entries(target).some(([field,v])=>v==null||selected[field]!=null&&!same(selected[field],v));
+  const error=commandBlock()||check()||(changed?'The operation changed. Choose again.':selected.guard!=null&&!same(selected.guard,guard??0)?refusal('canceled_intent_changed'):'');
+  if(error){modal=null;toast(error,true)}
+  else{
+   const effect=writer?'Retry publication #'+n+' or replan obsolete work.':verb==='retry'?'Retry frozen inputs for '+esc(target.item):'Request a new revision for '+esc(target.item);
+   confirmAction(writer?'Retry publication':title(k),verb,{...target,...(guard?{expected_canceled_event_id:guard}:{})},
+    effect+' · Try #'+attempt+(guard?' · Repeat canceled Wave #'+guard:''),false,check)
+  }
+ }
+}
+
+function preview(n,name,previous){
+ const p=H('rollback_points',n),diff=p?.name===name&&comparison(p);
+ let error=diff?.why||(!diff?.complete?'Complete retained membership unavailable.':'');
+ if(!error){
+  const effect='Reinstate '+diff.add.length+' outputs ('+diff.add.join(', ')+'). Remove '+diff.remove.length+' ('+diff.remove.map(o=>o.id).join(', ')+').';
+  if(previous!==effect){
+   if(previous){error='Membership changed. Review and confirm again.'}
+   confirmAction('Restore feed','restore',{target:name},'Pause dispatch and restore '+esc(name)+'. Resume manually. '+effect,true,()=>preview(n,name,effect))
+  }
+ }
+ return error
 }
 
 function handle(act){
- let [k,x,y,z]=act.split(':'),n=idValue(x),m=idValue(y),i=H('items',n),a=H('attempts',i?.attempt_id);
+ let [k,x,y,z]=act.split(':'),n=idValue(x),m=idValue(y);
+ if(k==='jump'&&/^[1-9]\d*$/.test($('#jumpId').value)){go(x+$('#jumpId').value);return}
  if(k==='history'){const delta=Number(x);if(navTrail[navPos+delta]&&[1,-1].includes(delta)){history.go(delta);}return}
  if(k==='collapse-sidebar'){return setSidebarPinned(false);}
  if(k==='expand-sidebar'&&sidebarFits()){return setSidebarPinned(true);}
@@ -1360,6 +1414,7 @@ function handle(act){
  if(k==='close'){dialog.close();modal=null;return}
  if(k==='confirm'){return send();}
  if(k==='search'||k==='findwaves'){return search(k==='search'?'':'Wave #');}
+ if(k==='rows'){const table=$('#table').value;openDialog('View rows',raw(piece(D,t=>t===table),table));return}
  if(k==='keys'){return openDialog('Keyboard shortcuts',def([['/','Find an identity'],['?','Keyboard shortcuts'],['Up / Down','Move between repository rows'],['Home / End','First or last repository'],['Enter','Open the focused link'],['Escape','Close dialog, menu or inspector']])+notice('Select a progress bar to open the repository. Select the published count to open the release.'));}
  if(k==='stable'||k==='checks'){check=k==='checks';picked=0;cursorItem=0;highlight=''}
  if(k==='expand'){if(collapsed.has(n)){collapsed.delete(n);}else {collapsed.add(n)}}
@@ -1374,22 +1429,36 @@ function handle(act){
  if(k==='show'){highlight=highlight===x?'':x;}
  if(k==='inspect'){return inspect(n);}
  if(k==='dismiss'){return inspect(0);}
- if(['open','acked','sup','all'].includes(k)){problemMode=k;}
+ if(['open','acked','sup','all'].includes(k)){go('attention/0/'+k);return}
  if(k==='clear'){selected.clear();}
  if(k==='selectall'){for(let b of document.querySelectorAll('[data-select]')){let i=H('items',b.dataset.select);selected.set(i.id,{item:itemKey(D,i),state_change:idValue(b.dataset.state)})}}
  if(k==='admit'){return admit(n);}
- if(k==='dispatch'){return confirmAction(gate(D)?'Resume dispatch':'Pause dispatch','dispatch-paused',{paused:!gate(D)},gate(D)?'Ready builds and publication batches may dispatch again. Wave holds remain in force.':'New builds and publications will be held. Observation and committed operations continue.');}
+ if(k==='dispatch'){return confirmAction(x==='false'?'Resume dispatch':'Pause dispatch','dispatch-paused',{paused:x==='true'},x==='false'?'Ready builds and publication batches may dispatch again. Wave holds remain in force.':'New builds and publications will be held. Observation and committed operations continue.');}
  if(k==='reconcile'){return confirmAction('Reconcile','reconcile',{},'Scan all repositories, including changed check tags. Existing pins stay unchanged.');}
- if(k==='bulk'||k==='ack'){return confirmAction('Acknowledge','acknowledge',k==='bulk'?{items:[...selected.values()]}:{item:itemKey(D,i),state_change:m},'Only exact matching records are acknowledged. Changed selections are skipped. Failures and dependent blocks remain recorded.');}
- if((k==='retry'||k==='rebuild')&&(i.attempt_id||0)!==m){toast('The displayed attempt changed. Review the current build before acting.',true);render(false,true);return}
- if(k==='retry'||k==='rebuild'){return confirmAction(title(k),k,exactBuildCommand(i,a,z),(k==='retry'?'Revalidate frozen inputs before trying this revision again.':'Request a new revision with current eligible inputs.')+' A new wave will be created.');}
- if(k==='pubretry'){return confirmAction('Retry publication','retry',{publication:doc(D,H('publications',n)).operation,...(y?{expected_canceled_event_id:m}:{})},'Recheck the frozen publication against the feed predecessor and retention protections. An obsolete plan will be marked ineligible and remaining work can be replanned.');}
- if(k==='restore'){return confirmAction('Restore feed','restore',{target:H('rollback_points',n).name},'Dispatch pauses immediately. Once processing builds and the writer settle, the target membership will replace the effective feed. You must resume dispatch manually.',true);}
- if(k==='pair'||k==='provider'){
- let p=H('repositories',k==='pair'?m:n),c=k==='pair'?H('repositories',n):null,on=c?!!H('disabled_rebuilds',n,m):p.propagation_paused;
- return confirmAction((on?'Enable':'Disable')+' automatic rebuilds',c?'automatic-rebuild':'downstream-rebuilds',{...(c?{repo:c.name}:{}),provider:p.name,enabled:on},on?'Re-evaluate changed inputs once for each eligible target. Settled waves stay closed.':'Inhibit automatic triggers only. Version constraints, explicit actions and admitted work are unchanged.')
+ if(k==='bulk'||k==='ack'){
+  const payload=k==='bulk'?{items:parseWire(decodeURIComponent(x))}:{item:decodeURIComponent(z),state_change:m};
+  const records=list(payload.items||[payload],v=>row('ack'+v.state_change,esc(v.item),'State #'+v.state_change));
+  const check=()=>k==='ack'&&(!H('items',n)||!same(latest(D,H('items',n))?.id,m)||itemKey(D,H('items',n))!==payload.item)?refusal('state_changed'):'';
+  return confirmAction('Acknowledge','acknowledge',payload,'Failures and dependent blocks remain. Changed bulk selections are skipped.'+records,false,check)
  }
- if(k==='wave'){return confirmAction(({active:'Continue',paused:'Pause',canceled:'Cancel'})[x]+' wave','wave-dispatch',{wave:id,dispatch:x,expected_sequence:m},(x==='active'?'Reevaluate this wave once without overriding global pause or trigger settings.':x==='paused'?'Hold solely owned future work.':'Permanently withdraw future authority. A waiting, unsent restore will be withdrawn and dispatch will remain paused.')+' Committed sends may appear later. Shared work can proceed through another active owner. Existing reports will still settle.',x==='canceled');}
+ if(['retry','rebuild','pubretry'].includes(k)){return repeat(k,n,m,parseWire(decodeURIComponent(z)))}
+ if(k==='restore'){const error=preview(n,decodeURIComponent(y));if(error){toast(error,true)}return}
+ if(k==='pair'||k==='provider'){
+ let p=H('repositories',k==='pair'?m:n),c=k==='pair'?H('repositories',n):null,on=(c?z:y)==='true';
+ return confirmAction((on?'Enable':'Disable')+' automatic rebuilds',c?'automatic-rebuild':'downstream-rebuilds',{...(c?{repo:c.name}:{}),provider:p.name,enabled:on},esc((c?c.name+' from ':'')+p.name)+' · '+(on?'Re-evaluate changed inputs once for each eligible target. Settled waves stay closed.':'Inhibit automatic triggers only. Version constraints, explicit actions and admitted work are unchanged.'))
+ }
+ if(k==='wave'){
+  const wave=idValue(z),w=M.waves[wave],restore=w?.kind==='restore'&&w.restore_status==='waiting';
+  const check=()=>{
+   const current=M.waves[wave],policy=wctrl(wave);
+   return current&&policy===x?'':!current?.running||policy==='canceled'?refusal('wave_closed'):
+    same(current.sequence??0,m)?'':refusal('stale_sequence')
+  };
+  const effect=x==='active'?'Reevaluate eligible work under existing gates.':x==='paused'?'Hold solely owned future work.':
+   'Withdraw future authority permanently.'+(restore?' Withdraw the waiting restore. Dispatch stays paused.':'');
+  return confirmAction(({active:'Continue',paused:'Pause',canceled:'Cancel'})[x]+' Wave #'+wave,'wave-dispatch',{wave,dispatch:x,expected_sequence:m},
+   effect+(w?.attempts.some(n=>!H('attempts',n)?.settled)?' Handed-off work still settles.':''),x==='canceled',check)
+ }
 
  if(k==='resume'||k==='fresh'){connect(k==='fresh')}
  if(k==='login'){location.reload()}
@@ -1403,14 +1472,10 @@ function handle(act){
 document.addEventListener('click',e=>{
  let button=e.target.closest('[data-act]'),anchor=e.target.closest('a');
  if(activeMenu&&!['menu','live'].includes(button?.dataset.act)){popup(activeMenu);}
- if(anchor&&dialog.open){dialog.close();}
+ if(anchor&&dialog.open){modal=null;dialog.close();}
  if(!button&&!anchor){button=e.target.closest('.targetPanel>.panelhead')?.querySelector('.gridSwitch');}
  if(!button){return;}
- if((pendingView||client.m!==M)&&button.matches('main button')&&/^(retry|rebuild|ack|bulk|reconcile|admit|pubretry|dispatch|wave|restore|provider|pair)(:|$)/.test(button.dataset.act)){
-  toast('Apply live changes before acting on this view.',true);
-  render(false,true);
-  return
- }
+ if(client.m!==M){bind()}
  if(button.getAttribute('aria-disabled')==='true'){toast(button.dataset.tip);return}
  hideTip();handle(button.dataset.act)
 });
@@ -1439,7 +1504,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointermove',e=>{clickX=e.clientX;clickY=e.clientY});
 document.addEventListener('pointerout',e=>{if(!e.relatedTarget){clickX=clickY=-1}hideTip()});
 document.addEventListener('pointerover',e=>tooltip(e));document.addEventListener('focusin',e=>tooltip(e,true));document.addEventListener('focusout',hideTip);
-addEventListener('scroll',hideTip,{passive:true});addEventListener('hashchange',enterHistory);addEventListener('popstate',enterHistory);
+addEventListener('hashchange',enterHistory);addEventListener('popstate',enterHistory);
 $('#defer').onclick=()=>render(false,true);
 for(let bp of [1100,1780]){matchMedia('(min-width:'+bp+'px)').addEventListener('change',()=>{if(!deskView()){picked=0;}render(false,true)});}
 matchMedia('(min-width:1280px)').addEventListener('change',()=>{
@@ -1449,7 +1514,12 @@ matchMedia('(min-width:1280px)').addEventListener('change',()=>{
  if(hadFocus&&!sidebarExpanded()){$('.navToggle')?.focus({preventScroll:true})}
 });
 document.body.classList.toggle('sidebarPinned',sidebarPinned);
- document.addEventListener('scroll',hideTip,true);
+document.addEventListener('scroll',()=>{
+ const cell=document.activeElement;
+ if(cell?.matches('[data-spot]')&&cell.getBoundingClientRect().bottom>0&&cell.getBoundingClientRect().top<innerHeight){
+  tipFocused=true;paintTip(cell)
+ }else{hideTip()}
+},true);
 let requestedFrame;
 
 function refresh(){
@@ -1457,10 +1527,8 @@ function refresh(){
         requestedFrame=requestAnimationFrame(()=>{
             requestedFrame=null;
             if(client.m.run){
-                bind();
-                reconcileCommands();
-                if(navPos<0){enterHistory()}
-                else{render()}
+                if(navPos<0){bind();reconcileCommands();enterHistory()}
+                else{render();reconcileCommands()}
             }else if(transport!=='expired'){
                 $('main').textContent=streamError||'Connecting…';
             }
@@ -1482,11 +1550,11 @@ connect();
 setInterval(()=>{
     if(transport==='live'&&client.m.run){
         now=lastEvent+Math.floor((performance.now()-receivedAt)/1000);
-        if(pendingView||!playback&&['home','wave','build','slots','connection','try','publication','publications','restore','dispatch'].includes(page)){
+        if(activeMenu==='live'||!playback&&['home','build','slots','connection','try','wave','publication','restore'].includes(page)){
             refresh();
         }else{
-            const clock=$('footer .deskClock code');
-            if(clock){clock.textContent=tm(displayTime(),false)}
+            const footer=$('footer');
+            sync(footer,template(footer,foot()));
         }
     }
 },1000);

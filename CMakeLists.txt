@@ -233,6 +233,18 @@ if(CORECI_WITH_SNODEC)
         )
         if(CHROME_BROWSER)
             list(APPEND api_cases loss)
+            add_test(
+                NAME Y_OperatorBrowser
+                COMMAND
+                    ${NODE_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard/operator_browser.mjs
+            )
+            set_tests_properties(
+                Y_OperatorBrowser
+                PROPERTIES
+                    LABELS "browser" TIMEOUT 90 ENVIRONMENT
+                    "CHROME_BIN=${CHROME_BROWSER};TMPDIR=${CMAKE_BINARY_DIR}"
+            )
         endif()
     endif()
     set(CORECI_TEST_PREVIOUS_BUILD
