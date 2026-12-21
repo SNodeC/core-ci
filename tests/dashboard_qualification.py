@@ -259,18 +259,23 @@ def migration(build):
                SELECT table_name,non_unique,GROUP_CONCAT(column_name ORDER BY seq_in_index)
                FROM information_schema.statistics WHERE table_schema=DATABASE() GROUP BY table_name,non_unique,index_name ORDER BY 1,2,3"""
 
-    def check(prefix):
+    v30 = subprocess.check_output(['git','show','38889a7d4b78e62da4445e9f2ed7d89681f0147e:adapters/mariadb/Schema.sql'],cwd=root)
+    assert hashlib.sha256(v30).hexdigest() == '4c2d6fd79377591210da3f1c9cfb30baf49b1b6e8b61966e93c8d790cc5e8ab0'
+    changes = ["ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT FALSE",
+               "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed','passed','archived') NOT NULL"]
+
+    def check(prefix, version=29):
         with database() as (_, cli, env, _), patch.dict(os.environ,env):
             def sql(query):
                 return subprocess.check_output([*cli,'probe','-e',query],text=True).strip()
             if prefix >= 0:
-                sql(old.decode()+"INSERT INTO control(name,version) VALUES('scheduler',29);"
+                sql((old if version==29 else v30).decode()+f"INSERT INTO control(name,version) VALUES('scheduler',{version});"
                     "INSERT INTO wave_events(id,kind) VALUES(1,'catalog or registration change');"
-                    "INSERT INTO dispatch_changes(id,paused,changed_by) VALUES(1,1,'restore');" + ';'.join(steps[:prefix]))
+                    "INSERT INTO dispatch_changes(id,paused,changed_by) VALUES(1,1,'restore');" + ';'.join((steps if version==29 else changes)[:prefix]))
                 epoch = sql("SELECT epoch FROM control")
             with fixture(build, small=True) as fx:
                 fx.ready()
-                assert sql("SELECT version FROM control") == '30'
+                assert sql("SELECT version FROM control") == '31'
                 if prefix >= 0:
                     assert sql("SELECT epoch FROM control") == epoch
                     assert sql("SELECT settled_at,requested_action FROM wave_events WHERE id=1") == 'NULL\tNULL'
@@ -283,6 +288,7 @@ def migration(build):
 
     expected = check(-1)
     results = [check(i) for i in range(len(steps)+1)]
+    results.extend(check(i,30) for i in range(len(changes)+1))
     for prefix, current in enumerate(results):
         assert current == expected, (prefix, set(current.splitlines()) ^ set(expected.splitlines()))
 

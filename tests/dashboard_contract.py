@@ -486,7 +486,7 @@ def upgrade(build):
             destination = Path(os.environ['CORECI_R09_CAPTURE'])
             for location, data in [('review',old),('representation2',new)]:
                 (destination / f'{location}-{key}.json').write_bytes(data)
-        assert fx.sql("SELECT version FROM control")=='30' and original == fx.sql(fact)
+        assert fx.sql("SELECT version FROM control")=='31' and original == fx.sql(fact)
         assert fx.sql("SELECT COUNT(*) FROM wave_events WHERE requested_action IS NOT NULL OR settled_at IS NOT NULL")=='0'
         assert fx.sql("SELECT COUNT(*) FROM item_state_changes WHERE reason_code IS NOT NULL")=='0'
         assert fx.sql("SELECT COUNT(*) FROM dispatch_changes WHERE restore_id IS NOT NULL")=='0'

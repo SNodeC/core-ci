@@ -190,7 +190,7 @@ def check(build):
             "UPDATE control SET version=26")
         fx.restart()
         assert eventually(lambda: fx.status()['discovery_ready'])
-        assert sql('SELECT epoch FROM control WHERE version=30') == epoch
+        assert sql('SELECT epoch FROM control WHERE version=31') == epoch
         columns = [line.split()[0] for line in sql('SHOW COLUMNS FROM wave_changes').splitlines()]
         assert columns == ['event_id', 'sequence', 'changed_at', 'changed_by', 'dispatch', 'next_attempt']
         assert fx.request('/').status == 200

@@ -31,7 +31,7 @@ def measure(build, dump, output):
             result = subprocess.run([str(Path(build) / 'wave_payloads'), environment['CORECI_TEST_DB_SOCKET'],
                 environment['CORECI_TEST_DB_USER'], 'probe', str(work)], capture_output=True, text=True, timeout=180)
             assert result.returncode == 0, result.stdout + result.stderr
-            assert sql('SELECT version FROM control') == '30'
+            assert sql('SELECT version FROM control') == '31'
             assert sql('SELECT epoch FROM control') == epoch
             assert sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='requests' AND column_name='event_id'") == '0'
             after = sql("SELECT repeated_attempt_id,at,started_by FROM wave_events WHERE kind='retry' ORDER BY at,repeated_attempt_id").splitlines()
