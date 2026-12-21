@@ -96,6 +96,7 @@ async function waitFor(tab,expression) {
     if (!matched) {
         const recent=[...tab.requests.values()].slice(-12);
         console.log("View at timeout",await evaluate(tab,"[location.hash,document.visibilityState,document.readyState,typeof M,!!document.querySelector('main h1')]"));
+        console.log("Render at timeout",await evaluate(tab,"({pendingView,requestedFrame,busy:$('main').ariaBusy,sameModel:M===client.m,pending:[...client.readCache.values()].filter(r=>r.pending).length,focus:document.activeElement?.outerHTML.slice(0,200),pointer:[clickX,clickY]})"));
         console.log("Recent requests",recent.map(r=>[new URL(r.url).pathname,r.status,r.bytes,r.finished,r.error]));
         assert.fail(expression+"\n"+report.errors.join("\n")+"\n"+await evaluate(tab,"document.body?.innerText.slice(0,1400)"));
     }
