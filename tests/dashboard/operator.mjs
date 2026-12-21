@@ -1,4 +1,5 @@
 // Run each scenario independently. The optional directory holds local relational exports only.
+import {dependencySnapshot} from "./dependencies.mjs";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {context,run,deliver} from "./reader.mjs";
@@ -522,4 +523,163 @@ if(directory) {
         });
     }
 }
+const graph=(paths,active,size)=>dependencySnapshot(source,paths,active,size);
+const loadGraph=(...args)=>deliver("snapshot",graph(...args));
+const change=(rows,meta={})=>{
+    const version=run("M.version")+1;
+    deliver("patch",{version,rows,...meta},"fixture:"+version);
+};
+const causes=n=>run("[...dependencies().get("+n+").causes.values()].map(s=>[s.source.i.id,s.depth]).join('|')");
+const fail=n=>change({items:[[[n],{state:"failed",reason:"compile error"}]]});
+
+await scenario("Live graph removes failed causes and never changes committed state or progress",()=>{
+    loadGraph();
+    assert.equal(causes(2),"1,1");
+    assert.equal(causes(3),"1,2");
+    const states="countState([H('items',2),H('items',3)])";
+    const progress=run(states);
+    assert.match(progress,/2 published .*100%/);
+    assert.match(run("mix([H('items',2),H('items',2)])"),/Potential rebuilds 1/);
+    assert.match(run("neighborhood(H('items',3))"),/via Bravo v1.0.2/);
+    assert.match(run("neighborhood(H('items',2))"),/Bound r1/);
+    assert.match(run("inspector(H('items',1))"),/Potential rebuilds · 2/);
+    assert.match(run("page='release';id=1;releasePage()"),/Dependent releases.*1 selected · 1 bound.*Potential rebuilds · 2/s);
+    const old=run("dependencies()");
+    change({},{capacity:99});
+    assert.equal(run("dependencies()"),old);
+    fail(1);
+    assert.equal(causes(2)+causes(3),"");
+    assert.equal(run(states),progress);
+    assert.equal(run("stage(H('items',1))"),"Failed");
+    assert.doesNotMatch(run("matrix([H('releases',2)])"),/refresh-cw|Potential rebuild/);
+    const retry={...run("byTry[5]"),id:9,number:2};
+    change({attempts:[[[9],{document_id:5,run_state:"dispatched"}]],items:[[[1],{state:"processing",attempt_id:9}]]},{tries:[retry]});
+    assert.equal(causes(3),"1,2");
+    change({attempts:[[[9],{run_state:"superseded"}]]});
+    assert.equal(causes(2),"");
+    assert.deepEqual(requests,[]);
+});
+
+await scenario("Multiple sources, shortest surviving routes, diamond, cycle and failed intermediate",()=>{
+    loadGraph([[1,2],[2,3],[4,3]],[1,4]);
+    assert.equal(causes(3),"4,1|1,2");
+    fail(1);
+    assert.equal(causes(2),"");
+    assert.equal(causes(3),"4,1");
+    assert.doesNotMatch(run("forecast(H('items',3))"),/Alpha|Bravo/);
+    fail(4);
+    assert.equal(causes(3),"");
+
+    loadGraph([[1,2],[1,4],[2,3],[4,3],[3,2],[1,3]]);
+    assert.equal(causes(3),"1,1");
+    assert.equal(run("dependencies().get(1).affected.length"),3);
+    change({edges:[[[3,1],null]]});
+    assert.equal(causes(3),"1,2");
+    assert.equal(run("dependencies().get(3).causes.values().next().value.parents.size"),2);
+    const diamond=run("neighborhood(H('items',1))");
+    assert.equal(diamond.split('href="#build/3"').length-1,1);
+    assert.match(diamond,/#2 #4 → #3/);
+    fail(2);
+    assert.match(run("forecast(H('items',3))"),/via Extra/);
+    change({disabled_rebuilds:[[[3,4],{}]]});
+    assert.equal(causes(3),"");
+    assert.match(run("neighborhood(H('items',3))"),/Propagation disabled/);
+    assert.equal(run("stage(H('items',2))"),"Failed");
+    change({items:[[[2],{state:"enrolled",disposition:"blocked"}]]});
+    assert.equal(run("stage(H('items',2))"),"Blocked");
+    assert.equal(causes(2),"");
+    assert.deepEqual(requests,[]);
+});
+
+await scenario("Graph evidence gates, same-target isolation, exact identities and recipient ranking",()=>{
+    for(const rows of [
+        {repositories:[[[1],{propagation_paused:true}]]},
+        {disabled_rebuilds:[[[2,1],{}]]},
+        {outputs:[[[2],{effective:false}]]},
+        {retention_marks:[[[2],{publication_id:7}]]},
+        {items:[[[2],{target_id:2}]]},
+        {frozen_bindings:[[[2,1],null]]},
+        {outputs:[[[2],null]]},
+        {requests:[[[2],null]]},
+        {items:[[[2],{state:"enrolled",disposition:"queued"}]]},
+        {releases:[[[1],{check_number:3}]]},
+        {releases:[[[2],{check_number:7}]]},
+        {attempts:[[[5],{cancel_requested:true}]]},
+        {requests:[[[5],{family:"apk",registered:false}]]},
+        {requests:[[[5],{revision:1}]]}
+    ]){
+        loadGraph();
+        change(rows);
+        assert.equal(causes(2)+causes(3),"",JSON.stringify(rows));
+    }
+    loadGraph();
+    change({releases:[[[4],{package_id:2,version:"4.0.0",check_number:7}]],requests:[[[4],{revision:99}]]});
+    assert.equal(causes(2),"1,1");
+    change({releases:[[[4],{check_number:0}]]});
+    assert.equal(causes(2),"","a newer published recipient need not depend on Alpha");
+    assert.match(run("neighborhood(H('items',2))"),/Outside current recipient/);
+    change({retention_marks:[[[4],{publication_id:9}]]});
+    assert.equal(causes(2),"1,1");
+    change({releases:[[[4],{package_id:1}]],retention_marks:[[[4],null]],edges:[[[2,4],{}]]});
+    assert.equal(causes(2),"","a newer available provider would keep its precedence");
+    change({edges:[[[2,4],null]],prerequisite_selections:[[["9007199254740993"],{item_id:2,prerequisite:"Alpha",output_id:4,producer_id:4}]]});
+    assert.equal(causes(2),"");
+    change({prerequisite_selections:[[["9007199254740994"],{item_id:2,prerequisite:"Alpha",output_id:null,producer_id:null}]]});
+    assert.equal(causes(2),"1,1");
+    assert.equal(run("releaseRelations(H('releases',2)).depending.get(1).filter(([,e])=>e.selected).length"),0);
+    assert.equal(run("releaseRelations(H('releases',2)).dependent.get(3).filter(([,e])=>e.selected).length"),1);
+    change({releases:[[[2],{check_number:1}]]});
+    assert.match(run("neighborhood(H('items',2))"),/Bound r1.*Initial Check only/);
+    assert.equal(causes(3),"");
+    assert.deepEqual(requests,[]);
+});
+
+await scenario("Publication handoff, exhaustion, rejection, enrollment and connection boundaries",()=>{
+    loadGraph();
+    change({items:[[[1],{state:"built"}]],attempts:[[[5],{run_state:"completed",outcome:"built"}]]});
+    assert.equal(causes(3),"1,2");
+    change({attempts:[[[5],{retry_at:200}]]});
+    assert.equal(causes(3),"1,2","temporary writer delay preserves build authority");
+    change({items:[[[1],{disposition:"publication failed"}]]});
+    assert.equal(causes(3),"");
+    assert.equal(run("stage(H('items',1))"),"Failed");
+    change({items:[[[1],{state:"failed",disposition:""}]],publications:[[[1],{status:"published"}]],
+        publication_items:[[[1,0],{attempt_id:5,result:"rejected"}]]},{publication_ids:[1]});
+    assert.equal(causes(2),"");
+    assert.equal(run("stage(H('items',1))"),"Rejected");
+    for(const changed of [true,false]){
+        loadGraph();
+        change({items:[[[1],{state:"published"}]],attempts:[[[5],{run_state:"completed",outcome:"built"}]],
+            outputs:[[[5],{effective:true,request_id:5,artifact_attempt_id:5}]],prerequisite_selections:changed?
+                [[[3],{item_id:2,prerequisite:"Alpha",producer_id:1,output_id:5}]]:[]});
+        assert.equal(causes(2)+causes(3),"");
+        assert.doesNotMatch(run("neighborhood(H('items',2))"),/Rebuild triggered|Potential rebuild/);
+    }
+    loadGraph();
+    change({items:[[[2],{state:"enrolled",disposition:"queued",pending_event_id:1}]]});
+    fail(1);
+    assert.equal(run("stage(H('items',2))"),"Queued");
+    loadGraph();
+    change({},{waves:{1:{...run("M.waves[1]"),dispatch:"canceled"}}});
+    assert.equal(causes(3),"");
+    loadGraph();
+    run("transport='reconnecting'");
+    assert.equal(causes(3),"");
+    deliver("caught-up","fixture:1","fixture:1");
+    assert.equal(causes(3),"1,2");
+    run("playback={}");
+    assert.equal(causes(2),"");
+    run("playback=null");
+    loadGraph();
+    change({frozen_bindings:[[[2,1],null]]});
+    assert.match(run("neighborhood(H('items',2))"),/Unknown input or output/);
+    loadGraph();
+    change({},{dependencies:[[3,2]]});
+    assert.match(run("neighborhood(H('items',2))"),/Permission unknown/);
+    assert.equal(causes(2),"");
+    loadGraph([],[]);
+    assert.equal(causes(2),"");
+    assert.deepEqual(requests,[]);
+});
+
 assert.deepEqual(failures,[]);

@@ -1,4 +1,5 @@
 // Disposable loopback reader. No external service, credentials or command endpoint.
+import {dependencySnapshot} from './dependencies.mjs';
 import assert from "node:assert/strict";
 import {spawn,execFileSync} from "node:child_process";
 import {readFileSync,mkdtempSync,rmSync} from "node:fs";
@@ -338,6 +339,80 @@ try {
     assert.equal(reads.filter(r=>r==="api/dispatch-changes").length,1);
     assert.equal(reads.filter(r=>r.startsWith("api/builds/")).length,0);
     assert(metrics.every(m=>m.overflow<=1));
+    const beforeReads=[...reads];
+    const projection=(paths,active)=>stream.write(frame("snapshot",dependencySnapshot(example,paths,active)));
+    const matrixPage="distribution/test/stable";
+    const cell=n=>"$('[data-spot=\""+n+"\"]')";
+    const overlay=n=>cell(n)+".querySelector('svg+svg')";
+    const update=async (v,rows,changes={})=>{
+        stream.write(frame("patch",{version:v,rows,...changes}));
+        await wait("M.version==="+v+"&&!requestedFrame");
+    };
+    const position=()=>evaluate(`[...document.querySelectorAll('[data-spot]')].map(e=>{
+        const {x,y,width,height}=e.getBoundingClientRect();
+        return [e.dataset.spot,x,y,width,height]
+    })`);
+    for(const width of [1440,390]){
+        await size(width);
+        projection();
+        await wait("M.version===1&&M.tries.length===5&&!requestedFrame");
+        await route(matrixPage);
+        await wait("page==='distribution'&&"+overlay(2)+"&&"+overlay(3));
+        await evaluate("document.fonts.ready.then(()=>true)");
+        await evaluate(cell(2)+".focus()");
+        await command("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+        await command("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+        await check("matrix keyboard order "+width,"document.activeElement.matches('a,button,[tabindex]')");
+        await evaluate(cell(3)+".focus()");
+        await wait("!$('#tip').hidden&&$('#tip').textContent.includes('via Bravo')");
+        const boxes=await position();
+        await check("deduplicated forecast count "+width,"$('.releaseGrid .published').ariaLabel.includes('Potential rebuilds 2')");
+        await check("actual green and conditional "+width,cell(2)+".matches('.green')&&"+
+            cell(3)+".matches('.green')&&"+cell(3)+".ariaLabel.includes('Potential rebuild if Alpha v1.0.1')");
+        await evaluate("getSelection().selectAllChildren($('h1'))");
+        await update(2,{items:[[[1],{state:"failed",reason:"failed"}]]});
+        await check("held commit clears both forecasts "+width,"pendingView&&getSelection().toString().length>0&&!"+
+            overlay(2)+"&&!"+overlay(3)+"&&"+cell(2)+".matches('.green')&&"+cell(3)+".matches('.green')&&"+cell(1)+".matches('.red')");
+        await check("focus and visible hint updated "+width,"document.activeElement==="+cell(3)+
+            "&&!$('#tip').hidden&&!$('#tip').textContent.includes('Potential')&&!document.querySelector('main [aria-label*=\"Potential rebuild\"]')");
+        assert.deepEqual(await position(),boxes);
+        await update(3,{items:[[[1],{state:"processing",attempt_id:9}]],attempts:[[[9],{run_state:"claimed",document_id:5,claimed_at:15}]]},
+            {tries:[{...example.tries[0],id:9,number:2,document_id:5,waves:[1]}]});
+        await check("retry observed during hold "+width,"pendingView&&"+overlay(2)+"&&"+overlay(3)+"&&$('#tip').textContent.includes('via Bravo')");
+        await update(4,{disabled_rebuilds:[[[3,2],{}]]});
+        await check("direct pair disabled "+width,"!!"+overlay(2)+"&&!"+overlay(3)+"&&!$('#tip').textContent.includes('Potential')");
+        await evaluate("getSelection().removeAllRanges();document.activeElement.blur();render(false,true)");
+        await check("no graph overflow "+width,"document.documentElement.scrollWidth<=innerWidth");
+        projection([[1,2],[2,3],[4,3]],[1,4]);
+        await wait("M.version===1&&"+cell(3)+".ariaLabel.includes('Extra')&&"+cell(3)+".ariaLabel.includes('Alpha')");
+        await update(2,{items:[[[1],{state:"failed"}]]});
+        await check("surviving independent route "+width,"!"+overlay(2)+"&&!!"+overlay(3)+"&&!"+cell(3)+".ariaLabel.includes('Alpha')&&"+cell(3)+".ariaLabel.includes('Extra')");
+        await update(3,{items:[[[4],{state:"failed"}]]});
+        await check("last cause removed "+width,"!"+overlay(3));
+        projection();
+        await wait("M.version===1&&!!"+overlay(3));
+        await check("build context and inspector "+width,`(()=>{
+            const scoped=document.createElement("div");
+            scoped.style.maxWidth="100%";
+            scoped.innerHTML=neighborhood(H('items',1))+inspector(H('items',2));
+            $('main').append(scoped);
+            const first=scoped.querySelector('.chain');
+            first.querySelector('summary').click();
+            const fits=scoped.scrollWidth<=scoped.clientWidth&&first.scrollWidth<=first.clientWidth;
+            const links=first.querySelector('a[href="#release/2"]')&&first.querySelector('a[href="#build/3"]');
+            const concise=scoped.querySelector('.inspector .chain').innerText.includes('Bound r1');
+            scoped.remove();
+            return !!links&&fits&&concise
+        })()`);
+        await route("release/1");
+        await wait("page==='release'&&!!$('.prospects summary')");
+        await evaluate("$('.prospects summary').click();getSelection().selectAllChildren($('h1'))");
+        await check("real chain and release links "+width,"$('.prospects').innerText.includes('via Bravo')&&!!$('.prospects a[href=\"#build/3\"]')");
+        await update(2,{items:[[[1],{state:"failed"}]]});
+        await check("no stale forecast disclosure "+width,"pendingView&&!$('main').innerText.includes('Potential rebuild')&&!$('main').innerText.includes('via Bravo')");
+        await evaluate("getSelection().removeAllRanges();render(false,true)");
+    }
+    assert.deepEqual(reads,beforeReads);
     assert.deepEqual(errors,[]);
 } finally {
     console.log(JSON.stringify({reads,metrics,errors}));

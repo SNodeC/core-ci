@@ -77,8 +77,6 @@ footer .sse,footer .gapfoot{display:none}.deskClock{font-size:.755rem}footer .si
 @media(min-width:1100px){.activityPane:has(.paneScroll) .labels,.wavesPane .labels,.feedPane .labels,.activityPane .paneScroll,.wavesPane .paneScroll,.feedPane .paneScroll{scrollbar-gutter:stable;scrollbar-width:thin}.activityPane .labels,.wavesPane .labels,.feedPane .labels{overflow:hidden}.workspace dl:has(dd code){grid-template-columns:repeat(auto-fit,minmax(182px,1fr))}}
 @media(min-width:1100px) and (max-height:860px){.problems article{padding-block:7px}.problems .reason,.problems .location{line-height:1.3}.problems .kid{height:21px}.problems .expand{margin-top:0}.problems .causeTools{padding-top:3px}.pairpanes{grid-template-rows:minmax(0,1.32fr) minmax(0,1fr)}.wavesPane .paneScroll .wline{min-height:26px}}
 
-.ws-gaps .limitrow{grid-template-columns:48px minmax(100px,.7fr) 2fr;gap:8px}.ws-gaps .limitrow>a,.ws-gaps .limitrow .textlink{font-size:.84rem}.ws-gaps .limitrow .tag{font:400 .78rem DMM,monospace}.ws-gaps .limitrow>span:last-child{color:#394e68}
-@media(max-width:600px){.limitrow>:first-child{display:inline-block;margin:0 6px 5px 0}.limitrow strong{display:inline}.limitrow>span:last-child{display:block}}
 
 /* The original repository columns and the original Live waves bar. */
 .repoBars .domains{min-height:var(--rh)}
@@ -108,7 +106,7 @@ footer .sse,footer .gapfoot{display:none}.deskClock{font-size:.755rem}footer .si
 }
 
 .verticalGrid{--grid-order:clamp(155px,14vw,234px) clamp(82px,8vw,117px) minmax(0,1fr)}
-.verticalGrid .catalogHead,.verticalGrid .catalogStack{grid-column:span 4;display:grid;padding:0;border-left:1px solid var(--line)}
+.verticalGrid .mgrid>.catalogHead,.verticalGrid .mgrid>.catalogStack{grid-column:span 4;display:grid;padding:0;border-left:0}
 .verticalGrid .catalogHead,.verticalGrid .catalogRow{display:grid;grid-template-columns:var(--grid-order);align-items:center}
 .verticalGrid .catalogHead{min-height:var(--rh)}
 .verticalGrid .catalogHead span{padding:0 9px;text-align:center}
@@ -133,18 +131,10 @@ footer .sse,footer .gapfoot{display:none}.deskClock{font-size:.755rem}footer .si
  .verticalGrid .catalogCells{padding-bottom:3px}
  .verticalGrid .catalogStack{max-height:44vh}
 }
-@media(max-width:900px){
- .verticalGrid .mgrid{grid-template-columns:minmax(0,1fr) 100px 95px}
- .verticalGrid .catalogHead{display:none}
- .verticalGrid .mgrid .published{grid-row:1;grid-column:3}
- .verticalGrid .releaseGrid>*:not(.catalogStack){min-height:var(--rh)}
- .verticalGrid .catalogStack{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}
-}
 @media(max-width:560px){
  .verticalGrid{--grid-order:minmax(0,1fr) 65px}
  .verticalGrid .catalogCells{grid-column:1/-1;gap:4px;padding-bottom:6px;grid-template-columns:repeat(auto-fit,minmax(min(92px,100%),1fr))}
  .verticalGrid .catalogRow{padding-top:6px}
- .verticalGrid .mgrid{grid-template-columns:minmax(0,1fr) 85px 85px}
  .verticalGrid .system b{font-size:.8rem}
  .verticalGrid .arch{padding-bottom:4px}
 }
@@ -173,13 +163,14 @@ footer .sse,footer .gapfoot{display:none}.deskClock{font-size:.755rem}footer .si
 .gridSwitch{width:28px;height:28px;color:var(--act)}
 .targetPanel>.panelhead:is(:hover,:focus-within){background:#f0f6ff}
 .repoGrid .mgrid{grid-template-columns:repeat(4,minmax(0,1fr)) 91px}
-.repoGrid .mgrid>.catalogHead,.repoGrid .mgrid>.catalogStack{padding-left:0;border-left:0}
 .repoGrid .compactPublished{display:none}
 @media(min-width:1540px){.repoGrid .mgrid{grid-template-columns:repeat(4,minmax(0,1fr)) 99px 90px}}
 @media(max-width:900px){
+ .verticalGrid .releaseGrid>*:not(.catalogStack){min-height:var(--rh)}
+ .verticalGrid .mgrid>.catalogStack{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}
  .repoGrid .domains{display:none}
  .repoGrid .releaseGrid{grid-template-columns:minmax(0,1fr)}
- .repoGrid .releaseGrid .published{grid-column:1;justify-content:space-between;border-left:0;padding:0 var(--inset)}
+ .repoGrid .releaseGrid .published{grid-row:1;grid-column:1;justify-content:space-between;border-left:0;padding:0 var(--inset)}
  .repoGrid .compactPublished{display:inline}
 }
 
@@ -328,3 +319,11 @@ footer .sse,footer .gapfoot{display:none}.deskClock{font-size:.755rem}footer .si
 }
 @media(max-width:1300px){.offers .searchbtn span,.offers kbd{display:none}}
 @media(max-width:450px){.wrap,.shellBrand,.topright{gap:4px}.wrap{padding-inline:7px}.wrap .connection{font-size:.72rem}}
+
+.cell[data-spot]{position:relative}
+.cell[data-spot]>.icon+svg{position:absolute;right:1px;top:1px;color:var(--act);background:white;border-radius:50%;pointer-events:none}
+.prospects:empty{display:none}
+.prospects .stack{border-left:2px dashed var(--muted);padding:4px 8px}
+.chain,.prospects{padding:8px var(--inset);overflow-wrap:anywhere;max-height:17rem;overflow:auto}
+.chain>div{border-left:2px dashed var(--muted);padding:3px 8px;margin-top:3px}
+.chain>.recorded{border-left:2px solid var(--act)}

@@ -34,10 +34,10 @@ function blank(schema={}){
 }
 const rows=(d,t)=>Array.from(d[t]?.values()||[]),get=(d,t,...pk)=>d[t]?.get(rowKey(pk)),filter=(d,t,k,v)=>rows(d,t).filter(x=>same(x[k],v));
 
-// R11 replaces the relation map on write. Scoped reads never edit plan rows.
+// Patches replace relation maps. Scoped reads can add rows to an existing map.
 const planIndexes=new WeakMap();
-function planRows(relation,id,key='publication_id'){
- if(!planIndexes.has(relation)){planIndexes.set(relation,{});}
+function planRows(relation=new Map(),id,key='publication_id'){
+ if(planIndexes.get(relation)?.size!==relation.size){planIndexes.set(relation,{size:relation.size});}
  const index=planIndexes.get(relation);
  index[key]??=Map.groupBy(relation.values(),r=>r[key]);
  return index[key].get(idValue(id))||[]
@@ -420,6 +420,6 @@ function initiatingActor(x){
  if(!x){return 'Unknown';}
  if(x.changed_by!=='restore'){return esc(x.changed_by)||'Unknown';}
  const w=restoreLookup.get(String(x.restore_id));
- return 'restore · '+(x.restore_id!=null&&w?.started_by?esc(w.started_by):'operator unknown')
+ return 'restore · '+(w?.length===1&&w[0].started_by?esc(w[0].started_by):'operator unknown')
 }
 let restoreLookup=new Map();
