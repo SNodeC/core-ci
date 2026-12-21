@@ -32,8 +32,8 @@ admissions. It doesn’t silently change a retry of an existing release.
 
 | Package | Scheduler range | Daemon build in [CMake](../CMakeLists.txt) |
 | --- | --- | --- |
-| `snodec` | `>=6.0.0,<7.0.0` | Requests `snodec 6.0.0`, accepting later 6.x releases. Requires `db-mariadb`, `http-client`, `net-in-stream-tls` and `http-server-express-tls-in`. |
-| `snodec-idp` | `>=2.2.0,<3.0.0` | Requests `snodec-auth 2.2.0`, accepting later 2.x releases, and links `snodec-auth::auth-client`. |
+| `snodec` | `>=7.0.0,<8.0.0` | Requests `snodec 7.0.0`, accepting later 7.x releases. Requires `db-mariadb`, `http-client`, `net-in-stream-tls` and `http-server-express-tls-in`. |
+| `snodec-idp` | `>=2.3.0,<3.0.0` | Requests `snodec-auth 2.3.0`, the first 2.x release built against SNode.C 7, and links `snodec-auth::auth-client`. |
 
 1. **Planning** uses those ranges on the requested target. A compatible
    local CMake configuration alone cannot make a release eligible.

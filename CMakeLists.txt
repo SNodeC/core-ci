@@ -80,11 +80,11 @@ if(CORECI_WITH_SNODEC)
     # initializes.
     target_compile_options(coreci-test-clock PRIVATE -fno-sanitize=all)
     find_package(
-        snodec 6.0.0 REQUIRED
+        snodec 7.0.0 REQUIRED
         COMPONENTS db-mariadb http-client net-in-stream-tls
                    http-server-express-tls-in
     )
-    find_package(snodec-auth 2.2.0 REQUIRED)
+    find_package(snodec-auth 2.3.0 REQUIRED)
     add_library(
         coreci_github
         adapters/github/Protocol.cpp adapters/github/HttpClient.cpp
