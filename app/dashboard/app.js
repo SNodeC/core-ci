@@ -35,12 +35,12 @@ function publicationIndex(){
 }
 
 function publicationFacts(p){
- const entries=Fx('publication_items','publication_id',p.id).sort(by('position'));
- const retirements=Fx('publication_retirements','publication_id',p.id);
- const scope=M.keys,size=entries.length;
- const complete=!!p.status&&!!scope?.publication_items&&entries.every((e,n)=>same(e.position,n));
+ const entries=planRows(D.publication_items,p.id).toSorted(by('position'));
+ const retirements=planRows(D.publication_retirements,p.id);
+ const size=entries.length;
+ const complete=!!p.status&&entries.every((e,n)=>same(e.position,n));
  const resolved=complete&&entries.every(e=>e.result!=null);
- const label=!complete?'Plan not loaded':size?size+(size===1?' entry':' entries'):retirements.length?'Retirement only':scope?.publication_retirements?'Empty plan':'No artifacts · retirements not loaded';
+ const label=!complete?'Plan not loaded':size?size+(size===1?' entry':' entries'):retirements.length?'Retirement only':'Empty plan';
  return {entries,retirements,size,label,complete,rejected:resolved?entries.filter(e=>e.result==='rejected').length:null}
 }
 
@@ -62,11 +62,6 @@ function restoreIndex(){
 function completePoint(p,ids){
  return client.completeMembership&&M.retained_points.includes(p.id)&&
  ids.every(n=>!!H('outputs',n))&&R('outputs').every(o=>typeof o.effective==='boolean')
-}
-
-function batchLabel(){
- const times=R('items').filter(i=>stage(i)==='Built').map(evaluationTime);
- return !times.length?'No waiting batch':times.includes(null)?'Unknown':tm(Math.min(...times))
 }
 
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x])),title=s=>s?s[0].toUpperCase()+s.slice(1):'Unknown';
@@ -136,14 +131,14 @@ const schemes={
  'Waiting':['gray','ellipsis','Waiting for prerequisite selection'],
  'Built':['violet','package','Artifact ready · awaiting a publication batch'],
  'Publishing':['violet','upload','Publication underway · waiting for accepted results'],
- 'Failed':['red','x','Build failed'], 'Blocked':['amber','ban','Blocked by a prerequisite'],
- 'Rejected':['red','x','Publication failed'], 'Unsupported':['amber','minus','Unsupported target'],
+ 'Failed':['red','x','Build or publication writer failed'], 'Blocked':['amber','ban','Blocked by a prerequisite'],
+ 'Rejected':['red','x','An accepted publication rejected this artifact'], 'Unsupported':['amber','minus','Unsupported target'],
  'Held':['amber','pause','Pending work held · continue dispatch to proceed'],
  'Withdrawn':['gray','minus','Dispatch authority withdrawn'], 'Unknown':['gray','circle-help','No recorded state']
 };
 
 function stage(i){
- if(i?.state==='failed'&&i.attempt_id&&Fx('publication_items','attempt_id',i.attempt_id).some(e=>e.result==='rejected')){return 'Rejected';}
+ if(i?.state==='failed'&&i.attempt_id&&planRows(D.publication_items,i.attempt_id,'attempt_id').some(e=>e.result==='rejected'&&H('publications',e.publication_id)?.status==='published')){return 'Rejected';}
  if(!i||!working(i)||i.state==='processing'){return recordedStage(i,i&&H('attempts',i.attempt_id),Infinity);}
  let wr=writerNow();if(i.state==='built'&&wr&&byTry[wr.id].publishes.includes(i.attempt_id)){return 'Publishing';}
  if(M.failures[i.id]?.stage){return M.failures[i.id].stage==='paused'?'Held':'Withdrawn';}
@@ -155,12 +150,14 @@ function stage(i){
 
 function next(i,label=stage(i)){
  const a=H('attempts',i.attempt_id);
+ if(i.disposition==='publication failed'){return 'Publication writer failed. Check the batch for retry eligibility.';}
+ if(label==='Rejected'){return 'Artifact rejected · '+(i.reason||'See publication entry')+(M.actions[i.id]?.includes('rebuild')?' · Rebuild available':'');}
  if(label==='External queue'&&a?.uncertain){return 'Delivery uncertain · observing this attempt';}
  if(label==='External queue'&&a?.dispatch_state==='pending'){return 'Reserved · awaiting committed send';}
  if(label==='Held'){return gate(D)?'Global dispatch paused':'Owning wave paused';}
  if(label==='Built'){const t=evaluationTime(i);return i.reason||(t==null?'Batch evaluation time unknown':t>now?'Earliest batch evaluation '+tm(t,false):'Awaiting an eligible writer and capacity')}
  if(label==='Publishing'&&writerNow()?.completed_at){return writerWait(writerNow());}
- return ['Blocked','Waiting','Failed','Rejected','Unsupported'].includes(label)&&i.reason?i.reason:schemes[label][2]
+ return ['Blocked','Waiting','Failed','Unsupported'].includes(label)&&i.reason?i.reason:schemes[label][2]
 }
 
 function status(s){let [col,ico,help]=schemes[s]||schemes.Unknown;return '<span data-tip="'+esc(help)+'">'+tag(s,col,ico)+'</span>'}
@@ -191,7 +188,7 @@ const groupName=i=>short(repo(D,rel(D,i)))+' '+vName(rel(D,i));
 
 function issueRow(g,full=false){
  let i=g.root,r=rel(D,i),children=g.children,info=issues[i.id]||{},check=i=>full&&issues[i.id]?.attention&&issues[i.id]?.state_change!=null?'<input type="checkbox" aria-label="Select '+esc(itemKey(D,i))+'" data-select="'+i.id+'" data-state="'+issues[i.id].state_change+'" '+(selected.has(i.id)?'checked':'')+'>':'';
- let line='<div class="issue" data-key="issue-'+i.id+'">'+check(i)+'<span class="alertmark">'+(problem(i)?ic('circle-x',20):ic('git-branch',19))+'</span><div class="stack grow">'+ilink(i,strong(groupName(i))+' <span class="muted sep">/</span> '+brief(targ(D,i)))+small(problem(i)?esc(i.reason):'Recorded prerequisite · now '+stage(i).toLowerCase())+'</div>'+(!full&&children.length?route('attention/'+i.id,tag(children.length+' blocked','amber','git-branch')):'')+(full?(problem(i)?ackLabel(i):status(stage(i))):'')+route('build/'+i.id,ic('chevron-right',17),'drill','Inspect '+itemKey(D,i))+'</div>';
+ let line='<div class="issue" data-key="issue-'+i.id+'">'+check(i)+'<span class="alertmark">'+(problem(i)?ic('circle-x',20):ic('git-branch',19))+'</span><div class="stack grow">'+ilink(i,strong(groupName(i))+' <span class="muted sep">/</span> '+brief(targ(D,i)))+small(problem(i)?esc(next(i)):'Recorded prerequisite · now '+stage(i).toLowerCase())+'</div>'+(!full&&children.length?route('attention/'+i.id,tag(children.length+' blocked','amber','git-branch')):'')+(full?(problem(i)?ackLabel(i):status(stage(i))):'')+route('build/'+i.id,ic('chevron-right',17),'drill','Inspect '+itemKey(D,i))+'</div>';
  if(full){
   line+=children.map(c=>'<div class="issue child" data-key="child-'+c.id+'">'+check(c)+ic('corner-down-right',16)+subline(ilink(c,groupName(c)),esc(c.reason))+ackLabel(c)+'</div>').join('');
   const h=H('state_acknowledgements',info.state_change),attempt=H('attempts',i.attempt_id);
@@ -235,6 +232,7 @@ function seg(pairs,value){return '<div class="seg">'+pairs.map(([s,k])=>btn(s,k,
 
 
 const homeLink=()=>route('home','Overview'),controlsLink=()=>route('controls','Controls'),pubLink=()=>route('publications','Publications'),repoLink=r=>route('repo/'+r.id,short(r));
+const publishedNote=items=>items.some(i=>i&&rel(D,i)?.check_number===0)?' Published counts current builds. Earlier revisions can still be available.':'';
 const countState=is=>countStages(is.map(stage));
 const pad=s=>s?'<div class="pad">'+s+'</div>':'',flow=s=>s?'<div class="flow">'+s+'</div>':'';
 const list=(ls,fn)=>ls.map(fn).join('');
@@ -250,7 +248,7 @@ function itemButtons(i){
  return tools(p?action('Acknowledge','ack:'+i.id+':'+p.state_change+':'+encodeURIComponent(target.item),'btn compact',!p.state_change?'The current state identity is missing.':can('acknowledge')?'':p.acknowledged?'Already acknowledged for this exact state.':why('acknowledge')):'',
  i.state==='failed'||can('retry')?action(ic('rotate-ccw',14)+'Retry','retry'+token,'btn compact',why('retry')||exact):'',
  !rel(D,i).check_number&&(!p||can('rebuild'))?action('Rebuild','rebuild'+token,'btn compact',why('rebuild')||exact):'',
- i.disposition==='publication failed'?Fx('publication_items','attempt_id',i.attempt_id).slice(-1).map(e=>route('publication/'+e.publication_id,'Batch #'+e.publication_id,'btn compact')).join(''):'')
+ i.disposition==='publication failed'?planRows(D.publication_items,i.attempt_id,'attempt_id').slice(-1).map(e=>route('publication/'+e.publication_id,'Batch #'+e.publication_id,'btn compact')).join(''):'')
 }
 
 function attention(){
@@ -272,7 +270,7 @@ function gridSwitch(r,open){
 
 function stableProgress(r){
  const items=rlist(r),done=items.filter(i=>['passed','published'].includes(i.state)).length;
- return items.length?route('release/'+r.id,mix(items)+'<span><b>'+done+'</b> / '+items.length+(r.verification_only?' passed':' published')+'</span>','stableProgress','Open release '+lName(r)+' · '+countState(items)):'<span class="muted">No builds</span>'
+ return items.length?route('release/'+r.id,mix(items)+'<span><b>'+done+'</b> / '+items.length+(r.verification_only?' passed':' published')+'</span>','stableProgress','Open release '+lName(r)+' · '+countState(items)+publishedNote(items)):'<span class="muted">No builds</span>'
 }
 
 function repository(){
@@ -387,7 +385,7 @@ function subjectEvidence(h){
 }
 
 function buildPage(){
- let i=H('items',id),r=rel(D,i),p=repo(D,r),a=H('attempts',i.attempt_id),t=targ(D,i),h=latest(D,i)||{},ack=H('state_acknowledgements',h.id),g=roots().find(g=>g.all.includes(i)),tries=M.tries.filter(t=>t.item_id===id).map(t=>H('attempts',t.id)||{id:t.id,unloaded:true}),outs=R('outputs').filter(o=>outItem(D,o)===i),pubs=R('publication_items').filter(e=>tries.some(t=>t.id===e.attempt_id)),reqs=Fx('requests','item_id',id);
+ let i=H('items',id),r=rel(D,i),p=repo(D,r),a=H('attempts',i.attempt_id),t=targ(D,i),h=latest(D,i)||{},ack=H('state_acknowledgements',h.id),g=roots().find(g=>g.all.includes(i)),tries=M.tries.filter(t=>t.item_id===id).map(t=>H('attempts',t.id)||{id:t.id,unloaded:true}),outs=R('outputs').filter(o=>outItem(D,o)===i),pubs=tries.flatMap(t=>planRows(D.publication_items,t.id,'attempt_id')).sort(by('publication_id')),reqs=Fx('requests','item_id',id);
  return head(brief(t),lName(r)+' · Build #'+id,itemButtons(i),crumbs(homeLink(),route('repositories','Repositories'),repoLink(p),rlink(r,vName(r)),'Build'))+
  section('current','Current state',def([['State',status(stage(i))],['Recorded state',title(i.state)+(i.disposition?' · '+i.disposition:'')],['Revision',i.selected_revision||'Unallocated'],['Next revision',i.next_revision],['Latest try',i.attempt_id?alink(i.attempt_id):'None'],['Completion observed',a?.completed_at!=null?tm(a.completed_at)+' '+zone:''],['State record',h.id?'#'+h.id:'Unknown'],['Reason code',h.reason_code&&code(h.reason_code)],['Attention',ackLabel(i)],['Blocking producer',h.blocker_id&&H('items',h.blocker_id)?ilink(H('items',h.blocker_id)):null],['Blocking evidence',subjectEvidence(h)],['Acknowledged',ack&&tm(ack.acknowledged_at)+' · '+esc(ack.acknowledged_by)],['Provenance',itemWaves(i).map(wlink).join(' · ')]] )+notice(esc(next(i)),problem(i)?'warn':''))+
  (g?section('impact',g.root===i?'Impact':'Root cause',issueRow(g),jump('attention/'+g.root.id,'Review group'),'','attention/'+g.root.id):'')+
@@ -396,7 +394,7 @@ function buildPage(){
  section('entries','Publication entries',list(pubs,e=>row('pub'+e.publication_id,plink(e.publication_id),alink(e.attempt_id),title(resultLabel(e)),esc(e.reason))))+
  section('requests','Immutable requests',list(reqs,q=>fold('req'+q.document_id,'Revision '+q.revision+' · '+doc(D,q).operation,def([['Document ID',q.document_id],['Build identity',code(q.identity)],['Path prefix',code(q.path_prefix)],['Family',q.family],['Registered',q.registered?'Yes':'No']])+bindingEvidence(q))))+
  section('states','State history',list(Fx('item_state_changes','item_id',i.id).sort(by('at')),s=>{
- let z=H('state_acknowledgements',s.id);return row('s'+s.id,subline('#'+s.id+' · '+title(s.state),esc(s.disposition||s.reason)),subline(esc(s.reason)||'State recorded',z?'Acknowledged '+tm(z.acknowledged_at)+' by '+esc(z.acknowledged_by):''),s.attempt_id?alink(s.attempt_id):s.event_id?wlink(s.event_id):'',tm(s.at))
+ let z=H('state_acknowledgements',s.id);return row('s'+s.id,subline('#'+s.id+' · '+title(s.state),esc(recordedCause(s)||s.disposition||s.reason)),subline(esc(s.reason)||'State recorded',z?'Acknowledged '+tm(z.acknowledged_at)+' by '+esc(z.acknowledged_by):''),s.attempt_id?alink(s.attempt_id):s.event_id?wlink(s.event_id):'',tm(s.at))
  }))+section('identity','Target & identity',def([['Item key',code(itemKey(D,i))],['Environment',code(t.name)],['Target ID',t.id],['Enrolled',tm(i.enrolled_at)],['Eligible',i.eligible?'Pass #'+i.eligible+' · '+title(i.disposition||i.state):'No pass recorded'],['Queue order',stage(i)==='Queued'?code('['+i.release_id+', '+i.id+']')+' '+gap('Rank unavailable'):''],['Last successful build',dur(M.last_build_seconds[pkg(D,r).name+'/'+t.name])]])+raw(t.environment,'Catalog environment')+pad(tools(rlink(r,'View release dependencies and dependents'),route('reads/'+i.id,'Public history and badge','btn compact'))))
 }
 
@@ -421,22 +419,24 @@ function tryPage(){
  (req?section('frozen','Frozen request',def([['Build identity',code(req.identity)],['Source commit',code(r.source_commit)],['Pinned CI commit',r.declaration?.ci_commit?code(r.declaration.ci_commit):'Unknown'],['Pinned CI tree',r.declaration?.tree?code(r.declaration.tree):'Unknown']])+bindingEvidence(req)+pad(gap('Exact workflow bytes are excluded from row transport.'))):'')+
  section('splits','Artifact splits',list(Fx('artifact_splits','attempt_id',id),s=>fold('split'+s.id,esc(s.file),def([['Name',esc(s.name)],['Native version',esc(s.version)],['Architecture',esc(s.arch)],['Original SHA-256',code(s.sha256)],['Runtime dependencies',esc(s.runtime_dependencies.join(', '))],['Provides',esc(s.provides.join(', '))]]) )),a.artifact_id?code(a.artifact_id):'')+
  section('actions','Operator actions',list(acts,x=>row(x.action,title(x.action),esc(x.acted_by),tm(x.acted_at))))+
- section('publications','Publication history',list(Fx('publication_items','attempt_id',id),e=>row('p'+e.publication_id,plink(e.publication_id),resultLabel(e),esc(e.reason)||'')))
+ section('publications','Publication history',list(planRows(D.publication_items,id,'attempt_id'),e=>row('p'+e.publication_id,plink(e.publication_id),resultLabel(e),esc(e.reason)||'')))
 }
 
 const pointLink=p=>p?route('point/'+p.id,p.name,'textlink'):'Point unknown',resLink=r=>route('restore/'+r.id,'Restore #'+r.id,'textlink');
 const writerBadge=s=>tag(s==='canceled'?'Canceled':title(s),s==='canceled'?'neutral':['published','restored'].includes(s)?'green':['ineligible','failed','rejected'].includes(s)?'red':['waiting','retry'].includes(s)?'amber':'blue');
 
 function writerInfo(p){
- let a=last(Fx('attempts','document_id',p.document_id));
+ const a=p.status==='active'&&last(Fx('attempts','document_id',p.document_id));
  return p.status==='active'?a?.completed_at?writerWait(a):a?.claimed_at?'Writer executing':'Awaiting writer claim':p.status==='waiting'?'Waiting for existing builds and writer to settle':p.status==='retry'?'Awaiting writer dispatch':esc(p.reason)
 }
 
 function publications(){
- let ps=publicationIndex(),rs=restoreIndex(),points=M.retained_points.map(i=>H('rollback_points',i)).reverse(),outs=R('outputs'),cur=writerNow();
+ const ps=publicationIndex(),rs=restoreIndex(),outs=R('outputs'),cur=writerNow();
+ const times=R('items').filter(i=>stage(i)==='Built').map(evaluationTime);
+ const earliest=!times.length?'No waiting batch':times.includes(null)?'Unknown':tm(Math.min(...times));
  let n=outs.filter(o=>o.effective).length,can=outs.filter(o=>available(D,o)).length;
  return head('Publications','Feed membership and recovery',tools(route('points',ic('history')+'Rollback points','btn'),route('outputs','Browse outputs','btn primary')),crumbs(homeLink()))+
- section('feed','Feed state',def([['Writer',cur?alink(cur.id):'Idle'],['Effective outputs',n],['Available',can],['Reserved for retirement',R('retention_marks').length],['Awaiting publication',R('items').filter(i=>stage(i)==='Built').length],['Retained points',points.length],['Earliest batch evaluation',batchLabel()]])+(cur?tryRow(cur):''))+
+ section('feed','Feed state',def([['Writer',cur?alink(cur.id):'Idle'],['Effective outputs',n],['Available',can],['Reserved for retirement',R('retention_marks').length],['Awaiting publication',times.length],['Retained points',M.retained_points.length],['Earliest batch evaluation',earliest]])+(cur?tryRow(cur):''))+
  section('restores','Restores',list(rs,r=>row('restore'+r.id,subline(resLink(r),doc(D,r)?.operation||'Operation unknown'),writerBadge(r.status),pointLink(H('rollback_points',r.point_id)),writerInfo(r))))+
  section('batches','Publication batches '+num(ps.length),collection(ps,p=>{
   const stat=publicationFacts(p);
@@ -557,7 +557,7 @@ function rebuilds(){
 
 function workloadProgress(ids){
  const states=ids.map(i=>stage(H('items',i)));
- return '<div class="workloadProgress" data-key="workload-progress"><div class="spread"><b>Build progress</b><span>'+states.filter(s=>s==='Published').length+' / '+ids.length+' published · '+states.filter(s=>s==='Passed').length+' passed</span></div>'+mixStates(states,'Distinct live-wave items')+small(countStages(states))+'</div>'
+ return '<div class="workloadProgress" data-key="workload-progress"><div class="spread"><b>Build progress</b><span>'+states.filter(s=>s==='Published').length+' / '+ids.length+' published · '+states.filter(s=>s==='Passed').length+' passed</span></div>'+mixStates(states,'Distinct live-wave items'+publishedNote(ids.map(i=>H('items',i))))+small(countStages(states))+'</div>'
 }
 
 function wavesPage(){
@@ -684,8 +684,8 @@ function repositoryProgress(){
   const source='<span class="commitid">'+(l?code(l.source_commit.slice(0,8)):'—')+'</span>';
   const total=items.length,done=items.filter(i=>['passed','published'].includes(i.state)).length;
   const empty=!l&&check&&latestRel(D,p.id)?'No check run admitted'+action('Reconcile','reconcile','btn compact'):'No stable release admitted';
-  const progress=total?route('repo/'+p.id,mix(items),'repoTrack','Open repository '+lName(l)+' · '+countState(items)):'<span class="repoTrack muted">'+(l?'No builds':empty)+'</span>';
-  const count=total?route('release/'+l.id,'<b>'+done+'</b><span> / '+total+'</span>','textlink','Open release '+lName(l)+' · '+done+' of '+total+(l.verification_only?' passed':' published')):'—';
+  const progress=total?route('repo/'+p.id,mix(items),'repoTrack','Open repository '+lName(l)+' · '+countState(items)+publishedNote(items)):'<span class="repoTrack muted">'+(l?'No builds':empty)+'</span>';
+  const count=total?route('release/'+l.id,'<b>'+done+'</b><span> / '+total+'</span>','textlink','Open release '+lName(l)+' · '+done+' of '+total+(l.verification_only?' passed':' published')+publishedNote(items)):'—';
   const active=items.filter(i=>working(i)&&stage(i)!=='Withdrawn').length;
   return '<div class="mgrid dataline" data-key="repo-'+p.id+'">'+name+label+source+progress+'<div class="published">'+count+'</div><div class="extra">'+(total?active:'—')+'</div></div>'
  });
@@ -733,8 +733,8 @@ function distroProgress(d=null){
   const path=d?distributionPath(d.name,entry.version):distributionPath(entry.name);
   const label=d?entry.version:entry.label;
   const name=route(path,(d?'':osIcon(entry.name))+strong(esc(label)),'rname');
-  const progress=total?route(path,mix(items),'repoTrack','Open distribution '+label+' · '+countState(items)):'<span class="repoTrack muted">No builds</span>';
-  const count=total?route(path,'<b>'+done+'</b><span> / '+total+'</span>'):'—';
+  const progress=total?route(path,mix(items),'repoTrack','Open distribution '+label+' · '+countState(items)+publishedNote(items)):'<span class="repoTrack muted">No builds</span>';
+  const count=total?route(path,'<b>'+done+'</b><span> / '+total+'</span>','',countState(items)+publishedNote(items)):'—';
   return '<div class="mgrid dataline" data-key="'+path+'">'+name+'<span>'+ (d?entry.targets.length:entry.versions.size)+'</span>'+progress+'<div class="published">'+count+'</div></div>'
  });
  return '<div class="repoBars distroBars">'+header+body+'</div>'
@@ -821,7 +821,7 @@ function catalogMatrix(groups,firstHeading,secondHeading,release=null){
  });
  const done=items.filter(i=>['passed','published'].includes(i.state)).length;
  const count='<b>'+done+'</b><span> / '+items.length+'</span>';
- const stats='<div class="published"><span class="compactPublished">'+(release?.verification_only?'Passed':'Published')+'</span>'+(release?rlink(release,count):'<span>'+count+'</span>')+'</div><div class="extra">'+items.filter(i=>working(i)&&stage(i)!=='Withdrawn').length+'</div>';
+ const stats='<div class="published" '+hint(countState(items)+publishedNote(items))+'><span class="compactPublished">'+(release?.verification_only?'Passed':'Published')+'</span>'+(release?rlink(release,count):'<span>'+count+'</span>')+'</div><div class="extra">'+items.filter(i=>working(i)&&stage(i)!=='Withdrawn').length+'</div>';
  const legend='<div class="matrixkey">'+list(stages.filter(s=>totals[s]||highlight===s),s=>btn('<span class="cell '+schemes[s][0]+'">'+ic(schemes[s][1],12)+'</span>'+s+' <b>'+(totals[s]||0)+'</b>','show:'+s,'keyitem'+(highlight===s?' ison':''),(highlight===s?'Clear emphasis':'Highlight '+s)+' · '+schemes[s][2]))+'</div>';
  return '<div class="gridmatrix verticalGrid repoGrid'+(shared?' commonAxes':'')+'">'+head+'<div class="mgrid dataline releaseGrid"><div class="catalogStack">'+body+'</div>'+stats+'</div></div>'+legend
 }
@@ -880,7 +880,7 @@ function mixStates(values,context=''){
  return '<span class="mix" role="img" tabindex="0" data-key="bar-'+client.generation+'" '+hint(label)+'>'+layers.reverse().join('')+'</span>'
 }
 
-function mix(items){return mixStates([...new Map(items.map(i=>[i.id,i])).values()].map(stage))}
+function mix(items){return mixStates([...new Map(items.map(i=>[i.id,i])).values()].map(stage),publishedNote(items).trim())}
 
 function updateBar(bar,next){
  const layers=[...bar.children],widths=[...next.children].map(layer=>layer.style.width);
@@ -921,7 +921,7 @@ function inspector(i){
  return '<aside class="pane inspector" data-key="inspector">'+heading('panel-right','Build inspector',code('#'+i.id),btn(ic('x',17),'dismiss','mini','Close inspector'),'build/'+i.id)+
  '<div class="paneScroll" data-key="inspect-body'+i.id+'"><div class="inspecttop">'+tools(brand(p,17),route('repo/'+p.id,strong(short(p))),rlink(l,code(vName(l))))+'<h3>'+brief(targ(D,i))+'</h3>'+tools(status(stage(i)),ackLabel(i))+'<p>'+esc(next(i))+'</p>'+itemButtons(i)+'</div>'+
  '<div class="inspectProps">'+infoLine('Revision',i.selected_revision||'Unallocated')+infoLine('State record',h?'#'+h.id:'Unknown')+infoLine('Enrolled',tm(i.enrolled_at))+infoLine('Try',a?alink(a.id):'')+infoLine('External run',a?.run_id?runLink(a):'')+infoLine('Operation',a?code(doc(D,a).operation):'')+infoLine('Triggered by',waves.map(wlink).join(' · '))+infoLine('Blocker',is?.blocker?ilink(H('items',is.blocker)):'')+infoLine('Published',out.map(o=>outputLink(o.id)).join(' · '))+'</div>'+
- '<h4>State history</h4>'+list(states,h=>'<div class="transition">'+code(tm(h.at,false))+'<span>'+esc(title(h.disposition||h.state))+'</span>'+thin('#'+h.id)+'</div>')+'</div><div class="panefoot">'+route('build/'+i.id,'Open build'+ic('square-arrow-out-up-right',14),'more')+route('release/'+l.id,'Release details','more')+'</div></aside>'
+ '<h4>State history</h4>'+list(states,h=>'<div class="transition">'+code(tm(h.at,false))+'<span>'+esc(recordedCause(h)||title(h.disposition||h.state))+'</span>'+thin('#'+h.id)+'</div>')+'</div><div class="panefoot">'+route('build/'+i.id,'Open build'+ic('square-arrow-out-up-right',14),'more')+route('release/'+l.id,'Release details','more')+'</div></aside>'
 }
 
 function home(){
@@ -950,7 +950,7 @@ function gaps(){
  ['Timing','Thresholds and polling intervals do not establish execution times or queue rank. A writer can outlive its slot.','dispatch'],
  ['Session','No expiry forecast is sent. Loss of authorization can end the connection.','connection']
  ];
- return head('Contract gaps','Revision 4 · Evidence limits',tools(route('reads','Read API','btn'),route('connection','Wire inspector','btn primary')),crumbs(homeLink(),controlsLink()))+
+ return head('Contract gaps','Revision 5 · Evidence limits',tools(route('reads','Read API','btn'),route('connection','Wire inspector','btn primary')),crumbs(homeLink(),controlsLink()))+
  section('limits','Available evidence',list(limits,([name,detail,path])=>row(path,route(path,name,'textlink'),detail)))
 }
 

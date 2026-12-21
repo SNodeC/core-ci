@@ -86,6 +86,76 @@ await scenario("C4 K1 applicable consequences and collapsed evidence",()=>{
     assert.doesNotMatch(content,/restore|<details[^>]+ open/i);
     assert.match(content,/Wave #2/i);
 });
+await scenario("R5 writer membership is atomic across directory, rows and replacement",()=>{
+    const source=base(),writer=source.tries.at(-1),last="9007199254740993";
+    const facts="publicationFacts(H('publications',1))";
+    const refused=(kind,body)=>{
+        context.broken="event: "+kind+"\nid: fixture:"+body.version+"\ndata: "+JSON.stringify(body)+"\n\n";
+        assert.equal(run("receive(broken)"),false);
+        assert.match(run("streamError"),/publication membership/);
+        assert(run("transport==='offline'&&M===client.m&&D===client.db"));
+        assert.notEqual(run(facts+".label"),"Empty plan");
+        assert.equal(run(facts+".rejected"),null);
+    };
+    for(const t of source.tries.filter(t=>t.publication_id)){t.publishes.push(last);}
+    source.rows.publication_items.unshift([["1",1],{attempt_id:last,result:null}]);
+    deliver("snapshot",source);
+    assert.deepEqual(Array.from(run(facts+".entries.map(e=>e.position)")),[0,1]);
+    assert.deepEqual(Array.from(run("planRows(D.publication_items,1).map(e=>e.position)")),[1,0]);
+    assert.equal(run("planRows(D.publication_items,9007199254740993n,'attempt_id').length"),1);
+    const missing=structuredClone(source);
+    missing.rows.publication_items.shift();
+    refused("snapshot",missing);
+    deliver("snapshot",source);
+    patch({generated_at:123});
+    assert.equal(run(facts+".size"),2);
+    for(const bad of [null,{attempt_id:2},{attempt_id:1}]){
+        refused("patch",{version:3,rows:{publication_items:[[[1,1],bad]],publications:[[[1],{status:"failed"}]]}});
+        assert.equal(run("H('publications',1).status"),"published");
+        deliver("snapshot",{...source,version:2});
+    }
+    const empty=base();
+    empty.rows.publication_items=[];
+    refused("snapshot",empty);
+    deliver("snapshot",base());
+    patch({tries:[{...writer,id:7,publication_id:2,publishes:[last]}],publication_ids:[2],
+           rows:{publication_items:[[[2,0],{attempt_id:last,result:null}]],publications:[[[2],{status:"active"}]]}});
+    assert.equal(run("publicationFacts(H('publications',2)).rejected"),null);
+    deliver("snapshot",base());
+    assert.equal(run("planRows(D.publication_items,2).length"),0);
+    run("mergeScope({keys:M.keys,rows:{publication_items:[[[2,0],{attempt_id:1,result:'published'}]]}})");
+    assert.equal(run("planRows(D.publication_items,2).length"),0);
+    assert.equal(requests.length,0);
+});
+await scenario("Writer exhaustion and accepted entry rejection retain distinct causes",()=>{
+    const s=base();
+    Object.assign(s.rows.items[0][1],{state:"built",disposition:"publication failed",reason:""});
+    Object.assign(s.rows.publications[0][1],{status:"failed",reason:"signing failed"});
+    s.rows.publication_items[0][1].result=null;
+    deliver("snapshot",s);
+    assert.equal(run("stage(H('items',1))"),"Failed");
+    assert.equal(run("recordedStage({state:'built',disposition:'publication failed'},null,Infinity)"),"Failed");
+    assert.match(run("next(H('items',1))"),/writer failed.*batch.*retry/i);
+    assert.match(run("itemButtons(H('items',1))"),/href="#publication\/1"/);
+    assert.match(run("gaps()"),/Revision 5/);
+    patch({rows:{items:[[[1],{state:"failed",disposition:"",reason:"bad package"}]],
+                 publications:[[[1],{status:"published"}]],publication_items:[[[1,0],{result:"rejected"}]]}});
+    assert.equal(run("stage(H('items',1))"),"Rejected");
+    assert.match(run("next(H('items',1))"),/Artifact rejected.*bad package/);
+    assert.equal(run("recordedStage({state:'failed',reason_code:'artifact-invalid'},null,Infinity)"),"Rejected");
+    assert.equal(run("recordedCause({state:'failed',reason_code:'artifact-invalid'})"),"Artifact rejected");
+});
+await scenario("Only current Stable progress explains earlier revisions",()=>{
+    const copy="Published counts current builds. Earlier revisions can still be available.";
+    const live=run("stableProgress(H('releases',1))");
+    assert(live.includes(copy)&&live.includes("1 published / 1"));
+    assert(!run("mixStates(['Published'],'Recorded item states')").includes(copy));
+    assert(!run("feedPane()").includes(copy));
+    patch({rows:{items:[[[1],{state:"passed"}]],releases:[[[1],{verification_only:true,check_number:1}]]}});
+    const passed=run("stableProgress(H('releases',1))");
+    assert(!passed.includes(copy)&&passed.includes("1 passed / 1"));
+});
+
 await scenario("B1 null result is unresolved",()=>{
     patch({rows:{publication_items:[[[1,0],{result:null}]]}});
     assert.equal(run("publicationFacts(H('publications',1)).rejected"),null);

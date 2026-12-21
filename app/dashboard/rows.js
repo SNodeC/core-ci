@@ -34,6 +34,15 @@ function blank(schema={}){
 }
 const rows=(d,t)=>Array.from(d[t]?.values()||[]),get=(d,t,...pk)=>d[t]?.get(rowKey(pk)),filter=(d,t,k,v)=>rows(d,t).filter(x=>same(x[k],v));
 
+// R11 replaces the relation map on write. Scoped reads never edit plan rows.
+const planIndexes=new WeakMap();
+function planRows(relation,id,key='publication_id'){
+ if(!planIndexes.has(relation)){planIndexes.set(relation,{});}
+ const index=planIndexes.get(relation);
+ index[key]??=Map.groupBy(relation.values(),r=>r[key]);
+ return index[key].get(idValue(id))||[]
+}
+
 function merge(d,ks,t,p,c){
  const key=rowKey(p),map=d[t]??=new Map();
  if(c===null){map.delete(key);return}
@@ -130,11 +139,22 @@ function install(type,e,token){
    merge(db,schema,t,p,c)
   }
  }
- if(snapshot){
-  if(!Array.isArray(e.publication_ids)||!fullHistory.every(t=>Array.isArray(schema[t]))||
-     db.publications.size!==next.publication_ids.length||next.publication_ids.some(id=>!get(db,'publications',id)?.status)){
-   throw Error('Incomplete publication history')
+ if(snapshot&&(!Array.isArray(e.publication_ids)||!fullHistory.every(t=>Array.isArray(schema[t]))||
+     db.publications.size!==next.publication_ids.length||next.publication_ids.some(id=>!get(db,'publications',id)?.status))){
+  throw Error('Incomplete publication history')
+ }
+ // Check the candidate after all row and directory changes, before publishing any of them.
+ for(const a of snapshot||e.rows?.publication_items?next.tries:e.tries||[]){
+  if(a.publication_id!=null){
+   const entries=planRows(db.publication_items,a.publication_id);
+   const attempts=new Set(entries.map(r=>r.attempt_id));
+   if(!get(db,'publications',a.publication_id)?.status||entries.length!==attempts.size||
+      a.publishes.length!==attempts.size||a.publishes.some(n=>!attempts.delete(n))){
+    throw Error('Inconsistent publication membership')
+   }
   }
+ }
+ if(snapshot){
   client.completeMembership=!!(e.rows&&e.keys.outputs&&e.keys.rollback_members&&Array.isArray(e.retained_points)&&
    (Object.hasOwn(e.rows,'outputs')||!e.retained_points.length)&&
    (Object.hasOwn(e.rows,'rollback_members')||!e.retained_points.length));

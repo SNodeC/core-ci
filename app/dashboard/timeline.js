@@ -5,12 +5,15 @@ function control(id,list,t=Infinity){
 function recordedStage(change,attempt,end){
  if(!change){return 'Unknown';}
  const d=change.disposition;
- if(d==='publication failed'||['artifact-invalid','immutable-conflict','artifact-unavailable','artifact-expired','served-digest-changed'].includes(change.reason_code)&&change.state==='failed'){return 'Rejected';}
+ if(d==='publication failed'){return 'Failed';}
+ if(['artifact-invalid','immutable-conflict','artifact-unavailable','artifact-expired','served-digest-changed'].includes(change.reason_code)&&change.state==='failed'){return 'Rejected';}
  if(['blocked','unsupported'].includes(d)){return title(d);}
  if(change.state==='enrolled'){return d==='queued'?'Queued':'Waiting';}
  if(change.state==='processing'){return !attempt?'Unknown':attempt.claimed_at!=null&&attempt.claimed_at<=end?'Building':'External queue';}
  const s=title(change.state);return schemes[s]?s:'Unknown'
 }
+
+const recordedCause=s=>s.disposition==='publication failed'?'Publication writer failed':recordedStage(s)==='Rejected'?'Artifact rejected':'';
 
 function recordedStages(d,w,heads,end){
  const changes=rows(d,'writer_state_changes').filter(h=>h.at!=null&&h.at<=end).sort((a,b)=>a.at-b.at||by('id')(a,b));
@@ -44,7 +47,7 @@ const waveReadKey=w=>client.generation+'/'+client.m.run+':'+waveReadPath(w);
 const settlementCache=new Map();
 
 function waveProgress(w){
- if(w.running){return {states:uniq(w.items).map(i=>stage(H('items',i))),label:'Items now',description:'Current distinct item states'};}
+ if(w.running){return {states:uniq(w.items).map(i=>stage(H('items',i))),label:'Items now',description:'Current distinct item states'+publishedNote(w.items.map(i=>H('items',i)))};}
  const key=waveReadKey(w),response=historical.get(key)?.data,bound=w.settled_at??w.last;
  let cached=settlementCache.get(key);
  // The immutable response is separate from the current row projection.
@@ -111,7 +114,7 @@ function playbackPage(){
   if(!s){return row('rs'+key,'Build #'+key,status('Unknown'),'','');}
   let i=get(d,'items',s.item_id),acked=acks.find(x=>x.state_change_id===s.id&&x.acknowledged_at!=null&&x.acknowledged_at<=t);
   const name=labels[index];
-  return row('rs'+i.id,subline(short(repo(d,rel(d,i)))+' · '+esc(targ(d,i).name),esc(s.reason)||'State #'+s.id),schemes[name]?status(name):tag(name),acked?'Acknowledged · '+tm(acked.acknowledged_at,false):'',tm(s.at,false))
+  return row('rs'+i.id,subline(short(repo(d,rel(d,i)))+' · '+esc(targ(d,i).name),esc([recordedCause(s),s.reason].filter(Boolean).join(' · '))||'State #'+s.id),schemes[name]?status(name):tag(name),acked?'Acknowledged · '+tm(acked.acknowledged_at,false):'',tm(s.at,false))
  });
  const evidence=list(picks,h=>row('sel'+h.item_id+'-'+h.prerequisite,subline(esc(targ(d,get(d,'items',h.item_id)).name),esc(h.prerequisite)),
   subline(h.output_id?'Selected #'+h.output_id:'No output selected',h.producer_id?'Producer item #'+h.producer_id:''),tm(h.bound_at,false)));
