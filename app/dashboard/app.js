@@ -718,6 +718,7 @@ function navPanel(){
 }
 
 const stages=['Published','Passed','Failed','Rejected','Blocked','Held','Unsupported','Withdrawn','Archived','Unknown','Publishing','Built','Building','External queue','Queued','Waiting'];
+const rightStages=stages.slice(2).reverse();
 const colors=['#39ad88','#39ad88','#e15469','#a62c48','#eda740','#ffcd74','#a45600','#596b81','#17263a','#53667b','#8960d7','#bba6ed','#3379df','#659bea','#9cbbf2','#bcc8d8'];
 const swatch=s=>colors[stages.indexOf(s)];
 
@@ -727,7 +728,7 @@ function progressLegend(){
  const releases=release?[release]:wave?uniq(wave.items.map(k=>H('items',k)?.release_id)).map(k=>H('releases',k)).filter(Boolean):
   page==='repo'?R('releases').filter(r=>repo(D,r)?.id===id):page==='repositories'?R('releases').filter(r=>!!r.check_number===check):R('releases');
  const writer=releases.some(r=>!r.verification_only),verify=releases.some(r=>r.verification_only);
- const applicable=stages.filter(s=>s==='Passed'?verify:s==='Archived'?releases.some(r=>r.check_number&&!r.verification_only):
+ const applicable=stages.slice(0,2).concat(rightStages).filter(s=>s==='Passed'?verify:s==='Archived'?releases.some(r=>r.check_number&&!r.verification_only):
   writer||!['Published','Publishing','Built','Rejected'].includes(s));
  return '<section class="navLegend" data-key="progress-legend" aria-label="Progress bar color legend"><h2>Build progress</h2>'+list(applicable,s=>'<div class="navLegendItem"><i style="background:'+swatch(s)+'" aria-hidden="true"></i><span>'+s+'</span></div>')+'</section>'
 }
@@ -954,20 +955,19 @@ function activePane(){
   '<div class="panefoot">'+route('slots',ic('list',15)+pending+' queued locally')+route('publications',ic('database',14)+(wr?wr.completed_at?writerWait(wr):'Writer · '+(wr.claimed_at?'executing':'awaiting claim'):'Writer idle'))+'</div></section>'
 }
 
-function countStages(values){
- const counts={};
+function countStages(values,counts={}){
  for(const value of values){const s=schemes[value]?value:'Unknown';counts[s]=(counts[s]||0)+1}
  return stages.filter(s=>counts[s]).map(s=>counts[s]+' '+s.toLowerCase()+' / '+values.length+' ('+Number((counts[s]*100/values.length).toFixed(2))+'%)').join(' · ')
 }
 
 function mixStates(values,context=''){
- const label=(context?context+' · ':'')+(countStages(values)||'No builds');
+ const counts={},label=(context?context+' · ':'')+(countStages(values,counts)||'No builds');
  let end=0;
- const layers=stages.map(s=>{
-  end+=values.filter(v=>(schemes[v]?v:'Unknown')===s).length;
-  return '<i data-stage="'+s+'" style="background:'+swatch(s)+';width:'+(values.length?100*end/values.length:0)+'%"></i>'
+ const layers=stages.slice(2).map(s=>{
+  end+=counts[s]||0;
+  return '<i data-stage="'+s+'" data-end="'+end+'" style="background:'+swatch(s)+';width:'+(values.length?100*end/values.length:0)+'%"></i>'
  });
- return '<span class="mix" role="img" tabindex="0" data-key="bar-'+client.generation+'" '+hint(label)+'>'+layers.reverse().join('')+'</span>'
+ return '<span class="mix" role="img" tabindex="0" data-total="'+values.length+'" style="background:'+(values.length?swatch('Published'):'transparent')+'" data-key="bar-'+client.generation+'" '+hint(label)+'>'+layers.reverse().join('')+'</span>'
 }
 
 function mix(items){
@@ -977,14 +977,15 @@ function mix(items){
 
 function updateBar(bar,next){
  const layers=[...bar.children],widths=[...next.children].map(layer=>layer.style.width);
+ const growth=layers.map((layer,k)=>next.children[k].dataset.end*bar.dataset.total-layer.dataset.end*next.dataset.total);
  const snap=playback&&!playback.playing||matchMedia('(prefers-reduced-motion: reduce)').matches||
-  layers.some((layer,k)=>parseFloat(widths[k])<parseFloat(layer.style.width));
- const starts=layers.map(layer=>getComputedStyle(layer).width);
- const scale=parseFloat(getComputedStyle(bar).width)/100;
+  !+bar.dataset.total||!+next.dataset.total||growth[0]>0||growth.some((gain,k)=>gain<(k<=rightStages.indexOf('Publishing')?growth[0]:0));
+ const starts=layers.map(layer=>layer.getBoundingClientRect().width);
+ const scale=bar.getBoundingClientRect().width/100;
  const paths=layers.map((layer,k)=>{
   const motion=!snap&&layer.style.width===widths[k]?layer.getAnimations()[0]:null;
   const future=motion?.effect.getKeyframes().slice(1).map(f=>[f.computedOffset-motion.currentTime/300,parseFloat(f.width)]).filter(([t])=>t>0);
-  return future?.length?[[0,parseFloat(starts[k])/scale],...future]:[]
+  return future?.length?[[0,starts[k]/scale],...future]:[]
  });
  // Sample unchanged trajectories at every bend. Between these offsets all edges are linear.
  const offsets=uniq(paths.flat().map(([t])=>t).filter(t=>t>0&&t<1)).sort((a,b)=>a-b);
@@ -997,14 +998,14 @@ function updateBar(bar,next){
   });
   layers.forEach((layer,k)=>{
    const high=fixed.slice(0,k).findLast(v=>v!=null)??100,low=fixed.slice(k+1).find(v=>v!=null)??0;
-   const start=Math.max(low,parseFloat(starts[k])/scale),end=Math.min(high,parseFloat(widths[k]));
-   frames[k].push({offset,width:(start+(end-start)*offset)+'%'})
+   const width=(1-offset)*starts[k]/scale+offset*parseFloat(widths[k]);
+   frames[k].push({offset,width:Math.max(low,Math.min(high,width))+'%'})
   })
  }
  layers.forEach((layer,k)=>{
   if(snap||layer.style.width!==widths[k]){
    for(const motion of layer.getAnimations()){motion.cancel()}
-   if(!snap&&scale){layer.animate([{width:starts[k]},...frames[k],{width:widths[k]}],300)}
+   if(!snap&&scale){layer.animate([{width:starts[k]+'px'},...frames[k],{width:widths[k]}],300)}
   }
  })
 }

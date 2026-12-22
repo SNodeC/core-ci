@@ -10,6 +10,8 @@ import {setTimeout as delay} from "node:timers/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 
+const rightOrder=['Waiting','Queued','External queue','Building','Built','Publishing','Unknown','Archived',
+    'Withdrawn','Unsupported','Held','Blocked','Rejected','Failed'];
 const data=process.env.CORECI_OPERATOR_ROWS;
 const example=JSON.parse(readFileSync(new URL("../../docs/dashboard-api/writer.json",import.meta.url))).after;
 const full=data?JSON.parse(readFileSync(join(data,"baseline.json"))):example;
@@ -136,31 +138,47 @@ try {
         renderBars(initial,initial);
         const [left,right]=fixture.children;
         const layer=(bar,state)=>bar.querySelector('[data-stage="'+state+'"]');
-        const green=layer(left,'Published');
+        const order=${JSON.stringify(rightOrder)};
+        const palette=['#bcc8d8','#9cbbf2','#659bea','#3379df','#bba6ed','#8960d7','#53667b',
+            '#17263a','#596b81','#a45600','#ffcd74','#eda740','#a62c48','#e15469'];
+        const color=document.createElement('i');
+        const rgb=hex=>{color.style.backgroundColor=hex;return color.style.backgroundColor};
         const active=bar=>bar.getAnimations({subtree:true});
         const advance=(bar,t)=>active(bar).forEach(a=>{a.pause();a.currentTime=t});
-        check('initial',!active(left).length&&green.style.width==='0%');
+        const near=(a,b)=>Math.abs(a-b)<.0001;
+        const share=edge=>parseFloat(getComputedStyle(edge).width)/parseFloat(getComputedStyle(edge.parentNode).width);
+        const success=bar=>1-share(layer(bar,'Waiting'));
+        const ordered=bar=>{
+            const widths=[...bar.children].map(share);
+            return widths.every((w,k)=>w>=0&&w<=(k?widths[k-1]:1));
+        };
+        const boundary=layer(left,'Waiting');
+        check('initial',!active(left).length&&success(left)===0);
+        check('physical order',Array.from(left.children,e=>e.dataset.stage).join()===order.join());
+        check('right anchors and palette',[...left.children].every((e,k)=>
+            getComputedStyle(e).right==='0px'&&getComputedStyle(e).backgroundColor===rgb(palette[k])));
+        check('success green',getComputedStyle(left).backgroundColor===rgb('#39ad88'));
         renderBars(forward,forward);
         advance(left,90);advance(right,90);
-        const [inFlight]=green.getAnimations(),other=active(right)[0];
-        check('duration and target',inFlight.effect.getTiming().duration===300&&inFlight.effect.getKeyframes().at(-1).width==='25%');
+        const [inFlight]=boundary.getAnimations(),other=active(right)[0];
+        check('duration and target',inFlight.effect.getTiming().duration===300&&inFlight.effect.getKeyframes().at(-1).width==='75%');
+        check('success advances from left',near(success(left),.075));
         renderBars(forward,forward);
-        check('unrelated',green.getAnimations()[0]===inFlight&&left.ariaLabel.includes('1 published / 4'));
+        check('unrelated',boundary.getAnimations()[0]===inFlight&&left.ariaLabel.includes('1 published / 4'));
         renderBars(second,forward);
-        check('stationary destination',green.getAnimations()[0]===inFlight&&layer(left,'Waiting').getAnimations().length===0);
-        const width=getComputedStyle(green).width;
+        check('same destination',boundary.getAnimations()[0]===inFlight);
+        const width=getComputedStyle(boundary).width;
         renderBars(third,forward);
-        check('interrupted',green.getAnimations()[0].effect.getKeyframes()[0].width===width);
+        check('interrupted',boundary.getAnimations()[0].effect.getKeyframes()[0].width===width);
         for(const t of [0,90,240]){
             advance(left,t);
-            const widths=[...left.children].map(layer=>parseFloat(getComputedStyle(layer).width));
-            check('ordered '+t,widths.every((w,k)=>!k||w<=widths[k-1]));
+            check('ordered '+t,ordered(left));
         }
         renderBars(['published','failed','failed','failed'],forward);
-        check('mixed retreat',!active(left).length&&green.style.width==='25%'&&layer(left,'Failed').style.width==='100%');
+        check('mixed retreat',!active(left).length&&near(success(left),.25)&&near(share(layer(left,'Failed')),.75));
         check('independent',active(right)[0]===other);
         renderBars([...third,'enrolled'],forward);
-        check('growth retreat',!active(left).length&&green.style.width==='40%');
+        check('growth retreat',!active(left).length&&near(success(left),.4));
         renderBars([...third,'failed'],forward);
         advance(left,5);
         renderBars([...third,'enrolled'],forward);
@@ -168,7 +186,7 @@ try {
         const previous=playback;
         playback={playing:false};
         renderBars(['published'],forward);
-        check('seek',!active(left).length);
+        check('seek',!active(left).length&&success(left)===1);
         playback=previous;
         check('empty',!mixStates([]).includes('%)'));
         check('distinct',mix([facts.get(0),facts.get(0)]).includes('1 published / 1'));
@@ -179,26 +197,25 @@ try {
                 if(!starts.has(a)){starts.set(a,t);a.pause()}
                 a.currentTime=t-starts.get(a);
             }
-            const values=[...left.children].map(edge=>parseFloat(getComputedStyle(edge).width));
-            check('ordered at '+t,values.every((v,k)=>!k||v<=values[k-1]));
+            check('ordered at '+t,ordered(left));
         };
         const population=(p,f)=>[...Array(p).fill('published'),...Array(f).fill('failed'),...Array(40-p-f).fill('enrolled')];
         renderBars(population(0,1),initial);
         renderBars(population(8,1),forward);
         tick(0);
-        const first=green.getAnimations()[0];
+        const first=boundary.getAnimations()[0];
         tick(150);
         const failed=layer(left,'Failed'),before=getComputedStyle(failed).width;
+        check('stationary failure',near(share(failed),.025)&&!failed.getAnimations().length);
         renderBars(population(8,2),forward);
         tick(150);
-        check('preserved trajectory',green.getAnimations()[0]===first&&first.currentTime===150);
+        check('preserved trajectory',boundary.getAnimations()[0]===first&&first.currentTime===150);
         check('new failure from displayed',failed.getAnimations()[0].effect.getKeyframes()[0].width===before);
         check('immediate failure count',left.ariaLabel.includes('2 failed / 40'));
         tick(299);tick(300);
-        const rightEdge=e=>parseFloat(getComputedStyle(e).width)/parseFloat(getComputedStyle(left).width);
-        check('failures remain visible',Math.abs(rightEdge(green)-.2)<.0001&&rightEdge(failed)>rightEdge(green));
+        check('failures remain visible',near(success(left),.2)&&near(share(failed),.0375));
         tick(450);
-        check('second deadline',Math.abs(rightEdge(failed)-.25)<.0001);
+        check('second deadline',near(share(failed),.05));
         renderBars(population(12,2),forward);
         tick(500);tick(572);
         renderBars(population(12,3),forward);
@@ -211,6 +228,96 @@ try {
         tick(620);tick(659);
         renderBars([...population(13,4).slice(0,39),'archived'],forward);
         tick(659);tick(800);tick(872);tick(920);tick(959);
+
+        const show=values=>sync(left,template(fixture,mixStates(values)).firstChild);
+        const install=values=>{
+            playback={playing:false};
+            show(values);
+            playback=previous;
+        };
+        const mixed=['Published','Passed','Passed',...order.flatMap((s,k)=>Array(k%3+1).fill(s))];
+        install(mixed);
+        check('mixed counts',left.ariaLabel.includes('1 published / '+mixed.length)&&left.ariaLabel.includes('2 passed / '+mixed.length));
+        check('one success share',near(success(left),3/mixed.length));
+        for(const [k,s] of order.entries()){
+            const edge=layer(left,s),next=left.children[k+1];
+            check('exact visible '+s,near(share(edge)-(next?share(next):0),(k%3+1)/mixed.length));
+        }
+        install(initial.map(()=>'Waiting'));
+        show(['Published','Failed','Blocked','Building']);
+        advance(left,150);
+        check('both directions',near(success(left),.125)&&near(share(failed),.125)&&near(share(layer(left,'Blocked')),.25));
+        check('work moves left',near(share(layer(left,'Building')),.375)&&near(share(layer(left,'Publishing')),.25));
+        advance(left,300);
+        check('four quarters',near(success(left),.25)&&near(share(layer(left,'Building')),.75)&&
+            near(share(layer(left,'Blocked')),.5)&&near(share(failed),.25));
+        show(['Published','Failed','Building','Publishing']);
+        check('unblock snaps whole bar',!active(left).length&&near(share(layer(left,'Publishing')),.5));
+        show(['Published','Queued','Building','Published']);
+        check('retry beats simultaneous completion',!active(left).length&&near(success(left),.5)&&share(failed)===0);
+        for(const [i,state] of order.slice(0,6).entries()){
+            install([state,'Waiting','Failed']);
+            const next=order[i+1];
+            if(state!=='Publishing'){
+                show([next,'Waiting','Failed']);
+                advance(left,150);
+                check(state+' to '+next,near(share(layer(left,next)),.5)&&success(left)===0);
+                advance(left,300);
+            }
+            show(['Published','Waiting','Failed']);
+            advance(left,150);
+            check('completion from '+state,near(success(left),1/6)&&near(share(failed),1/3)&&ordered(left));
+            advance(left,300);
+            check('completion converged '+state,near(success(left),1/3)&&near(share(layer(left,'Queued')),1/3));
+        }
+        install(['Publishing','Publishing','Waiting','Waiting']);
+        show(['Published','Publishing','Waiting','Waiting']);
+        tick(1000);tick(1150);
+        const transfer=boundary.getAnimations()[0];
+        show(['Published','Failed','Waiting','Waiting']);
+        tick(1150);
+        check('interrupted completion retained',transfer&&boundary.getAnimations()[0]===transfer&&transfer.currentTime===150);
+        tick(1300);
+        check('completion deadline',near(success(left),.25)&&near(share(failed),.125));
+        tick(1450);
+        show(['Published','Building','Waiting','Waiting']);
+        check('recovery snaps',!active(left).length&&near(share(layer(left,'Building')),.25));
+        show(['Published','Passed','Waiting','Waiting']);
+        advance(left,150);
+        check('Check completes into shared green',near(success(left),.375)&&left.ariaLabel.includes('1 passed / 4'));
+        show(['Passed','Waiting','Waiting','Waiting']);
+        check('success retreat snaps',!active(left).length&&near(success(left),.25));
+        install(['Passed','Failed','Waiting']);
+        check('Check only',near(success(left),1/3)&&near(share(failed),1/3)&&!left.ariaLabel.includes('published'));
+        install(['Waiting','Waiting','Waiting']);
+        show(['Publishing','Waiting','Waiting']);
+        tick(1500);tick(1650);
+        const firstJob=layer(left,'Publishing').getAnimations()[0];
+        show(['Publishing','Queued','Waiting']);
+        tick(1650);tick(1800);
+        check('forward intermediate remains ordered',near(share(layer(left,'Publishing')),1/3)&&
+            near(share(layer(left,'Queued')),5/12)&&firstJob.currentTime===300);
+        tick(1950);
+        show(['Published','Queued','Waiting']);
+        tick(2000);tick(2150);
+        show(['Published','Publishing','Waiting']);
+        tick(2150);tick(2300);tick(2450);
+        check('rapid stages converge',near(success(left),1/3)&&near(share(layer(left,'Publishing')),1/3));
+        show(['Published','Waiting','Waiting']);
+        check('work returns to waiting',!active(left).length&&share(layer(left,'Queued'))===0);
+        install(['Building','Building','Building','Waiting']);
+        show(['Published','Queued','Building','Waiting']);
+        check('work retreat exceeds completion',!active(left).length&&near(success(left),.25));
+        install(['Published','Waiting']);
+        show(['Published','Published','Failed']);
+        advance(left,150);
+        check('scope grows forward',near(success(left),7/12)&&near(share(failed),1/6));
+        show([]);
+        check('no success for empty scope',left.ariaLabel==='No builds'&&!active(left).length&&getComputedStyle(left).backgroundColor==='rgba(0, 0, 0, 0)');
+        show(['Waiting','Failed']);
+        check('populated baseline',!active(left).length&&success(left)===0&&near(share(failed),.5));
+        check('accessible committed counts',left.tabIndex===0&&left.role==='img'&&left.dataset.tip===left.ariaLabel&&
+            left.ariaLabel.includes('1 waiting / 2 (50%)')&&left.ariaLabel.includes('1 failed / 2 (50%)'));
         const evidence=${proof?readFileSync(proof,"utf8"):"[]"};
         if(evidence.length){
             const [failed,passed]=evidence;
@@ -218,33 +325,43 @@ try {
             const display=item=>sync(fixture,template(fixture,mix([item])));
             display(failed);
             const single=fixture.firstChild;
-            check('failed Check',single.ariaLabel.includes('1 failed / 1')&&layer(single,'Passed').style.width==='0%');
+            check('failed Check',single.ariaLabel.includes('1 failed / 1')&&success(single)===0);
             display({...failed,outcome:'built'});
             check('outcome alone',single.ariaLabel.includes('1 failed / 1'));
             display(passed);
-            check('accepted retry',fixture.firstChild===single&&single.ariaLabel.includes('1 passed / 1')&&layer(single,'Passed').style.width==='100%');
+            check('accepted retry',fixture.firstChild===single&&single.ariaLabel.includes('1 passed / 1')&&success(single)===1);
         }
-        const r=R('releases')[0],oldPage=page,oldId=id;
-        const restore={...r};
-        page='release';id=r.id;
-        for(const verification_only of [true,false]){
-            Object.assign(r,{verification_only,check_number:verification_only?1:0});
-            const key=progressLegend();
-            check('key '+verification_only,key.includes('Passed')===verification_only&&key.includes('Built')!==verification_only&&key.includes('Publishing')!==verification_only);
-        }
-        delete r.verification_only;Object.assign(r,restore);
+        const r=R('releases')[0],oldPage=page,oldId=id,original=D.releases;
+        const keyItems=()=>[...template(fixture,progressLegend()).querySelectorAll('.navLegendItem')];
+        const stable={...r,verification_only:false,check_number:0};
+        const verified={...r,verification_only:true,check_number:1};
+        const legacy={...r,verification_only:false,check_number:1};
+        const applicable=(releases,expected)=>{
+            D.releases=new Map(releases.map((row,k)=>[rowKey([k+1]),{...row,id:k+1}]));
+            page=releases.length>1?'home':'release';
+            id=1;
+            const key=keyItems();
+            check('legend '+expected.slice(0,2).join('/'),key.map(e=>e.textContent).join()===expected.join());
+            check('legend colours',key.every(e=>e.firstChild.style.backgroundColor===rgb(palette[order.indexOf(e.textContent)]||'#39ad88')));
+        };
+        applicable([stable],['Published',...order.filter(s=>s!=='Archived')]);
+        applicable([verified],['Passed',...order.filter(s=>!['Archived','Publishing','Built','Rejected'].includes(s))]);
+        applicable([legacy],['Published',...order]);
+        applicable([stable,verified,legacy],['Published','Passed',...order]);
+        D.releases=original;
         page=oldPage;id=oldId;
         if(gateRow){gateRow.paused=paused}
         fixture.remove();
         return steps
     })()`);
-    console.log("Progress",motion);
+    console.log("Progress",motion.length,JSON.stringify(motion));
     await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     await check("reduced motion",`(()=>{
-        const node=template(document.createElement('div'),mixStates(['Waiting']));
+        const node=template(document.createElement('div'),mixStates(['Waiting','Waiting']));
         document.body.append(node);
-        sync(node,template(node,mixStates(['Published'])));
-        const immediate=node.getAnimations({subtree:true}).length===0;
+        sync(node,template(node,mixStates(['Published','Failed'])));
+        const immediate=node.getAnimations({subtree:true}).length===0&&
+            [...node.querySelector('.mix').children].every(edge=>edge.style.width==='50%');
         node.remove();
         return immediate
     })()`);
@@ -271,11 +388,20 @@ try {
                 $('#cursor').value=${pos};
                 $('#cursor').dispatchEvent(new Event('input',{bubbles:true}));
                 const values=[...document.querySelectorAll('[data-key^="rs"] .tag')].map(e=>e.innerText.trim());
-                return playback.pos===${pos}&&values.length===62&&$('.mix').ariaLabel.endsWith(countStages(values))&&
+                const bar=$('.mix');
+                let remaining=values.filter(s=>!['Published','Passed'].includes(s)).length;
+                const correct=[...bar.children].every(edge=>{
+                    const expected=100*remaining/values.length;
+                    remaining-=values.filter(s=>s===edge.dataset.stage).length;
+                    return Math.abs(parseFloat(edge.style.width)-expected)<.0001;
+                });
+                return playback.pos===${pos}&&values.length===62&&bar.ariaLabel.endsWith(countStages(values))&&
+                    correct&&remaining===0&&!bar.getAnimations({subtree:true}).length&&
                     document.querySelectorAll('.trackrow').length===document.querySelectorAll('[data-key^="ra"]').length
             })()`);
             assert(result,"Recorded position "+pos);
         }
+        console.log("PASS all 146 recorded Wave 26 positions and layer widths");
     }
     await check("direct end","playback.pos===playback.ticks.length-1&&+$('#cursor').value===playback.pos");
     await evaluate("handle('first');handle('next');handle('prev');handle('play')");
@@ -306,6 +432,22 @@ try {
                 await evaluate("document.dispatchEvent(new Event('scroll'))");
                 await delay(130);
                 await check("matrix focus after scroll "+width,"document.activeElement.matches('[data-spot]')&&!$('#tip').hidden&&$('#tip').textContent.includes('Build #'+document.activeElement.dataset.spot)");
+            }
+            if(hash==='home'){
+                if(width===390){
+                    await evaluate("$('.navToggle').click()");
+                    await wait("$('#primaryNavigation').classList.contains('open')");
+                }
+                await check("visible progress legend "+width,`(()=>{
+                    const key=[...document.querySelectorAll('#primaryNavigation .navLegendItem')];
+                    const order=['Published','Passed',...${JSON.stringify(rightOrder)}];
+                    const names=key.map(e=>e.textContent);
+                    return names[0]==='Published'&&names.at(-1)==='Failed'&&key.every(e=>e.offsetWidth>0)&&
+                        names.join()===order.filter(s=>names.includes(s)).join()
+                })()`);
+                if(width===390){
+                    await evaluate("$('.navToggle').click()");
+                }
             }
             metrics.push(await evaluate("({width:innerWidth,page,cells:document.querySelectorAll('[data-spot]').length,rows:document.querySelectorAll('main .row').length,dom:$('main').querySelectorAll('*').length,height:$('main').scrollHeight,overflow:document.documentElement.scrollWidth-innerWidth})"));
         }
