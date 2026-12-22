@@ -490,10 +490,24 @@ await scenario("Run destinations use the configured web base and exact decimal I
     for(const code of ["id=1;tryPage()","id=1;buildPage()","id=1;publication()","inspector(H('items',1))"]){
         assert.match(run(code),/href="https:\/\/github.example.org:8443\/hosted\/owner\/project%2Btest\/actions\/runs\/18446744073709551614"/);
     }
-    for(const run_id of ["-1","0","4x","1e4","../5","18446744073709551616"]){
+    for(const run_id of [9007199254740992,"01","-1","0","4x","1e4","../5","18446744073709551616"]){
         context.bad=run_id;
         assert.doesNotMatch(run("runLink({run_id:bad})"),/href/);
     }
+    for(const repo of ["one","three/part/name","owner/..","/project","owner/space here","owner/\\path"]){
+        context.bad=repo;
+        assert.doesNotMatch(run("M.workflow_repository=bad;runLink({run_id:42})"),/href/);
+    }
+    run("M.workflow_repository='group/workflows'");
+    for(const base of ["http://untrusted.invalid","https://user@unsafe.invalid","https://127.0.0.1",
+                       "https://a.0x7f","https://0x7f.0x1","https://-bad.invalid","https://host.invalid:0",
+                       "https://host.invalid:65536","https://host.invalid/./x","https://host.invalid/a/..",
+                       "https://host.invalid/a//b","https://host.invalid/%2f","https://host.invalid/?x",
+                       "https://host.invalid/#x","https://host.invalid/\\","https://host.invalid/a b"]){
+        context.bad=base;
+        assert.equal(run("M.github_web_base=bad;runLink({run_id:42})"),"<code>42</code>");
+    }
+    assert.equal(run("M.github_web_base='https://good.invalid';runLink({job_id:42})"),"not observed");
     assert.doesNotMatch(run("delete M.github_web_base;runLink({run_id:'1'})"),/href/);
     assert.deepEqual(requests,[]);
 });

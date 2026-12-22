@@ -21,7 +21,7 @@
 #include <log/LogScopeOwner.h>
 #include <log/Logger.h>
 #include <map>
-#include <ranges>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -143,21 +143,15 @@ namespace coreci::app {
                 if (!web.empty()) {
                     web.erase(web.find_last_not_of('/') + 1);
                     const auto url = gh::httpsUrl(web);
-                    bool safe = url && url->host.size() <= 253 && url->host.find('.') != std::string::npos &&
-                                url->host.find_last_not_of("0123456789") > url->host.rfind('.');
-                    if (url) {
-                        for (auto label : std::views::split(url->host, '.')) {
-                            const std::string_view name(label.begin(), label.end());
-                            safe &= !name.empty() && name.size() <= 63 && !name.starts_with('-') && !name.ends_with('-') &&
-                                    name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") ==
-                                        std::string::npos;
-                        }
-                        for (auto segment : std::views::split(std::string_view(url->path).substr(!url->path.empty()), '/')) {
-                            const std::string_view path(segment.begin(), segment.end());
-                            safe &= !path.empty() && path != "." && path != ".." &&
-                                    path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~") ==
-                                        std::string::npos;
-                        }
+                    const std::string tail = "([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
+                    const std::regex domain("([a-zA-Z0-9]" + tail + "\\.)+[a-zA-Z]" + tail);
+                    bool safe = url && url->host.size() <= 253 && std::regex_match(url->host, domain);
+                    if (safe) {
+                        const auto path = url->path + "/";
+                        safe = path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/") ==
+                                   std::string::npos &&
+                               path.find("//") == std::string::npos && path.find("/./") == std::string::npos &&
+                               path.find("/../") == std::string::npos;
                     }
                     if (!safe) {
                         Config::invalid("github-web-base", valid);

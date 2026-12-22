@@ -33,14 +33,16 @@ for(let n=5000;n<=5005;n++){
 snapshot.publication_ids.push(...Array.from({length:6},(_,n)=>5000+n));
 const profile=mkdtempSync(join(tmpdir(),"operator-"));
 const chrome=spawn(process.env.CHROME_BIN||"google-chrome",["--headless","--disable-background-networking","--no-first-run",
+    "--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     "--user-data-dir="+profile,"--remote-debugging-pipe","about:blank"],{stdio:["ignore","ignore","ignore","pipe","pipe"]});
-let serial=0,buffer="",sessionId,stream,version=1;
-const pending=new Map(),errors=[],reads=[],metrics=[];
+let serial=0,buffer="",sessionId,stream,expectedResume,version=1;
+const pending=new Map(),errors=[],reads=[],metrics=[],opened=[];
 chrome.stdio[4].setEncoding("utf8").on("data",chunk=>{
     const messages=(buffer+chunk).split("\0");
     buffer=messages.pop();
     for(const text of messages) {
         const message=JSON.parse(text);
+        if(message.method==="Page.windowOpen"){opened.push(message.params.url);}
         if(message.method==="Runtime.exceptionThrown") {
             errors.push(message.params.exceptionDetails.exception?.description);
         }
@@ -76,10 +78,15 @@ const frame=(event,body)=>"event: "+event+"\nid: fixture:"+body.version+"\ndata:
 const server=createServer((req,res)=>{
     const file=req.url==="/"?"index.html":req.url.slice(1);
     assert.equal(req.method,"GET");
-    if(file==="events") {
+    if(file==="events"||file.startsWith("events?resume=")) {
         stream=res;
         res.writeHead(200,{"Content-Type":"text/event-stream","X-CoreCI-Dashboard":"5"});
-        res.write(frame("snapshot",snapshot));
+        if(file==="events"){
+            res.write(frame("snapshot",snapshot));
+        }else{
+            assert.equal(file,"events?resume="+encodeURIComponent(expectedResume));
+            res.write("event: caught-up\ndata: "+JSON.stringify(expectedResume)+"\n\n");
+        }
     } else if(["index.html","rows.js","timeline.js","app.js","style.css","geist-latin.woff2"].includes(file)) {
         res.setHeader("Content-Type",file.endsWith(".js")?"text/javascript":file.endsWith("css")?"text/css":file.endsWith("woff2")?"font/woff2":"text/html");
         res.end(process.env.CORECI_TEST_HEAD&&file.endsWith(".js")?execFileSync("git",["show","HEAD:app/dashboard/"+file]):
@@ -694,6 +701,106 @@ try {
         }
     }
     assert.deepEqual(reads,beforeReads);
+    // Keep the new tab offline too. The fixture uses no resolvable public destinations.
+    await command("Page.enable");
+    const high="18446744073709551614",writerRun="9007199254740993";
+    const runs=structuredClone(example);
+    Object.assign(runs,{run:"fixture",workflow_repository:"north/build+tasks",version:10});
+    Object.assign(runs.rows.attempts[0][1],{run_id:high,settled:false,run_state:"claimed",completed_at:null});
+    runs.rows.attempts[1][1].run_id=writerRun;
+    // Isolate links from the independent historical reads triggered by visible settled wave bars.
+    for(const w of Object.values(runs.waves)){
+        Object.assign(w,{running:true,settled_at:null});
+    }
+    const projectRuns=async base=>{
+        runs.github_web_base=base;
+        runs.version++;
+        // Test an unquoted 64-bit JSON number and a decimal string on the same connection.
+        stream.write(frame("snapshot",runs).replace('"'+high+'"',high));
+        await wait("M.version==="+runs.version+"&&!requestedFrame");
+    };
+    await route("home");
+    await wait("page==='home'&&!requestedFrame");
+    const prior=reads.length;
+    for(const bad of [undefined,"","http://bad.invalid","https://user@unsafe.invalid","https://0x7f.0x1",
+                      "https://bad.invalid/../x","https://bad.invalid:70000","https://bad.invalid/path?query"]){
+        await projectRuns(bad);
+        assert.equal(await evaluate("$('.execrow:not(.labels) .execRun').textContent"),high);
+        assert.equal(await evaluate("document.querySelectorAll('main .runLink').length"),0);
+    }
+    assert.equal(await evaluate("runLink({job_id:42})"),"not observed");
+    const linked=async (selector,url,label)=>{
+        await wait("!requestedFrame&&!!$("+JSON.stringify(selector+" .runLink")+")");
+        await check(label,`(()=>{
+            const links=[...document.querySelectorAll(${JSON.stringify(selector+" .runLink")})];
+            const visible=links.filter(a=>a.getClientRects().length&&a.href===${JSON.stringify(url)});
+            return !!visible.length&&visible.every(a=>a.target==='_blank'&&a.rel==='noopener noreferrer'&&
+                a.ariaLabel==='Open workflow run on GitHub · Run '+a.href.split('/').pop()&&
+                a.querySelector('use').getAttribute('href')==='#i-square-arrow-out-up-right'&&!a.closest('a a')&&
+                a.tabIndex===0&&a.getBoundingClientRect().width>0)&&document.documentElement.scrollWidth<=innerWidth+1
+        })()`);
+    };
+    for(const [width,base,repository] of [[1440,"https://ci.alpha.invalid:8443/tenant/source","north/build+tasks"],
+                                         [390,"https://work.beta.invalid/public","second/elsewhere"]]){
+        await size(width);
+        await route("home");
+        await wait("page==='home'&&!requestedFrame");
+        runs.workflow_repository=repository;
+        await projectRuns(base);
+        const root=base+"/"+repository.replace("+","%2B")+"/actions/runs/";
+        await linked(".execrow",root+high,"execution run "+width);
+        assert.equal(await evaluate("[...document.querySelectorAll('.execrow .runLink')].filter(a=>a.getClientRects().length).length"),1);
+        assert.equal(await evaluate("runLink({job_id:42})"),"not observed");
+        assert.equal(await evaluate("runLink({run_id:37,job_id:42}).includes('/actions/runs/37')"),true);
+        if(width===1440){
+            assert.equal(reads.length,prior);
+            await evaluate("inspect(1)");
+            await linked(".inspector",root+high,"inspector "+width);
+            await wait("!client.readCache.size||!Array.from(client.readCache.values()).some(r=>r.pending)");
+            await evaluate("inspect(0)");
+        }
+        for(const [hash,area,run] of [["slots","main",high],["build/1","main",high],
+                                     ["publication/1","main",writerRun],["try/1","main",high]]){
+            await route(hash);
+            await wait("page==="+JSON.stringify(hash.split("/")[0])+"&&!requestedFrame&&!Array.from(client.readCache.values()).some(r=>r.pending)");
+            await linked(area,root+run,hash+" "+width);
+            assert.equal(await evaluate("!!$('main a a')"),false);
+        }
+        const count=reads.length;
+        await evaluate("search('"+high+"')");
+        await linked("#results",root+high,"identity search "+width);
+        const hash=await evaluate("location.hash");
+        const pages=async ()=>(await command("Target.getTargets")).targetInfos.filter(t=>t.type==="page");
+        const before=await pages();
+        assert.equal(reads.length,count);
+        expectedResume="fixture:"+runs.version;
+        await evaluate("$('#results .runLink').focus()");
+        assert(await evaluate("document.activeElement===$('#results .runLink')"));
+        for(const type of ["keyDown","keyUp"]){
+            await command("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+        }
+        let child;
+        for(let i=0;i<50&&!child;i++){
+            await delay(20);
+            child=(await pages()).find(t=>!before.some(b=>b.targetId===t.targetId));
+        }
+        assert(child&&opened.at(-1)===root+high);
+        await command("Target.closeTarget",{targetId:child.targetId});
+        await command("Page.bringToFront");
+        await wait("!document.hidden&&transport==='live'&&!requestedFrame&&!Array.from(client.readCache.values()).some(r=>r.pending)");
+        await check("new tab preserves original view "+width,"dialog.open&&location.hash==="+JSON.stringify(hash)+"&&$('#query').value==='"+high+"'");
+        // Visibility resume can rehydrate the current Try. Links must never fetch other details.
+        const resumed=reads.slice(count);
+        assert(resumed.length<=1&&resumed.every(p=>p==="api/tries/1"));
+        await update(++runs.version,{attempts:[[[1],{run_id:null}]]});
+        await check("open search drops withdrawn ID "+width,"!$('#results .runLink')");
+        await evaluate("dialog.close()");
+        await check("missing run "+width,"!$('main .runLink')&&$('main').textContent.includes('not observed')");
+        await update(++runs.version,{attempts:[[[1],{run_id:"9007199254740999"}]]});
+        await linked("main",root+"9007199254740999","live run "+width);
+        assert.equal(await evaluate("!!$('main a[href$=\"/runs/"+high+"\"]')"),false);
+        assert.deepEqual(reads.slice(count),resumed);
+    }
     assert.deepEqual(errors,[]);
 } finally {
     console.log(JSON.stringify({reads,metrics,errors}));

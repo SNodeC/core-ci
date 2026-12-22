@@ -120,7 +120,8 @@ const distro={
  openwrt:'<path d="M6.442 8.063c-.58 0-1.051.472-1.051 1.05 0 .58.471 1.051 1.05 1.051a1.051 1.051 0 000-2.1M0 2.672l1.092 1.092a7.546 7.546 0 015.35-2.22c2.086 0 3.979.85 5.35 2.22l1.091-1.092A9.086 9.086 0 006.442 0 9.086 9.086 0 000 2.672 M1.965 4.637L3.057 5.73a4.773 4.773 0 013.385-1.404c1.32 0 2.517.537 3.384 1.404l1.092-1.092A6.313 6.313 0 006.442 2.78c-1.747 0-3.33.71-4.477 1.857 M3.93 6.603l1.092 1.092a2.001 2.001 0 012.838 0l1.093-1.092A3.541 3.541 0 006.442 5.56c-.98 0-1.868.398-2.511 1.042" fill="#00B5E2"/>'+
   '<path d="M10.31 6.296a4.76 4.76 0 01.92 2.818 4.794 4.794 0 01-4.788 4.788 4.794 4.794 0 01-4.79-4.788c0-1.053.343-2.027.921-2.818L1.472 5.194a6.301 6.301 0 00-1.364 3.92 6.34 6.34 0 006.334 6.333 6.34 6.34 0 006.333-6.333c0-1.48-.511-2.84-1.364-3.92z" fill="#002B49"/>'
 };
-const short=r=>r.name.split('/').pop(),vName=r=>'v'+r.version+(r.check_number?' · Check '+r.check_number:''),lName=r=>short(repo(D,r))+' '+vName(r),rlink=(r,body)=>route('release/'+r.id,body||lName(r),'textlink'),ilink=(i,body)=>route('build/'+i.id,body||short(repo(D,rel(D,i)))+' · '+targetLabel(targ(D,i)),'textlink'),wlink=w=>route('wave/'+w,'Wave #'+w,'textlink'),plink=p=>route('publication/'+p,'Publication #'+p,'textlink'),alink=a=>route('try/'+a,'Try #'+a,'textlink');
+const short=r=>r.name.split('/').pop(),vName=r=>'v'+r.version+(r.check_number?' · Check '+r.check_number:''),lName=r=>short(repo(D,r))+' '+vName(r),rlink=(r,body)=>route('release/'+r.id,body||lName(r),'textlink'),ilink=(i,body)=>route('build/'+i.id,body||short(repo(D,rel(D,i)))+' · '+targetLabel(targ(D,i)),'textlink'),wlink=w=>route('wave/'+w,'Wave #'+w,'textlink'),plink=p=>route('publication/'+p,'Publication #'+p,'textlink'),tryLink=a=>route('try/'+a,'Try #'+a,'textlink');
+const alink=id=>tryLink(id)+runLink(H('attempts',id),true);
 const rlist=r=>planRows(D.items,r.id,'release_id'),brief=t=>t?.environment?esc((t.environment.distribution_label||t.environment.distribution||'Unknown')+' '+(t.environment.release??'Unknown')+' '+(t.environment.arch||t.name)):'Target unavailable';
 const itemWaves=(i,parents=planRows(D.item_pending_parents,i.id,'item_id'))=>i.pending_event_id||parents.length?uniq([...arr(i.pending_event_id),...parents.flatMap(p=>byTry[p.parent_attempt_id]?.waves||[])]):byTry[i.attempt_id]?.waves||[];
 const wctrl=w=>M.waves[w]?.dispatch??'active';
@@ -205,7 +206,7 @@ function slots(summary=true){
  let a=capacityNow(),wr=writerNow(),vals=a.map(x=>doc(D,x).kind!=='build'?'Writer':x.claimed_at?'Running':'External queue');
  while(vals.length<M.capacity){vals.push('Free');}
  let bar=vals.map((s,n)=>{let cl={'Running':'run','Writer':'write','External queue':'wait','Free':'free'}[s];return a[n]?route('try/'+a[n].id,'','slot '+cl,s+' · '+tryName(a[n])):'<span class="slot free" data-tip="Free capacity"></span>'}).join('');
- return section('capacity',ic('cpu',19)+'Execution slots','<div class="slotbox"><div class="slots">'+bar+'</div><div class="slotkeys">'+['Running','External queue','Writer','Free'].map((s,j)=>'<span><i class="dot d'+j+'"></i>'+vals.filter(x=>x===s).length+' '+s.toLowerCase()+'</span>').join('')+'</div></div><div class="writer">'+ic('database',16)+'Feed writer '+(wr?route('try/'+wr.id,wr.completed_at?writerWait(wr):tryName(wr),'textlink'):'Idle')+'</div>',tools('<span class="fraction"><b>'+a.length+'</b> / '+M.capacity+'</span>',summary?route('slots',ic('chevron-right'),'drill','View execution slots'):''),'slotscard'+(summary?'':' fixedSlots'))
+ return section('capacity',ic('cpu',19)+'Execution slots','<div class="slotbox"><div class="slots">'+bar+'</div><div class="slotkeys">'+['Running','External queue','Writer','Free'].map((s,j)=>'<span><i class="dot d'+j+'"></i>'+vals.filter(x=>x===s).length+' '+s.toLowerCase()+'</span>').join('')+'</div></div><div class="writer">'+ic('database',16)+'Feed writer '+(wr?route('try/'+wr.id,wr.completed_at?writerWait(wr):tryName(wr),'textlink')+runLink(wr,true):'Idle')+'</div>',tools('<span class="fraction"><b>'+a.length+'</b> / '+M.capacity+'</span>',summary?route('slots',ic('chevron-right'),'drill','View execution slots'):''),'slotscard'+(summary?'':' fixedSlots'))
 }
 const tryName=a=>{let t=byTry[a.id];return t.item_id?groupName(H('items',t.item_id))+' · '+brief(targ(D,H('items',t.item_id))):t.publication_id?'Publication #'+t.publication_id:'Restore · Try #'+t.id};
 
@@ -944,7 +945,7 @@ function activePane(){
   if(a.uncertain){name='Uncertain';label='Observing the existing attempt'}
   else if(a.dispatch_state==='pending'){name='Reserved';label='Reserved · awaiting send decision'}
   let ruler='<span class="ruler" '+hint('Since reservation '+durationText(handoff)+' · time before claim '+durationText(queue)+(run?' · since claim '+durationText(elapsed):'')+' · relative to the longest current reservation')+'><i class="d1" style="width:'+100*queue/max+'%"></i><i class="d'+(writer?2:0)+'" style="width:'+100*(handoff-queue)/max+'%"></i></span>';
-  return '<div class="execrow" data-key="exec'+a.id+'">'+alink(a.id)+'<strong>'+esc(owner)+'</strong><span class="execTarget">'+(target?targetLabel(target):doc(D,a).kind==='restore'?'Restore':'Feed')+'</span><span class="execRun">'+(a.run_id?runLink(a):'not observed')+'</span><span class="workstate" '+hint(label)+'>'+compactStatus(name,writer?'violet':run?'blue':'neutral',run?writer?'upload':'loader-circle':'clock-3')+'</span>'+ruler+'<span class="elapsed">'+dur(elapsed)+'</span></div>'
+  return '<div class="execrow" data-key="exec'+a.id+'">'+tryLink(a.id)+'<strong>'+runLink(a,true)+esc(owner)+'</strong><span class="execTarget">'+(target?targetLabel(target):doc(D,a).kind==='restore'?'Restore':'Feed')+'</span><span class="execRun">'+runLink(a)+'</span><span class="workstate" '+hint(label)+'>'+compactStatus(name,writer?'violet':run?'blue':'neutral',run?writer?'upload':'loader-circle':'clock-3')+'</span>'+ruler+'<span class="elapsed">'+dur(elapsed)+'</span></div>'
  });
  return '<section class="pane activityPane" data-key="activity">'+heading('cpu','Execution slots','<span class="occupied">'+as.length+' / '+M.capacity+'</span>',jump('slots','Executions'),'slots')+
   '<div class="load"><div class="capacity">'+chips+'</div><div class="scaleKey">'+key+'</div></div>'+
@@ -1034,7 +1035,7 @@ function inspector(i){
  const l=rel(D,i),p=repo(D,l),a=H('attempts',i.attempt_id),h=latest(D,i),is=issues[i.id],listings=M.tries.filter(t=>t.item_id===i.id),states=Fx('item_state_changes','item_id',i.id).reverse(),waves=itemWaves(i),out=R('outputs').filter(o=>H('requests',o.request_id)?.item_id===i.id);
  return '<aside class="pane inspector" data-key="inspector">'+heading('panel-right','Build inspector',code('#'+i.id),btn(ic('x',17),'dismiss','mini','Close inspector'),'build/'+i.id)+
  '<div class="paneScroll" data-key="inspect-body'+i.id+'"><div class="inspecttop">'+tools(brand(p,17),route('repo/'+p.id,strong(short(p))),rlink(l,code(vName(l))))+'<h3>'+targetLabel(targ(D,i))+'</h3>'+tools(status(stage(i)),ackLabel(i))+'<p>'+esc(next(i))+'</p>'+itemButtons(i)+'</div>'+
- '<div class="inspectProps">'+infoLine('Revision',i.selected_revision||'Unallocated')+infoLine('State record',h?'#'+h.id:'Unknown')+infoLine('Enrolled',tm(i.enrolled_at))+infoLine('Try',a?alink(a.id):'')+infoLine('External run',a?.run_id?runLink(a):'')+infoLine('Operation',a?code(doc(D,a).operation):'')+infoLine('Triggered by',waves.map(wlink).join(' · '))+infoLine('Blocker',is?.blocker?ilink(H('items',is.blocker)):'')+infoLine('Published',out.map(o=>outputLink(o.id)).join(' · '))+'</div>'+
+ '<div class="inspectProps">'+infoLine('Revision',i.selected_revision||'Unallocated')+infoLine('State record',h?'#'+h.id:'Unknown')+infoLine('Enrolled',tm(i.enrolled_at))+infoLine('Try',a?tryLink(a.id):'')+infoLine('External run',a?.run_id?runLink(a):'')+infoLine('Operation',a?code(doc(D,a).operation):'')+infoLine('Triggered by',waves.map(wlink).join(' · '))+infoLine('Blocker',is?.blocker?ilink(H('items',is.blocker)):'')+infoLine('Published',out.map(o=>outputLink(o.id)).join(' · '))+'</div>'+
  neighborhood(i,true)+'<h4>State history</h4>'+list(states,h=>'<div class="transition">'+code(tm(h.at,false))+'<span>'+esc(recordedCause(h)||title(h.disposition||h.state))+'</span>'+thin('#'+h.id)+'</div>')+'</div><div class="panefoot">'+route('build/'+i.id,'Open build'+ic('square-arrow-out-up-right',14),'more')+route('release/'+l.id,'Release details','more')+'</div></aside>'
 }
 
@@ -1045,12 +1046,15 @@ function home(){
  let lower='<div class="desklower" data-key="deskLower">'+issuePane()+(i&&!stretch?inspector(i):activePane())+'<div class="pairpanes" data-key="events">'+wavePane()+feedPane()+'</div></div>';
  return '<div class="overview '+(stretch?'withDock':'')+'"><div class="bench"><div class="overviewCatalogs" data-key="catalogs">'+head('Overview')+'<section class="pane repolist" data-key="matrix">'+controls+'<div class="paneScroll">'+repositoryProgress()+'</div></section>'+distributions+'</div>'+lower+'</div>'+(stretch?inspector(i):'')+'</div>'
 }
-function runLink(a){
- const base=M.github_web_base,parts=M.workflow_repository?.split('/')||[],run=String(a?.run_id??'');
- let label=run?code(esc(run)):'not observed';
- if(/^https:\/\/[a-z\d.-]+(?::\d+)?(?:\/[\w.~-]+)*$/i.test(base)&&parts.length===2&&
-    parts.every(p=>p&&p!=='.'&&p!=='..'&&!/[\/\\\s]/.test(p))&&/^[1-9]\d*$/.test(run)&&uint(idValue(run),1)){
-  label='<a class="textlink" rel="noreferrer" href="'+esc(base+'/'+parts.map(encodeURIComponent).join('/')+'/actions/runs/'+run)+'">'+label+'</a>'
+function runLink(a,compact=false){
+ const base=M.github_web_base,parts=typeof M.workflow_repository==='string'?M.workflow_repository.split('/'):[],run=a?.run_id;
+ const url=run&&typeof base==='string'&&/^https:\/\/([a-z\d.-]+)(?::(\d+))?(?:\/(?!\.{1,2}(?:\/|$))[\w.~-]+)*$/i.exec(base);
+ let label=compact?'':run?code(run):'not observed';
+ if(url&&URL.canParse(base)&&url[1].length<=253&&/\.[a-z][^.]*$/i.test(url[1])&&(!url[2]||url[2]>0&&url[2]<=65535)&&
+    url[1].split('.').every(p=>/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(p))&&parts.length===2&&
+    parts.every(p=>p&&p!=='.'&&p!=='..'&&!/[\/\\\s\x00-\x1f\x7f]/.test(p))&&/^[1-9]\d{0,19}$/.test(run)&&uint(idValue(run),1)){
+  const href=base+'/'+parts.map(encodeURIComponent).join('/')+'/actions/runs/'+run;
+  label='<a class="textlink runLink" target="_blank" rel="noopener noreferrer" '+hint('Open workflow run on GitHub · Run '+run)+' href="'+esc(href)+'">'+ic('square-arrow-out-up-right',14)+label+'</a>'
  }
  return label
 }
@@ -1335,11 +1339,12 @@ function currentPage(){
 
 function render(force=false,manual=false){
  if(!client.m.run){return}
- const visit=navTrail[navPos],arriving=force||visit.loading;
+ const visit=navTrail[navPos],arriving=force||visit.loading,previous=M;
  ensurePage();bind();let main=$('main'),scroll=scrollY,html=currentPage(),head=$('header'),footer=$('footer'),banner=$('#banner');
  sync(head,template(head,shell()));
  if(matchMedia('(min-width:1051px)').matches){$('details.global').open=true}
  let warning=reasonOffline()?notice(esc(reasonOffline())+' · last received '+tm(lastEvent)+' '+zone+' '+route('connection','Connection controls','textlink'),'warn'):'';
+ if(dialog.open&&$('#query')&&M!==previous){sync($('#results'),template($('#results'),results($('#query').value)))}
  if(dialog.open&&modal?.check&&!pendingCommand){$('.formerror').textContent=modal.check()||''}
  if(pendingCommand){warning+=notice('Submitting '+esc(pendingCommand.name)+'…')}
  if(commands.some(c=>c.unknown)){warning+=notice('Outcome unknown · '+route('controls','Review committed evidence and command details','textlink'),'warn')}
@@ -1504,7 +1509,7 @@ function admit(rid){
 }
 
 function results(q){
- let ls=[],add=(path,label,meta='',icon='box')=>ls.push([path,label,String(meta),icon]);
+ let ls=[],add=(path,label,meta='',icon='box',attempt)=>ls.push([path,label,String(meta),icon,attempt]);
  add('repositories','Repositories','Repository catalog','git-branch');
  R('repositories').forEach(r=>add('repo/'+r.id,short(r),'Repository · '+r.name));
  add('distributions','Distributions','Target catalog','layers');
@@ -1518,11 +1523,11 @@ function results(q){
  restoreIndex().forEach(r=>add('restore/'+r.id,'Restore #'+r.id,doc(D,r)?.operation||r.status,'history'));
  R('rollback_points').forEach(p=>add('point/'+p.id,p.name,'Point #'+p.id+' · '+p.target_commit,'history'));
  R('items').forEach(i=>add('build/'+i.id,'Build #'+i.id+' · '+groupName(i),itemKey(D,i),'cpu'));
- M.tries.slice().reverse().forEach(t=>{const a=H('attempts',t.id);add('try/'+t.id,'Try #'+t.id+' · '+tryName(t),(doc(D,t)?.operation||'Open history')+' · '+(a?.run_id||'Run unknown'),'activity')});
+ M.tries.slice().reverse().forEach(t=>{const a=H('attempts',t.id);add('try/'+t.id,'Try #'+t.id+' · '+tryName(t),(doc(D,t)?.operation||'Open history')+' · '+(a?.run_id||'Run unknown'),'activity',a)});
  R('outputs').forEach(o=>add('output/'+o.id,'Output #'+o.id+' · '+groupName(outItem(D,o)),targ(D,outItem(D,o)).name,'package'));
  let tokens=q.trim().toLowerCase().split(/\s+/);
  let found=ls.filter(([p,l,m])=>tokens.every(x=>(l+' '+m).toLowerCase().includes(x)));
- return list(found.slice(0,60),([p,l,m,i])=>route(p,ic(i,17)+subline(strong(esc(l)),esc(m)),'setting'))+(found.length>60?pad(small('Showing 60 of '+found.length+' matches. Refine the query to narrow the results.')):!found.length?pad('No matching identities.'):'')
+ return list(found.slice(0,60),([p,l,m,i,a])=>'<div class="setting">'+route(p,ic(i,17)+subline(strong(esc(l)),esc(m)),'setting')+runLink(a,true)+'</div>')+(found.length>60?pad(small('Showing 60 of '+found.length+' matches. Refine the query to narrow the results.')):!found.length?pad('No matching identities.'):'')
 }
 
 function search(init=''){
@@ -1642,7 +1647,7 @@ document.addEventListener('click',e=>{
  let button=e.target.closest('[data-act]'),anchor=e.target.closest('a');
  if(activeMenu&&!['menu','live'].includes(button?.dataset.act)){popup(activeMenu);}
  const menu=$('details.global');if(menu?.open&&!matchMedia('(min-width:1051px)').matches&&(button||!menu.contains(e.target)||anchor)){menu.open=false;if(button&&menu.contains(button)){menu.querySelector('summary').focus()}}
- if(anchor&&dialog.open){modal=null;dialog.close();}
+ if(anchor&&!anchor.target&&dialog.open){modal=null;dialog.close();}
  if(!button&&!anchor){button=e.target.closest('.targetPanel>.panelhead')?.querySelector('.gridSwitch');}
  if(!button){return;}
  if(client.m!==M){bind()}

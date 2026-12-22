@@ -51,6 +51,15 @@ def local(build, names='a', clock='wall', dependencies=False, configure=None, **
 def routing(build):
     with local(build, **{'github-web-base':'https://github.example.org:8443/hosted///'}) as fx:
         assert snapshot(fx)['github_web_base']=='https://github.example.org:8443/hosted'
+        invalid = fx.work / 'invalid-web.conf'
+        for base in ('http://web.invalid', 'https://127.0.0.1', 'https://0x7f.0x1', 'https://127.0.0.0x1',
+                     'https://login@web.invalid', 'https://web.invalid:65536', 'https://web.invalid:0',
+                     'https://web.invalid/a/..', 'https://web.invalid/./b', 'https://web.invalid/a//b',
+                     'https://web.invalid/%2e', 'https://web.invalid/?q', 'https://web.invalid/#x'):
+            invalid.write_text(fx.config_path.read_text().replace('https://github.example.org:8443/hosted///', base))
+            rejected = subprocess.run([*fx.command[:2], str(invalid), *fx.command[3:]], env=fx.env,
+                                      capture_output=True, timeout=10)
+            assert rejected.returncode and b'invalid option: github-web-base' in rejected.stdout + rejected.stderr, base
         stale = {'Content-Type':'application/json','Origin':fx.app,'X-CoreCI-Dashboard':'4'}
         assert fx.request('/api/dispatch-paused', b'{"paused":true}', stale).status == 409
         assert not fx.status()['paused']
@@ -352,6 +361,7 @@ def wire(build):
             return frame
         frames.append(take(live))
         initial = frames[0]['data']
+        assert 'github_web_base' not in initial
         assert frames[0]['event'] == 'snapshot'
         assert initial['timing_seconds'] == dict(batch=37,unclaimed=321,execution=432,writer_grace=2,poll=900,retention=604800)
         assert initial['capacity']==5 and initial['keys']['wave_changes']==['event_id','sequence']
