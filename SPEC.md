@@ -246,6 +246,12 @@ Owner amendment (GitHub run destinations). Accept the optional public setting gi
 
 When configured, send the normalized value once as github_web_base in the authenticated snapshot. Omit it otherwise. Do not send it on each row or as a patch. With an established base, exact workflow_repository owner and repository, and recorded positive run ID, link to the base followed by /{owner}/{repo}/actions/runs/{run_id}. Encode the owner and repository as individual path segments and preserve the exact decimal run ID. Use sibling links on build, try, publication, inspector and execution slot views. Leave plain text when the destination is unavailable. No additional GitHub request or historical mapping inference is permitted.
 
+Owner amendment (distribution repository browsing). Accept optional package-browse-root under the same public HTTPS validation and trailing slash normalization rules as github-web-base. The operator supplies the independently established package repository tree URL including the host, repository, branch and any prefix. Treat this root as opaque. Never derive it from a workflow, API URL or feed layout. Omit an unset or empty root. Send a configured root once as package_browse_root in the authenticated R5 snapshot, fixed for the run.
+
+Project each declared distribution directory as distribution_browse_path within the existing committed targets.environment column. Use ordinary R5 target snapshots and patches, including changes and removals. A supplied environment replaces the entire previous column. A missing path in that replacement, a null environment or a deleted target clears its directory. An omitted column is unchanged. At the same committed position and configuration, cold, replaced, continuously connected and resumed dashboards must resolve the same destinations without relying on visited details. Keep inventory coverage, storage, endpoints and stream machinery unchanged. No polling or automatic external requests.
+
+Append the separately encoded segments of the declared relative directory to the configured root. Omit the link if either input is absent or unsafe. On Overview, Distributions and distribution and version detail headings, place the existing external-link icon beside the distribution identity. Label it “Browse <distribution> packages” using the displayed name. Preserve the internal destination, use sibling anchors and open the directory in a new tab with noopener noreferrer. This is directory navigation only. It establishes no download, package availability, publication result or historical claim.
+
 Owner amendment (Wave dispatch control). On the live Wave page the owner can
 Pause or Cancel an active Wave, and Continue or Cancel a paused Wave. Cancel is
 terminal. Settled Waves have no controls. Use explicit desired state, authenticated
@@ -333,6 +339,14 @@ Y1 Roles.
    pinned feed revisions), runners.
  - Owner amendment: OpenWrt SDKs are listed by digest only. Their feed revisions come
    from feeds.conf.default shipped in the digest-verified SDK. The catalog carries no commit SHA.
+ - Owner amendment. Packages may declare distribution_browse_paths alongside
+   distribution_labels in ci/targets.json, keyed by catalog distribution ID.
+   Each value is one relative directory of at most 255 ASCII characters with
+   nonempty slash-separated segments using letters, digits, dot, underscore
+   and hyphen. Reject dot and dot-dot segments. Packages validates each path
+   against its actual publisher namespaces for every target of the named
+   distribution and excludes other distributions. Only this map supplies
+   browse paths. Neither core-ci nor the dashboard constructs publisher paths.
  - Packages owns the workflows build.yml, publish.yml and restore.yml.
  - core-ci owns admission, selection, revisions, retention, dispatch and recovery.
 
@@ -454,7 +468,11 @@ Y4 Items, outputs, reservations, selection.
 Y5 Identity, revisions, retry.
  - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
    contract version, identities of the bound outputs). The product environment excludes
-   the display label, runner and emulation. Packages selects placement for each run.
+   the display label, distribution_browse_path, runner and emulation.
+   Packages selects placement for each run. Exclude browsing metadata from
+   buildEnvironment(), every build identity and every frozen request. A
+   browsing-only change must cause no build, rebuild, wave, revision allocation,
+   dependency reselection or change to an existing frozen request.
    Historical requests outside the migrated selection and its frozen closure retain the identities of the earlier formula.
  - Owner amendment: Each bound output contributes to the consumer identity hash as
    (producer identity, producer revision, sorted (namespace path, served sha256) pairs
