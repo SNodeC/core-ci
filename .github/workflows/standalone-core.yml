@@ -1,0 +1,27 @@
+name: Standalone core
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ make libssl-dev nlohmann-json3-dev python3 zlib1g-dev
+      - name: Configure standalone core
+        run: cmake -S . -B "$RUNNER_TEMP/core-ci" -DCMAKE_BUILD_TYPE=Release -DCORECI_WITH_SNODEC=OFF
+      - name: Build
+        run: cmake --build "$RUNNER_TEMP/core-ci" --parallel 2
+      - name: Test
+        run: ctest --test-dir "$RUNNER_TEMP/core-ci" --no-tests=error --output-on-failure

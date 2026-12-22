@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS releases (
     declaration JSON,
     admitted_at BIGINT, admitted_by VARCHAR(255),
     check_number BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    verification_only BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (package_id,version,check_number)
 ) ENGINE=InnoDB;
 
@@ -112,7 +113,7 @@ CREATE TABLE IF NOT EXISTS items (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     release_id BIGINT UNSIGNED NOT NULL REFERENCES releases(id),
     target_id BIGINT UNSIGNED NOT NULL REFERENCES targets(id),
-    state ENUM('enrolled','processing','built','published','failed') NOT NULL,
+    state ENUM('enrolled','processing','built','published','failed','passed','archived') NOT NULL,
     disposition ENUM('','queued','blocked','unsupported','publication failed') NOT NULL DEFAULT '',
     reason TEXT NOT NULL,
     eligible BIGINT UNSIGNED NOT NULL,

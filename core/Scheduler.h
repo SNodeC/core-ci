@@ -15,6 +15,7 @@
 namespace coreci {
     struct Options {
         std::string workflowRepository;
+        Json webBases = Json::object();
         unsigned slots = 20;
         Time batch = 120, queue = 1800, execution = 21600, grace = 900, poll = 300;
         Time runDeadline(const Attempt& a) const {
@@ -74,6 +75,7 @@ namespace coreci {
     struct Report {
         Id attempt, run, runAttempt, artifact{};
         Outcome outcome;
+        std::optional<Text> verification;
         Text digest, reason, artifactDigest, commit, publication, target;
         std::map<Text, Time> timings;
         std::vector<ReportSplit> inventory;
@@ -94,6 +96,7 @@ namespace coreci {
         Result
         declarations(Changes&, const LoadedDeclarations& loaded, const Text& source = "reconcile", const Text& selectedTag = {}) const;
         Result action(Changes&, const std::string& action, const Json& body, const Text& login = {}) const;
+        void recover(Changes& s, Time now) const;
         Result turn(Changes&, Time now) const;
         Result claim(Changes&, const std::string& kind, const std::string& id, const Json& owner, Time now) const;
         Result report(Changes&, const std::string& kind, const std::string& id, const Report& report, Time now) const;

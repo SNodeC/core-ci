@@ -185,8 +185,7 @@ def shared(build):
         change(root, 'paused')
         finish_build(fx, run, request)
         assert eventually(lambda: not fx.status()['slots'])
-        change(root, 'active')
-        publish(*writer('a'))
+        assert next(i for i in fx.status()['items'] if i['id']=='a/2.0.9+check.1/t1')['state']=='passed'
         assert eventually(lambda: not snapshot(fx)['waves'][str(root)]['running'])
         assert fx.dispatches.empty() and not fx.cancellations
 

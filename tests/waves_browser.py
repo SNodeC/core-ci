@@ -148,6 +148,8 @@ def check(build, screenshots):
                 fx.runs[int(line.split()[1])].update(status='in_progress')
             elif line.startswith('SIM_ADVANCE '):
                 fx.advance(int(line.split()[1]))
+                # Changing the fixture clock alone cannot interrupt an idle event loop.
+                fx.status()
             elif line.startswith('SIM_RUN_COMPLETED '):
                 fx.runs[int(line.split()[1])].update(status='completed', conclusion='failure')
         status = process.wait(timeout=10)

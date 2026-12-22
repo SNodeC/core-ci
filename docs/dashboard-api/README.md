@@ -1,8 +1,8 @@
 # Dashboard REST and event protocol
 
-Revision 4 · local schema 30 · immutable wave representation 2
+Revision 5 · local schema 31 · immutable wave representation 2
 
-This is the consumer contract for the changes on `feature/dashboard-api` over `cad5e879effb31376498864077ffe6002127f9c5`. The base alone lacks these changes. Coordinate the service and client update. Refresh existing tabs before relying on the new spelling, the repeat precondition or the removal of mutable try summaries. No production rollout is implied. [Coverage and qualification](coverage.md) identifies checks and limits.
+Coordinate server and dashboard assets. Refresh old tabs. Revision 5 expands item states and changes operational semantics. Older clients must not send commands from an unrecognized model. R4 fixtures below remain baseline examples, with no R5 completeness or verification guarantee.
 
 ## Start here
 
@@ -23,6 +23,8 @@ Only the methods below are defined. A wrong method on a known route gives 405. U
 ### Identities
 
 A release is unique by `(package_id,version,check_number)`. Join `items.release_id → releases.id`, `releases.package_id → packages.id` and `items.target_id → targets.id`. Versions omit the leading `v`. A check number of zero is stable. Positive numbers distinguish check commits, with rediscovery of the same commit preserving the number. Stable version comparison uses numeric components. Conflicting stable retags are refused.
+
+Stable is check_number=0 and verification_only=false. A positive check_number with verification_only=true identifies an independent Check. A positive number with false identifies legacy work. Join releases by identity, never by version alone. Missing mode is unknown. A stored historical Published Check remains Published at that cursor. Use source_commit from the release for authenticated display. No new public disclosure of pins is required.
 
 | Admitted tag | Item key in JSON | Single URL segment |
 | --- | --- | --- |
@@ -49,7 +51,7 @@ All paths in this table use GET. There is no separate timeline, setting-history 
 | --- | --- | --- |
 | R01 | Public `/api/v1/status.json` | 200 status below. |
 | R02 | Public `/api/v1/items/{item_key}` | 200 item history with attempts and entries. |
-| R03 | Public `/api/v1/badge/{package}/{target}.svg` | 200 SVG. Greatest matching release order. Nonempty condition precedes state. Can show unknown or unavailable. |
+| R03 | Public `/api/v1/badge/{package}/{target}.svg` | 200 SVG. Greatest matching release order. Nonempty condition precedes state. Prefix a Check winner with Check N. Use green for passed or published with no overriding condition. Can show unknown or unavailable. |
 | R04 | Authorized `/api/dashboard/repository/{name}` | Encode the repository name as one segment. 200 `{version:I,items:Item[]}` with actions. No matches yields an empty array. |
 | R05 | Authorized `/api/dashboard/items/{item_key}` | 200 extended item history with decisions. |
 | R06 | Authorized `/api/builds/{item_id}` | 200 row envelope for the item and recorded work with item decisions. |
@@ -77,7 +79,7 @@ Status {
 Restore {id:ID,document_id:ID,point_id:ID,reason:S,status:RestoreStatus,
          publication:ID|null,target:S}
 Item {
-  id:S, package:S, repo:S, version:S, check_number:I, target:S,
+  id:S, package:S, repo:S, version:S, check_number:I, verification_only:B, source_commit:S, target:S,
   revision:I, identity:S|null, order:ID, eligible:I, state:S, condition:S,
   stage:S, reason:S, retryable:B, attention:B, queue_order?:[ID,ID],
   blocker?:S, request?:S, attempt?:ID, run?:ID|null, finished_at?:T,
@@ -89,7 +91,7 @@ Slot {
   stage:"running"|"queued_on_github"|"awaiting_report",
   previous_seconds?:I, publication?:ID, plan?:S[], item_count?:I, reconciled?:B
 }
-History {attempts:Attempt[],entries:Entry[]}
+History {state:S,check_number:I,verification_only:B,source_commit:S,attempts:Attempt[],entries:Entry[]}
 Attempt {
   attempt:ID, revision:ID, run:ID|null, run_state:S, outcome:S,
   reason:S, acknowledged:B, timings:{name:I}, bindings:Binding[]
@@ -103,11 +105,15 @@ Split {name:S,version:S,arch:S,sha256:S,provides:array,runtime_dependencies:arra
        path:S,served_sha256:S}
 ```
 
-`eligible` is a pass number. `order` is the release ID. Only queued stage has `queue_order=[release_id,item_id]`. Sort numeric tuples lexicographically among comparable ready keys within one status read. The list is a readiness hint. Capacity, cutoff, writer priority, authority, dependency choice and global pause can intervene. `publication_next` means built work with dispatch authority and a free writer. Retirement-only work is possible. `slots[].item` is a composite build key or writer operation. `since` is claim time if known, otherwise reservation. `reservations.slots` is total capacity. Add queued, running and publication counters for occupancy. The last includes restores. A publication slot has numeric `publication` and a composite-key plan. Slot `reconciled` tests published status. The publication list uses status other than active. Inspect status for success.
+`eligible` is a pass number. `order` is the release ID. Only queued stage has `queue_order=[release_id,item_id]`. Sort numeric tuples lexicographically among comparable ready keys within one status read. The list is a readiness hint. Capacity, cutoff, writer priority, authority, dependency choice and global pause can intervene. `publication_next` means publishable Stable built work with dispatch authority and a free writer. Retirement-only work is possible. `slots[].item` is a composite build key or writer operation. `since` is claim time if known, otherwise reservation. `reservations.slots` is total capacity. Add queued, running and publication counters for occupancy. The last includes restores. A publication slot has numeric `publication` and a composite-key plan. Slot `reconciled` tests published status. The publication list uses status other than active. Inspect status for success.
 
-An item can be `enrolled`, `processing`, `built`, `published` or `failed`. Stored disposition is empty, `queued`, `blocked`, `unsupported` or `publication failed`. Waiting is recorded as `waiting` in history. A public stage uses condition or state, with `paused`, `canceled`, `queued_on_github` and `build_running` overlays. The latter two distinguish unclaimed reservation and claimed build. `finished_at=0` means unknown. Public attempt outcome can be an empty string. Entry effectiveness is integer 0 or 1 here and boolean in rows. Public reads carry no private refusal map.
+An item can be `enrolled`, `processing`, `built`, `published`, `failed`, `passed` or `archived`. Stored disposition is empty, `queued`, `blocked`, `unsupported` or `publication failed`. Waiting is recorded as `waiting` in history. A public stage uses condition or state, with `paused`, `canceled`, `queued_on_github` and `build_running` overlays. The latter two distinguish unclaimed reservation and claimed build. `finished_at=0` means unknown. Public attempt outcome can be an empty string. Entry effectiveness is integer 0 or 1 here and boolean in rows. Public reads carry no private refusal map.
 
 R04 adds `actions:S[]` to each item. R05 adds the decision fields below, `dependencies:S[]` (candidate item keys), `dependents:S[]` (current blocked items), `state_change?:ID` and `previous_seconds?:I`. Each R05 attempt adds `request:S, identity:S, commit:S, ci_commit:S, actions:S[]` and `timings.dispatched_at:T`. Each R05 entry adds `published_at:T`. Known `claimed_at` and `completed_at` are milestones in timings. Other named measurements are reported durations. The admitted source is `releases.source_commit`. Use preserved declaration `ci_commit`, `tree` and `branch` for release pins. Current repository configuration and target environment can differ. The exact frozen document stays on the signed claim boundary. Absent old pins stay unknown.
+
+R01 and R04 Item and R02 and R05 History carry the indicated release mode and current item state. R06 through R09 retain their scoped rows. Join attempt to request, item, release and recorded item state by key where visible. A passed item or historical state transition is the authoritative verification result. A built attempt records artifact production only. Archived closes obsolete legacy publication work without erasing any previous publication or rejection. Neither passed nor archived is queued, held, publishable or awaiting a writer. The exact action offer and the targeted decision govern retries. Stable publication exceptions never grant a Check rebuild.
+
+The header chip and its single inverse action follow committed dispatch_changes before any layout hold, including in the initiating tab with either HTTP or stream first. The chip is the sole current gate display. HTTP alone cannot update it. Preserve frozen intent, targeted rechecks and one submission per confirmation. Layout, playback, discovery readiness and transport remain independent. Progress uses mutually exclusive stages and cumulative rendering locally. No animation, count or cursor fields are added.
 
 ## Commands and decisions
 
@@ -119,7 +125,7 @@ POST an object to the exact path. Values in the table are shapes. An ordinary su
 | --- | --- | --- |
 | `/api/wave-dispatch` | `{wave:ID,dispatch:"active"\|"paused"\|"canceled",expected_sequence?:I}` | `dispatch` and `sequence` in result. Observe `wave_changes` and whole wave replacement. |
 | `/api/retry` | `{item:S,request?:S,attempt?:ID,expected_canceled_event_id?:ID}` | A failed build queues an intent. Follow `wave_events.repeated_attempt_id` to the original. |
-| `/api/rebuild` | Same item form | Published supported item or exactly targeted terminal exception. Fresh revision at take-on. |
+| `/api/rebuild` | Same item form | Published supported Stable item or exactly targeted terminal exception. Fresh revision at take-on. |
 | `/api/retry` | `{publication:S,expected_canceled_event_id?:ID}` | Failed operation string. Success also carries `plan_disposition` equal to `retry` or `ineligible`. |
 | `/api/acknowledge` | `{item:S,state_change:ID}` | Join the matching `state_acknowledgements` row for actor and time. Current duplicates succeed with the original record unchanged. |
 | `/api/acknowledge` | `{items:[{item:S,state_change:ID},…]}` | One transaction. Result adds `acknowledged:I` counting satisfied selections and `skipped` containing the changed or unavailable input pairs. |
@@ -166,6 +172,8 @@ If the latest eligible intent was canceled before take-on, observe its starting 
 
 On an unknown outcome, retain the original body and show uncertainty. Read current detail and inspect events by repeated attempt, actor, verb and dispatch state, acknowledgments by original state ID, or audit rows by setting or restore identity. Match only evidence proving the effect. Do not retry on reconnect, a stale conflict, redirect, repeated stream event or page reload. If a distinct intent cannot be identified, preserve uncertainty.
 
+For a Check, retry applies only to the same eligible failed request and frozen inputs. Refuse changed or ineligible bindings without substituting a request. A legacy retry retains its earlier contract and cannot earn Passed. Never offer Check rebuild, new publication or recovery by a new Check plan. Honor applicable canceled-intent guards. Refuse stale or ineligible selections through existing command decisions. Preserve outcome uncertainty. A Check-containing writer may only finish the exact outstanding pre-transition handoff under the writer recovery rules. A proven obsolete plan is ineligible. Subject existing publication repair and rebuild descriptions below to these Stable-only restrictions. A restore may recover original Check membership without granting eligibility or creating a new Check writer.
+
 ### Publication, recovery and retention
 
 Publication status is `active`, `retry`, `published`, `failed` or `ineligible`. Restore status is `waiting`, `active`, `restored`, `failed` or `canceled`. Interpret `writer_state_changes.state` through document kind `publish` or `restore`. Writer capacity and writer occupancy have different lifetimes. An observed completion frees capacity while the writer can remain busy waiting for evidence. Only failed publications are eligible for manual retry. Recheck the predecessor, rotation and every retirement. A valid queued retry retains failed-entry inhibition until take-on. Canceling its sole intent before take-on restores `failed`, preserves the diagnostic and retirement suppression, clears the pending event and releases only owned marks and rotation. An obsolete plan becomes `ineligible` and allows fresh planning. A later read may already show a different status from the committed `plan_disposition`.
@@ -187,7 +195,7 @@ Use complete membership sets from one current boundary. Let E be effective outpu
 
 When the planner evaluates a new automatic publication, it suppresses an unchanged terminally failed retirement set even if unrelated entries are ready. Those entries can still publish. Both the selected retirements and the outgoing plan omit that set. An older `publication_retirements` row records the immutable plan. Check `retention_marks` for current reservations and `outputs.effective` for membership. Releasing a mark allows otherwise eligible input selection. A changed set is evaluated normally. An explicit guarded retry is independently revalidated against its predecessor, rotation and current protection rules.
 
-Retention separately protects the two highest version-revisions per package and target, the seven-day window, protected frozen closures, planned outputs and transitive runtime requirements. `retention_marks` prevents selection during planned retirement. Absence of a mark does not identify a protection rule. Historical upload evidence cannot guarantee retrieval now.
+Retention separately protects the two highest Stable version-revisions per package and target, effective legacy Check packages and required closures pending separately authorized retirement, the seven-day window, protected frozen closures, planned outputs and transitive runtime requirements. `retention_marks` prevents selection during planned retirement. Absence of a mark does not identify a protection rule. Historical upload evidence cannot guarantee retrieval now.
 
 ## R11 stream and state reconstruction
 
@@ -202,7 +210,7 @@ Use a single subscription per client. Negotiate identity, gzip or deflate with `
 ```text
 Snapshot {
   run:S, version:I, generated_at:T, daemon_version:S, daemon_started_at:T,
-  email:S, load_error:S, discovery_ready:B, workflow_repository:S, capacity:I,
+  email:S, load_error:S, discovery_ready:B, workflow_repository:S, github_web_base?:S, package_browse_root?:S, capacity:I,
   timing_seconds:{batch:I,unclaimed:I,execution:I,writer_grace:I,poll:I,retention:I},
   keys:{table:S[]}, rows:{table:[keyValues,columns][]},
   dependencies:[ID,ID][], retained_points:ID[], current_publication?:ID|null,
@@ -230,6 +238,18 @@ Try {
 
 `load_error` is empty when there is no recorded load error. Respect recovery and discovery state. A snapshot contains the entire event and attempt directories. Detailed rows cover current facts, including the latest head of every failure, acknowledgment evidence, active work, running waves and the complete recorded rebuild audit. Only the latest dispatch change need be included. Settled restores can be absent from current rows. Use R10 for earlier dispatch changes. Current row selection can be narrower than accumulated history.
 
+The event stream carries the response header `X-CoreCI-Dashboard: 5`. Require it before installing any frame. Cookie-authenticated commands must send the same header. Refresh outdated clients after a 409.
+
+Refresh existing dashboard tabs with the coordinated service and asset update. Install a fresh R5 snapshot before resuming under these coverage rules. Snapshot gains github_web_base?:S, a validated public HTTPS web base with an optional path prefix and no trailing slash. Omission disables run links. The base is fixed for the run and is not a patch field. Append the two separately encoded workflow_repository segments and /actions/runs/ followed by the exact decimal run ID. Never derive the origin from the API endpoint.
+
+When configured, `package_browse_root` is a separate public HTTPS tree URL, normalized in the same way and fixed for the run. Append the individually encoded segments of the current `targets.environment.distribution_browse_path` to browse the distribution. Omit the link if either value is absent. A patch that supplies `environment` replaces that whole column. Discard a previous path if the new object lacks it or the environment is null. No inventory or scoped read is needed. The destination makes no publication or availability claim.
+
+R11 declares publications, publication_items and publication_retirements in keys and carries the complete recorded row sets with all permitted columns. Each changed surviving publications and publication_items row in a patch contains all permitted columns, including nullable values. Keep unchanged rows absent, retirement links key-only, and unrelated changes sparse. The directory remains append-only. Confirm a fresh coordinated R5 baseline and a matching header for every publication ID. R4 can declare the same keys with partial historical coverage. Only then does a complete entries or retirements relation with no rows for a known publication represent an empty recorded set. An omitted patch relation means unchanged. Missing columns retain prior values, explicit column null clears, an empty column object can represent a key-only link and a null row deletes. Preserve tombstones across later detail reads. Only committed reinsertion or baseline replacement supersedes deletion knowledge. Apply each event as a unit. A replacement discards old scoped coverage and pending reads. The ordinary resume and authorization rules are unchanged.
+
+R08 success covers the identified publication and both plan relations at that read boundary. Use it for detail and decisions. Never merge its plan rows over the complete R11 sets, including keys absent from those sets. A detail read carries no stream cursor. R09 cannot certify a complete plan and retains its existing field visibility and representation. An unloaded relation or position, inconsistent membership or an unresolved result cannot prove zero rejected entries. A complete artifact set with no entries can prove zero artifact rejections, but only two complete empty sets prove an empty plan. Preserve absent historical evidence and distinguish an unobserved conclusion from an unloaded field.
+
+Join releases.verification_only and releases.check_number to items by release_id. Read passed and archived from items.state and item_state_changes.state at the relevant boundary. Never derive them from missing writer rows. Do not mix future item state into a causal piece. Page by identity with no list-driven R08 reads. A declared set with contradictory keys or columns requires recovery before use.
+
 | Collection | Application rule for a patch |
 | --- | --- |
 | `rows` | For each `[keyValues,columns]` reconstruct the key using `keys[table]` in order. Merge supplied columns. Omission retains a value. Null clears a nullable column. `{}` can insert a key-only link. A null second element deletes that row. Preserve deletion knowledge when receiving older detail. |
@@ -251,7 +271,7 @@ A try's `id` is the attempt PK. For builds `number` is the item-wide ordinal, ot
 
 `dispatch_changes` keys are transition IDs. The newest `paused` controls global dispatch. Empty history means open. Direct action records its operator, configuration can record `configuration`. A restore-triggered pause records literal `changed_by:"restore"` and its `restore_id`. Build one lookup from restore ID to restore wave `started_by` on the directory. Resolve R10's link only when that ID has one matching entry with known actor. Missing, ambiguous or legacy null links leave the initiating operator unknown. Never infer from point or time. A prior pause remains unchanged.
 
-`dependencies` pairs are consumer/provider repository IDs. `edges` pairs are consumer/producer item IDs. Provider permission is `!repositories.propagation_paused`. Pair permission requires absence of the `disabled_rebuilds` key. Both gates govern automatic propagation only. Selection still requires matching target and pinned range. A newer in-progress candidate can cause waiting. Otherwise prefer the highest available version and revision with usable closure and one identity per package. `prerequisite_selections` records evaluation. `frozen_bindings` records the chosen request's inputs. A check publication does not automatically enroll downstream work. Re-enabling a direct pair evaluates present bindings for the newest published consumer version per target. Unchanged bindings start no work. Inhibited publications do not accumulate.
+`dependencies` pairs are consumer/provider repository IDs. `edges` pairs are consumer/producer item IDs. Provider permission is `!repositories.propagation_paused`. Pair permission requires absence of the `disabled_rebuilds` key. Both gates govern automatic propagation only. Only Stable producer edges exist in the current graph. A Check can be a consumer of eligible Stable inputs. Filter out Check producers before evaluating target, range, pending candidates or failures. Require the complete usable Stable closure and one output identity per package. Earlier selections and frozen bindings are historical evidence. Physical membership alone is insufficient. For both publication and re-enablement, exclude Checks before ranking eligible published Stable consumers per target. Re-evaluate the highest eligible Stable version for a changed binding from an enabled direct dependency. No replay of inhibited triggers. A Check can finish its initial work when inputs arrive, never by automatic re-enrollment.
 
 `rebuild_setting_changes` has key `[id]` and columns `provider_id:ID, consumer_id:ID|null, enabled:B, changed_by:S, changed_at:T, event_id:ID|null`. Null consumer means provider-wide. One row records a real setting change, including an inhibited pair. A repeated value writes none. Only attributable new work links an event. Use current settings for scheduling. Audit before recording began is unknown.
 
@@ -281,11 +301,13 @@ Attempts have `run_state` dispatched, claimed, completed or superseded. `outcome
 
 Use `/api/waves/{id}?representation=2` and include representation, origin, daemon run and wave identity in the in-memory scope. Representation separates caches across released serialization changes independently of DB version. It selects no old serializer. A pre-upgrade immutable URL can bypass validation for a year. Discard in-memory data on origin or baseline change. R09 success has `Cache-Control: private, max-age=31536000, immutable` and a strong ETag over selected entity bytes. Identity, gzip and deflate can have different tags. Send the exact validator for that encoding in `If-None-Match`. A 304 has no new body. Old pieces may lack relation keys or fields. Fill missing historical evidence without overriding live values, explicit nulls or tombstones. R09 excludes mutable output membership and publication timing and filters publication or entry results outside its causal scope. Read current values from current rows.
 
-Use fresh final schema 30 or supported predecessors through the integrated 29 → 30 upgrade. Preserve epoch, revision floors, immutable documents, restore linkage and acknowledgments. Old reason, submitted verb, initiating restore and settlement time can remain null. There is no conversion for a retained intermediate development schema 30. Stop if one is identified. No compatibility alias for `state` on the wave command or the discarded draft columns exists.
+Use verified schema 31. Upgrade earlier supported schemas through the exact final 30 definition. Reject unrecognized intermediate drafts. Preserve epochs, floors, historical unknowns, documents, acknowledgments, settled pieces and release identity. Older Check records receive verification_only=false. Never synthesize passed. Require a fresh baseline after the coordinated update. Keep representation 2 only for unchanged historical serialization. A changed released representation requires a new query value, cache identity and byte-specific validators before rollout.
 
 ### Non-operator boundaries
 
 A replacement client never calls the signed interfaces. `POST /api/v1/github/webhook` accepts signed provider notifications. Success, scheduled or ignored delivery, invalid input, unauthorized signature and unavailability can yield 200, 202, 400, 401 and 503. For each of `requests`, `publications` and `restores`, `POST /api/v1/{kind}/{operation}/claim` and `/report` use signed URL-encoded executor forms. Claims carry positive `attempt`, `run_id` and `run_attempt`. Only the current owning run with run attempt 1 receives a signed grant with frozen document bytes. Reports use `status=finished` and matching build, publish, restore or failure outcome with applicable inventory, artifact, result, target, commit, diagnostic and timing evidence. Matching duplicate final reports are idempotent. Stale or conflicting ownership can return 409. Invalid forms, signature or storage failures can return 400, 401 or 503. Observe effects through authorized reads. Never put workflow credentials or signed document bodies in a client.
+
+The frozen build contract for independent Checks is Y-check-1. Only a signed successful finished built report for its exact claimed operation, attempt and owning run with verification=Y-check-1, artifact ID, digest and complete validated inventory may yield passed. Include this field in report identity. Only a successful Y-check-1 built report carries this field. Reject an inapplicable field on a new report and preserve the original normalized identity of valid Y reports. A missing or malformed proof is invalid, an identical accepted final is idempotent and a conflicting or late valid final is refused. No accepted final before observed completion means failure under the existing build rule. Earlier Y documents and their accepted reports keep their original interpretation. Show an explicit null external conclusion as “not observed” and an absent field or unloaded attempt as “not loaded”.
 
 ### Walk through the fixtures
 

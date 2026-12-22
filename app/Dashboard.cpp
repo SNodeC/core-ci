@@ -374,6 +374,7 @@ namespace coreci::app {
                 });
                 res->set("Content-Type", "text/event-stream")
                     .set("Cache-Control", "no-store")
+                    .set("X-CoreCI-Dashboard", "5")
                     .set("Connection", "close")
                     .set("Transfer-Encoding", "chunked")
                     .sendHeader();
@@ -384,7 +385,9 @@ namespace coreci::app {
         router.all("/events", auth, method);
         router.post("/api/:operation", auth, [this](const auto& req, const Res& res) {
             const auto operation = req->param("operation");
-            if (!contentType(req, "application/json")) {
+            if (req->get("Authorization").empty() && req->get("X-CoreCI-Dashboard") != "5") {
+                result(req, res, 409, "Refresh dashboard");
+            } else if (!contentType(req, "application/json")) {
                 result(req, res, 400, "invalid content type");
             } else if (operation == "reconcile") {
                 if (Json::parse(req->body.begin(), req->body.end(), nullptr, false).is_object()) {
@@ -499,6 +502,7 @@ namespace coreci::app {
                            {"version", version},
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
+                model.update(opts.webBases);
                 model["timing_seconds"] = {{"batch", opts.batch},
                                            {"unclaimed", opts.queue},
                                            {"execution", opts.execution},

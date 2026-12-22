@@ -172,7 +172,7 @@ namespace {
                     auto& choices = alternatives[id].emplace_back();
                     for (const auto& other : (state.rows<Item>() | std::views::values)) {
                         const auto& release = state.get<Release>(other.release_id);
-                        if (state.get<Package>(release.package_id).name == dependency.at("package").get<Text>() &&
+                        if (!release.check_number && state.get<Package>(release.package_id).name == dependency.at("package").get<Text>() &&
                             item.target_id == other.target_id && Version::parse(release.version)->satisfies(dependency.at("version"))) {
                             declaredEdges.emplace(id, other.id);
                             if (other.eligible <= state.pass()) {
@@ -341,14 +341,14 @@ namespace {
                                   {"build", {{"deb", "ci/build.sh"}}}};
             tags.push_back({{"repo", repo}, {"tag", "v1.0.0"}, {"commit", std::string(40, 'a')}});
         }
-        void load() {
+        void load(char commit = 'a') {
             CHECK_EQ(apply([&](Changes& tx) {
-                         return scheduler.declarations(tx, {Text(40, 'a'), {{"native", target}}, declarations, tags});
+                         return scheduler.declarations(tx, {Text(40, commit), {{"native", target}}, declarations, tags});
                      }).code,
                      200);
             turn();
             Changes reload(state);
-            CHECK_EQ(scheduler.declarations(reload, {Text(40, 'a'), {{"native", target}}, declarations, tags}).code, 200);
+            CHECK_EQ(scheduler.declarations(reload, {Text(40, commit), {{"native", target}}, declarations, tags}).code, 200);
             CHECK(!reload.changed());
             CHECK(!reload.graphChanged);
         }
@@ -387,7 +387,13 @@ namespace {
             CHECK(!late.durable());
             if (const auto* request = a.document->request) {
                 CHECK(a.settled);
-                CHECK_EQ(state.get<Item>(request->item_id).state, a.outcome == Outcome::Built ? ItemState::Built : ItemState::Failed);
+                const auto& item = state.get<Item>(request->item_id);
+                const auto& admitted = state.get<Release>(item.release_id);
+                CHECK_EQ(item.state,
+                         a.outcome != Outcome::Built  ? ItemState::Failed
+                         : admitted.verification_only ? ItemState::Passed
+                         : admitted.check_number      ? ItemState::Archived
+                                                      : ItemState::Built);
             }
             turn();
             CHECK_EQ(apply([&](Changes& tx) {
@@ -412,11 +418,12 @@ namespace {
                              {"sha256", std::string(64, 'a')},
                              {"runtime_dependencies", Json::array()},
                              {"provides", Json::array()}};
-            report(aid,
-                   {{"outcome", "built"},
-                    {"artifact_id", aid},
-                    {"artifact_digest", std::string(64, 'a')},
-                    {"inventory", Json::array({split})}});
+            Json result{
+                {"outcome", "built"}, {"artifact_id", aid}, {"artifact_digest", std::string(64, 'a')}, {"inventory", Json::array({split})}};
+            if (input.at("contract") == "Y-check-1") {
+                result["verification"] = "Y-check-1";
+            }
+            report(aid, result);
             complete(aid);
         }
         Json publicationResult(const Json& plan, const Text& package = {}, const Text& failure = {}) {
@@ -2138,16 +2145,959 @@ namespace {
         CHECK_EQ(s.state.rows<Item>().begin()->second.state, ItemState::Failed);
         CHECK_EQ(s.state.rows<Request>().size(), 1U);
     }
+    void admitFixture(Scenario& s, const Text& name, const Text& tag, char pin) {
+        const auto result = s.apply([&](Changes& delta) {
+            return s.scheduler.admit(delta, "example/" + name, tag, Text(40, pin));
+        });
+        CHECK_EQ(result.code, 200);
+        s.turn();
+    }
+
+    void commandFixture(Scenario& s, const Text& action, const Json& value) {
+        const auto result = s.apply([&](Changes& delta) {
+            return s.scheduler.action(delta, action, value, "fixture");
+        });
+        CHECK_EQ(result.code, 200);
+        s.turn();
+    }
+
+    // Give the old-mode fixture a normal Y build and writer before installing
+    // the historical Check identity. Never change requests or output evidence.
+    void legacy(Scenario& s, const Text& name, const Text& version, bool third) {
+        CHECK_EQ(s.apply([&](Changes& delta) {
+                      return s.scheduler.admit(delta, "example/" + name, "check/v" + version, Text(40, 'b'));
+                  }).code,
+                 200);
+        auto& tag = s.state.object<Release>(s.state.rows<Release>().rbegin()->first);
+        tag.verification_only = false;
+        tag.check_number = 0;
+        s.turn();
+        s.drain();
+        if (third) {
+            commandFixture(s, "rebuild", {{"item", name + "/" + version + "+check.1/native"}});
+            s.drain();
+        }
+        tag.check_number = 1;
+    }
+
+    void displacement(const Text& name, const Text& version, int count, const Text& event, bool newer) {
+        int stable = 0, checkCount = 0, changed = 0, same = 0;
+        for (int ordinal = 1; ordinal <= count; ++ordinal) {
+            Scenario s(2, 0);
+            s.add("snodec", {});
+            s.tags[0]["tag"] = "v7.0.1";
+            s.add(name, {"snodec"});
+            s.tags[1]["tag"] = "v" + version;
+            const auto repo = "example/" + name;
+            if (ordinal == count) {
+                s.declarations[repo]["depends_on"][0]["version"] = ">=7,<7.0.2";
+            }
+            s.load();
+            s.drain();
+            const auto checkVersion = newer ? "8.0.0" : version;
+            legacy(s, name, checkVersion, !newer);
+            std::map<Id, Id> prior;
+            Id top = 0;
+            for (const auto& n : s.state.nodes) {
+                if (n->package.name == name) {
+                    const auto channel = s.state.get<Release>(n->item.release_id).check_number;
+                    prior[n->item.id] = *n->item.attempt_id;
+                    CHECK_EQ(n->item.selected_revision, channel && !newer ? 3U : 1U);
+                    s.state.ranked(*n, [&](const Node& winner, const Output&) {
+                        top = s.state.get<Release>(winner.item.release_id).check_number;
+                        return false;
+                    });
+                }
+            }
+            CHECK_EQ(top, 0U);
+            const auto toggle = [&](bool enabled) {
+                Json setting{{"provider", "example/snodec"}, {"enabled", enabled}};
+                if (event == "pair") {
+                    setting["repo"] = repo;
+                }
+                commandFixture(s, event == "pair" ? "automatic-rebuild" : "downstream-rebuilds", setting);
+            };
+            if (event != "publish") {
+                toggle(false);
+            }
+            admitFixture(s, "snodec", "v7.0.2", 'c');
+            s.drain();
+            if (event != "publish") {
+                for (auto [id, attempt] : prior) {
+                    CHECK_EQ(*s.state.get<Item>(id).attempt_id, attempt);
+                }
+                toggle(true);
+                s.drain();
+            }
+            for (const auto& n : s.state.nodes) {
+                if (n->package.name == name) {
+                    const auto& rel = s.state.get<Release>(n->item.release_id);
+                    const bool eligible = Version::parse("7.0.2")->satisfies(rel.declaration->at("depends_on")[0].at("version"));
+                    const bool moved = prior.at(n->item.id) != *n->item.attempt_id;
+                    if (!rel.check_number) {
+                        changed += eligible;
+                        same += !eligible;
+                        stable += moved;
+                    } else {
+                        checkCount += moved;
+                    }
+                    const auto* dep = n->current->bound.front().producer;
+                    CHECK_EQ(s.state.get<Release>(dep->item.release_id).version, moved ? "7.0.2" : "7.0.1");
+                }
+            }
+        }
+        CHECK_EQ(stable, changed);
+        CHECK_EQ(checkCount, 0);
+        std::cout << name << " " << version << " mode=" << event << " newerCheck=" << newer << " independentTargets=" << count
+                  << " inRangeChanged=" << changed << " excluded=" << same << " actualStable=" << stable << " actualCheck=" << checkCount
+                  << std::endl;
+    }
+
+    void reload(Scenario& s) {
+        // The store loads the separate edge relation after indexing durable rows.
+        std::vector<Pair> edges;
+        for (const auto& consumer : s.state.nodes) {
+            for (const auto* producer : consumer->dependencies) {
+                edges.emplace_back(consumer->item.id, producer->item.id);
+            }
+        }
+
+        auto durable = std::move(s.state.tables);
+        std::destroy_at(&s.state);
+        std::construct_at(&s.state);
+        const auto install = [&](const auto& rows) {
+            for (const auto& [key, record] : rows) {
+                using R = typename std::decay_t<decltype(record)>::Row;
+                static_cast<R&>(std::get<Rows<R>>(s.state.tables)[key]) = static_cast<const R&>(record);
+            }
+        };
+        std::apply(
+            [&](const auto&... rows) {
+                (install(rows), ...);
+            },
+            durable);
+        s.state.object<Control>(controlName).version = 31;
+        s.state.index();
+        for (auto edge : edges) {
+            s.state.link(edge, true);
+        }
+
+        Changes cut(s.state);
+        s.scheduler.recover(cut, s.now);
+        cut.finish(s.now);
+        cut.apply(s.state);
+    }
+
+    enum class Cut { Claimed, Terminal, Queued, Reserved, Sent, Uncertain, Rejected };
+
+    void legacyWriter(bool isCheck, bool mixed, bool declined, Cut cut) {
+        Scenario s(2, 30);
+        s.add("a", {});
+        if (mixed) {
+            s.add("b", {});
+        }
+        s.load();
+        s.build(1);
+        if (mixed) {
+            s.build(2);
+        }
+        s.now += 31;
+        s.turn();
+        const Id first = mixed ? 3 : 2;
+        const auto frozen = s.op(first);
+        const auto retry = [&] {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.action(tx, "retry", {{"publication", frozen.at("operation")}}, "operator");
+                })
+                .code;
+        };
+        const auto handoff = [&](Id id) {
+            return s
+                .apply([&](Changes& tx) {
+                    return s.scheduler.handoff(tx, id);
+                })
+                .code;
+        };
+        const auto convert = [&] {
+            s.state.object<Release>(1).check_number = isCheck;
+            reload(s);
+        };
+
+        for (Id n = 1; n <= 4; ++n) {
+            const Id aid = first + n - 1;
+            CHECK_EQ(s.op(aid), frozen);
+            if (declined) {
+                for (int d = 1; d <= 4; ++d) {
+                    CHECK_EQ(handoff(aid), 200);
+                    s.apply([&](Changes& tx) {
+                        return s.scheduler.dispatchFailed(tx, aid, 422, s.now);
+                    });
+                    s.now += 1 << d;
+                }
+                const auto& a = s.state.get<Attempt>(aid);
+                CHECK(!a.run_id && !a.claimed_at && !a.uncertain && a.outcome == Outcome::Failed);
+            } else {
+                CHECK_EQ(handoff(aid), 200);
+                const auto plan = s.claim(aid);
+                if (n == 4 && (cut == Cut::Claimed || cut == Cut::Rejected)) {
+                    convert();
+                }
+                if (n == 4 && cut == Cut::Rejected) {
+                    s.report(aid, s.publicationResult(plan, "a", "artifact-invalid"));
+                } else {
+                    s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+                }
+                s.complete(aid);
+            }
+            s.now += 60 * n;
+            s.turn();
+        }
+        if (mixed && cut == Cut::Terminal) {
+            const auto& writer = s.state.rows<WriterStateChange>().rbegin()->second;
+            CHECK_EQ(writer.attempt_id, first + 3);
+            CHECK_EQ(writer.document_id, s.state.get<Publication>(1).document_id);
+            const Waves waves(s.state);
+            const Changes view(s.state);
+            for (Id item : {1, 2}) {
+                const auto& last = *s.state.byId.at(item)->history.back();
+                CHECK_EQ(last.disposition, "publication failed");
+                CHECK_EQ(view.parents<StateParent>(last.id), std::set<Id>{item});
+                CHECK_EQ(waves.itemStates.at(last.id), waves.attempts.at(item));
+            }
+        }
+
+        const Id manual = first + 4;
+        if (cut == Cut::Queued || cut == Cut::Reserved || cut == Cut::Sent || cut == Cut::Uncertain) {
+            CHECK_EQ(retry(), 200);
+            if (cut != Cut::Queued) {
+                s.turn();
+                CHECK_EQ(s.op(manual), frozen);
+                CHECK(s.state.get<Attempt>(manual).event_id);
+                if (cut != Cut::Reserved) {
+                    CHECK_EQ(handoff(manual), 200);
+                    if (cut == Cut::Uncertain) {
+                        s.apply([&](Changes& tx) {
+                            return s.scheduler.dispatchFailed(tx, manual, 503, s.now);
+                        });
+                    }
+                }
+            }
+        }
+        convert();
+        const auto status = [&] {
+            return s.state.get<Publication>(1).status;
+        };
+        if (cut == Cut::Sent || cut == Cut::Uncertain) {
+            CHECK_EQ(status(), PublicationStatus::Active);
+            CHECK_EQ(s.state.slots, 1U);
+            CHECK_EQ(handoff(manual), cut == Cut::Sent ? 409 : 200);
+            s.publish(manual);
+        } else if (cut == Cut::Reserved || cut == Cut::Queued) {
+            CHECK_EQ(status(), PublicationStatus::Ineligible);
+            CHECK_EQ(s.state.slots, 0U);
+            if (cut == Cut::Reserved) {
+                CHECK_EQ(handoff(manual), 409);
+                CHECK_EQ(s.state.get<Attempt>(manual).run_state, RunState::Superseded);
+            }
+        } else if (cut == Cut::Rejected) {
+            CHECK_EQ(status(), PublicationStatus::Published);
+            CHECK_EQ(s.state.get<Item>(1).state, ItemState::Failed);
+            CHECK_EQ(s.state.get<PlanItem>({1, 0}).result, PublicationItemResult::Rejected);
+        } else {
+            CHECK_EQ(status(), PublicationStatus::Failed);
+            CHECK(!s.state.get<Publication>(1).reason.empty());
+        }
+
+        for (int pass = 0; pass < 2; ++pass) {
+            s.now += 10000;
+            reload(s);
+            s.turn();
+            CHECK_EQ(s.op(first), frozen);
+            if (isCheck) {
+                CHECK_EQ(retry(), 400);
+                if (status() != PublicationStatus::Published) {
+                    CHECK_EQ(s.state.get<Item>(1).state, ItemState::Archived);
+                    if (mixed && pass == 0) {
+                        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+                        const auto& plan = s.state.rows<Publication>().at(2).plan;
+                        CHECK_EQ(plan.size(), 1U);
+                        CHECK_EQ(plan.front()->id, 2U);
+                        s.publish(*s.state.open.begin());
+                    }
+                }
+                if (mixed) {
+                    CHECK_EQ(s.state.get<Item>(2).state, ItemState::Published);
+                }
+                CHECK(s.state.open.empty() && s.state.rows<Mark>().empty());
+                for (const auto& [id, wave] : s.state.rows<WaveEvent>()) {
+                    CHECK(wave.settled_at);
+                }
+            } else {
+                CHECK_EQ(s.state.get<Item>(1).disposition, Disposition::PublicationFailed);
+                CHECK_EQ(s.state.rows<Publication>().size(), 1U);
+            }
+        }
+        if (!isCheck) {
+            CHECK_EQ(retry(), 200);
+            s.turn();
+            CHECK_EQ(s.op(manual), frozen);
+            s.publish(manual);
+        }
+    }
+
+    void concurrentExpiry(bool legacyPlan, bool earlier) {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.add("b", {});
+        s.tags.clear();
+        s.load();
+        admitFixture(s, "a", "v1.0.0", 'a');
+        s.build(1);
+        const Id expired = earlier ? 5 : 6;
+        const Id writer = earlier ? 6 : 5;
+        const auto built = *s.state.byId.at(1)->history.back();
+        for (Id n = 1; n <= 4; ++n) {
+            const auto aid = n == 4 ? writer : n + 1;
+            s.claim(aid);
+            if (n == (earlier ? 3 : 4)) {
+                admitFixture(s, "b", "v1.0.0", 'b');
+            }
+            if (n == 4) {
+                if (legacyPlan) {
+                    s.state.object<Release>(1).check_number = 1;
+                    reload(s);
+                }
+            }
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.now += n == 4 ? s.options.queue + 1 : 60 * n;
+            s.turn();
+        }
+        CHECK_EQ(s.state.get<Publication>(1).status, PublicationStatus::Failed);
+        const auto& original = s.state.get<Item>(1);
+        CHECK_EQ(original.state, legacyPlan ? ItemState::Archived : ItemState::Built);
+        CHECK_EQ(original.disposition, legacyPlan ? Disposition::None : Disposition::PublicationFailed);
+        CHECK_EQ(s.state.get<Attempt>(expired).run_state, RunState::Superseded);
+        CHECK_EQ(s.state.get<Item>(2).attempt_id, 7U);
+        const auto* change = s.state.byId.at(2)->history.back();
+        const Changes committed(s.state);
+        CHECK_EQ(change->attempt_id, 7U);
+        CHECK_EQ(committed.parents<StateParent>(change->id), std::set<Id>{7});
+        CHECK_EQ(s.state.rows<Attempt>().at(7).parents, std::set<Id>{expired});
+        CHECK_EQ(s.op(expired), s.op(7));
+        const WriterStateChange failure = s.state.rows<WriterStateChange>().rbegin()->second;
+        CHECK_EQ(failure.attempt_id, writer);
+        CHECK_EQ(failure.document_id, s.state.get<Publication>(1).document_id);
+        CHECK_EQ(failure.state, "failed");
+        CHECK(!failure.event_id);
+        const ItemStateChange member = *s.state.byId.at(1)->history.back();
+        CHECK_EQ(committed.parents<StateParent>(member.id), std::set<Id>{1});
+        const Waves waves(s.state);
+        CHECK_EQ(waves.itemStates.at(member.id), waves.attempts.at(1));
+        CHECK_EQ(waves.itemStates.at(change->id), waves.attempts.at(expired));
+        CHECK_EQ(waves.attempts.at(7), waves.attempts.at(expired));
+        CHECK(waves.attempts.at(7) != waves.attempts.at(writer));
+        CHECK(s.state.rows<Selection>().empty());
+        reload(s);
+        CHECK_EQ(s.state.get<ItemStateChange>(built.id), built);
+        CHECK_EQ(s.state.get<ItemStateChange>(member.id), member);
+        CHECK_EQ(s.state.get<WriterStateChange>(failure.id), failure);
+        s.drain();
+        reload(s);
+        s.turn();
+        CHECK_EQ(s.state.get<Item>(2).state, ItemState::Published);
+        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+    }
+
+    void restoreExpiry() {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.load();
+        s.drain();
+        admitFixture(s, "a", "v2.0.0", 'b');
+        s.drain();
+        admitFixture(s, "a", "v3.0.0", 'c');
+        commandFixture(s, "restore", {{"target", s.op(2).at("operation")}});
+        s.turn();
+        reload(s);
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Waiting);
+
+        s.now += s.options.queue + 1;
+        s.turn();
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Waiting);
+        CHECK_EQ(s.state.get<Attempt>(5).run_state, RunState::Superseded);
+        CHECK_EQ(s.state.rows<Attempt>().at(6).parents, std::set<Id>{5});
+        CHECK_EQ(s.op(6), s.op(5));
+        s.build(6);
+        reload(s);
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Active);
+        admitFixture(s, "a", "v4.0.0", 'd');
+        const auto enrollment = *s.state.byId.at(4)->history.back();
+        CHECK_EQ(s.state.get<Item>(4).state, ItemState::Enrolled);
+        CHECK(!s.state.get<Item>(4).attempt_id);
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.action(tx, "dispatch-paused", {{"paused", false}}, "operator");
+                  }).code,
+                 400);
+
+        for (Id n = 1; n <= 4; ++n) {
+            const Id aid = 6 + n;
+            CHECK_EQ(s.state.open, std::set<Id>{aid});
+            s.claim(aid);
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.now += 60 * n;
+            s.turn();
+        }
+        reload(s);
+        CHECK_EQ(s.state.get<Restore>(1).status, RestoreStatus::Failed);
+        const auto& failure = s.state.rows<WriterStateChange>().rbegin()->second;
+        CHECK_EQ(failure.document_id, s.state.get<Restore>(1).document_id);
+        CHECK_EQ(failure.attempt_id, 10U);
+        CHECK(!failure.event_id);
+        CHECK_EQ(s.state.get<ItemStateChange>(enrollment.id), enrollment);
+        CHECK(!s.state.get<Item>(4).attempt_id);
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        s.turn();
+        CHECK(s.state.get<Item>(4).attempt_id);
+    }
+
+    void unsettledLegacyWriter() {
+        Scenario s(2, 0);
+        s.add("a", {});
+        s.load();
+        s.build(1);
+        const auto original = s.op(2);
+        s.claim(2);
+        s.state.object<Release>(1).check_number = 1;
+        reload(s);
+        s.complete(2);
+        s.now += s.options.grace + 1;
+        s.turn();
+
+        for (Id n = 2; n <= 5; ++n) {
+            const Id aid = n + 1;
+            CHECK_EQ(s.op(aid), original);
+            s.claim(aid);
+            s.report(aid, {{"outcome", "failed"}, {"failure", "writer-failure"}, {"reason", "signing error"}});
+            s.now += 60 * n;
+            s.turn();
+            reload(s);
+            CHECK_EQ(s.state.writerRun, aid + 1);
+            CHECK_EQ(s.state.rows<Attempt>().at(aid + 1).parents, std::set<Id>{aid});
+            CHECK_EQ(s.state.rows<Publication>().size(), 1U);
+        }
+        CHECK_EQ(s.op(7), original);
+        CHECK_EQ(s.state.get<Attempt>(7).number, 6U);
+        s.publish(7);
+        CHECK_EQ(s.state.get<Publication>(1).status, PublicationStatus::Published);
+        CHECK_EQ(s.state.rows<Output>().size(), 1U);
+    }
+
+    void stableSelections(bool replace) {
+        Scenario s(6, 0);
+        s.add("sdk", {});
+        s.add("tools", {});
+        s.load();
+        s.drain();
+        commandFixture(s, "dispatch-paused", {{"paused", true}});
+        s.add("client", {"sdk", "tools"});
+        s.load();
+        const Id event = *s.state.get<Item>(3).pending_event_id;
+        const auto expect = [&](Id id, const Text& package, Id producer, Id output, Id origin) {
+            const auto& record = s.state.get<Selection>(id);
+            CHECK_EQ(record.item_id, 3U);
+            CHECK_EQ(record.prerequisite, package);
+            CHECK_EQ(record.producer_id.value_or(0), producer);
+            CHECK_EQ(record.output_id.value_or(0), output);
+            CHECK_EQ(record.event_id.value_or(0), origin);
+            const auto parents = Changes(s.state).parents<SelectionParent>(id);
+            if (origin) {
+                CHECK(parents.empty());
+            } else {
+                CHECK_EQ(parents, std::set<Id>{*s.state.get<Item>(3).attempt_id});
+            }
+        };
+        const auto quiet = [&] {
+            const auto count = s.state.rows<Selection>().size();
+            const auto states = s.state.rows<ItemStateChange>().size();
+            for (unsigned n = 0; n < 3; ++n) {
+                Changes idle(s.state);
+                s.scheduler.turn(idle, s.now);
+                idle.finish(s.now);
+                CHECK(!idle.changed());
+                CHECK(persistence::statements(idle).empty());
+            }
+            CHECK_EQ(s.state.rows<Selection>().size(), count);
+            CHECK_EQ(s.state.rows<ItemStateChange>().size(), states);
+        };
+        expect(1, "sdk", 1, 1, event);
+        expect(2, "tools", 2, 2, event);
+        quiet();
+        const auto pub = s.state.rows<Publication>().rbegin()->first;
+        Id record = 2;
+        for (Id output : {2, 1}) {
+            for (bool mark : {true, false}) {
+                Changes edit(s.state);
+                if (mark) {
+                    edit.put(Mark{output, pub});
+                } else {
+                    edit.erase<Mark>(output);
+                }
+                edit.apply(s.state);
+                s.turn();
+                expect(++record, output == 2 ? "tools" : "sdk", output, mark ? 0 : output, event);
+                CHECK_EQ(s.state.get<Item>(3).disposition, mark ? Disposition::Blocked : Disposition::Queued);
+                CHECK_EQ(s.state.rows<Selection>().size(), record);
+                CHECK_EQ(s.state.byId.at(3)->selections.at(output == 2 ? "sdk" : "tools")->output_id.value(), 3 - output);
+                quiet();
+            }
+        }
+        reload(s);
+        s.turn();
+        CHECK_EQ(s.state.rows<Selection>().size(), 6U);
+        if (replace) {
+            const Id cutoff = s.state.pass();
+            CHECK_EQ(s.apply([&](Changes& tx) {
+                          return s.scheduler.admit(tx, "example/sdk", "v2.0.0", Text(40, 'd'));
+                      }).code,
+                     200);
+            CHECK_EQ(s.state.get<Item>(4).eligible, cutoff + 1);
+            CHECK_EQ(s.state.byId.at(3)->selections.at("sdk")->output_id, 1U);
+            s.turn();
+            expect(7, "sdk", 0, 0, event);
+            expect(8, "sdk", 4, 0, event);
+            CHECK(s.state.byId.at(3)->waiting);
+            commandFixture(s, "dispatch-paused", {{"paused", false}});
+            s.build(*s.state.get<Item>(4).attempt_id);
+            CHECK_EQ(s.state.open.size(), 1U);
+            commandFixture(s, "dispatch-paused", {{"paused", true}});
+            s.publish(*s.state.open.begin());
+            expect(9, "sdk", 4, 3, event);
+            CHECK_EQ(s.state.byId.at(3)->selections.at("tools")->id, 4U);
+            quiet();
+        }
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        const Id last = replace ? 11 : 8;
+        expect(last - 1, "sdk", 0, 0, 0);
+        expect(last, "tools", 0, 0, 0);
+        CHECK_EQ(s.state.rows<Selection>().size(), last);
+
+        const auto& client = *s.state.byId.at(3);
+        CHECK_EQ(client.item.state, ItemState::Processing);
+        CHECK_EQ(client.current->bound.size(), 2U);
+        std::map<Text, Id> actual;
+        for (const auto& [output, producer] : client.current->bound) {
+            actual.emplace(producer->package.name, output->id);
+        }
+        CHECK_EQ(actual, (std::map<Text, Id>{{"sdk", replace ? 3U : 1U}, {"tools", 2U}}));
+        const auto frozen = s.op(*client.item.attempt_id);
+        s.drain();
+        reload(s);
+        s.turn();
+        CHECK_EQ(s.state.get<Item>(3).state, ItemState::Published);
+        CHECK_EQ(s.op(*s.state.get<Item>(3).attempt_id), frozen);
+        std::cout << "two-input Stable selections " << s.state.rows<Selection>().size() << " replacement=" << replace << std::endl;
+    }
+
+    // Compare the scheduler's decisions by target, independent of allocated database IDs.
+    Json stagedGraph(bool first, bool reciprocal, bool checkConsumer, int stable, bool higher) {
+        Scenario s(5, 0);
+        s.add("provider", reciprocal ? std::vector<Text>{"consumer"} : std::vector<Text>{});
+        s.add("consumer", {"provider"});
+        s.tags.clear();
+        s.load();
+        const auto addStable = [&] {
+            if (stable) {
+                admitFixture(s, "provider", "v1.0.0", 'a');
+                if (stable == 1) {
+                    s.drain();
+                }
+            }
+        };
+        Id checkId{};
+        const auto addCheck = [&] {
+            if (higher) {
+                admitFixture(s, "provider", "check/v3.0.0", 'b');
+                checkId = s.state.rows<Item>().rbegin()->first;
+            }
+        };
+        if (first) {
+            addStable();
+            addCheck();
+        }
+        const auto before = s.state.pass();
+        CHECK_EQ(s.apply([&](Changes& tx) {
+                      return s.scheduler.admit(tx, "example/consumer", checkConsumer ? "check/v1.0.0" : "v1.0.0", Text(40, 'c'));
+                  }).code,
+                 200);
+        const auto id = s.state.rows<Item>().rbegin()->first;
+        CHECK_EQ(s.state.get<Item>(id).eligible, before + 1);
+        CHECK(!s.state.get<Item>(id).attempt_id);
+        s.turn();
+        if (!first) {
+            addStable();
+            addCheck();
+        }
+
+        const auto observe = [&] {
+            const auto& node = *s.state.byId.at(id);
+            const auto& item = node.item;
+            Json snapshot{{"target", item.target_id},
+                          {"eligible", item.eligible <= s.state.pass()},
+                          {"state", label(item.state)},
+                          {"disposition", label(item.disposition)},
+                          {"reason", item.reason},
+                          {"blocker", node.blocker},
+                          {"waiting", node.waiting},
+                          {"pending", item.pending_event_id.has_value()},
+                          {"edges", node.dependencies.size()}};
+            for (const auto* dependency : node.dependencies) {
+                CHECK_EQ(s.state.get<Release>(dependency->item.release_id).check_number, 0U);
+            }
+            for (const auto& [key, chosen] : node.selections) {
+                snapshot[key] = Json::array({chosen->producer_id.value_or(0), chosen->output_id.value_or(0)});
+            }
+            if (node.current) {
+                for (auto binding : node.current->bound) {
+                    snapshot["inputs"].push_back(binding.output->id);
+                }
+            }
+
+            return snapshot;
+        };
+        const auto reference = observe();
+        if (higher) {
+            Changes historical(s.state);
+            historical.links[{id, checkId}] = true;
+            historical.apply(s.state);
+        }
+        reload(s);
+        s.turn();
+        CHECK_EQ(observe(), reference);
+        if (higher) {
+            const auto& tag = s.state.get<Item>(checkId);
+            if (tag.state == ItemState::Processing) {
+                const auto aid = *tag.attempt_id;
+                s.claim(aid);
+                s.report(aid, {{"outcome", "failed"}, {"reason", "compile"}});
+            }
+        }
+        reload(s);
+        s.turn();
+        CHECK_EQ(observe(), reference);
+
+        return reference;
+    }
+
+    void graphProbe(bool first, bool cycle, bool includeCheck, bool usable) {
+        Scenario s(4, 0);
+        s.add("provider", cycle ? std::vector<Text>{"consumer"} : std::vector<Text>{});
+        s.add("consumer", {"provider"});
+        s.tags.clear();
+        s.load();
+        if (usable) {
+            admitFixture(s, "provider", "v1.0.0", 'a');
+            s.drain();
+        }
+        if (first && includeCheck) {
+            admitFixture(s, "provider", "check/v2.0.0", 'b');
+        }
+        admitFixture(s, "consumer", "v1.0.0", 'c');
+        if (!first && includeCheck) {
+            admitFixture(s, "provider", "check/v2.0.0", 'b');
+        }
+        for (const auto& n : s.state.nodes) {
+            if (n->package.name == "consumer") {
+                CHECK_EQ(n->dependencies.size(), usable ? 1U : 0U);
+                CHECK(!n->waiting);
+                CHECK_EQ(n->item.state, usable ? ItemState::Processing : ItemState::Enrolled);
+                CHECK(n->item.reason != "cycle");
+                std::cout << "consumer providerFirst=" << first << " cycleDecl=" << cycle << " check=" << includeCheck
+                          << " stable=" << usable << " edges=" << n->dependencies.size() << " waiting=" << n->waiting
+                          << " state=" << label(n->item.state) << " reason=" << n->item.reason << std::endl;
+            }
+        }
+    }
+
+    void restoreProbe(bool includeCheck) {
+        Scenario s(2, 0);
+        s.add("lib", {});
+        s.load();
+        s.drain();
+        legacy(s, "lib", "1.0.0", false);
+        s.drain();
+        const auto point = s.op(includeCheck ? 4 : 2).at("operation");
+        commandFixture(s, "restore", {{"target", point}});
+        const auto plan = s.claim(5);
+        s.report(5, {{"outcome", "restored"}, {"commit", plan.at("commit")}, {"target", plan.at("target")}});
+        const auto& item = s.state.get<Item>(2);
+        std::cout << "restore includesCheck=" << includeCheck << " effective=" << s.state.get<Output>(2).effective
+                  << " state=" << label(item.state);
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        std::cout << " afterResumePublications=" << s.state.rows<Publication>().size() << " open=" << s.state.open.size() << std::endl;
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        CHECK_EQ(s.state.get<Output>(2).effective, includeCheck);
+        CHECK_EQ(item.state, includeCheck ? ItemState::Published : ItemState::Archived);
+        CHECK_EQ(s.state.rows<Publication>().size(), 2U);
+        CHECK(s.state.open.empty());
+    }
+    void independentInputs() {
+        Scenario s(3, 0);
+        s.add("a", {});
+        s.add("b", {"a"});
+        s.add("c", {"b"});
+        s.tags.clear();
+        s.load();
+        admitFixture(s, "c", "check/v1.0.0", 'd');
+        CHECK_EQ(s.state.get<Item>(1).disposition, Disposition::Blocked);
+        admitFixture(s, "a", "v1.0.0", 'a');
+        admitFixture(s, "b", "v1.0.0", 'b');
+        s.build(1);
+        s.publish(2);
+        s.build(3);
+        s.publish(4);
+        const auto first = s.claim(5);
+        CHECK_EQ(first.at("closure").size(), 2U);
+        s.report(5, {{"outcome", "failed"}, {"reason", "compile"}});
+        commandFixture(s, "dispatch-paused", {{"paused", true}});
+        commandFixture(s, "retry", {{"item", "c/1.0.0+check.1/native"}});
+        CHECK_EQ(s.state.rows<Attempt>().size(), 5U);
+        commandFixture(s, "dispatch-paused", {{"paused", false}});
+        CHECK_EQ(s.op(6).at("body"), s.op(5).at("body"));
+        s.build(6);
+        CHECK_EQ(s.state.get<Item>(1).state, ItemState::Passed);
+        CHECK_EQ(s.state.rows<Output>().size(), 2U);
+        admitFixture(s, "a", "v2.0.0", 'e');
+        s.drain();
+        CHECK_EQ(*s.state.get<Item>(1).attempt_id, 6U);
+        CHECK_EQ(s.state.rows<Output>().size(), 4U);
+    }
+
+    // Export only committed reader inputs. The client test compares its saved
+    // forecasts with later reservations and frozen requests, one writer at a time.
+    void forecastCases() {
+        const auto snapshot = [](const Scenario& s) {
+            Json rows;
+            ownerView(s.state, nullptr, rows);
+            rows.update(persistence::rowSnapshot(s.state, Waves(s.state)));
+            rows.update(
+                {{"run", "fixture"}, {"version", 1}, {"generated_at", s.now}, {"discovery_ready", true}, {"capacity", s.options.slots}});
+
+            return rows;
+        };
+        Json cases;
+        for (const Text name : {"poll",
+                                "chain",
+                                "long",
+                                "diamond",
+                                "unequal",
+                                "failed",
+                                "pair",
+                                "provider",
+                                "version",
+                                "older",
+                                "shared",
+                                "checks",
+                                "targets",
+                                "mutual",
+                                "apk",
+                                "ipk"}) {
+            Scenario s(12, 0);
+            s.add("aaa", name == "mutual" ? std::vector<Text>{"bbb"} : std::vector<Text>{});
+            s.add("bbb", {"aaa"});
+            if (name == "ipk" || name == "apk") {
+                s.target["family"] = name;
+                for (auto& declaration : s.declarations) {
+                    declaration["build"]["openwrt"] = "ci/openwrt.sh";
+                }
+                s.declarations["example/bbb"]["build"]["openwrt_register"] = "ci/register.sh";
+            } else if (name == "targets") {
+                for (auto& declaration : s.declarations) {
+                    declaration["targets"].push_back("other");
+                }
+            } else if (name == "shared") {
+                s.add("xxx", {});
+                s.add("ccc", {"bbb", "xxx"});
+            } else if (name == "diamond" || name == "failed" || name == "unequal") {
+                s.add("ccc", {"aaa"});
+                if (name == "unequal") {
+                    s.add("ddd", {"ccc"});
+                }
+                s.add("eee", {"bbb", name == "unequal" ? "ddd" : "ccc"});
+            } else if (name == "long") {
+                Text prior = "bbb";
+                for (int k = 0; k < 8; ++k) {
+                    const auto next = "lib" + std::to_string(k);
+                    s.add(next, {prior});
+                    prior = next;
+                }
+            } else if (name == "chain" || name == "poll" || name == "pair" || name == "provider") {
+                s.add("ccc", {"bbb"});
+            }
+
+            if (name == "targets") {
+                auto other = s.target;
+                other["id"] = "other";
+                CHECK_EQ(s.apply([&](Changes& tx) {
+                              return s.scheduler.declarations(
+                                  tx, {Text(40, 'a'), {{"native", s.target}, {"other", other}}, s.declarations, s.tags});
+                          }).code,
+                         200);
+                s.turn();
+            } else {
+                s.load();
+            }
+
+            auto& series = cases[name];
+            if (name == "mutual" || name == "apk" || name == "ipk") {
+                series.push_back(snapshot(s));
+            } else {
+                s.drain();
+                if (!s.state.open.empty()) {
+                    s.drain();
+                }
+                CHECK(s.state.open.empty());
+                if (name == "pair") {
+                    commandFixture(s, "automatic-rebuild", {{"repo", "example/bbb"}, {"provider", "example/aaa"}, {"enabled", false}});
+                } else if (name == "provider") {
+                    commandFixture(s, "downstream-rebuilds", {{"provider", "example/aaa"}, {"enabled", false}});
+                } else if (name == "older") {
+                    admitFixture(s, "bbb", "v2.0.0", 'e');
+                    s.drain();
+                } else if (name == "checks") {
+                    legacy(s, "bbb", "2.0.0", false);
+                    admitFixture(s, "bbb", "check/v3.0.0", 'f');
+                    s.drain();
+                }
+
+                if (name == "version") {
+                    admitFixture(s, "aaa", "v2.0.0", 'c');
+                } else {
+                    commandFixture(s, "rebuild", {{"item", "aaa/1.0.0/native"}});
+                }
+                if (name == "shared") {
+                    commandFixture(s, "rebuild", {{"item", "xxx/1.0.0/native"}});
+                }
+                if (name == "poll") {
+                    const Id aid = *s.state.open.begin();
+                    s.claim(aid);
+                    const auto observe = [&] {
+                        s.now += 15;
+                        CHECK_EQ(s.apply([&](Changes& tx) {
+                                      return s.scheduler.observed(tx, aid, {{"id", aid + 100}, {"status", "in_progress"}}, s.now);
+                                  }).code,
+                                 200);
+                    };
+                    observe();
+                    cases["polling"] = snapshot(s);
+                    Json changes = Json::object();
+                    s.changedRows = &changes;
+                    observe();
+                    s.changedRows = nullptr;
+                    cases["observation"] = changes;
+                    s.report(aid, {{"outcome", "failed"}, {"reason", "compile"}});
+                    commandFixture(s, "retry", {{"item", "aaa/1.0.0/native"}});
+                }
+                series.push_back(snapshot(s));
+                for (unsigned pass = 0; pass < 40 && !s.state.open.empty(); ++pass) {
+                    const Id id = *s.state.open.begin();
+                    const auto& doc = *s.state.rows<Attempt>().at(id).document;
+                    if (doc.request) {
+                        if (name == "failed" && doc.request->item_id == 2) {
+                            s.claim(id);
+                            s.report(id, {{"outcome", "failed"}, {"reason", "compile"}});
+                        } else {
+                            s.build(id);
+                        }
+                    } else {
+                        s.publish(id);
+                    }
+                    series.push_back(snapshot(s));
+                }
+                CHECK(s.state.open.empty());
+            }
+        }
+        std::cout << cases.dump() << std::endl;
+    }
 } // namespace
 
-int main() {
+int schedulerTests() {
+    restoreExpiry();
+    unsettledLegacyWriter();
+    for (bool earlier : {false, true}) {
+        concurrentExpiry(false, earlier);
+        concurrentExpiry(true, earlier);
+    }
+    for (bool first : {true, false}) {
+        stableSelections(first);
+        for (bool reciprocal : {false, true}) {
+            for (bool consumer : {false, true}) {
+                for (int stable : {0, 1, 2}) {
+                    const auto baseline = stagedGraph(first, reciprocal, consumer, stable, false);
+                    const auto higher = stagedGraph(first, reciprocal, consumer, stable, true);
+                    CHECK_EQ(higher, baseline);
+                }
+            }
+        }
+    }
+    for (bool mixed : {false, true}) {
+        for (auto cut : {Cut::Terminal, Cut::Claimed, Cut::Rejected}) {
+            legacyWriter(true, mixed, false, cut);
+        }
+        for (bool declined : {false, true}) {
+            for (auto cut : {Cut::Queued, Cut::Reserved, Cut::Sent, Cut::Uncertain}) {
+                legacyWriter(true, mixed, declined, cut);
+            }
+        }
+    }
+    legacyWriter(false, true, false, Cut::Terminal);
+
+    displacement("mqttsuite", "1.5.0", 40, "publish", false);
+    displacement("snode.c-idp", "2.3.0", 26, "publish", false);
+    displacement("mqttsuite", "1.5.0", 3, "publish", true);
+    displacement("mqttsuite", "1.5.0", 3, "provider", false);
+    displacement("snode.c-idp", "2.3.0", 3, "pair", true);
+    for (bool first : {true, false}) {
+        for (bool include : {true, false}) {
+            graphProbe(first, false, include, false);
+            graphProbe(first, true, include, false);
+            graphProbe(first, false, include, true);
+        }
+    }
+    restoreProbe(true);
+    restoreProbe(false);
+    independentInputs();
     Scenario graph(2, 0);
     graph.add("consumer", {"left", "right"});
     graph.add("left", {});
     graph.add("right", {});
     graph.target["distribution_label"] = "Example Linux";
+    graph.target["distribution_browse_path"] = "other/system";
     graph.load();
     CHECK(!Json::parse(graph.op(1).at("body").get<Text>()).at("target").contains("distribution_label"));
+    CHECK(!Json::parse(graph.op(1).at("body").get<Text>()).at("target").contains("distribution_browse_path"));
+    const auto browsingOnly = [&graph] {
+        auto expected = graph.state.tables;
+        char commit = 'b';
+        for (const Text path : {"mirror/next", "", "other/system"}) {
+            if (path.empty()) {
+                graph.target.erase("distribution_browse_path");
+            } else {
+                graph.target["distribution_browse_path"] = path;
+            }
+
+            Json delta;
+            graph.changedRows = &delta;
+            graph.load(commit++);
+            graph.changedRows = nullptr;
+            CHECK_EQ(delta.size(), 1U);
+            CHECK_EQ(delta.at("targets").size(), 1U);
+            CHECK_EQ(delta.at("targets").front().at(1).at("environment"), graph.target);
+            std::get<Rows<Target>>(expected) = graph.state.rows<Target>();
+            CHECK_EQ(graph.state.tables, expected);
+        }
+    };
+    browsingOnly();
     CHECK_EQ(graph.state.rows<Request>().size(), 2U);
     graph.build(1);
     graph.publish(3);
@@ -2157,6 +3107,7 @@ int main() {
     CHECK_EQ(graph.state.rows<Request>().size(), 3U);
     graph.build(5);
     graph.publish(6);
+    browsingOnly();
     const auto history = itemHistory(graph.state, "consumer/1.0.0/native").at("attempts");
     CHECK_EQ(history.size(), 1U);
     std::set<Text> inputs;
@@ -2365,4 +3316,16 @@ int main() {
     artifactFailures();
     changedTargetDuringBuild();
     return checkResult();
+}
+
+int main(int argc, char** argv) {
+    int result = 0;
+    if (argc == 2 && std::string_view(argv[1]) == "--forecast") {
+        forecastCases();
+        result = checkResult();
+    } else {
+        result = schedulerTests();
+    }
+
+    return result;
 }

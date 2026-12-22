@@ -17,6 +17,9 @@ def apply(store, keys, tables):
                 assert set(keys[table]).isdisjoint(values)
                 if key not in rows:
                     rows[key] = dict(zip(keys[table], pk, strict=True))
+                elif table in ('publications', 'publication_items'):
+                    assert set(values) == rows[key].keys() - set(keys[table])
+                    assert any(rows[key][k] != v for k, v in values.items())
                 else:
                     assert values and all(rows[key][k] != v for k, v in values.items())
                 rows[key].update(values)

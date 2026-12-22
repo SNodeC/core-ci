@@ -34,12 +34,24 @@ function blank(schema={}){
 }
 const rows=(d,t)=>Array.from(d[t]?.values()||[]),get=(d,t,...pk)=>d[t]?.get(rowKey(pk)),filter=(d,t,k,v)=>rows(d,t).filter(x=>same(x[k],v));
 
+// Patches replace relation maps. Scoped reads can add rows to an existing map.
+const planIndexes=new WeakMap();
+function planRows(relation=new Map(),id,key='publication_id'){
+ if(!planIndexes.has(relation)){planIndexes.set(relation,{});}
+ const index=planIndexes.get(relation);
+ index[key]??=Map.groupBy(relation.values(),r=>r[key]);
+ return index[key].get(idValue(id))||[]
+}
+
 function merge(d,ks,t,p,c){
  const key=rowKey(p),map=d[t]??=new Map();
- if(c===null){map.delete(key);return}
- const rec=map.get(key)||Object.fromEntries(ks[t].map((k,i)=>[k,norm(k,p[i])]));
- for(let k of Object.keys(c)){rec[k]=norm(k,c[k]);}
- map.set(key,rec);return rec
+ planIndexes.delete(map);
+ if(c===null){map.delete(key);}
+ else{
+  const rec=map.has(key)?{...map.get(key)}:Object.fromEntries(ks[t].map((k,i)=>[k,norm(k,p[i])]));
+  for(const [k,v] of Object.entries(c)){rec[k]=norm(k,v)}
+  map.set(key,rec)
+ }
 }
 
 function validateRows(e,ks){
@@ -64,15 +76,15 @@ function piece(d,allow=()=>true){
 // The reader sees serialized HTTP and SSE payloads only. Scoped reads are
 // versioned locally to avoid attaching late decisions to newer state.
 let byTry={};
+const fullHistory=['publications','publication_items','publication_retirements'];
 const client={db:blank(),m:{},controls:[],deleted:new Set(),generation:0,details:new Map(),readCache:new Map()};
 let lastPatch='',streamError='';
 
 function normalizeDirectory(e){
- for(const w of Object.values(e.waves||{})){
-  if(!w){continue;}
-  for(const k in w){w[k]=['attempts','repositories','items','state_changes'].includes(k)?w[k].map(idValue):norm(k,w[k])}
+ const lists=['attempts','repositories','items','state_changes','waves','parents','publishes'];
+ for(const row of [...Object.values(e.waves||{}),...e.tries||[]].filter(Boolean)){
+  for(const k in row){row[k]=lists.includes(k)?row[k].map(idValue):norm(k,row[k])}
  }
- for(const a of e.tries||[]){for(const k in a){a[k]=['waves','parents','publishes'].includes(k)?a[k].map(idValue):norm(k,a[k]);}}
  for(const key of ['publication_ids','retained_points']){if(e[key]){e[key]=e[key].map(idValue);}}
  if(e.dependencies){e.dependencies=e.dependencies.map(pair=>pair.map(idValue));}
  if('current_publication'in e){e.current_publication=idValue(e.current_publication);}
@@ -84,7 +96,7 @@ function install(type,e,token){
  const m=client.m;
  if(type==='caught-up'){
    if(e!==m.run+':'+m.version){throw Error('Missing stream suffix');}
-   transport='live';if(!reasonOffline()){frozenClock=null;}return
+   transport='live';return
  }
  const snapshot=type==='snapshot';
  if(!snapshot&&type!=='patch'){return;}
@@ -105,13 +117,11 @@ function install(type,e,token){
     next[k]=map
   }else if(k==='tries'){
     directory=snapshot?{}:{...byTry};
-    next.tries=next.tries.slice();
+    const added=[];
     for(const a of v){
-     if(!Object.hasOwn(directory,a.id)){
-      next.tries.push(a);
-      directory[a.id]=a;
-     }
+     if(!Object.hasOwn(directory,a.id)){directory[a.id]=a;added.push(a)}
     }
+    if(added.length){next.tries=next.tries.concat(added)}
   }else if(k==='publication_ids'){next[k]=uniq([...next[k],...v]);}
   else if(k!=='keys'||snapshot){next[k]=v}
  }
@@ -120,15 +130,28 @@ function install(type,e,token){
  for(const [t,changes] of Object.entries(e.rows||{})){
   if(!snapshot){db[t]=new Map(db[t]);}
   for(const [p,c] of changes){
-   const key=rowKey(p),name=t+':'+key;
-   if(c===null){tomb.add(name);}
-   else{
-    tomb.delete(name);
-    if(db[t].has(key)){db[t].set(key,{...db[t].get(key)})}
-   }
+   const name=t+':'+rowKey(p);
+   if(c===null){tomb.add(name)}else{tomb.delete(name)}
    merge(db,schema,t,p,c)
   }
  }
+ if(snapshot&&(!Array.isArray(e.publication_ids)||!fullHistory.every(t=>Array.isArray(schema[t]))||
+     db.publications.size!==next.publication_ids.length||next.publication_ids.some(id=>!get(db,'publications',id)?.status))){
+  throw Error('Incomplete publication history')
+ }
+ // Check the candidate after all row and directory changes, before publishing any of them.
+ for(const a of snapshot||e.rows?.publication_items?next.tries:e.tries||[]){
+  if(a.publication_id!=null){
+   const entries=planRows(db.publication_items,a.publication_id);
+   const attempts=new Set(entries.map(r=>r.attempt_id));
+   if(!get(db,'publications',a.publication_id)?.status||entries.length!==attempts.size||
+      a.publishes.length!==attempts.size||a.publishes.some(n=>!attempts.delete(n))){
+    throw Error('Inconsistent publication membership')
+   }
+  }
+ }
+ // A poll updates the live attempt without changing graph evidence.
+ if(snapshot||e.rows?.attempts?.some(([[id],c])=>!c||!get(client.db,'attempts',id)||Object.keys(c).some(k=>k!=='poll_at'))){dependencyView=null}
  if(snapshot){
   client.completeMembership=!!(e.rows&&e.keys.outputs&&e.keys.rollback_members&&Array.isArray(e.retained_points)&&
    (Object.hasOwn(e.rows,'outputs')||!e.retained_points.length)&&
@@ -137,7 +160,7 @@ function install(type,e,token){
  }
  byTry=directory;
  client.db=db;client.deleted=tomb;client.m=next;client.controls=rows(db,'wave_changes');
- invalidateReads();lastEvent=now=next.generated_at;receivedAt=performance.now();streamError='';if(!reasonOffline()){frozenClock=null}
+ invalidateReads(snapshot?null:e);lastEvent=now=next.generated_at;receivedAt=performance.now();streamError='';
 }
 let pendingSse='';
 
@@ -166,35 +189,51 @@ function receive(s){
 // A failed repository scan is diagnostic. Transport and readiness gate live work.
 const reasonOffline=()=>transport!=='live'?'Stream '+transport+' · reconnect before sending commands':
  client.m.discovery_ready!==true?'Recovering · waiting for discovery readiness':'';
-const sessionLabel=()=>transport!=='live'?transport:client.m.discovery_ready===true?'live':'recovering';
+const sessionLabel=()=>transport!=='live'?'disconnected':client.m.discovery_ready===true?'live':'recovering';
 const commandBlock=()=>playback?'Playback is read-only. Return to the live wave to act.':pendingCommand?'Submitting command…':reasonOffline();
 const discoveryLabel=()=>client.m.load_error?'Repository discovery failed · '+client.m.load_error:client.m.discovery_ready?'Ready':'Recovering';
-let frozenClock=null;
+const displayTime=()=>now;
 
-function displayTime(){
- return reasonOffline()?(frozenClock??=now):now
-}
-
-function mergeScope(e,origin=client.generation,version=client.m.version){
- if(origin!==client.generation||!same(version,client.m.version)){return false;}
+function mergeScope(e){
  validateRows(e,e.keys);
- // A scoped GET can overtake its SSE insert. The next patch invalidates the entire read.
+ // A scoped GET may arrive before its attempt directory insert.
  if(e.rows?.attempts?.some(([[id]])=>!Object.hasOwn(byTry,id))){return false;}
  const db=client.db;
  for(const [t,os] of Object.entries(e.rows||{})){for(const [p,c] of os){
-  if(c===null||client.deleted.has(t+':'+rowKey(p))){continue;}
-  const old=get(db,t,...p);
-  if(!old){merge(db,e.keys,t,p,c);}
-  else {for(const [k,v] of Object.entries(c)){if(!Object.hasOwn(old,k)){old[k]=norm(k,v)}}}
+  if(fullHistory.includes(t)||c===null||client.deleted.has(t+':'+rowKey(p))){continue;}
+  const old=get(db,t,...p),extra=Object.fromEntries(Object.entries(c).filter(([k])=>!old||!Object.hasOwn(old,k)));
+  if(!old||Object.keys(extra).length){
+   if(t==='attempts'||dependencyView?.inputs.includes(db[t])){dependencyView=null}
+   merge(db,e.keys,t,p,extra)
+  }
  }}
  client.controls=rows(db,'wave_changes');return true
 }
 let transport='connecting', now, lastEvent, receivedAt, stream, reconnectTimer, pendingCommand;
 const historical=new Map(),apiReads=[],commands=[];
 
-function invalidateReads(){
-    client.readCache.clear();
-    client.details.clear();
+function invalidateReads(delta){
+ const changed=(table,n,...fields)=>delta.rows?.[table]?.some(([[key],columns])=>
+  same(key,n)&&(!columns||!fields.length||fields.some(field=>Object.hasOwn(columns,field))));
+ for(const [key,read] of client.readCache){
+  const [kind,value]=read.path.slice(5).split('/');
+  const n=idValue(value),t=kind==='tries'?byTry[n]:null,publication=kind==='publications';
+  const item=t?.item_id??n;
+  const attempt=publication?writerAttempt(n):t?.id??get(client.db,'items',item)?.attempt_id;
+  let discard=!delta;
+  if(delta&&kind==='dispatch-changes'){discard=!!delta.rows?.dispatch_changes}
+  else if(delta&&['tries','builds','publications'].includes(kind)){
+   const repeat=Object.values(delta.waves||{}).some(w=>attempt&&w?.repeated_attempt_id===attempt);
+   const target=publication?changed('publications',n)||changed('publication_items',n)||changed('publication_retirements',n)||delta.tries?.some(a=>a.publication_id===n):
+    changed('items',item)||delta.actions?.[item]||delta.tries?.some(a=>a.item_id===item);
+   discard=target||repeat||changed('attempts',attempt,'number','document_id','settled')
+  }else if(delta){discard=true}
+  if(discard){
+   client.readCache.delete(key);
+   client.details.delete(kind+'/'+value)
+  }
+ }
+ if(!delta){client.details.clear()}
 }
 
 function suspend(state){
@@ -203,7 +242,6 @@ function suspend(state){
     stream=null;
     pendingSse='';
     transport=state;
-    frozenClock??=now;
     invalidateReads();
 }
 
@@ -241,6 +279,8 @@ async function connect(fresh=false){
                 requireLogin();
             }else if(!response.ok||!response.headers.get('Content-Type')?.startsWith('text/event-stream')){
                 throw Error('Stream unavailable · HTTP '+response.status);
+            }else if(response.headers.get('X-CoreCI-Dashboard')!=='5'){
+                throw Error('Incompatible dashboard · refresh required');
             }else{
                 const decoder=new TextDecoder('utf-8',{fatal:true});
                 for await(const chunk of response.body){
@@ -274,7 +314,7 @@ async function connect(fresh=false){
 async function exchange(method,path,payload){
     const options={method,mode:'same-origin',redirect:method==='POST'?'error':'manual',cache:path.startsWith('/api/waves/')?'default':'no-store'};
     if(payload!==undefined){
-        options.headers={'Content-Type':'application/json'};
+        options.headers={'Content-Type':'application/json','X-CoreCI-Dashboard':'5'};
         options.body=json(payload);
     }
 
@@ -288,24 +328,18 @@ async function exchange(method,path,payload){
 }
 
 function readPath(path){
-    const immutable=path.startsWith('/api/waves/');
-    const cache=immutable?historical:client.readCache;
+    const cache=path.startsWith('/api/waves/')?historical:client.readCache;
     const key=client.generation+'/'+client.m.run+':'+path;
-    let result=cache.get(key);
-    if(!result&&!reasonOffline()){
-        result={pending:true};
-        cache.set(key,result);
-        const load=result;
-        exchange('GET',path).then(reply=>{
-            if(reply.status===200&&typeof reply.data==='object'&&reply.data!==null){
-                if(/^\/api\/(builds|tries|publications|waves|dispatch-changes)\b/.test(path)){
-                    validateRows(reply.data,reply.data.keys);
-                    for(const [table,parts] of Object.entries(reply.data.keys)){
-                        if(json(client.m.keys[table])!==json(parts)){throw Error('Unexpected scope key')}
-                    }
-                }
-            }else{
+    const load=cache.get(key)||{path,pending:true};
+    if(!cache.has(key)&&!reasonOffline()){
+        cache.set(key,load);
+        load.ready=exchange('GET',path).then(reply=>{
+            if(reply.status!==200||!reply.data||typeof reply.data!=='object'){
                 delete reply.data;
+            }else if(/^\/api\/(builds|tries|publications|waves|dispatch-changes)\b/.test(path)){
+                validateRows(reply.data,reply.data.keys);
+                const matches=([table,parts])=>json(client.m.keys[table])===json(parts);
+                if(!Object.entries(reply.data.keys).every(matches)){throw Error('Unexpected scope key')}
             }
             Object.assign(load,reply);
         }).catch(()=>{
@@ -321,7 +355,7 @@ function readPath(path){
         });
     }
 
-    return result||{status:0};
+    return cache.get(key)||{status:0};
 }
 
 function readHistory(kind,id){
@@ -330,58 +364,31 @@ function readHistory(kind,id){
 }
 
 function hydrate(kind,id){
- const r=readHistory(kind,id);
- if(!r.data||r.status!==200){return;}
- if(client.details.has(kind+'/'+id)){return r.data;}
- const e=r.data;
- if(!mergeScope(e)){return;}
- const {keys:_,rows:__,...meta}=e;
- if(meta.expected_canceled_event_id!=null){meta.expected_canceled_event_id=idValue(meta.expected_canceled_event_id);}
- client.details.set(kind+'/'+id,meta);return e
-}
-
-function detailFor(kind,id){
- return client.details.get(kind+'/'+id)||hydrate(kind,id)
+ const key=kind+'/'+id,load=readHistory(kind,id);
+ if(!client.details.has(key)&&load.status===200&&load.data&&mergeScope(load.data)){
+  const {rows:_,...meta}=load.data;
+  if(meta.expected_canceled_event_id!=null){meta.expected_canceled_event_id=idValue(meta.expected_canceled_event_id);}
+  client.details.set(key,meta)
+ }
+ return client.details.get(key)
 }
 
 function ensurePage(){
  if(reasonOffline()){return}
- if(page==='home'||page==='publications'){
-  // Resolve only the most recent visible batch rows, never the entire directory.
-  for(const pid of client.m.publication_ids.slice(-5)){
-   const p=get(client.db,'publications',pid),expected=client.m.tries.find(t=>t.publication_id===pid)?.publishes;
-   if(!p?.status||expected&&filter(client.db,'publication_items','publication_id',pid).length<expected.length){hydrate('publications',pid)}
-  }
- }
  if(page==='home'&&picked){hydrate('builds',picked);}
- if(page==='build'){hydrate('builds',id);}
- if(page==='try'){hydrate('tries',id);}
- if(page==='publication'){hydrate('publications',id);}
+ if(['build','try','publication'].includes(page)){hydrate(page==='try'?'tries':page+'s',id)}
  if(page==='dispatch'){hydrate('dispatch-changes');}
- if(page==='point'){
-  const p=get(client.db,'rollback_points',id);
-  if(p?.publication_id){hydrate('publications',p.publication_id)}
- }
- if(page==='wave'&&client.m.waves[id]&&!client.m.waves[id].running&&!playback){hydrate('waves',id)}
- if(page==='restore'){
-  const w=Object.values(client.m.waves).find(w=>same(w.restore_id,id));
-  if(w&&!w.running){hydrate('waves',w.id)}
- }
- if(page==='output'){
-  const o=get(client.db,'outputs',id);if(o){hydrate('tries',o.artifact_attempt_id)}
- }
-}
-
-function itemDetail(i){
- const active=page==='try'&&same(i.attempt_id,id);
- const d=active?detailFor('tries',id):detailFor('builds',i.id);
- if(!d){return {actions:[],pending:true};}
- return {...d,actions:(d.actions||[]).filter(v=>client.m.actions[i.id]?.includes(v))}
+ const point=page==='point'&&get(client.db,'rollback_points',id);
+ const output=page==='output'&&get(client.db,'outputs',id);
+ const wave=page==='restore'?Object.values(client.m.waves).find(w=>same(w.restore_id,id)):page==='wave'&&!playback&&client.m.waves[id];
+ if(point?.publication_id){hydrate('publications',point.publication_id)}
+ if(output){hydrate('tries',output.artifact_attempt_id)}
+ if(wave&&!wave.running){hydrate('waves',wave.id)}
 }
 
 function attemptDeadline(a,kind){
  const t=client.m.timing_seconds;if(!t||a.settled){return;}
- if(a.completed_at!=null){return kind!=='build'?a.completed_at+t.writer_grace:undefined;}
+ if(a.completed_at!=null){return kind!=='build'&&!a.outcome?a.completed_at+t.writer_grace:undefined;}
  if(a.claimed_at!=null){return a.claimed_at+t.execution;}
  if(a.dispatched_at!=null){return a.dispatched_at+t.unclaimed}
 }
@@ -396,6 +403,6 @@ function initiatingActor(x){
  if(!x){return 'Unknown';}
  if(x.changed_by!=='restore'){return esc(x.changed_by)||'Unknown';}
  const w=restoreLookup.get(String(x.restore_id));
- return 'restore · '+(x.restore_id!=null&&w?.started_by?esc(w.started_by):'operator unknown')
+ return 'restore · '+(w?.length===1&&w[0].started_by?esc(w[0].started_by):'operator unknown')
 }
 let restoreLookup=new Map();

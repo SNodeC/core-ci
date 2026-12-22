@@ -105,7 +105,7 @@ namespace coreci::mariadb {
                     if (present.empty()) {
                         createSchema(0, [this, done] {
                             auto initialize = [this, done] {
-                                execute("INSERT INTO control (name,version) VALUES ('scheduler',30)", [this, done] {
+                                execute("INSERT INTO control (name,version) VALUES ('scheduler',31)", [this, done] {
                                     load(done);
                                 });
                             };
@@ -292,45 +292,81 @@ namespace coreci::mariadb {
                             verifySchema(advance);
                         });
             });
-        } else if (version == "30" && hasTables(30) && present.size() == persistence::tables().size()) {
-            verifySchema([this, done] {
-                read(std::make_shared<State>(), 0, done);
+        } else if ((version == "30" || version == "31") && hasTables(30) && present.size() == persistence::tables().size()) {
+            verifySchema([this, done, version, advance] {
+                const Text initial = "enum(''enrolled'',''processing'',''built'',''published'',''failed'')";
+                const Text final = "enum(''enrolled'',''processing'',''built'',''published'',''failed'',''passed'',''archived'')";
+                const Text flag = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='releases' "
+                                  "AND column_name='verification_only'";
+                const Text state = "SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND "
+                                   "table_name='items' AND column_name='state' AND is_nullable='NO'";
+                const Text check = "IF (" + flag +
+                                   " AND column_type='tinyint(1)' AND is_nullable='NO' AND column_default='0')<>1 OR NOT ((" + state +
+                                   ") <=> '" + final + "') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete schema 31'; END IF";
+                if (version == "30") {
+                    execute("BEGIN NOT ATOMIC IF (" + flag + ")=0 AND (" + state + ")='" + initial +
+                                "' THEN ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT FALSE; END IF; "
+                                "IF (" +
+                                flag + " AND column_type='tinyint(1)' AND is_nullable='NO' AND column_default='0')=1 AND (" + state +
+                                ")='" + initial +
+                                "' THEN ALTER TABLE items MODIFY state "
+                                "ENUM('enrolled','processing','built','published','failed','passed','archived') NOT NULL; END IF; " +
+                                check + "; END",
+                            advance);
+                } else {
+                    execute(check, [this, done] {
+                        read(std::make_shared<State>(), 0, done);
+                    });
+                }
             });
         } else if (version == "13" || version == "14" || version == "15" || version == "16" || version == "17") {
             fail({StoreError::Kind::Corrupt, "upgrade through core-ci v2.0.6 first"});
         } else {
-            fail({StoreError::Kind::Corrupt, "expected one schema 30 scheduler control row"});
+            fail({StoreError::Kind::Corrupt, "expected one schema 31 scheduler control row"});
         }
     }
 
     void MariaDBStateStore::verifySchema(std::function<void()> done) {
-        execute("IF (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND "
-                "((table_name='wave_changes' AND is_nullable='NO' AND (column_name IN "
-                "('event_id','sequence','changed_at','changed_by','next_attempt') "
-                "OR (column_name='dispatch' AND column_type='enum(''active'',''paused'',''canceled'')'))) "
-                "OR (table_name='dispatch_changes' AND column_name='restore_id' AND is_nullable='YES') "
-                "OR (table_name='rebuild_setting_changes' AND column_name IN "
-                "('id','provider_id','consumer_id','enabled','changed_by','changed_at','event_id') AND "
-                "(is_nullable='YES')=(column_name IN ('consumer_id','event_id'))) "
-                "OR (table_name='item_state_changes' AND column_name='reason_code' AND is_nullable='YES') "
-                "OR (table_name='wave_events' AND is_nullable='YES' AND ((column_name='requested_action' AND "
-                "column_type='enum(''retry'',''rebuild'')') "
-                "OR (column_name='settled_at' AND data_type='bigint'))) "
-                "OR (table_name='restores' AND column_name='status' AND column_type LIKE '%canceled%')))<>18 "
-                "OR (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name='PRIMARY' AND "
-                "(table_name,column_name,seq_in_index) IN (('wave_changes','event_id',1),('wave_changes','sequence',2),"
-                "('rebuild_setting_changes','id',1)))<>3 "
-                "OR (SELECT COUNT(DISTINCT table_name,column_name,referenced_table_name) FROM information_schema.key_column_usage "
-                "WHERE table_schema=DATABASE() AND referenced_column_name='id' AND "
-                "(table_name,column_name,referenced_table_name) IN (('wave_events','repeated_attempt_id','attempts'),"
-                "('wave_events','restore_document_id','documents'),('dispatch_changes','restore_id','restores'),"
-                "('rebuild_setting_changes','provider_id','repositories'),('rebuild_setting_changes','consumer_id','repositories'),"
-                "('rebuild_setting_changes','event_id','wave_events'),('wave_changes','event_id','wave_events')))<>7 "
-                "OR (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wave_events' "
-                "AND non_unique=0 AND column_name='restore_document_id')<>1 "
-                "OR EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wave_events' "
-                "AND non_unique=0 AND column_name='repeated_attempt_id') "
-                "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete schema 30'; END IF",
+        // A distinct set of the expected size with no foreign members is the expected set.
+        const auto differs = [](unsigned size, const Text& expected, const Text& fields, const Text& source) {
+            return "(SELECT COUNT(*)<>" + std::to_string(size) + " OR SUM(IF((" + fields + ") IN (" + expected + "),0,1))>0" + source + ")";
+        };
+        const Text columns =
+            differs(expectedColumns,
+                    schemaColumns,
+                    "table_name,column_name,CASE WHEN table_name='items' AND column_name='state' THEN 'state' "
+                    "WHEN data_type IN ('int','bigint') THEN CONCAT(data_type,IF(column_type LIKE '% unsigned',' unsigned','')) "
+                    "ELSE column_type END,is_nullable,IFNULL(NULLIF(column_default,'NULL'),'-'),extra",
+                    " FROM information_schema.columns WHERE table_schema=DATABASE() "
+                    "AND NOT (table_name='releases' AND column_name='verification_only')");
+        const Text references =
+            differs(expectedReferences,
+                    schemaReferences,
+                    "t,src,dst,fields,upd,del",
+                    " FROM (SELECT DISTINCT k.table_name t,"
+                    "GROUP_CONCAT(column_name ORDER BY ordinal_position) src,"
+                    "IF(referenced_table_schema=DATABASE(),k.referenced_table_name,NULL) dst,"
+                    "GROUP_CONCAT(referenced_column_name ORDER BY ordinal_position) fields,"
+                    "REPLACE(update_rule,'NO ACTION','RESTRICT') upd,REPLACE(delete_rule,'NO ACTION','RESTRICT') del "
+                    "FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r "
+                    "USING(constraint_schema,table_name,constraint_name) WHERE k.table_schema=DATABASE() "
+                    "GROUP BY k.table_name,constraint_name,referenced_table_schema,k.referenced_table_name,update_rule,delete_rule) fk");
+        const Text keys = differs(
+            expectedKeys,
+            schemaKeys,
+            "table_name,kind,fields",
+            " FROM (SELECT DISTINCT table_name,IF(index_name='PRIMARY','PRIMARY KEY','UNIQUE') kind,"
+            "GROUP_CONCAT(CONCAT(column_name,IFNULL(CONCAT('(',sub_part,')'),'')) ORDER BY seq_in_index) fields "
+            "FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0 GROUP BY table_name,index_name) idx");
+        const Text checks = differs(expectedChecks,
+                                    schemaChecks,
+                                    "table_name,clause",
+                                    " FROM (SELECT DISTINCT table_name,REPLACE(REPLACE(LOWER(check_clause),'`',''),' ','') clause "
+                                    "FROM information_schema.check_constraints WHERE constraint_schema=DATABASE()) guards");
+
+        execute("IF " + columns + " OR " + references + " OR " + keys + " OR " + checks +
+                    " OR EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND engine<>'InnoDB') "
+                    "THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete schema 30'; END IF",
                 done);
     }
 

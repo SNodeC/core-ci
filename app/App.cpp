@@ -21,6 +21,7 @@
 #include <log/LogScopeOwner.h>
 #include <log/Logger.h>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -48,8 +49,11 @@ namespace coreci::app {
                 const Text repo = input.at("repository"), dist = target.at("distribution");
                 const auto& env = state.get<Target>(doc.request->node->item.target_id).environment;
                 const auto label = env && env->value("distribution", "") == dist ? env->value("distribution_label", dist) : dist;
-                caption += sep + repo.substr(repo.find('/') + 1) + " " + input.at("version").get<Text>() + sep + label + " " +
-                           target.at("release").get<Text>() + sep + target.at("arch").get<Text>();
+                const auto check = state.get<Release>(doc.request->node->item.release_id).check_number;
+                const auto channel = check ? "Check " + std::to_string(check) : "Stable";
+                caption += sep + repo.substr(repo.find('/') + 1) + " v" + input.at("version").get<Text>() + sep + channel + sep + "r" +
+                           std::to_string(doc.request->revision) + sep + label + " " + target.at("release").get<Text>() + " " +
+                           target.at("arch").get<Text>();
             } else {
                 caption += sep + "publication " + std::to_string(doc.publication->id);
                 std::map<Text, std::size_t> releases;
@@ -133,13 +137,28 @@ namespace coreci::app {
                     }
                 }
                 base = gh::httpsUrl(config.get("github-api-url"));
-                if (base) {
-                    while (!base->path.empty() && base->path.back() == '/') {
-                        base->path.pop_back();
+                Options scheduling;
+                const Text tail = "([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
+                const std::regex domain("([a-zA-Z0-9]" + tail + "\\.)+[a-zA-Z]" + tail);
+                for (const auto& [key, field] :
+                     {std::pair{"github-web-base", "github_web_base"}, {"package-browse-root", "package_browse_root"}}) {
+                    if (auto web = config.get(key); !web.empty()) {
+                        web.erase(web.find_last_not_of('/') + 1);
+                        const auto url = gh::httpsUrl(web);
+                        const auto path = url ? url->path + "/" : "";
+                        if (!url || url->host.size() > 253 || !std::regex_match(url->host, domain) ||
+                            path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/") != Text::npos ||
+                            path.find("//") != Text::npos || path.find("/./") != Text::npos || path.find("/../") != Text::npos) {
+                            Config::invalid(key, valid);
+                        } else {
+                            scheduling.webBases[field] = web;
+                        }
                     }
                 }
                 if (!base || config.get("github-api-url").find('?') != std::string::npos) {
                     Config::invalid("github-api-url", valid);
+                } else {
+                    base->path.erase(base->path.find_last_not_of('/') + 1);
                 }
                 if (!gh::httpsUrl(config.get("callback-base-url"))) {
                     Config::invalid("callback-base-url", valid);
@@ -157,7 +176,6 @@ namespace coreci::app {
                 if (!Dashboard::assetsAvailable(config.get("dashboard-assets"))) {
                     Config::invalid("dashboard-assets (" + config.get("dashboard-assets") + ")", valid);
                 }
-                Options scheduling;
                 scheduling.slots = static_cast<unsigned>(config.number("github_slots", 1, 1000, valid));
                 scheduling.batch = config.number("batch-delay", 0, 86400, valid);
                 scheduling.queue = config.number("queue-deadline", 1, 86400, valid);
@@ -332,12 +350,11 @@ namespace coreci::app {
                         return !reserved(state->get<Attempt>(entry.first));
                     });
                     if (!state->recovered && recovering.empty()) {
-                        queue->enqueue([](Changes& state) {
-                            state.cycles();
-                            state.recovered = true;
+                        queue->enqueue([this](Changes& state) {
+                            queue->scheduler().recover(state, now());
                             return Result{};
                         });
-                    } else if (!passPending) {
+                    } else if (state->recovered && !passPending) {
                         passPending = true;
                         queue->enqueue(
                             [this](Changes& state) {

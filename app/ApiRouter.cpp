@@ -27,7 +27,7 @@ namespace coreci::app {
                     throw std::invalid_argument("invalid outcome");
                 }
                 result["outcome"] = outcome;
-                for (const auto* name : {"reason", "failure", "artifact_digest", "commit", "target"}) {
+                for (const auto* name : {"verification", "reason", "failure", "artifact_digest", "commit", "target"}) {
                     if (fields.contains(name)) {
                         result[name] = fields.at(name);
                     }
@@ -133,7 +133,7 @@ namespace coreci::app {
         router.get(badgePath, [&state](const Req& req, const Res& res) {
             const auto package = req->param("package");
             const auto target = req->param("target");
-            std::string message = "unavailable";
+            std::string message = "unavailable", name = package;
             if (const auto facts = state.state()) {
                 message = "unknown";
                 Id order = 0;
@@ -141,6 +141,8 @@ namespace coreci::app {
                 for (const auto& item : model.at("items")) {
                     if (item.at("package") == package && item.at("target") == target && item.at("order").get<Id>() >= order) {
                         order = item.at("order").get<Id>();
+                        const auto check = item.at("check_number").get<Id>();
+                        name = package + (check ? " Check " + std::to_string(check) : "");
                         message = item.at("state").get<std::string>();
                         if (item.value("condition", "") != "") {
                             message = item.at("condition").get<std::string>();
@@ -151,7 +153,7 @@ namespace coreci::app {
             HttpEncoding encoding(req, res);
             res->set("Content-Type", "image/svg+xml; charset=utf-8")
                 .set("Cache-Control", "no-store")
-                .send(encoding.encode(badge(package, message, message == "published" ? "#207544" : "#6e7781"), true));
+                .send(encoding.encode(badge(name, message, message == "published" || message == "passed" ? "#207544" : "#6e7781"), true));
         });
         router.all(badgePath, method);
         return router;

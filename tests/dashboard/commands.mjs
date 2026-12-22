@@ -36,6 +36,8 @@ export async function verify(tab,matrix,{command,evaluate,waitFor}) {
                     admit();
                     $('#repository').value=body.repo;
                     $('#tag').value=body.tag;
+                    send();
+                    if(json(modal.payload)!==json({repo:body.repo,tag:body.tag})){throw Error("Changed admission")}
                 }else{
                     confirmAction(key,key,body,'test');
                 }

@@ -9,7 +9,7 @@ const element={classList:{toggle:noop},setAttribute:noop,showModal:noop,close:no
     querySelector:()=>({}),replaceChildren:noop,append:noop};
 const fields={"#repository":{},"#tag":{}};
 const context=vm.createContext({
-    performance,AbortController,TextDecoder,URLSearchParams,history:{},location:{hash:"",protocol:"https:"},
+    performance,AbortController,TextDecoder,URL,URLSearchParams,history:{},location:{hash:"",protocol:"https:"},
     document:{body:element,querySelector:key=>fields[key]??element,createElement:()=>({}),addEventListener:noop},
     matchMedia:()=>({matches:true,addEventListener:noop}),addEventListener:noop,IntersectionObserver:class {},
     requestAnimationFrame:()=>1,setInterval:noop,setTimeout:noop,clearTimeout:noop,

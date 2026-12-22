@@ -703,6 +703,7 @@ def check_titles(build, names, omitted):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={"github_slots": "10", "batch-delay": "0"}) as fx:
         fx.catalog["distribution_labels"] = {"test": "Test Linux"}
+        fx.catalog["distribution_browse_paths"] = {"test": "files/demo"}
         fx.registry["repositories"] = ["owner/"+name for name in names]
         for name in names:
             repo = "owner/"+name
@@ -716,7 +717,10 @@ def check_titles(build, names, omitted):
         for run, request in builds:
             wire = fx.plan(request)
             name = wire["repository"].split("/")[1]
-            assert request["title"] == f"Build package · {name} 1.0.0 · Test Linux stable · test · attempt 1"
+            assert not {"distribution_label", "distribution_browse_path"}.intersection(wire["target"])
+            assert set(request) == {"title", "target", "request_id", "attempt"}
+            assert request["title"] == (f"Build package · {name} v1.0.0 · Stable · r{wire['revision']}"
+                                        " · Test Linux stable test · attempt 1")
             finish_build(fx,run,request)
         requests = {request["request_id"] for _, request in builds}
 
@@ -737,6 +741,19 @@ def check_titles(build, names, omitted):
         shown = [name for name in names if name+" 1.0.0" in title]
         assert len(shown) == 3 and omitted in title
         assert "Test Linux stable" not in title
+
+
+def check_build_title(build):
+    with database() as (_, _, environment, _), patch.dict(os.environ, environment), fixture(build, small=True) as fx:
+        fx.registry["repositories"] = ["owner/a"]
+        fx.sources["owner/a"].update(depends_on=[], targets=["t1"])
+        fx.tags["owner/a"] = {"check/v1.0.0": "a"*40}
+        fx.ready()
+        _, request = fx.dispatches.get(timeout=12)
+        plan = fx.plan(request)
+        assert plan["version"] == "1.0.0" and "title" not in plan
+        assert request["title"].startswith(f"Build package · a v1.0.0 · Check 1 · r{plan['revision']} · ")
+        assert request["title"].endswith(" · attempt 1")
 
 
 def check_deadline_race(build):
@@ -1017,7 +1034,7 @@ def check_wave_upgrade(build):
             "DROP TABLE rebuild_setting_changes,wave_changes,wave_event_targets,wave_event_registrations; DROP TABLE wave_events; UPDATE control SET version=24")
         fx.restart()
         assert eventually(lambda: fx.status()["discovery_ready"]), daemon_log(fx.work / "daemon.log")[-2200:]
-        assert sql("SELECT epoch FROM control WHERE version=30") == epoch
+        assert sql("SELECT epoch FROM control WHERE version=31") == epoch
         assert sql("SELECT event_id FROM attempts") == "NULL"
         assert sql("SELECT COUNT(*) FROM wave_events") == "0"
         assert fx.request("/").status == 200
@@ -1078,7 +1095,7 @@ def check_rerun(build):
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
             assert not fx.status()["paused"] and len(fx.dispatch_posts) == 1
-            assert sql("SELECT version FROM control").strip() == "30"
+            assert sql("SELECT version FROM control").strip() == "31"
             assert sql("SELECT COUNT(*) FROM dispatch_changes").strip() == "0"
             fx.process.terminate()
             fx.process.wait(timeout=10)
@@ -1086,7 +1103,7 @@ def check_rerun(build):
             sql("UPDATE control SET version=18,paused=1")
             fx.restart()
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=30") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=31") == epoch
             assert sql("SHOW COLUMNS FROM control LIKE 'paused%'") == ""
             assert fx.status()["items"] == before and len(fx.dispatch_posts) == 1
             assert fx.request("/").status == 200
@@ -1147,7 +1164,7 @@ def check_rerun(build):
             fx.restart()
             assert proxy.fired.wait(15)
             assert eventually(lambda: fx.status()["discovery_ready"])
-            assert sql("SELECT epoch FROM control WHERE version=30") == epoch
+            assert sql("SELECT epoch FROM control WHERE version=31") == epoch
             assert sql("SELECT action,acted_at,acted_by FROM attempt_actions").strip() == "acknowledge\tNULL\tNULL"
             assert sql("SELECT admitted_at,admitted_by FROM releases").strip() == "NULL\tNULL"
             assert sql("SELECT COUNT(*) FROM item_state_changes h JOIN items i ON h.item_id=i.id "
@@ -1160,14 +1177,15 @@ def check_rerun(build):
 def native_inventory(fx, values):
     doc = fx.plan(values)
     package = doc["package"]
-    return json.dumps([dict(file=package + ".deb", name=package, version=doc["version"] + "-1~stable",
+    return json.dumps([dict(file=package + ".deb", name=package, version=doc["version"] + "-" + str(doc["revision"]) + "~" + doc["target"]["codename"],
                             arch=doc["target"]["arch"], sha256="a" * 64, provides=[], runtime_dependencies=[])])
 
 
 def publication_fields(fx, values, run, outcome="published"):
     plan = fx.plan(values)
     owner = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
-    assert fx.callback(values, "claim", **owner).status == 200
+    claim = fx.callback(values, "claim", **owner)
+    assert claim.status == 200, (run, owner["attempt"], claim.status, claim.read()[:512])
     items = []
     for item in plan["items"]:
         splits = []
@@ -1185,6 +1203,8 @@ def publication_fields(fx, values, run, outcome="published"):
 def finish_build(fx, run, values):
     facts = dict(attempt=int(values["attempt"]), run_id=run, run_attempt=1)
     assert fx.callback(values, "claim", **facts).status == 200
+    if fx.plan(values)["contract"] == "Y-check-1":
+        facts["verification"] = "Y-check-1"
     assert fx.callback(values, "report", **facts, status="finished", outcome="built", artifact_id=5,
                        artifact_digest="a" * 64, inventory=native_inventory(fx, values)).status == 200
     fx.runs[run].update(status="completed", conclusion="success")
@@ -1532,6 +1552,7 @@ if __name__ == "__main__":
     elif mode == "DashboardGuidance":
         check_dashboard_guidance(build)
     elif mode == "DispatchTitles":
+        check_build_title(build)
         check_titles(build, ["alpha","beta","gamma","delta"], "+1 release (1 build)")
         check_titles(build, ["alpha","beta","gamma","delta","epsilon"], "+2 releases (2 builds)")
     elif mode == "ClaimDeadline":

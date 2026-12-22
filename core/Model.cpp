@@ -424,25 +424,19 @@ namespace coreci {
     }
     Origins Changes::cause(Id id) const {
         const auto& item = get<Item>(id);
+        // A writer can settle in the same pass as an unrelated attempt expires.
+        const auto* attempt = actor.parents.empty() ? nullptr : &base.rows<Attempt>().at(*actor.parents.begin());
+        const auto* publication = attempt ? attempt->document->publication : nullptr;
         Origins result;
         if (item.state == ItemState::Enrolled && item.pending_event_id) {
             result.event = item.pending_event_id;
-        } else if (!actor.empty()) {
-            result = actor;
-            if (item.attempt_id && std::ranges::any_of(actor.parents, [&](Id aid) {
-                    return get<Document>(get<Attempt>(aid).document_id).kind == Kind::Publish;
-                })) {
-                result = {};
-                for (Id publisher : actor.parents) {
-                    const auto origin = publicationOrigin(base, publisher, *item.attempt_id);
-                    if (!base.rows<WaveChange>().empty() && waves.cause(origin) != waves.slot(publisher, *item.attempt_id)) {
-                        result.parents.insert(publisher);
-                    } else {
-                        result.event = origin.event;
-                        result.parents.insert(origin.parents.begin(), origin.parents.end());
-                    }
-                }
+        } else if (publication && item.attempt_id && publication->itemsByAttempt.contains(*item.attempt_id)) {
+            result = publicationOrigin(base, attempt->id, *item.attempt_id);
+            if (!base.rows<WaveChange>().empty() && waves.cause(result) != waves.slot(attempt->id, *item.attempt_id)) {
+                result = {{}, {attempt->id}};
             }
+        } else if (!publication && !actor.empty()) {
+            result = actor;
         } else if (item.pending_event_id) {
             result.event = item.pending_event_id;
         } else if (const auto waiting = waits.find(id); waiting != waits.end() && waiting->second.second) {
@@ -651,7 +645,7 @@ namespace coreci {
             for (const auto& requirement : decl.requirements) {
                 group<Release>(lookup<Package>(requirement.package), [&](const Release& release) {
                     const auto id = lookup<Item>({release.id, consumer.target_id});
-                    if (id && requirement.range.contains(Version::parse(release.version).value())) {
+                    if (id && !release.check_number && requirement.range.contains(Version::parse(release.version).value())) {
                         connect(consumer, id);
                     }
                 });
@@ -662,7 +656,7 @@ namespace coreci {
             const auto& release = get<Release>(enrolled.release_id);
             const auto& package = get<Package>(release.package_id);
             dependencies(enrolled, declaration(release.id));
-            if (auto users = base.consumerReleases.find(package.name); users != base.consumerReleases.end()) {
+            if (auto users = base.consumerReleases.find(package.name); !release.check_number && users != base.consumerReleases.end()) {
                 const auto version = Version::parse(release.version).value();
                 for (auto consumer : users->second) {
                     const auto itemId = lookup<Item>({consumer, enrolled.target_id});
@@ -741,7 +735,7 @@ namespace coreci {
                             stack.pop_back();
                             visits.at(member).stacked = false;
                             const auto& item = get<Item>(member);
-                            if (cycle || item.reason == "cycle") {
+                            if (item.state == ItemState::Enrolled && (cycle || item.reason == "cycle")) {
                                 if (cycle) {
                                     classifications[member] = "dependency_cycle";
                                 }

@@ -71,7 +71,7 @@ the same rule within their respective groups.
 | --- | --- | --- |
 | Where do I need to act? | Overview | Root failures, blocked work, runner capacity and feed activity |
 | Which versions are affected? | Repository | Highest version, earlier releases and distribution comparisons |
-| How far did one version get? | Release | Published versus supported targets, then the outstanding platforms |
+| How far did one version get? | Release | Published for Stable or Passed for independent Checks, then the outstanding platforms |
 | Why did this run produce that package? | Build | Selected Try, run, timing, frozen inputs, files and present availability |
 | What caused work in another repository? | Wave | Cause tree, shared work, retries and event-by-event playback |
 | What changed in the feed? | Publication | One plan and its results, retirements, earlier publications and restores |
@@ -108,7 +108,7 @@ and [which window behaviors were verified](docs/dashboard/measurements/guide-win
 
 ![core-ci pins the release and freezes the request. A runner uploads the artifact. The publisher signs and updates the feed. core-ci validates the report.](docs/figures/package-journey.svg)
 
-*If a Try succeeded and the package is missing, check the publication result for that output.*
+*For a Stable release, inspect the publication result when a successful Try has no package in the feed. A verification-only Check creates no feed entry.*
 
 1. **Admit a release.** core-ci discovers stable `vMAJOR.MINOR.PATCH` tags
    in registered repositories. First discovery takes the highest stable tag.
@@ -117,20 +117,34 @@ and [which window behaviors were verified](docs/dashboard/measurements/guide-win
    cannot replace that release.
 2. **Choose inputs for each target.** A Build follows one version on one
    platform and architecture. The scheduler waits for newer eligible work
-   in progress. It selects the highest compatible available output whose
-   own inputs are still available. Before dispatch it freezes producer versions,
+   in progress. It selects the highest compatible available Stable output whose
+   entire frozen closure is also available and Stable. Before dispatch it freezes producer versions,
    revisions, identities and file digests. A later publication cannot change
    what a past Build used.
 3. **Run a Try.** Each execution is a Try. Ready work can run in parallel
-   within the configured slot limit. A successful build produces an artifact
+   within the configured slot limit. A successful Stable build produces an artifact
    and waits for publication. The package revision distinguishes outputs
    built with different inputs, even when the source tag stays the same.
 4. **Publish and refresh.** One writer at a time changes the feed. A validated
    report records which outputs joined or left it. A new producer output
-   can trigger a refresh of the newest published consumer version on that
+   can trigger a refresh of the newest eligible published Stable consumer version on that
    target if its selected inputs change.
 
-Push `check/vA.B.C` to check a commit across the provider’s declared matrix. Update the check tag after a fix to start the next numbered check of the same version. Each check publishes successful targets. Its outputs suppress automatic downstream rebuilds even when both checkboxes are checked.
+Push `check/vA.B.C` to verify a commit across the declared target matrix. A different commit starts the next numbered Check for that package and version. Retrying preserves the exact eligible frozen inputs. Check the source commit as well as the run number. Each target that passes the declared build and applicable tests, local native package and artifact checks, upload and accepted verification report ends in **Passed**. Test coverage depends on the hook. This verifies neither a production feed update nor a later download.
+
+New Checks consume compatible Stable inputs. They never publish, supply dependencies or join automatic rebuilds. Waiting initial work may start when a Stable input becomes available. Checks share package revision allocation, so gaps in production revisions are normal. A Stable tag at the same commit starts ordinary Stable work. Historical Checks may show Published. Archived means the legacy work is closed without a current publication obligation. Inspect publication history and membership separately. Restoring a legacy package never makes it selectable for new work.
+
+## Reading the dashboard
+
+The dark header keeps search, shortcuts, dispatch and **+ Admit tag** beside the connection menu. The Dispatch open or Dispatch paused chip shows the committed state and opens its history. Pause dispatch and Resume dispatch update here even while a list stays in place. Dispatch can be paused while the connection is Live. Review an uncertain outcome before acting again. Use header overflow on small screens. Each page has a title above its content.
+
+Read the progress key from left to right. Published/Passed, Failed, Rejected, Blocked, Held, Unsupported, Withdrawn, Archived, Unknown, Publishing, Built, Building, External queue, Queued, Waiting. The same order applies everywhere. Independent Checks skip Built and Publishing. Green represents success. Published and Passed have separate counts. Forward changes sweep right. If any boundary moves back, the entire affected bar updates immediately. Hover or focus for counts and percentages. Settled bars use recorded history. Seeking selects a recorded second immediately.
+
+Overview shows the newest five publication batches and any additional active or retry writer. Publications shows 25 batches per page and Outputs shows 50 outputs per page. Use Newer, Older or the first ID field. The URL keeps your position when new rows arrive. Outputs keeps the repository selection. Open a publication for its writer history and current decisions. A missing entry result is not proof of success. A batch with no artifacts can still retire outputs.
+
+Set github-web-base only after confirming the public HTTPS web location and that workflow-repository identifies the Actions repository for the displayed history. Keep any required path prefix. Leave it empty for plain run IDs. The dashboard never infers a web location from the API URL. Opening a run uses your browser and the destination's access rules. Local observation times and limits do not establish an external job timeout.
+
+Set `package-browse-root` to the public HTTPS tree URL for the published package repository, including its branch and any prefix. It is independent of the workflow repository. The dashboard appends the distribution directory from the Packages catalog. Leave the setting empty to hide these links. Opening a directory does not establish that a particular package was published or is available.
 
 On the provider’s **Repository** page, clear **Trigger downstream rebuilds**
 to pause automatic triggers for all direct consumers. Their choices are
@@ -177,12 +191,12 @@ through their Builds.
 - **Failed or blocked?** Read the first failure and follow **Blocked by**.
   One unavailable dependency can explain many blocked targets. Red in the
   live view calls for intervention. An acknowledgement records review of
-  that state. A newer published version on that target can supersede an
+  that state. A newer published Stable version on that target can supersede an
   older problem. Both can apply to the same failure. Neither turns it into
   a success.
 - **Retry or rebuild?** Retry a failed Build after checking the cause.
   Reusing a revision requires unchanged identity and available, matching
-  inputs. Rebuild requests new work for an eligible published Build. An
+  inputs. Rebuild requests new work for an eligible published Stable Build or a proven eligible terminal Stable rejection. An
   already published revision can only be republished from its original artifact.
 - **Waiting for publication?** Check the active publication or restore
   before rerunning a Build.

@@ -14,6 +14,8 @@ namespace coreci::app {
                                                           {"github-installation-id", ""},
                                                           {"github-app-key-file", ""},
                                                           {"callback-base-url", ""},
+                                                          {"github-web-base", ""},
+                                                          {"package-browse-root", ""},
                                                           {"github-api-url", "https://api.github.com"},
                                                           {"github-ca-cert", ""},
                                                           {"db-host", "localhost"},

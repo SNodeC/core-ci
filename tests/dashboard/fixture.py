@@ -395,6 +395,8 @@ class Fixture:
 
     def request(self, path, body=None, headers=None, browser=True):
         request = urllib.request.Request(self.app + path, data=body, headers=headers or {})
+        if browser and body is not None and not request.has_header("X-coreci-dashboard"):
+            request.add_header("X-CoreCI-Dashboard", "5")
         try:
             if browser:
                 response = self.browser.open(request, timeout=12)

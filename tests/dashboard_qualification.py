@@ -259,18 +259,23 @@ def migration(build):
                SELECT table_name,non_unique,GROUP_CONCAT(column_name ORDER BY seq_in_index)
                FROM information_schema.statistics WHERE table_schema=DATABASE() GROUP BY table_name,non_unique,index_name ORDER BY 1,2,3"""
 
-    def check(prefix):
+    v30 = subprocess.check_output(['git','show','38889a7d4b78e62da4445e9f2ed7d89681f0147e:adapters/mariadb/Schema.sql'],cwd=root)
+    assert hashlib.sha256(v30).hexdigest() == '4c2d6fd79377591210da3f1c9cfb30baf49b1b6e8b61966e93c8d790cc5e8ab0'
+    changes = ["ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT FALSE",
+               "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed','passed','archived') NOT NULL"]
+
+    def check(prefix, version=29):
         with database() as (_, cli, env, _), patch.dict(os.environ,env):
             def sql(query):
                 return subprocess.check_output([*cli,'probe','-e',query],text=True).strip()
             if prefix >= 0:
-                sql(old.decode()+"INSERT INTO control(name,version) VALUES('scheduler',29);"
+                sql((old if version==29 else v30).decode()+f"INSERT INTO control(name,version) VALUES('scheduler',{version});"
                     "INSERT INTO wave_events(id,kind) VALUES(1,'catalog or registration change');"
-                    "INSERT INTO dispatch_changes(id,paused,changed_by) VALUES(1,1,'restore');" + ';'.join(steps[:prefix]))
+                    "INSERT INTO dispatch_changes(id,paused,changed_by) VALUES(1,1,'restore');" + ';'.join((steps if version==29 else changes)[:prefix]))
                 epoch = sql("SELECT epoch FROM control")
             with fixture(build, small=True) as fx:
                 fx.ready()
-                assert sql("SELECT version FROM control") == '30'
+                assert sql("SELECT version FROM control") == '31'
                 if prefix >= 0:
                     assert sql("SELECT epoch FROM control") == epoch
                     assert sql("SELECT settled_at,requested_action FROM wave_events WHERE id=1") == 'NULL\tNULL'
@@ -283,6 +288,7 @@ def migration(build):
 
     expected = check(-1)
     results = [check(i) for i in range(len(steps)+1)]
+    results.extend(check(i,30) for i in range(len(changes)+1))
     for prefix, current in enumerate(results):
         assert current == expected, (prefix, set(current.splitlines()) ^ set(expected.splitlines()))
 
@@ -645,6 +651,493 @@ def paused_repair(build):
 
 def canceled_repair(build):
     repair(build,'canceled')
+
+
+def verification(build):
+    from scheduler_http import native_inventory
+    with local(build) as fx:
+        assert fx.webhook("owner/a", "check/v1.0.0") == 200
+        run, task = fx.dispatches.get(timeout=12)
+        plan = fx.plan(task)
+        assert plan["contract"] == "Y-check-1" and plan["revision"] == 1
+        owner = dict(attempt=1,run_id=run,run_attempt=1)
+        assert fx.callback(task,"claim",**owner).status == 200
+        fields = dict(owner,status="finished", outcome="built",artifact_id=8,artifact_digest="e"*64,
+                      inventory=native_inventory(fx,task),verification="Y-check-1")
+        def report(data):
+            return fx.callback(task,"report",**data).status
+        assert fx.request(fx.workflow_path(task)+"/report",b"bad",browser=False).status==401
+        assert report({k:v for k,v in fields.items() if k!="verification"})==400
+        for change in (dict(verification="Y"),dict(outcome="failed"),dict(artifact_digest="missing"),dict(artifact_id=0),
+                       dict(inventory="[]"),dict(inventory=fields["inventory"].replace(".deb",".rpm")),
+                       dict(inventory=fields["inventory"].replace("~stable","~other")),
+                       dict(inventory=fields["inventory"].replace('"test"','"wrong"'))):
+            assert report(dict(fields,**change))==400, change
+        for change in (dict(attempt=2),dict(run_id=run+1),dict(run_attempt=2)):
+            assert report(dict(fields,**change))==409
+        assert fx.status()["items"][0]["state"]=="processing"
+        fx.db_proxy.arm("INSERT INTO artifact_splits","before")
+        assert report(fields)==503 and fx.db_proxy.fired.wait(5)
+        assert fx.sql("SELECT state FROM items; SELECT COUNT(*) FROM artifact_splits").split()==["processing","0"]
+        assert eventually(lambda: fx.status()["discovery_ready"])
+        assert report(fields)==200
+        fx.runs[run].update(status="completed",conclusion="success")
+        assert eventually(lambda: not fx.status()["slots"])
+        facts = ("SELECT state FROM items; SELECT outcome,settled,LENGTH(report_digest) FROM attempts;"
+                 "SELECT COUNT(*) FROM artifact_splits; SELECT COUNT(*) FROM item_state_changes WHERE state='passed';"
+                 "SELECT COUNT(*) FROM outputs; SELECT COUNT(*) FROM publication_items; SELECT COUNT(*) FROM publications;"
+                 "SELECT COUNT(*) FROM retention_marks; SELECT COUNT(*) FROM rollback_points")
+        expected = ["passed","built","1","64","1","1","0","0","0","0","0"]
+        assert fx.sql(facts).split()==expected, fx.sql(facts)
+        for _ in range(2):
+            assert report(fields)==200 and report(dict(fields,artifact_id=9))==409
+            assert report(dict(fields,verification="other"))==409
+            item, = fx.status()["items"]
+            assert item["state"]=="passed" and item["verification_only"] and item["source_commit"]==plan["commit"]
+            for prefix in ("v1","dashboard"):
+                history = read(fx,prefix+"/items/a%2F1.0.0%2Bcheck.1%2Ft1")
+                assert history["verification_only"] and history["state"]=="passed"
+            badge = fx.request("/api/v1/badge/a/t1.svg",browser=False).read()
+            assert b"Check 1" in badge and b"passed" in badge, badge
+            assert not fx.dispatches.qsize() and fx.sql(facts).split()==expected
+            post(fx,"rebuild",dict(item=item["id"]),400,"not_rebuildable")
+            post(fx,"reconcile",{})
+            restart(fx)
+        assert all(not w["running"] for w in snapshot(fx)["waves"].values())
+        assert fx.webhook("owner/a","v1.0.0")==200
+        stable_run,stable = fx.dispatches.get(timeout=12)
+        assert fx.plan(stable)["revision"]==2 and fx.plan(stable)["contract"]=="Y"
+        assert fx.plan(stable)["commit"]==plan["commit"]
+        assert fx.callback(stable,"claim",**dict(owner,run_id=stable_run)).status==200
+        assert fx.callback(stable,"report",**dict(fields,run_id=stable_run)).status==400
+        assert fx.callback(stable,"report",**dict(owner,run_id=stable_run,status="finished",outcome="failed")).status==200
+
+
+    with local(build, clock=True, **{"run-poll":"1"}) as fx:
+        assert fx.webhook("owner/a","check/v1.0.0")==200
+        run,task=fx.dispatches.get(timeout=12)
+        owner=dict(attempt=1,run_id=run,run_attempt=1)
+        assert fx.callback(task,"claim",**owner).status==200
+        fx.runs[run].update(status="completed",conclusion="success")
+        fx.advance(4)
+        assert eventually(lambda: fx.status()["items"][0]["state"]=="failed")
+        assert fx.callback(task,"report",**owner,status="finished",outcome="built",artifact_id=7,
+                           artifact_digest="a"*64,verification="Y-check-1",inventory=native_inventory(fx,task)).status==409
+        assert fx.webhook("owner/a","check/v1.0.0")==200
+        post(fx,"reconcile",{})
+        assert fx.sql("SELECT COUNT(*) FROM attempts")=="1"
+        fx.tags["owner/a"]["check/v1.0.0"]="c"*40
+        post(fx,"reconcile",{})
+        run,task=fx.dispatches.get(timeout=12)
+        assert fx.plan(task)["commit"]=="c"*40 and fx.plan(task)["revision"]==2
+        finish_build(fx,run,task)
+        restart(fx)
+        assert fx.sql("SELECT check_number,state FROM releases JOIN items ON release_id=releases.id ORDER BY check_number").split()==[
+            "1","failed","2","passed"]
+        assert fx.sql("SELECT COUNT(*) FROM publications")=="0" and fx.dispatches.empty()
+
+
+    def matrix(fx):
+        base = fx.catalog["targets"][0]
+        fx.catalog["targets"].extend([dict(base, id="t3"), dict(base, id="t4", family="rpm", disttag="fc43")])
+        fx.sources["owner/a"]["targets"] = ["t1", "t2"]
+        fx.sources["owner/b"].update(targets=["t1", "t2", "t3", "t4"], build=dict(deb="ci/deb.sh"))
+
+    with local(build, names="ab", dependencies=True, configure=matrix, clock=True, **{"batch-delay": "20"}) as fx:
+        assert fx.webhook("owner/a") == 200
+        for _ in range(2):
+            finish_build(fx, *fx.dispatches.get(timeout=12))
+        fx.advance(25)
+        published(fx, *fx.dispatches.get(timeout=12))
+
+        post(fx, "dispatch-paused", dict(paused=True))
+        assert fx.webhook("owner/b", "check/v1.0.0") == 200
+        event = int(fx.sql("SELECT id FROM wave_events WHERE release_id=2"))
+        settled = f"SELECT settled_at FROM wave_events WHERE id={event}"
+        assert fx.sql(settled) == "NULL" and fx.dispatches.empty()
+        post(fx, "dispatch-paused", dict(paused=False))
+        first, second = sorted((fx.dispatches.get(timeout=12) for _ in range(2)), key=lambda pair: pair[1]["target"])
+        finish_build(fx, *first)
+        run, job = second
+        owner = dict(attempt=1, run_id=run, run_attempt=1)
+        assert fx.callback(job, "claim", **owner).status == 200
+        for _ in range(2):
+            assert fx.callback(job, "report", **owner, status="finished", outcome="failed", reason="compile").status == 200
+        fx.runs[run].update(status="completed", conclusion="failure")
+
+        states = "SELECT IF(disposition='',state,disposition) FROM items WHERE release_id=2 ORDER BY id"
+        expected = ["passed", "failed", "blocked", "unsupported"]
+        assert fx.sql(states).split() == expected, fx.sql(states)
+        assert fx.sql(settled) == "NULL"
+        restart(fx)
+        assert fx.sql(settled) == "NULL" and fx.sql(states).split() == expected
+        for policy in ("paused", "active", "canceled"):
+            post(fx, "wave-dispatch", dict(wave=event, dispatch=policy))
+            if policy != "canceled":
+                assert fx.sql(settled) == "NULL"
+        assert eventually(lambda: fx.sql(settled) != "NULL")
+        timestamp = fx.sql(settled)
+        for _ in range(2):
+            restart(fx)
+            assert fx.sql(settled) == timestamp
+            assert fx.sql("SELECT COUNT(*) FROM publications") == "1"
+            assert fx.sql("SELECT COUNT(*) FROM attempts") == "5"
+            assert fx.sql("SELECT COUNT(*) FROM passes WHERE NOT scanned") == "0" and fx.dispatches.empty()
+
+
+def cutover(build):
+    old = ("ALTER TABLE releases DROP COLUMN verification_only; "
+           "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed') NOT NULL; "
+           "UPDATE control SET version=30")
+    with local(build) as fx:
+        post(fx,"dispatch-paused",dict(paused=True))
+        assert fx.webhook("owner/a","check/v1.0.0")==200
+        assert eventually(lambda: fx.sql("SELECT COUNT(*) FROM items")=="1")
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        fx.sql(old)
+        restart(fx)
+        assert fx.sql("SELECT verification_only FROM releases")=="0"
+        post(fx,"dispatch-paused",dict(paused=False))
+        run,task=fx.dispatches.get(timeout=12)
+        assert fx.plan(task)["contract"]=="Y"
+        exact=fx.plan_bytes(task)
+        who=dict(attempt=1,run_id=run,run_attempt=1)
+        assert fx.callback(task,"claim",**who).status==200
+        assert fx.callback(task,"report",**who,status="finished",outcome="failed",reason="retry").status==200
+        fx.runs[run].update(status="completed",conclusion="failure")
+        restart(fx)
+        item,=fx.status()["items"]
+        post(fx,"retry",dict(item=item["id"]))
+        run,retry=fx.dispatches.get(timeout=12)
+        assert fx.plan_bytes(retry)==exact and int(retry["attempt"])==2
+        finish_build(fx,run,retry)
+        restart(fx)
+        assert fx.sql("SELECT state FROM items")=="archived"
+        assert fx.sql("SELECT COUNT(*) FROM publications")=="0" and fx.dispatches.empty()
+
+    for phase in ("unsent", "claimed", "uncertain", "backoff", "missing"):
+        with local(build,names="ab",clock=True,**{"batch-delay":"30", "run-poll":"1"}) as fx:
+            for name in "ab":
+                assert fx.webhook("owner/"+name)==200
+                finish_build(fx,*fx.dispatches.get(timeout=12))
+            fx.advance(31)
+            run,writer=fx.dispatches.get(timeout=12)
+            immutable=fx.plan_bytes(writer)
+            assert len(fx.plan(writer)["items"])==2
+            recover = phase != "unsent"
+            if phase in ("claimed", "backoff", "missing"):
+                results=publication_fields(fx,writer,run)
+            if phase in ("backoff", "missing"):
+                if phase == "backoff":
+                    assert fx.callback(writer,"report",attempt=1,run_id=run,run_attempt=1,
+                                       status="finished",outcome="failed",reason="retry writer").status==200
+                fx.runs[run].update(status="completed", conclusion="failure")
+                fx.advance(5)
+                assert eventually(lambda: fx.sql("SELECT run_state FROM attempts WHERE id=3")=="completed")
+                fx.advance(61)
+                first, previous = writer, results
+                run,writer=fx.dispatches.get(timeout=12)
+                assert int(writer["attempt"])==2 and first["publication_id"]==writer["publication_id"]
+            post(fx,"dispatch-paused",dict(paused=True))
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            fx.sql("UPDATE releases SET check_number=1 WHERE id=1; "+old)
+            fx.tags["owner/a"]={"check/v1.0.0":"b"*40}
+            if phase != "claimed":
+                # A nonzero retry deadline isolates the previous handoff from the
+                # current pending row. Do not infer the original push from its tail.
+                fx.sql("UPDATE attempts SET dispatch_state='pending',run_id=NULL,uncertain=" +
+                       str(int(phase=="uncertain")) + ",retry_at=dispatched_at+300 WHERE id=(SELECT MAX(id) FROM attempts)")
+            restart(fx)
+            assert fx.plan_bytes(writer)==immutable
+            if recover:
+                assert fx.sql("SELECT status FROM publications")=="active"
+                assert fx.sql("SELECT COUNT(*) FROM publication_items")=="2"
+                if phase in ("backoff","missing"):
+                    assert fx.callback(first,"report",**previous).status==409
+                if phase != "claimed":
+                    results=publication_fields(fx,writer,run)
+                for _ in range(2):
+                    assert fx.callback(writer,"report",**results).status==200
+                fx.runs[run].update(status="completed",conclusion="success")
+                assert fx.sql("SELECT state FROM items ORDER BY id").split()==["published","published"]
+            else:
+                assert fx.sql("SELECT status FROM publications")=="ineligible"
+                assert fx.sql("SELECT run_state FROM attempts WHERE id=3")=="superseded"
+                assert fx.sql("SELECT state FROM items ORDER BY id").split()==["archived","built"], fx.sql("SELECT * FROM items")
+                assert fx.callback(writer,"claim",attempt=1,run_id=run,run_attempt=1).status==409
+            post(fx,"dispatch-paused",dict(paused=False))
+            if not recover:
+                run,other=fx.dispatches.get(timeout=12)
+                assert [i["package"] for i in fx.plan(other)["items"]]==["b"]
+                published(fx,run,other)
+            restart(fx)
+            assert fx.sql("SELECT COUNT(*) FROM outputs")==("2" if recover else "1")
+            assert fx.dispatches.empty()
+
+
+def legacy_writer(build):
+    for phase in ("terminal", "claimed", "rejection", "check", "stable", "queued", "reserved", "422-queued", "422-reserved"):
+        names = "a" if phase == "check" else "ab"
+        with local(build, names=names, clock=True, **{"batch-delay": "30"}) as fx:
+            def dispatch():
+                return fx.dispatches.get(timeout=12)
+
+            def convert(reserved=False):
+                fx.process.terminate()
+                fx.process.wait(timeout=10)
+                if phase != "stable":
+                    fx.sql("UPDATE releases SET check_number=1 WHERE id=1")
+                    fx.tags["owner/a"] = {"check/v1.0.0": "b"*40}
+                if reserved:
+                    # Restore the exact reservation before the simulator's first handoff.
+                    fx.sql("UPDATE attempts SET dispatch_state='pending', run_id=NULL WHERE number=5")
+                restart(fx)
+
+            for name in names:
+                assert fx.webhook("owner/" + name) == 200
+                finish_build(fx, *dispatch())
+            refused = phase.startswith("422")
+            if refused:
+                fx.dispatch_status = 422
+            fx.advance(31)
+            for number in range(1, 5):
+                if refused:
+                    where = f" FROM attempts WHERE id={len(names)+number}"
+                    for failure in range(1, 5):
+                        assert eventually(lambda: fx.sql("SELECT dispatch_failures"+where) == str(failure))
+                        if failure < 4:
+                            fx.advance(2**failure+1)
+                    assert fx.sql("SELECT run_id,claimed_at,uncertain,outcome"+where) == "NULL\tNULL\t0\tfailed"
+                    writer = fx.dispatch_posts[-1][0]
+                else:
+                    run, writer = dispatch()
+                    fields = publication_fields(fx, writer, run)
+                    if number == 4 and phase in ("claimed", "rejection"):
+                        convert()
+                    if number == 4 and phase == "rejection":
+                        result = json.loads(fields["result"])
+                        result["items"][0].update(outcome="failed", failure="artifact-invalid", reason="bad artifact", inventory=[])
+                        fields["result"] = json.dumps(result)
+                    else:
+                        fields = dict(attempt=number, run_id=run, run_attempt=1, status="finished",
+                                      outcome="failed", failure="writer-failure", reason="signing error")
+                    for _ in range(2):
+                        assert fx.callback(writer, "report", **fields).status == 200
+                    assert fx.callback(writer, "report", **dict(fields, run_id=run+999)).status == 409
+                    fx.runs[run].update(status="completed", conclusion="failure")
+                if number == 1:
+                    frozen = fx.plan_bytes(writer)
+                assert fx.plan_bytes(writer) == frozen
+                if number == 4:
+                    post(fx, "dispatch-paused", dict(paused=True))
+                fx.advance(60*number+3)
+                fx.status()
+
+            target = dict(publication=writer["publication_id"])
+            status = "published" if phase == "rejection" else "failed"
+            assert eventually(lambda: fx.sql("SELECT status FROM publications") == status)
+            fx.dispatch_status = 200
+            reserved = phase.endswith("reserved")
+            if reserved or phase.endswith("queued"):
+                assert post(fx, "retry", target)["plan_disposition"] == "retry"
+                status = "ineligible"
+                if reserved:
+                    post(fx, "dispatch-paused", dict(paused=False))
+                    run, manual = dispatch()
+                    assert fx.plan_bytes(manual) == frozen and manual["attempt"] == "5"
+                    post(fx, "dispatch-paused", dict(paused=True))
+            if phase == "terminal":
+                item = fx.status()["items"][0]
+                post(fx, "acknowledge", dict(item=item["id"], state_change=item["state_change"]))
+                ack = fx.sql("SELECT * FROM state_acknowledgements")
+                assert ack
+
+            count = len(fx.dispatch_posts)
+            convert(reserved)
+            restart(fx)
+            assert len(fx.dispatch_posts) == count
+            assert fx.sql("SELECT status FROM publications") == status
+            assert fx.plan_bytes(writer) == frozen and not fx.sql("SELECT * FROM retention_marks")
+            if phase == "terminal":
+                assert fx.sql("SELECT * FROM state_acknowledgements") == ack
+            if reserved:
+                assert fx.sql("SELECT run_state,settled FROM attempts WHERE number=5") == "superseded\t1"
+                assert fx.callback(manual, "claim", attempt=5, run_id=run, run_attempt=1).status == 409
+            if phase == "stable":
+                assert post(fx, "retry", target)["plan_disposition"] == "retry"
+            else:
+                post(fx, "retry", target, 400, "not_failed")
+            post(fx, "dispatch-paused", dict(paused=False))
+            if phase == "rejection":
+                assert fx.sql("SELECT result FROM publication_items ORDER BY position").split() == ["rejected", "published"]
+                states = ["failed", "published"]
+            else:
+                states = ["archived"]
+                if len(names) == 2:
+                    run, new = dispatch()
+                    if phase == "stable":
+                        assert fx.plan_bytes(new) == frozen
+                        states = ["published"]
+                    else:
+                        assert [i["package"] for i in fx.plan(new)["items"]] == ["b"]
+                    published(fx, run, new)
+                    states.append("published")
+            times = "SELECT id,settled_at FROM wave_events ORDER BY id"
+            assert eventually(lambda: "NULL" not in fx.sql(times)), fx.sql(times)
+            settled = fx.sql(times)
+            restart(fx)
+            assert fx.sql(times) == settled
+            assert fx.sql("SELECT state FROM items ORDER BY id").split() == states
+            assert fx.dispatches.empty() and not fx.sql("SELECT * FROM retention_marks")
+            print(phase, states, "settled", flush=True)
+
+
+    # Two deadlines in one pass. Neither the failed writer nor the fenced
+    # reservation owns the other operation's history.
+    def matrix(fx):
+        base = fx.catalog["targets"][0]
+        fx.catalog["targets"] = [dict(base, id="t" + str(n), family="deb" if n == 1 else "rpm") for n in range(1, 41)]
+        fx.sources["owner/b"].update(targets=[t["id"] for t in fx.catalog["targets"]], build=dict(deb="ci/deb.sh"))
+
+    with local(build, names="abc", clock="wall", configure=matrix, **{"queue-deadline": "600", "run-poll": "86400"}) as fx:
+        assert fx.webhook("owner/a") == 200
+        finish_build(fx, *fx.dispatches.get(timeout=12))
+        for number in range(1, 5):
+            run, writer = fx.dispatches.get(timeout=12)
+            assert int(writer["attempt"]) == number
+            owner = dict(attempt=number, run_id=run, run_attempt=1)
+            assert fx.callback(writer, "claim", **owner).status == 200
+            if number == 4:
+                assert fx.webhook("owner/c") == 200
+                _, unrelated = fx.dispatches.get(timeout=12)
+                assert eventually(lambda: fx.sql("SELECT run_id IS NOT NULL FROM attempts WHERE id=6") == "1")
+
+            assert fx.callback(writer, "report", **owner, status="finished", outcome="failed",
+                               failure="writer-failure", reason="signing failed").status == 200
+            fx.runs[run].update(status="completed", conclusion="failure")
+            if number < 4:
+                fx.advance(60 * number + 1)
+                fx.status()
+
+        fx.advance(900)
+        assert fx.webhook("owner/b", "check/v2.0.0") == 200
+        assert eventually(lambda: fx.sql("SELECT COUNT(*) FROM items WHERE disposition='unsupported'") == "39")
+        assert sum(row.get("disposition") == "unsupported" for _, row in snapshot(fx)["rows"]["items"]) == 39
+        assert fx.sql("SELECT status FROM publications") == "failed"
+        assert fx.sql("SELECT run_state FROM attempts WHERE id=6") == "superseded"
+        assert fx.sql("SELECT parent_attempt_id FROM item_state_change_parents p JOIN item_state_changes c "
+                      "ON c.id=p.state_change_id WHERE c.item_id=2 AND c.attempt_id=7") == "7"
+        jobs = [fx.dispatches.get(timeout=12) for _ in range(2)]
+        repeats = [job for _, job in jobs if job["request_id"] == unrelated["request_id"]]
+        assert len(repeats) == 1 and fx.plan_bytes(repeats[0]) == fx.plan_bytes(unrelated)
+        for run, job in jobs:
+            finish_build(fx, run, job)
+        published(fx, *fx.dispatches.get(timeout=12))
+        restart(fx)
+        assert fx.sql("SELECT COUNT(*) FROM items WHERE state='passed'") == "1"
+        assert fx.sql("SELECT COUNT(*) FROM outputs") == "1"
+        assert fx.sql("SELECT disposition FROM items WHERE id=1") == "publication failed"
+        assert fx.dispatches.empty()
+
+
+def verification_retry(build):
+    from scheduler_http import native_inventory
+    with local(build) as fx:
+        assert fx.webhook("owner/a","check/v1.1.0")==200
+        run,first=fx.dispatches.get(timeout=12)
+        plan=fx.plan_bytes(first)
+        who=dict(run_id=run,attempt=1,run_attempt=1)
+        assert fx.callback(first,"claim",**who).status==200
+        assert fx.callback(first,"report",**who,status="finished",outcome="failed",reason="hook failed").status==200
+        fx.runs[run].update(status="completed",conclusion="failure")
+        item,=fx.status()["items"]
+        name=item["id"]
+        assert item["state"]=="failed"
+        post(fx,"acknowledge",dict(item=name,state_change=item["state_change"]))
+        post(fx,"dispatch-paused",dict(paused=True))
+        post(fx,"retry",dict(item=name,request=item["request"],attempt=1))
+        event=int(fx.sql("SELECT pending_event_id FROM items"))
+        post(fx,"wave-dispatch",dict(wave=event,dispatch="canceled"))
+        post(fx,"retry",dict(item=name,request=item["request"],attempt=1),409,"canceled_intent_changed")
+        post(fx,"retry",dict(item=name,request=item["request"],attempt=1,expected_canceled_event_id=event))
+        restart(fx)
+        assert fx.dispatches.empty()
+        post(fx,"dispatch-paused",dict(paused=False))
+        run,repeat=fx.dispatches.get(timeout=12)
+        assert fx.plan_bytes(repeat)==plan and repeat["request_id"]==first["request_id"]
+        who=dict(run_id=run,attempt=2,run_attempt=1)
+        assert fx.callback(repeat,"claim",**who).status==200
+        result=dict(who,status="finished",outcome="built",artifact_id=3,artifact_digest="a"*64,inventory=native_inventory(fx,repeat))
+        assert fx.callback(repeat,"report",**result).status==400
+        assert fx.callback(repeat,"report",**dict(result,verification="Y-check-1",run_id=run+1)).status==409
+        assert fx.sql("SELECT state FROM items")=="processing"
+        assert fx.callback(repeat,"report",**result,verification="Y-check-1").status==200
+        fx.runs[run].update(status="completed",conclusion="success")
+        assert fx.sql("SELECT state FROM items")=="passed"
+        assert fx.sql("SELECT COUNT(*) FROM requests")=="1"
+        assert fx.sql("SELECT COUNT(*) FROM publications")=="0"
+        history = read(fx,"dashboard/items/a%2F1.1.0%2Bcheck.1%2Ft1")
+        assert len(history["attempts"])==2 and history["state"]=="passed"
+        evidence = fx.sql("SELECT item_id,state,disposition,attempt_id FROM item_state_changes ORDER BY id")
+        transitions = [dict(id=int(i),state=s,disposition=d,attempt_id=a) for i,s,d,a in
+                       (line.split("\t") for line in evidence.splitlines()) if s in ("failed","passed")]
+        assert [x["state"] for x in transitions]==["failed","passed"]
+        if os.getenv("CORECI_VERIFICATION_EVIDENCE"):
+            Path(os.environ["CORECI_VERIFICATION_EVIDENCE"]).write_text(json.dumps(transitions))
+
+def unknown_shape(build):
+    original = "ALTER TABLE items MODIFY state ENUM('enrolled','processing','built','published','failed') NOT NULL"
+    # Equal count is insufficient when a duplicate masks another distinct key.
+    extra = "ALTER TABLE publication_items ADD CONSTRAINT historical FOREIGN KEY (attempt_id) REFERENCES attempts(id)"
+    duplicate = "ALTER TABLE packages ADD UNIQUE also_name(name)"
+    seed = "ALTER TABLE revision_seeds MODIFY next_revision BIGINT UNSIGNED NOT NULL"
+    for version, damage in (
+        (30, "ALTER TABLE items MODIFY state ENUM('enrolled','failed') NOT NULL"),
+        (30, "ALTER TABLE attempts MODIFY reason VARCHAR(99) NOT NULL"),
+        (30, "ALTER TABLE packages DROP INDEX name"),
+        (30, "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN DEFAULT NULL"),
+
+        (30, extra + " ON UPDATE CASCADE"),
+        (30, "ALTER TABLE publication_items DROP FOREIGN KEY publication_items_ibfk_2; " + extra + " ON DELETE CASCADE"),
+        (30, "ALTER TABLE documents DROP INDEX operation, ADD UNIQUE (operation(12))"),
+        (30, "ALTER TABLE documents DROP INDEX operation; " + duplicate),
+        (30, seed),
+        (30, seed + " CHECK (next_revision >= 0)"),
+        (30, "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT FALSE; " + seed),
+        (30, "ALTER TABLE releases ADD COLUMN verification_only BOOLEAN NOT NULL DEFAULT TRUE"),
+        (29, "ALTER TABLE documents DROP INDEX operation, ADD UNIQUE (operation(7))"),
+        (31, "ALTER TABLE revision_seeds ADD CONSTRAINT extra CHECK (next_revision > 1)"),
+        (31, "ALTER TABLE publication_items ADD FOREIGN KEY (attempt_id,publication_id) REFERENCES attempts(id,document_id)"),
+    ):
+        with local(build) as fx:
+            fx.process.terminate()
+            fx.process.wait(timeout=10)
+            if version != 31:
+                fx.sql(f"UPDATE control SET version={version}; ALTER TABLE releases DROP COLUMN verification_only; " + original)
+            if "attempt_id,publication_id" in damage:
+                fx.sql("ALTER TABLE attempts ADD INDEX paired(id,document_id)")
+            fx.sql(damage)
+            before = fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items")
+            fx.restart()
+            assert eventually(lambda: "MariaDB error 1644" in (fx.work/"daemon.log").read_text()), damage
+            assert fx.sql("SELECT version FROM control") == str(version)
+            assert fx.sql("SHOW CREATE TABLE releases; SHOW CREATE TABLE items") == before
+            assert fx.dispatches.empty()
+
+    with local(build) as fx:
+        fx.process.terminate()
+        fx.process.wait(timeout=10)
+        fx.sql("UPDATE control SET version=30; ALTER TABLE releases DROP COLUMN verification_only; " + original +
+               "; " + extra + "; " + duplicate + "; ALTER TABLE revision_seeds ADD CONSTRAINT same_rule CHECK (next_revision>0)")
+        for _ in range(2):
+            restart(fx)
+            assert fx.sql("SELECT version FROM control") == "31"
+        assert fx.webhook("owner/a") == 200
+        finish_build(fx, *fx.dispatches.get(timeout=12))
+        published(fx, *fx.dispatches.get(timeout=12))
+
 
 if __name__ == '__main__':
     for name in sys.argv[2:]:

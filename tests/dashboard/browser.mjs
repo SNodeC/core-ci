@@ -191,15 +191,17 @@ async function callback(tab,attempt,route,extra={}) {
     assert.equal(value.status,200,value.body);
 }
 async function operate(tab,name,body) {
-    const value=await evaluate(tab,`fetch('/api/'+${JSON.stringify(name)},{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(body)})}).then(async r=>({status:r.status,body:await r.text()}))`,true);
+    const value=await evaluate(tab,`fetch('/api/'+${JSON.stringify(name)},{method:'POST',headers:{'Content-Type':'application/json','X-CoreCI-Dashboard':'5'},body:JSON.stringify(${JSON.stringify(body)})}).then(async r=>({status:r.status,body:await r.text()}))`,true);
     assert.equal(value.status,200,value.body);
 }
 async function capture(tab,name,viewport=false) {
-    const {cssContentSize}=await command('Page.getLayoutMetrics',{},tab.sid);
-    const clip={x:0,y:0,width:tab.width,height:cssContentSize.height,scale:1};
-    const options=viewport ? {captureBeyondViewport:false} : {captureBeyondViewport:true,clip};
-    const {data}=await command('Page.captureScreenshot',{format:'png',...options},tab.sid);
-    await writeFile(join(screenshots,name+'.png'),Buffer.from(data,'base64'));
+    if (!process.env.CORECI_FUNCTIONAL_ONLY) {
+        const {cssContentSize}=await command('Page.getLayoutMetrics',{},tab.sid);
+        const clip={x:0,y:0,width:tab.width,height:cssContentSize.height,scale:1};
+        const options=viewport ? {captureBeyondViewport:false} : {captureBeyondViewport:true,clip};
+        const {data}=await command('Page.captureScreenshot',{format:'png',...options},tab.sid);
+        await writeFile(join(screenshots,name+'.png'),Buffer.from(data,'base64'));
+    }
 }
 
 async function route(tab,hash) {
@@ -559,6 +561,9 @@ async function live(controller,cached,routes,build) {
             while (reading() && Date.now()<deadline) { await delay(10); }
             assert(!reading());
             console.log("SIM_ADVANCE "+Math.min(900,60*writer.number));
+            // The same pass may replace an expired unclaimed build. Read its
+            // owner only after the stream has delivered the writer settlement.
+            await waitFor(controller,"H('attempts',"+writer.id+")?.settled");
         }
         await delay(700);
         await sampleAll();

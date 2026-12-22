@@ -85,7 +85,7 @@ execution and restrict coalesced patches to currently authorized streams.
 A single scheduler decision supplies each applicable authenticated action, its refusal code and command validation. Item and build details expose item actions and sparse refusals. Try detail exposes applicable build retry. Publication detail exposes publication retry and the associated point’s restore decision. Commands revalidate committed facts. Preserve error and message, include a stable code for a command refusal, distinguish invalid input from an unavailable action under 400, and return 409 for stale evidence and state conflicts. Preserve the existing authentication, authorization and unavailable-state boundaries.
 Owner amendment: the dashboard offers Retry and Acknowledge beside a failed build.
 Acknowledging the current problem state follows the state-record rule below. Retry and dependency blocking retain their meanings. A
-newer published version of the same package on the same target automatically
+newer published Stable version of the same package on the same target automatically
 clears the older failure from attention. The server projects attention once for failed,
 blocked and publication-failed items. Attention uses that field. A newer built
 version alone leaves attention open. History retains the failure, acknowledgement
@@ -137,7 +137,7 @@ and controls. Keep the emulator separate. Production consumes the existing
 committed REST and SSE contract. The backend alone owns decisions and mutations.
 
 Use one navigation with Overview, Repositories, Distributions, Waves, Executions,
-Publications, Attention and Controls, the live badges and the seven-color key.
+Publications, Attention and Controls, the live badges and the shared progress colour key.
 Preserve the sidebar preference, transient menu below 1280 px, keyboard and
 pointer interaction, Escape dismissal and focus restoration. Preserve browser
 Back and Forward, visit-specific scroll, filters, disclosures, matrices, inspector,
@@ -153,6 +153,20 @@ the full-width summary above paired lists that stack on narrow screens. Count
 shared items once. Use current states for live progress and immutable causal
 evidence for settled progress. Label legacy last-recorded states and preserve
 unknowns. Playback is read-only. Keep operational history and details accessible.
+
+Owner amendment (global controls and concept titles). Keep the existing single dark header at its existing height. Its order is core-ci logo and title, navigation collapse or expand, Back and Forward, flexible space, Go to identity, Keyboard shortcuts, Dispatch open or Dispatch paused, Pause dispatch or Resume dispatch, + Admit tag, then the live status dot and dropdown anchored at the right. Keep the existing icons, typography and blue primary action. Give controls adequate contrast and reserve the longer dispatch widths. At narrow widths including 390 px use accessible overflow within that header, with the same logical order, no horizontal overflow and no second toolbar. Keep global controls available across pages, subject to all existing authority, recovery, restore, playback, submission and confirmation restrictions. Remove redundant page and footer copies and empty action rows. Preserve repository context for admission and keep entity-specific actions local.
+
+Give every dashboard concept page, including detail, diagnostics and playback routes, one visible, left-aligned page title with the same title component, typography, placement and spacing. Keep titles independent of card titles, counts and transient load status. Preserve existing context, breadcrumbs and entity actions where applicable. In the space vacated above both Overview cards, align Overview with the Repositories card. Give Overview no subtitle, breadcrumb or toolbar. Retain the existing card layout.
+
+Keep a single global desired-value control in the shell. Its adjacent header chip, “Dispatch open” or “Dispatch paused”, is the sole current gate display. Link it to the existing dispatch history. On each committed dispatch_changes update, project the chip and inverse action before any structural layout hold, including Pause and Resume in the initiating tab with either HTTP or stream first. No reload or manual Apply is required. Never infer the gate from an HTTP response. Preserve unrelated notices, held layout, scroll, selection, focus and open dialogs. Freeze intent from the displayed offer, read the exact decision and guard before opening the dialog where required, and recheck that intent just before sending. Never retarget a confirmation or refuse it for an unrelated update or a presentation hold. Preserve the existing authorization and safety checks. Send at most one POST per explicit confirmation, including across redirect, reconnect, failure and loss. Reconcile uncertain outcomes from committed evidence.
+
+Owner amendment (all progress tracks). Use one renderer. Count each distinct item in scope in exactly one stage. Success and the work stages grow from the left edge: Published/Passed first, then Publishing, Built, Building, External queue, Queued and Waiting. Each of these layers spans its own count plus every count to its left, divided by the distinct total. Exceptional stages grow from the right edge, with Failed at the far right. Each spans its own count plus every count to its right, divided by the distinct total. Both groups meet at one shared boundary and form one continuous track. A successful step moves only the boundary between the two stages involved, to the right. Waiting is light neutral grey, Queued light blue, External queue medium blue, Building strong blue, Built light violet, Publishing strong violet and success green. Preserve the existing colour families and distinguish adjacent stages. Zero items give no percentage. Exceptional states never count as success. Geometry alone establishes no state transition.
+
+Use one key in this left-to-right order across every surface. Published/Passed, Publishing, Built, Building, External queue, Queued, Waiting, Unknown, Archived, Withdrawn, Unsupported, Held, Blocked, Rejected, Failed. Filter by applicability to the release kind without reordering. Keep the union in a mixed scope. Use Published for real publication, including recorded legacy results, and Passed only for proven verification. Keep separate counts in mixed scopes. Independent Checks skip Built and Publishing. Respect exact historical facts in legacy playback.
+
+Use recorded state, disposition, ownership, active writer participation and claim evidence at the displayed boundary. Preserve actual terminal outcomes and handed-off work before applying pause or withdrawal to undispatched work. Distinguish blocked, unsupported and publication rejection from failure and waiting. Keep missing evidence distinct. Use historical causal evidence alone for settlement and playback, including a labelled last-recorded fallback. Use the same mapping for all lists, summaries, details and playback. Keep matrices, slot boxes and time axes identity-based. Preserve dimensions, alignment, typography and navigation. Use only outer rounding, with no gaps or minimum segment widths. Give exact individual counts, denominators and percentages on hover and keyboard focus. Update the persistent and transient keys together.
+
+Show initial positions, restored visits, replacement baselines, seeks and reduced-motion updates immediately. Update counts and accessible descriptions from committed evidence immediately. On live updates compare the new cumulative fractions for each bar with its previous committed destination, including when motion is interrupted. Forward motion is success and work-stage boundaries moving right, and exceptional stages growing toward the left. When items enter exceptional stages, work-stage boundaries may move left by at most the exceptions' gain. Any other decrease is a retreat: a shrinking success or exceptional fraction, or a work-stage boundary moving left by more than the exceptions' gain. If a boundary retreats, cancel motion for that bar and present its entire new state in one frame, including any advancing boundaries. Apply this rule to retries, unblocks, resumes, rebuilds and scope changes according to their actual fractions. Otherwise interpolate changed boundaries from their currently displayed positions over about 300 ms. Never animate a retreat. Keep stationary boundaries fixed, allow unchanged in-flight destinations to continue without a restart, and keep the boundaries ordered within each group, and move the shared boundary of both groups on one timeline so no gap or overlap appears. Do not restart for an unrelated render. No speculative movement or decorative effects.
 
 Record releases.admitted_at and admitted_by,
 items.enrolled_at, and attempt_actions (retry, acknowledge) with time and
@@ -178,7 +192,7 @@ take-on's frozen_bindings remain the immutable binding of a request. Event ids c
 the daemon run and the version. A reconnect resumes from the retained in-memory
 history of the same daemon run; a different run, a version older than that history
 or a database reload receives a fresh snapshot. This replaces per-stream numbering.
-Acknowledgment is bound to the exact current item_state_changes record. A new acknowledgment requires current attention on a failed, blocked or publication-failed item. An exact accepted duplicate on the same current record succeeds without changing the original actor or time. A later state change ends its effect. Reject a stale individual selection with 409. Retry requires a proven current failure subject to the explicit canceled-intent rule. A proven terminal publication-entry rejection can offer only the explicit recovery rebuild under Y5 and Y8 in place of build retry. Group blocked items by recorded root and offer acknowledgment only when permitted. The root
+Acknowledgment is bound to the exact current item_state_changes record. A new acknowledgment requires current attention on a failed, blocked or publication-failed item. An exact accepted duplicate on the same current record succeeds without changing the original actor or time. A later state change ends its effect. Reject a stale individual selection with 409. Retry requires a proven current failure subject to the explicit canceled-intent rule. A proven terminal publication-entry rejection can offer only the Stable explicit recovery rebuild under Y5 and Y8 in place of build retry. Group blocked items by recorded root and offer acknowledgment only when permitted. The root
 is a failed or cancelled producer, or the recorded blocking reason with its subject:
 no producer in range for a prerequisite, target missing, the members of a cycle, a
 closure conflict, or a dependency lacking openwrt_register. Items blocked through a
@@ -217,6 +231,27 @@ immutable, compressed, cacheable piece holding every row it caused. Attempts rec
 before waves existed belong to no wave and are reached through their build's tries.
 Record the first transition to finality in wave_events.settled_at, in UTC epoch seconds, in the same committed change. Include waves immediately final at creation. Use the same predicate as running. Never stamp old closed waves on load, substitute last activity or reopen a settled wave. Preserve the timestamp and immutable causal membership when later actions repeat an attempt.
 The authenticated stream carries every permitted committed change. A snapshot carries current state, the complete wave and try identity directories, current failure heads and acknowledgment evidence, rows of running waves and all recorded rebuild_setting_changes. Send later setting changes as ordinary row insertions. Obtain earlier detailed history through the applicable scoped read or immutable settled piece. Compress responses and the stream when negotiated. Settled pieces are private and immutable within a representation. Use the representation query parameter on the existing wave URL and the same value in the reader cache key when released representation bytes change, independently of database version. Preserve the unqualified route. This parameter separates caches and does not request historical serialization. Use validators specific to the selected bytes. An absent historical addition remains unknown.
+
+Owner amendment (dashboard publication history). In every authenticated overview snapshot include all permitted columns of every recorded publications, publication_items and publication_retirements row using the existing keys and rows protocol. Keep publication_ids as the identity directory. Preserve the existing inclusion rules for all other relations, including rollback points and members. Keep the existing scoped publication detail for writer attempts, relationships, decisions and other evidence. This replaces the earlier current-only snapshot restriction for these three relations. Do not copy publication results into the try directory or add another result representation.
+
+Establish the coordinated Revision 5 baseline before relying on full history. A Revision 4 projection can declare the same relation keys while omitting older rows. A keys declaration alone cannot certify complete coverage. Discard old client state on upgrade and prevent old tabs from acting on an incompatible model until refreshed. Require every publication in the directory to have its header at a complete snapshot boundary. A complete snapshot declares the three relations in keys. Within this complete scope, no rows for an identity in a relation means the recorded set for that relation is empty. A missing declaration, invalid coverage, an identity directory alone or a partial or failed read cannot establish emptiness. A successful scoped publication read identifies its publication and provides the complete entry and retirement sets for that publication at the read boundary. In a scoped read only the declared complete scope is covered. No other absent relation or identity is cleared by that read. A wave piece contains causal evidence only. It does not establish a complete publication plan, current feed membership or complete point membership.
+
+For each changed surviving publications or publication_items row send its complete permitted columns in the patch. Send key-only retirement inserts and row deletions under the existing rules. Never resend unchanged rows. Other updates retain sparse semantics. Apply committed patches atomically in stream order to the installed baseline. Preserve omitted tables, rows and columns. Clear an explicitly nullable value on null, insert a key-only link on an empty column object and delete the row on a null row payload. Preserve deletion knowledge until committed reinsertion or baseline replacement. An existing complete set remains complete through contiguous patches. A patch alone cannot certify an unknown baseline. A replacement discards prior coverage, scoped decisions and in-flight reads from the replaced baseline. A late scoped read must not change a stream-owned row, restore an absent or deleted key in a complete set, clear newer evidence or establish completeness for a different boundary. Use the complete stream sets for publication lists. Load publication detail only when requested or required for an exact decision.
+
+Show status when recorded. Distinguish unloaded evidence, absence of a recorded value and an unresolved result. Only a complete artifact entry set with resolved results establishes a rejection count, including zero. A complete empty artifact set does not establish an empty plan. Show retirement only when that empty set accompanies retirement evidence. Show an empty plan only when both complete sets are empty. Preserve recorded foreign identities even when related detail is absent. Show source publication settlement on a rollback point only from its recorded publication link and settlement time.
+
+Owner amendment (dashboard collection navigation). Within the approved cards show the five newest publication IDs on Overview plus every active or retry publication outside those five, once each. Show 25 publications or 50 outputs per page in descending identity order. Keep the existing output repository scope. Provide Newer, Older and direct first-ID navigation. Put the page identity and anchor in the visit hash. Anchor to the requested ID or the first lower available ID in scope. A later higher ID must not move that visit. Preserve browser history and visit restoration. Do not add a page, a global time filter or other filters.
+
+Owner amendment (GitHub run destinations). Accept the optional public setting github-web-base. An unset or empty value disables links. Validate any nonempty value as an absolute public HTTPS web base with a host, optional valid port and optional path prefix. Reject invalid or ambiguous authorities, credentials, query, fragment, whitespace, controls, backslashes and unsafe path segments. Preserve the prefix and normalize trailing slashes. The operator must establish the public web origin and that workflow-repository identifies the repository of the displayed runs, including historical runs. Never derive this base from github-api-url.
+
+When configured, send the normalized value once as github_web_base in the authenticated snapshot. Omit it otherwise. Do not send it on each row or as a patch. With an established base, exact workflow_repository owner and repository, and recorded positive run ID, link to the base followed by /{owner}/{repo}/actions/runs/{run_id}. Encode the owner and repository as individual path segments and preserve the exact decimal run ID. Use sibling links on build, try, publication, inspector and execution slot views. Leave plain text when the destination is unavailable. No additional GitHub request or historical mapping inference is permitted.
+
+Owner amendment (distribution repository browsing). Accept optional package-browse-root under the same public HTTPS validation and trailing slash normalization rules as github-web-base. The operator supplies the independently established package repository tree URL including the host, repository, branch and any prefix. Treat this root as opaque. Never derive it from a workflow, API URL or feed layout. Omit an unset or empty root. Send a configured root once as package_browse_root in the authenticated R5 snapshot, fixed for the run.
+
+Project each declared distribution directory as distribution_browse_path within the existing committed targets.environment column. Use ordinary R5 target snapshots and patches, including changes and removals. A supplied environment replaces the entire previous column. A missing path in that replacement, a null environment or a deleted target clears its directory. An omitted column is unchanged. At the same committed position and configuration, cold, replaced, continuously connected and resumed dashboards must resolve the same destinations without relying on visited details. Keep inventory coverage, storage, endpoints and stream machinery unchanged. No polling or automatic external requests.
+
+Append the separately encoded segments of the declared relative directory to the configured root. Omit the link if either input is absent or unsafe. On Overview, Distributions and distribution and version detail headings, place the existing external-link icon beside the distribution identity. Label it “Browse <distribution> packages” using the displayed name. Preserve the internal destination, use sibling anchors and open the directory in a new tab with noopener noreferrer. This is directory navigation only. It establishes no download, package availability, publication result or historical claim.
+
 Owner amendment (Wave dispatch control). On the live Wave page the owner can
 Pause or Cancel an active Wave, and Continue or Cancel a paused Wave. Cancel is
 terminal. Settled Waves have no controls. Use explicit desired state, authenticated
@@ -304,6 +339,14 @@ Y1 Roles.
    pinned feed revisions), runners.
  - Owner amendment: OpenWrt SDKs are listed by digest only. Their feed revisions come
    from feeds.conf.default shipped in the digest-verified SDK. The catalog carries no commit SHA.
+ - Owner amendment. Packages may declare distribution_browse_paths alongside
+   distribution_labels in ci/targets.json, keyed by catalog distribution ID.
+   Each value is one relative directory of at most 255 ASCII characters with
+   nonempty slash-separated segments using letters, digits, dot, underscore
+   and hyphen. Reject dot and dot-dot segments. Packages validates each path
+   against its actual publisher namespaces for every target of the named
+   distribution and excludes other distributions. Only this map supplies
+   browse paths. Neither core-ci nor the dashboard constructs publisher paths.
  - Packages owns the workflows build.yml, publish.yml and restore.yml.
  - core-ci owns admission, selection, revisions, retention, dispatch and recovery.
 
@@ -318,10 +361,19 @@ Y2 Admission.
    redelivery and restart must not duplicate work. Preserve admitted stable
    tags and the source and results of previous runs, including an in-flight
    run of the same version. Record the check number and commit in history.
-   Use ordinary publication and package revision allocation. For automatic
-   downstream enrollment, a check publication has the same effect as clearing
-   the provider's Trigger downstream rebuilds checkbox for this output. Keep
-   stored checkbox choices and normal dependency selection intact.
+   A Check admitted under this amendment is independent verification of
+   that source against its declared target matrix and eligible Stable inputs.
+   Record release verification_only=true at admission only for such Checks.
+   Preserve false for Stable and all earlier releases. A positive check_number
+   with false identifies legacy work. Never change this fact on rediscovery,
+   retry, restore or upgrade. Only a distinct Check commit under Y2 creates a
+   new run for that package and version. A Stable tag at the same commit is
+   separate work. Never promote a Check artifact.
+   Retain normal queue, execution capacity, attempt ownership, pins, reporting,
+   history, diagnostics, acknowledgement and Wave controls. Only Stable may
+   create production outputs. A Check may consume Stable inputs for initial work
+   and eligible explicit retry. No Check may provide new bindings or receive
+   automatic rebuilds. Preserve legacy facts and recoveries as defined below.
  - Sources: tag webhooks, Reconcile, "Admit tag" (historical tags only this way). First
    discovery admits the highest stable tag.
  - Every admitted release yields one item per declared target. A tag outside the
@@ -357,12 +409,13 @@ Y4 Items, outputs, reservations, selection.
    targets, items, attempts, outputs, publications and restores each have a BIGINT
    AUTO_INCREMENT primary key and a unique key on their natural identity. References
    use integer foreign keys. Store names and versions once in the relational model.
-   Each item row is unique on (package_id, version, target_id). Its state, condition,
-   reason, current attempt, selected revision and identity are columns.
+   Releases are unique on (package_id, version, check_number). Items are
+   unique on (release_id, target_id). State, condition, reason, current
+   attempt, selected revision and identity are columns.
  - Owner amendment: The graph contains nodes only. The edges table contains only
    consumer_id and producer_id, with that pair as primary key and a reverse index.
    Enrollment reads the version ranges from the frozen declaration and links every
-   producer item of the named package within range on the consumer's target.
+   Stable producer item of the named package within range on the consumer's target.
    Dependencies and dependents are both vector<Node*>; there are no edge or
    requirement objects. A pass selects the outputs. Take-on persists that selection
    only in frozen_bindings. Inventory,
@@ -370,8 +423,12 @@ Y4 Items, outputs, reservations, selection.
    Commit related node, edge and node-state changes in one transaction. Use JSON
    only where a column representation would worsen the design. At Gate 1 report
    the tables, keys, indexes and the justification for each JSON column.
- - Item states: enrolled → processing → built → published, or failed. Conditions of
-   enrolled items, with reason: waiting, blocked (range unsatisfiable, target missing,
+ - Stable item states: enrolled → processing → built → published, or failed.
+   A new Check goes from enrolled to processing to passed or failed. Passed
+   is terminal and requires Y7 and Y10 acceptance. Archived is a terminal
+   non-success for superseded legacy publication work, with recorded reason.
+   Preserve earlier published, failed and rejected evidence. Conditions of
+   enrolled items, with reason: waiting, queued, blocked (range unsatisfiable, target missing,
    prerequisite failed, closure conflict, cycle, dependency lacks openwrt_register),
    unsupported.
  - Output = a published revision as recorded in MariaDB from a validated publisher
@@ -381,6 +438,16 @@ Y4 Items, outputs, reservations, selection.
    served sha256, runtime dependencies (names of packages it requires).
  - Availability of an output = member of the current effective feed membership in
    MariaDB and not pending retirement.
+
+ - Distinguish membership from eligibility. For both Stable and Check
+   consumers, only Stable producer nodes participate in requirement edges,
+   candidate and missing-target searches, pending comparisons, cycle detection,
+   blockers and selection. Apply this before linking in either admission order,
+   including staged nodes. A Check producer has the same effect as its absence.
+   Every new pick requires an available Stable output and an available entirely
+   Stable frozen closure. Skip unsuitable outputs before ranking usable ones.
+   Preserve target, range, registration, pending Stable and conflict rules.
+   Historical bindings and physical membership are independent of this graph.
  - Attempt kinds: build, publication, restore. Run state: dispatched → claimed →
    completed | superseded. Dispatched and claimed attempts occupy execution slots
    up to github_slots. An accepted final report completes its attempt and frees
@@ -401,7 +468,11 @@ Y4 Items, outputs, reservations, selection.
 Y5 Identity, revisions, retry.
  - identity = hash(tagged commit, ci tree hash, target environment digest, workflow
    contract version, identities of the bound outputs). The product environment excludes
-   the display label, runner and emulation. Packages selects placement for each run.
+   the display label, distribution_browse_path, runner and emulation.
+   Packages selects placement for each run. Exclude browsing metadata from
+   buildEnvironment(), every build identity and every frozen request. A
+   browsing-only change must cause no build, rebuild, wave, revision allocation,
+   dependency reselection or change to an existing frozen request.
    Historical requests outside the migrated selection and its frozen closure retain the identities of the earlier formula.
  - Owner amendment: Each bound output contributes to the consumer identity hash as
    (producer identity, producer revision, sorted (namespace path, served sha256) pairs
@@ -414,7 +485,7 @@ Y5 Identity, revisions, retry.
    its siblings. This is nonterminal: core-ci allocates the next revision and
    consumers follow the Y5 binding rule.
  - Changed identity → next revision; a running attempt is never overwritten.
- - Retry = next attempt of the same revision with byte-identical frozen inputs; allowed
+ - For Stable work, retry = next attempt of the same revision with byte-identical frozen inputs; allowed
    only while the identity is unchanged, its complete frozen closure is available, and
    every frozen split path and served sha256 equals the current MariaDB inventory. A
    mismatch requires a fresh selection; changed bound bytes mean a new identity and so a
@@ -425,7 +496,21 @@ Y5 Identity, revisions, retry.
  - Revision high-water mark per package×version×target in MariaDB; at cutover seeded to
    max(revision in the old production database backup) + 1 per key. Never lowered by
    restart or restore.
- - For an explicit operator rebuild of an exactly targeted current built attempt whose accepted publication entry was terminally rejected under Y8, allocate one fresh revision and one immutable build request at first committed take-on, even if product identity is unchanged. An accepted intent alone consumes no revision. Cancellation before that take-on creates no replacement request. Preserve the original built attempt, request, rejection, ancestry, prior revisions and successful siblings. Recheck the retained evidence and current eligibility for a guarded repeat even when the item is now enrolled. Only eventual take-on advances the shared high-water mark once. Ordinary retries of the replacement follow the existing identity rule.
+ - For an explicit operator rebuild of an exactly targeted current Stable built attempt whose accepted publication entry was terminally rejected under Y8, allocate one fresh revision and one immutable build request at first committed take-on, even if product identity is unchanged. An accepted intent alone consumes no revision. Cancellation before that take-on creates no replacement request. Preserve the original built attempt, request, rejection, ancestry, prior revisions and successful siblings. Recheck the retained evidence and current eligibility for a guarded repeat even when the item is now enrolled. Only eventual take-on advances the shared high-water mark once. Ordinary retries of the replacement follow the existing identity rule.
+
+ - Checks share the existing revision allocator and high-water marks,
+   including revisions consumed by verification. Select once at take-on.
+   Use the frozen workflow contract in the existing identity formula. Retain
+   Y for Stable and existing requests. Use Y-check-1 for new verification.
+   Permit explicit retry of a failed Check only for its exact reusable frozen
+   request with unchanged identity and environment, valid pins, supported
+   target, entirely Stable eligible frozen closure and identical inventories
+   under Y5. Revalidate at command and take-on. A newer candidate alone does
+   not rebind frozen inputs. If no longer reusable, refuse the retry or settle
+   the pending intent without dispatch with recorded cause, retaining the
+   failure and attempt. Never silently reselect. Require a new Check commit
+   for changed inputs. Retain exact repeat and canceled-intent guards.
+   No Check rebuild or publication repair action is available.
  - Owner amendment (Y5, automatic rebuilds per direct dependency).
    In Automatic rebuilds show one setting per direct consumer-provider pair,
    including direct requirements pinned by admitted releases. Keep Used by
@@ -436,7 +521,7 @@ Y5 Identity, revisions, retry.
    idempotently. Persist one disabled consumer-provider pair in MariaDB across
    versions and targets. Absence means enabled. Show committed state through
    the existing snapshot and stream.
-   A publication may automatically re-enroll the newest published consumer
+   A publication may automatically re-enroll the newest eligible published Stable consumer
    version per target only if both the provider and the consumer allow
    automatic rebuilds for the direct dependency and that provider triggers a change
    in its binding vector. A disabled provider cannot trigger enrollment or
@@ -448,17 +533,35 @@ Y5 Identity, revisions, retry.
    Refresh once per affected target if its selected inputs changed. Otherwise
    do nothing. Attribute work caused by re-enabling to that operator action.
    Never accumulate skipped publications or reopen settled Waves.
+
+ - Exclude every Check before ranking, both on publication and on
+   re-enabling a provider or pair. Rank current Published Stable recipients
+   with an effective unmarked current output by descending numeric version,
+   then revision per package and target. Evaluate gates and binding change for
+   that winner only. Never fall through to an older version on a disabled or
+   unchanged binding. A historical non-Stable input does not prevent replacing
+   the recipient's vector with a wholly Stable one. Only changed enabled
+   direct Stable bindings trigger refresh. Keep attribution and deduplication.
  - Record each actual stored provider or direct consumer-provider setting change once in rebuild_setting_changes with id, provider_id, nullable consumer_id, enabled, changed_by, changed_at and nullable event_id. A null consumer identifies provider scope. Record a changed pair even while inhibited by its provider. Link a starting event only when the change causes work. Equal settings produce no audit row. Current settings alone govern scheduling. Historical gaps remain unknown.
  - Operation ids (requests, publications, restores) carry an epoch chosen when the
    database is created, so they never collide with runs of an earlier database.
 
 Y6 Retention (decided by core-ci from MariaDB at plan freeze; executed by the publisher).
- - Keep set per target: the two highest version-revisions per package; everything
+ - Keep set per target: the two highest Stable version-revisions per package; everything
    published within the last 7 days; the complete frozen closures of every active or
    retry-eligible attempt and of every built item awaiting publication; the outputs
    being published; then the runtime fixed point of all of these over the inventories'
    runtime dependencies (every own package named in a dependency, including every
    alternative, is kept).
+
+ - Rank the two Stable revisions without Check candidates.
+   Also preserve effective legacy Check packages and their
+   required closures until separately authorized retirement. Include these
+   protections in the runtime fixed point. Protect frozen Stable inputs of
+   active and eligible retry work, including pending retries before reservation,
+   without a gap. Release temporary protection on final success or loss of
+   eligibility, subject to all other roots. An independent Check artifact
+   creates no production output, retention membership or rollback point.
  - Everything else is marked pending retirement in the same transaction that freezes
    the plan. Picks and retries exclude pending outputs and outputs whose closure
    contains one. On a failed publication the marks are released; on success the
@@ -484,7 +587,27 @@ Y7 build.yml (workflow_dispatch; inputs request_id, target, attempt, title; run-
    the same SDK (staging only); only the requested item is uploaded.
  - No signing keys; never writes the feed.
 
+ - For Y-check-1 require successful completion of the applicable Y7
+   setup, exact closure verification, pinned build, declared hook and any
+   tests it prescribes. Before upload validate the complete local artifact
+   set. Require regular non-symlink native files, an exact flat manifest and
+   inventory with matching file hashes and native metadata, unique files,
+   split names and native identities, the requested native version including
+   revision and the Y8 target architecture or permitted independent form.
+   Reuse applicable Y8 validators locally. Upload only temporary artifacts.
+   Only after successful validation and upload may the trusted worker include
+   verification=Y-check-1 on the signed finished built report. This attests
+   these checks, not independent retrieval of hosted bytes, unspecified tests,
+   feed compatibility, signing, production publication or future availability.
+   Never give verification work production writer credentials or authority.
+
 Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-name from title).
+
+ - Only Stable items may enter a fresh production publication. A Check
+   artifact cannot schedule a batch, reserve a writer, be repaired through
+   publication, rotate points or change the feed. Keep ordinary Stable and
+   independent retirement work. The sole legacy exception is recovery of a
+   committed pre-transition writer as specified below.
  - Plan document: stored once per publication id, byte-identical for every attempt.
    Contents: items (request, attempt, run, artifact id, artifact sha256, package,
    version, revision, target, identity, inventory), retirements (namespace paths).
@@ -517,7 +640,11 @@ Y8 publish.yml (one job; environment publish; sole holder of signing keys; run-n
  - A confirmed failure before the push reports finished with its failure class and
    reason and no resulting commit. An uncertain push outcome follows same-plan replay.
  - No final report after observed completion + grace → next attempt of the same plan.
- - Item failures: artifact-unavailable → the next publication retries it (bounded
+ - For a recovered pre-transition plan, commit the actual results for all
+   entries. Apply fresh repair, re-enrollment and republication only to
+   eligible Stable work. Preserve legacy rejections and failure evidence.
+   A Check entry never acquires new repair authority from an old result.
+ - Stable item failures: artifact-unavailable → the next publication retries it (bounded
    backoff); artifact-expired → never-published revision: next build attempt of the
    same revision if Y5 retry rules allow, else a new selection; ever-published
    revision: next revision; immutable-conflict and artifact-invalid leave the item failed with reason and its siblings unaffected. They are terminal for automatic recovery. Permit only an explicit operator rebuild under Y5 after proving that a validated published batch rejected that exact current built attempt with one of those two classes and that the target remains supported and otherwise eligible for recovery. A cancellation before take-on preserves that evidence. The deliberate-repeat precondition applies even if the current state label has changed to enrolled. Never retry the accepted batch for an entry rejection.
@@ -570,11 +697,18 @@ Y9 restore.yml (environment publish; run-name from title).
    effective membership becomes the point's membership (outputs published later leave
    it, outputs retired later return); a current item whose exact revision and identity
    are present at the target becomes published and loses any pending republication;
-   only revisions absent at the target take the missing-output rule (→ built with the
+   only Stable revisions absent at the target take the missing-output rule (→ built with the
    original artifact available, republished, or next revision if the artifact expired);
    newer item attempts, publication history, ever-published facts and revision maxima
    are kept; core-ci stays paused. Only the owner resumes. Restore works in both
    directions between retained points.
+
+ - Preserve exact retained membership, including legacy Check outputs.
+   For a matching current legacy revision restored to the feed record Published.
+   When excluded, archive that legacy publication work without a pending
+   publication parent. Do not re-enroll or republish a Check on resume or
+   restart. Preserve newer attempts and previous results. Apply ordinary
+   Stable missing-output recovery. No restore grants Check selection eligibility.
 
 Y10 Callbacks and claims (owner amendment, HMAC with CORECI_CALLBACK_SECRET).
  - Every build, publication and restore job claims once and sends one final report.
@@ -590,18 +724,41 @@ Y10 Callbacks and claims (owner amendment, HMAC with CORECI_CALLBACK_SECRET).
    returns 503 and the job retries with backoff. Item history uses claimed_at.
    An uncertain writer push follows the existing recovery and replay rules.
 
+ - For an owning Y-check-1 request accept built success only with the
+   matching signed verification field, exact operation, attempt, claimed run
+   and run attempt, positive artifact ID, SHA-256 digest and complete nonempty
+   structurally valid split inventory bound to that target. Include the field
+   in report equality and the accepted digest. Preserve the normalized
+   identity of existing Y reports and the equality of their valid retries.
+   The verification field belongs only on a successful Y-check-1 built
+   report. Reject an inapplicable field on a new report. A legacy Y build
+   can never earn Passed. Reject malformed or missing
+   required evidence with 400, invalid authentication with 401 and foreign,
+   stale, late or conflicting results with 409. Identical accepted delivery
+   returns success without another effect. Keep storage recovery unchanged.
+   Accept a valid failed report without the success field. A rejected report
+   leaves ownership and deadline rules intact. Never infer success from run
+   completion, absent publication, artifact presence or an earlier built row.
+   Commit accepted build outcome built, evidence, Passed item transition,
+   attempt completion and slot release together. Create no publication debt.
+   Without accepted evidence follow Y11 including failure on observed completion.
+   A completed independent Check contributes no pending parent or refresh.
+   Use ordinary final-pass and Wave settlement rules. Initial dependency
+   waiting can resolve. Acknowledgement does not change result or authority.
+
 Owner amendment to the operator dashboard. On connect, send one committed
 overview snapshot and load repository details on demand. After commit, project
 the changed rows (nodes, attempts, publications, restores, slots and writer)
 into patches. Merge patches within 250 ms and send event: patch to each stream.
-Number events per stream. On a gap the browser requests a fresh snapshot.
+Use the committed run and version resume rule. On a gap the browser requests a fresh snapshot.
 Apply patches locally and render the affected parts. Group builds by catalog
 distribution, release and architecture. Use distribution_labels for display,
 falling back to the catalog ID. Show producer impact on the build page. Keep historical detail scoped and on demand.
 Send daemon release and start time in the snapshot; elapsed time advances locally.
-Use Waiting → Queued → Building → To publish → Published, followed by Failed. Waiting
-means a dependency is unpublished. Queued builds can start when a slot is free.
-Building covers a reserved build until its accepted final report. In the same
+Use Waiting for initial prerequisite work, Queued for recorded local readiness,
+External queue for an unclaimed reservation and Building for claimed processing.
+Stable builds proceed through Built and Publishing to Published. Independent
+Checks terminate in Passed on accepted verification. In the same
 MariaDB transaction, commit the result, validated artifacts or failure, terminal
 attempt, item state and slot release. An identical report is idempotent. Ignore
 later run completion and cancellation for a settled build. Without a report,
@@ -610,8 +767,14 @@ its slot in the same commit, with reason “run ended without final report”. A
 report receives 409 and leaves that attempt unchanged.
 Publication and restore release execution reservations with their accepted final
 reports; successful reports settle their writer fences in that commit.
-Without a report, writer recovery follows Y11. To publish means the checked
-build awaits publication. Published means available in the feed.
+Without a report, writer recovery follows Y11. Built is an accepted artifact
+awaiting publication. Publishing requires actual writer participation. Published
+records publication. Show effective availability separately from past success.
+Expose verification_only and authoritative state through public and authorized
+item views and the existing relational stream. Preserve Check number and source
+commit in release context. Show current item state separately from attempt
+outcome. Keep badge selection by release order, name the Check when applicable
+and distinguish Passed from Published. Never infer a missing external conclusion.
 Use the presentation in §6. Link identities and distinguish the running
 publication from the next publication. Expose measured timing, failure or
 blocking reason, dependencies, build and attempt history, run identity and
@@ -621,7 +784,7 @@ Record each actual global pause or resume once in append-only dispatch_changes w
 provenance and displaying “unavailable” for missing values. An enabled system starts with
 empty history. Remove the old pause fields in both cases. Reject
 schemas 13–17 before any write with “upgrade through core-ci v2.0.6 first”.
-Show dispatch pause time, operator and history. Mark disconnected data stale
+Keep the time, operator and history of dispatch changes accessible from the header chip. Mark disconnected data stale
 until synchronized again. Serve the styles from the dashboard CSS file. Preserve session
 revalidation, expiry and idle keep-alives. At Gate 1 compare one-tab CPU under
 load, SSE bytes per minute and the ten hottest functions in GitHubSim.
@@ -704,8 +867,8 @@ Y14 (owner amendment): a single vector scan after committed changes.
    retries. Build the publication plan from typed relations, account for the
    encoded size of each added row and serialize the document once at freeze.
  - Owner amendment: Mirror database unique keys for catalog names, releases and
-   enrollments. Connect each newly enrolled consumer to matching producers on
-   its target, and each new producer to existing consumers whose range admits it.
+   enrollments. Connect each newly enrolled consumer to matching Stable producers on
+   its target, and each new Stable producer to existing consumers whose range admits it.
    Resolve dependencies using each consumer release’s pinned declaration. Store both
    directions as node pointers. Compare JSON columns by value in change sets.
    An unchanged declaration reload produces an empty change set. At Gate 1
@@ -736,13 +899,23 @@ Y14 (owner amendment): a single vector scan after committed changes.
    blocked with reason; any dependency idle → skip. Unsupported nodes are skipped
    until a relevant declaration or target change.
  - No traversers, continuations, claims, upward walks or publication handler.
-   Waiting is derived each pass and not stored; published, active, blocked,
+   Waiting is derived each pass and not stored; published, passed, archived, active, blocked,
    failed and unsupported are stored in items.
  - Transient failure follows Y8 retry rules; before dispatching, inputs and Y2
    cutoff are rechecked.
  - Owner amendment: The local rule uses available outputs (current effective
    membership, excluding pending retirements). Historical published state alone
    cannot satisfy a dependency, including after a restore.
+
+ - Preserve Y11 recovery of an existing attempt and authorized explicit
+   Check retries under Y5. Neither grants authority for a new automatic
+   Check selection.
+ - Catalog and dependency changes may release waiting initial Check work
+   within the original target matrix. They must never extend an admitted
+   Check matrix, automatically restart an attempted Check, or reactivate
+   canceled authority. Preserve the existing unsupported and failure rules.
+   Recovery, queue revalidation, publication hints and history use the same
+   terminal and eligibility boundaries.
  - Every pass accounts for free slots, allocated IDs, its writer reservation and
    retirements in its local planning context. Its ChangeSet cannot exceed the
    slot limit, double-reserve a writer or pick an output it has marked to retire.
@@ -776,7 +949,15 @@ every distribution. At startup it applies the required migration using its
 configured database account. If MariaDB denies a required table operation,
 core-ci reports the denied privilege and table and retries. Granting the
 permission allows the running daemon to complete recovery.
-Fresh creation and every supported upgrade converge on the final unreleased schema 30 through the existing 29 to 30 boundary. Preserve prior supported upgrade behavior and data, including epochs, revision floors, acknowledgments, foreign keys and historical unknowns. Keep earlier stages restartable. Verify the complete target before advancing the control version. Do not introduce a migration for a discarded development draft. If a durable intermediate schema is identified, obtain an owner decision before changing that path.
+Fresh creation and supported upgrades converge on schema 31 through the existing verified 29 to 30 boundary where applicable. Accept only the specified complete schema 30 as predecessor to the new step. Preserve earlier upgrade behavior, epochs, revision floors, acknowledgments, foreign keys and historical unknowns. Keep each stage restartable. Verify the complete target before advancing the control version. Do not convert a discarded development draft. Recognize and resume only verified intermediate steps of this upgrade. Stop on any unrecognized durable intermediate definition.
+
+Owner amendment (transition to independent Checks). Add releases.verification_only, a non-null boolean defaulting to false for existing rows, and append passed and archived to items.state. Reuse item state history, attempts and frozen documents. Never backfill Passed. Before resuming normal work, remove live edges to Check producers, reconstruct both adjacency directions and reassess cycles, blockers and selections for affected open work. Append necessary transitions without rewriting frozen bindings, earlier selections, settled Wave pieces or outcomes. Rebuild ownership and indexes before dispatch. Preserve all earlier publication, availability, rollback and identity evidence.
+
+Keep previously committed builds and exact frozen retries under their original contract. A prior Check that has never been picked may complete its authorized initial matrix using Stable selections under its original contract. A legacy built success without outstanding writer recovery becomes Archived with reason, never Passed. Preserve actual failure and rejection states. Preserve existing immutable requests using older inputs for observation and settlement. Previously admitted Stable work follows Y5 on a fresh selection. A historical Check binding cannot be acquired anew by replaying a request with changed inputs. Carry forward no unstarted automatic Check refresh. Retire only that pending intent with recorded reason, preserving the previous result. No new automatic Check work or changed-input retry is permitted.
+
+Classify frozen publication operations by their entire durable attempt chain. Observe and recover already handed-off or potentially mutating operations using only their existing immutable plan and Y8/Y11 ownership, fences, retries, predecessor and rotation rules. Preserve their reservations while unresolved. Never infer absence of a handoff from a missing response. Where evidence cannot resolve a risk, keep the fence and require reconciliation. Record the actual result even when a legacy Check is present. Never initiate new Check repair. Invalidate proven unhanded Check-containing plans, including unsafe legacy retirement plans, only after fencing unclaimed attempts and excluding prior unresolved handoffs. Release only their reservations. Preserve the plan, record the reason, return eligible Stable siblings to normal planning and archive only obsolete legacy work. Refuse later operator resurrection of such a plan. Replaying a historical feed restores exact membership and never restores Check provider eligibility.
+
+Do not rewrite historical facts, lower a revision floor, delete legacy bytes automatically or invalidate rollback points. An effective legacy Check can remain served while ineligible. Re-establish a compatible Stable output by normal Stable admission, eligible recovery or explicit eligible Stable rebuild at the next shared revision. No implicit promotion. Legacy retirement requires separate owner authorization and proof of replacement, closure, retention and rollback safety.
 
 ## 8. Acceptance and rollout
 
@@ -823,7 +1004,7 @@ available locally.
 
 Run the full suites twice and ASan/UBSan before pushing. Run actionlint on the
 workflows and require all three PRs' CI checks to pass. Use the daemon source
-count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 11,614 (including the integrated guide and learning laboratories)
+count in tests/slim_source.py plus DDL. Owner amendment: the combined daemon, dashboard, generator and DDL ceiling is 12,102 (including the integrated guide and learning laboratories)
 for the production sources and assets (raised on 9 December 2026 for the dashboard page
 template, then for the complete event stream, state-bound acknowledgements, root-cause
 grouping and the logo, and on 10 December 2026 for local time, the scroll-zoom track,
@@ -832,10 +1013,10 @@ page is hidden, and for loading the Timeline from the row store and a reliable s
 reconnect, and on 19 December 2026 for provider control and repository summaries;
 any further growth needs a new owner decision). The index audit is recorded in PR #105.
 Count the row generator in the ceiling and report generated bindings separately.
-The re-tightening target is 5,000. Packages tools Python has a ceiling of 1,000.
+The re-tightening target is 5,000. Packages tools Python has a separate ceiling of 1,043.
 Owner amendment: Check both ceilings at Gate 1. Report production and tests
 separately. Exceeding either ceiling at Gate 1 prevents acceptance.
-For the approved wave naming and dashboard API work together, net nonblank growth across the same selected production files including DDL and reader code shall not exceed 612 lines over the 10,711-line baseline at 8c84bf7. The physical limit and the nonblank limit both apply. Charge changes already landed against the same allowance. Report production, generated output, tests and documentation separately. Further growth requires a new owner decision.
+For the cumulative wave naming, API, operator dashboard and independent Check work, net nonblank growth across the same selected production files including DDL and reader code shall not exceed 860 lines over the 10,711-line baseline at 8c84bf7, for an absolute maximum of 11,571 nonblank lines. The physical limit and the nonblank limit both apply. Charge changes already landed against the same allowance. Report production, generated output, tests and documentation separately. Further growth requires a new owner decision.
 
 **Gate 1.** Submit one linked feature PR per repository. Start detached
 GitHubSim default and global-10 scenarios on the Y branches on dashboard ports

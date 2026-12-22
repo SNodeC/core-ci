@@ -110,6 +110,9 @@
       },
       "check_number": {
         "type": "integer64"
+      },
+      "verification_only": {
+        "type": "boolean"
       }
     }
   },
@@ -455,7 +458,9 @@
           "processing",
           "built",
           "published",
-          "failed"
+          "failed",
+          "passed",
+          "archived"
         ]
       },
       "disposition": {

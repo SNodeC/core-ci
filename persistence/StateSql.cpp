@@ -138,7 +138,8 @@ namespace coreci::persistence {
             for (const auto& [key, edit] : edits) {
                 Json values;
                 if (edit.row) {
-                    values = columns(installed.get<R>(key), edit.columns);
+                    constexpr bool full = std::is_same_v<R, Publication> || std::is_same_v<R, PlanItem>;
+                    values = columns(installed.get<R>(key), full ? UINT64_MAX : edit.columns);
                 }
                 // A key column is dirty on insertion, including for tables containing only keys.
                 if (!edit.row || !values.empty() || (edit.columns & 1)) {
@@ -368,7 +369,7 @@ namespace coreci::persistence {
                     } else if constexpr (std::is_same_v<R, Member>) {
                         include = current && points.contains(row.point_id);
                     } else {
-                        include = current && documents.contains(state.get<Publication>(pid).document_id);
+                        include = current;
                     }
                     include |= publication && publication == pid;
                 } else if constexpr (std::is_same_v<R, WriterStateChange>) {

@@ -125,10 +125,12 @@ export async function collections({tab,routes,route,click,key,command,evaluate,w
     if (mode==="live") {
         await route(tab,"#home");
         assert(await read(()=>roots().some(g=>g.open && g.children.length===2 && next(g.root).includes("Compiler failed"))));
+        const compact=await evaluate(tab,"matchMedia('(max-width:1050px)').matches");
+        if(compact){await click(tab,'.global summary');}
         await click(tab,'[data-act="search"]');
         await waitFor(tab,'dialog.open && document.activeElement.id==="query"');
         await key(tab,"Escape",27);
-        await waitFor(tab,'!dialog.open && document.activeElement.dataset.act==="search"');
+        await waitFor(tab,compact?'!dialog.open && document.activeElement.matches(".global summary")':'!dialog.open && document.activeElement.dataset.act==="search"');
         await click(tab,'.navToggle');
         await waitFor(tab,'activeMenu==="menu" && document.querySelector("#primaryNavigation").contains(document.activeElement)');
         await key(tab,"Escape",27);
@@ -163,14 +165,17 @@ export async function collections({tab,routes,route,click,key,command,evaluate,w
         await route(tab,"#try/"+tries[2].id);
         assert(await read(()=>H("attempts",id).outcome==="failed" && $("main").innerText.includes("seed compilation failed")));
         await route(tab,"#try/"+tries[3].id);
-        assert.equal(await read(()=>bindings(D,H("attempts",id).document_id).length),4);
+        assert.equal(await read(()=>frozenIds(D,H("attempts",id)).length),4);
         await click(tab,'details[data-key^="frozen"] summary');
         assert.equal(await read(()=>document.querySelectorAll('details[open] [data-key^="bind"] a').length),4);
         await route(tab,"#try/"+tries[4].id);
         assert(await read(()=>H("attempts",id).outcome==="built" && document.querySelector('details[data-key^="split"]')!==null));
-        assert(await read(()=>R("restores").some(r=>r.status==="restored")));
-        const restored=await read(()=>R("restores").find(r=>r.status==="restored").id);
+        await route(tab,"#publications/"+await read(()=>publicationIndex()[0].id));
+        assert(await read(()=>restoreIndex().some(r=>r.status==="restored")));
+        const restored=await read(()=>restoreIndex().find(r=>r.status==="restored").id);
+        assert(await read(()=>document.querySelector('a[href="#restore/'+restoreIndex().find(r=>r.status==="restored").id+'"]')!==null));
         await route(tab,"#restore/"+restored);
+        await waitFor(tab,'H("restores",id)?.status==="restored"');
         assert(await read(()=>$("main").innerText.includes("Restored") && $("main").innerText.includes("Restore target")));
     }
     await resize(1440);

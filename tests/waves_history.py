@@ -190,7 +190,7 @@ def check(build):
             "UPDATE control SET version=26")
         fx.restart()
         assert eventually(lambda: fx.status()['discovery_ready'])
-        assert sql('SELECT epoch FROM control WHERE version=30') == epoch
+        assert sql('SELECT epoch FROM control WHERE version=31') == epoch
         columns = [line.split()[0] for line in sql('SHOW COLUMNS FROM wave_changes').splitlines()]
         assert columns == ['event_id', 'sequence', 'changed_at', 'changed_by', 'dispatch', 'next_attempt']
         assert fx.request('/').status == 200
@@ -266,8 +266,8 @@ def check(build):
         assert checks[1][2] > checks[0][2]
         for run, values, _ in reversed(checks):
             finish(run, values)
-        drain(count + 4)
-        assert sql("SELECT COUNT(*) FROM outputs") == str(count + 4)
+        drain(count + 2)
+        assert sql("SELECT COUNT(*) FROM outputs") == str(count + 2)
         assert sql("SELECT check_number,source_commit FROM releases WHERE version='5.0.0' ORDER BY check_number").splitlines() == [
             str(i) + '\t' + c * 40 for i, c in enumerate('bcd')]
         assert fx.post('/api/reconcile', {})[0] == 200
@@ -276,16 +276,16 @@ def check(build):
         assert fx.request('/').status == 200
         rows = [i for i in fx.status()['items'] if i['version'] == '5.0.0']
         assert sorted((i['id'], i['state']) for i in rows) == [
-            ('a/5.0.0+check.1/t1', 'published'), ('a/5.0.0+check.2/t1', 'published'), ('a/5.0.0/t1', 'published')]
-        assert sql('SELECT COUNT(*) FROM outputs') == str(count + 4)
+            ('a/5.0.0+check.1/t1', 'passed'), ('a/5.0.0+check.2/t1', 'passed'), ('a/5.0.0/t1', 'published')]
+        assert sql('SELECT COUNT(*) FROM outputs') == str(count + 2)
         assert fx.dispatches.empty()
 
         assert fx.post('/api/rebuild', {'item': 'b/1.0.0/t1'})[0] == 200
         run, values = fx.dispatches.get(timeout=12)
         bound, = fx.plan(values)['closure']
-        assert (bound['version'], bound['commit'], bound['revision']) == ('5.0.0', 'd' * 40, checks[1][2])
+        assert (bound['version'], bound['commit'], bound['revision']) == ('5.0.0', 'b' * 40, 1)
         finish(run, values)
-        drain(count + 5)
+        drain(count + 3)
 
 
 if __name__ == '__main__':
