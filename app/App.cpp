@@ -138,32 +138,27 @@ namespace coreci::app {
                 }
                 base = gh::httpsUrl(config.get("github-api-url"));
                 Options scheduling;
-                auto& web = scheduling.githubWebBase;
-                web = config.get("github-web-base");
-                if (!web.empty()) {
-                    web.erase(web.find_last_not_of('/') + 1);
-                    const auto url = gh::httpsUrl(web);
-                    const std::string tail = "([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
-                    const std::regex domain("([a-zA-Z0-9]" + tail + "\\.)+[a-zA-Z]" + tail);
-                    bool safe = url && url->host.size() <= 253 && std::regex_match(url->host, domain);
-                    if (safe) {
-                        const auto path = url->path + "/";
-                        safe = path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/") ==
-                                   std::string::npos &&
-                               path.find("//") == std::string::npos && path.find("/./") == std::string::npos &&
-                               path.find("/../") == std::string::npos;
-                    }
-                    if (!safe) {
-                        Config::invalid("github-web-base", valid);
-                    }
-                }
-                if (base) {
-                    while (!base->path.empty() && base->path.back() == '/') {
-                        base->path.pop_back();
+                const Text tail = "([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
+                const std::regex domain("([a-zA-Z0-9]" + tail + "\\.)+[a-zA-Z]" + tail);
+                for (const auto& [key, field] :
+                     {std::pair{"github-web-base", "github_web_base"}, {"package-browse-root", "package_browse_root"}}) {
+                    if (auto web = config.get(key); !web.empty()) {
+                        web.erase(web.find_last_not_of('/') + 1);
+                        const auto url = gh::httpsUrl(web);
+                        const auto path = url ? url->path + "/" : "";
+                        if (!url || url->host.size() > 253 || !std::regex_match(url->host, domain) ||
+                            path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/") != Text::npos ||
+                            path.find("//") != Text::npos || path.find("/./") != Text::npos || path.find("/../") != Text::npos) {
+                            Config::invalid(key, valid);
+                        } else {
+                            scheduling.webBases[field] = web;
+                        }
                     }
                 }
                 if (!base || config.get("github-api-url").find('?') != std::string::npos) {
                     Config::invalid("github-api-url", valid);
+                } else {
+                    base->path.erase(base->path.find_last_not_of('/') + 1);
                 }
                 if (!gh::httpsUrl(config.get("callback-base-url"))) {
                     Config::invalid("callback-base-url", valid);

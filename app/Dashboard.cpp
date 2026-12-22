@@ -502,9 +502,7 @@ namespace coreci::app {
                            {"version", version},
                            {"workflow_repository", opts.workflowRepository},
                            {"capacity", opts.slots}};
-                if (!opts.githubWebBase.empty()) {
-                    model["github_web_base"] = opts.githubWebBase;
-                }
+                model.update(opts.webBases);
                 model["timing_seconds"] = {{"batch", opts.batch},
                                            {"unclaimed", opts.queue},
                                            {"execution", opts.execution},

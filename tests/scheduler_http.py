@@ -703,6 +703,7 @@ def check_titles(build, names, omitted):
     with database() as (_, _, environment, _), patch.dict(os.environ, environment), \
             fixture(build, small=True, coreci_options={"github_slots": "10", "batch-delay": "0"}) as fx:
         fx.catalog["distribution_labels"] = {"test": "Test Linux"}
+        fx.catalog["distribution_browse_paths"] = {"test": "files/demo"}
         fx.registry["repositories"] = ["owner/"+name for name in names]
         for name in names:
             repo = "owner/"+name
@@ -716,6 +717,7 @@ def check_titles(build, names, omitted):
         for run, request in builds:
             wire = fx.plan(request)
             name = wire["repository"].split("/")[1]
+            assert not {"distribution_label", "distribution_browse_path"}.intersection(wire["target"])
             assert set(request) == {"title", "target", "request_id", "attempt"}
             assert request["title"] == (f"Build package · {name} v1.0.0 · Stable · r{wire['revision']}"
                                         " · Test Linux stable test · attempt 1")

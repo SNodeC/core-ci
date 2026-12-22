@@ -23,9 +23,9 @@ namespace coreci::github {
 
         bool path(const Text& value) {
             static const std::regex pattern(R"([A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)");
-            return value.size() <= 255 && std::regex_match(value, pattern) && value != "." && value != ".." && !value.starts_with("../") &&
-                   !value.starts_with("./") && value.find("/../") == Text::npos && value.find("/./") == Text::npos &&
-                   !value.ends_with("/..") && !value.ends_with("/.");
+            const auto full = "/" + value + "/";
+            return value.size() <= 255 && std::regex_match(value, pattern) && full.find("/../") == Text::npos &&
+                   full.find("/./") == Text::npos;
         }
 
         Text folded(Text value) {
@@ -150,35 +150,38 @@ namespace coreci::github {
                         name, prefix + self->file.path + "?ref=" + sha, true, [self, name, prefix, sha](const Json& registry, const Text&) {
                             require(registry.at("schema") == 1 && registry.at("repositories").is_array(), "invalid registry");
                             std::set<Text> seen;
+                            std::vector<Text> names;
                             for (const auto& name : registry.at("repositories")) {
                                 const auto value = name.get<Text>();
                                 require(repository(value) && seen.insert(folded(value)).second, "invalid or duplicate repository");
+                                if (self->selected.empty() || folded(value) == self->selected) {
+                                    names.push_back(value);
+                                }
                             }
                             self->get(
-                                name, prefix + self->catalogPath + "?ref=" + sha, true, [self, registry](const Json& catalog, const Text&) {
+                                name, prefix + self->catalogPath + "?ref=" + sha, true, [self, names](const Json& catalog, const Text&) {
                                     require(catalog.at("targets").is_array(), "invalid catalog");
-                                    const auto labels = catalog.value("distribution_labels", Json::object());
-                                    require(labels.is_object() && std::ranges::all_of(labels,
-                                                                                      [](const Json& label) {
-                                                                                          return label.is_string();
-                                                                                      }),
-                                            "invalid distribution labels");
-                                    for (const auto& target : catalog.at("targets")) {
+                                    for (auto target : catalog.at("targets")) {
                                         const auto idValue = target.at("id").get<Text>();
                                         const auto family = target.at("family").get<Text>();
                                         require(id(idValue) && !self->loaded.catalog.contains(idValue) &&
                                                     (family == "deb" || family == "rpm" || family == "ipk" || family == "apk"),
                                                 "invalid catalog target");
-                                        self->loaded.catalog[idValue] = target;
-                                        if (const auto label = labels.find(target.value("distribution", Text{})); label != labels.end()) {
-                                            self->loaded.catalog[idValue]["distribution_label"] = *label;
-                                        }
+                                        target.erase("distribution_browse_path");
+                                        self->loaded.catalog[idValue] = std::move(target);
                                     }
-                                    auto names = registry.at("repositories").get<std::vector<Text>>();
-                                    if (!self->selected.empty()) {
-                                        std::erase_if(names, [&](const Text& name) {
-                                            return folded(name) != folded(self->selected);
-                                        });
+                                    for (const Text field : {"distribution_label", "distribution_browse_path"}) {
+                                        const auto values = catalog.value(field + "s", Json::object());
+                                        require(values.is_object(), "invalid " + field);
+                                        for (const auto& value : values) {
+                                            require(value.is_string() && (field == "distribution_label" || path(value)),
+                                                    "invalid " + field);
+                                        }
+                                        for (auto& target : self->loaded.catalog) {
+                                            if (auto it = values.find(target.value("distribution", "")); it != values.end()) {
+                                                target[field] = *it;
+                                            }
+                                        }
                                     }
                                     self->left = names.size();
                                     if (self->left == 0) {
@@ -271,7 +274,7 @@ namespace coreci::github {
                           std::string selected) {
         auto load = std::make_shared<Load>();
         load->reads = std::move(reads);
-        load->selected = std::move(selected);
+        load->selected = folded(std::move(selected));
         load->file = registry;
         load->catalogPath = catalogPath;
         load->base = base;

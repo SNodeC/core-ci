@@ -144,6 +144,8 @@ Overview shows the newest five publication batches and any additional active or 
 
 Set github-web-base only after confirming the public HTTPS web location and that workflow-repository identifies the Actions repository for the displayed history. Keep any required path prefix. Leave it empty for plain run IDs. The dashboard never infers a web location from the API URL. Opening a run uses your browser and the destination's access rules. Local observation times and limits do not establish an external job timeout.
 
+Set `package-browse-root` to the public HTTPS tree URL for the published package repository, including its branch and any prefix. It is independent of the workflow repository. The dashboard appends the distribution directory from the Packages catalog. Leave the setting empty to hide these links. Opening a directory does not establish that a particular package was published or is available.
+
 On the provider’s **Repository** page, clear **Trigger downstream rebuilds**
 to pause automatic triggers for all direct consumers. Their choices are
 preserved and marked **Paused by provider**.

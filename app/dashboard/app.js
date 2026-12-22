@@ -796,15 +796,19 @@ function osIcon(os){
 }
 const targetLabel=t=>osIcon(t?.environment?.distribution)+brief(t);
 const distributionPath=(name,version)=>'distribution/'+encodeURIComponent(String(name))+(version===undefined?'':'/'+encodeURIComponent(String(version)));
-const distributionLink=(name,body=esc(name),cls='')=>route(distributionPath(name),body,cls);
-const distributionVersionLink=(name,version,body=esc(version),cls='')=>route(distributionPath(name,version),body,cls);
+function browse({name,label,path}){
+ const valid=typeof path==='string'&&path.length<=255&&/^[\w./-]+$/.test(path);
+ const link=valid?externalLink(M.package_browse_root,path.split('/'),'Browse '+label+' packages','browseLink'):'';
+ return '<span class="browse" data-key="browse-'+esc(name)+'"'+(link?'':' hidden')+'>'+link+'</span>'
+}
 
 function distributionCatalog(){
  const targets=R('targets').filter(t=>typeof t.environment?.distribution==='string'&&t.environment.distribution);
  return Array.from(Map.groupBy(targets,t=>t.environment.distribution),([name,targets])=>{
   const dated=targets.filter(t=>t.environment.release!=null&&t.environment.release!=='');
-  const groups=Map.groupBy(dated,t=>String(t.environment.release));
-  return {name,label:targets[0].environment.distribution_label||name,targets,versions:new Map(Array.from(groups,([version,targets])=>[version,{version,targets}]))}
+  const versions=Array.from(Map.groupBy(dated,t=>String(t.environment.release)),([version,targets])=>({version,targets}));
+  const {distribution_label:label,distribution_browse_path:path}=targets[0].environment;
+  return {name,label:label||name,path,targets,versions,missing:targets.length-dated.length}
  })
 }
 const currentStableReleases=()=>R('repositories').map(p=>latestRel(D,p.id)).filter(Boolean);
@@ -817,46 +821,41 @@ const catalogAttention=items=>{
  return section('attention','Needs attention',list(roots().filter(g=>g.open&&g.all.some(i=>ids.has(i.id))),g=>issueRow(g)),jump('attention','Review all'),'','attention')
 };
 
-function distroProgress(d=null){
- const releases=currentStableReleases(),catalog=d?[...d.versions.values()]:distributionCatalog();
+function distroProgress(catalog,d=null,releases=currentStableReleases()){
  const header='<div class="mgrid domains"><span>'+(d?'Version':'Distribution')+'</span><span>'+(d?'Targets':'Versions')+'</span><span class="repoTrack">Build progress</span><span class="published">Published</span></div>';
  const body=list(catalog,entry=>{
   const items=catalogItems(entry.targets,releases),total=items.length,done=items.filter(i=>['passed','published'].includes(i.state)).length;
-  const path=d?distributionPath(d.name,entry.version):distributionPath(entry.name);
-  const label=d?entry.version:entry.label;
+  const path=distributionPath(d?d.name:entry.name,entry.version),label=d?entry.version:entry.label;
   const name=route(path,(d?'':osIcon(entry.name))+strong(esc(label)),'rname');
   const progress=total?route(path,mix(items),'repoTrack','Open distribution '+label+' · '+countState(items)+publishedNote(items)):'<span class="repoTrack muted">No builds</span>';
   const count=total?route(path,'<b>'+done+'</b><span> / '+total+'</span>','',countState(items)+publishedNote(items)):'—';
-  return '<div class="mgrid dataline" data-key="'+path+'">'+name+'<span>'+ (d?entry.targets.length:entry.versions.size)+'</span>'+progress+'<div class="published">'+count+'</div></div>'
+  return '<div class="mgrid dataline" data-key="'+path+'"><span>'+name+(d?'':browse(entry))+'</span><span>'+ (d?entry.targets.length:entry.versions.length)+'</span>'+progress+'<div class="published">'+count+'</div></div>'
  });
  return '<div class="repoBars distroBars">'+header+body+'</div>'
 }
 
-function distributionIndex(){
- const catalog=distributionCatalog(),unknown=R('targets').filter(t=>!t.environment?.distribution);
+function distributionIndex(catalog=distributionCatalog()){
+ const unknown=R('targets').filter(t=>!t.environment?.distribution);
  return head('Distributions',catalog.length+' distributions · Current stable releases','',crumbs(homeLink()))+
- section('catalog','Target catalog',catalog.length?distroProgress():notice('No distributions in the target catalog.'))+
+ section('catalog','Target catalog',catalog.length?distroProgress(catalog):notice('No distributions in the target catalog.'))+
  (unknown.length?notice(unknown.length+' catalog targets have no distribution identity.','warn'):'')
 }
 
 function distributionPage(){
- const d=distributionCatalog().find(d=>d.name===id);
- if(!d){return distributionIndex();}
- const version=sub===undefined?null:d.versions.get(sub);
- if(sub!==undefined&&!version){return distributionIndex();}
- const targets=version?version.targets:d.targets,items=catalogItems(targets),base=crumbs(homeLink(),route('distributions','Distributions'),version?distributionLink(d.name,esc(d.label)):'');
+ const d=distributionCatalog().find(d=>d.name===id),version=d?.versions.find(v=>v.version===sub);
+ if(!d||sub!==undefined&&!version){return distributionIndex();}
+ const targets=version?.targets||d.targets,items=catalogItems(targets),base=crumbs(homeLink(),route('distributions','Distributions'),version?route(distributionPath(d.name),esc(d.label)):'');
  if(!version){
-  const missing=d.targets.length-[...d.versions.values()].reduce((n,v)=>n+v.targets.length,0);
-  return head(osIcon(d.name)+esc(d.label),d.versions.size+' versions · '+d.targets.length+' targets · Current stable releases','',base)+
-   section('versions','Distribution versions',d.versions.size?distroProgress(d):notice('No version identities in the target catalog.'))+
-   (missing?notice(missing+' catalog targets have no version identity.','warn'):'')+catalogAttention(items)
+  return head(osIcon(d.name)+esc(d.label)+browse(d),d.versions.length+' versions · '+d.targets.length+' targets · Current stable releases','',base)+
+   section('versions','Distribution versions',d.versions.length?distroProgress(d.versions,d):notice('No version identities in the target catalog.'))+
+   (d.missing?notice(d.missing+' catalog targets have no version identity.','warn'):'')+catalogAttention(items)
  }
  const groups=currentStableReleases().map(l=>{
   const p=repo(D,l),is=catalogItems(targets,[l]);
   return {items:is,release:l,key:'release-'+l.id,aria:lName(l),title:'<div class="system"><b>'+route('repo/'+p.id,brand(p,17)+esc(short(p)))+'</b></div><div class="osv"><span>'+rlink(l,esc(vName(l)))+'</span></div>'}
  }).filter(g=>g.items.length);
  const included=new Set(items.map(i=>i.target_id)),unused=targets.filter(t=>!included.has(t.id));
- return head(osIcon(d.name)+esc(d.label+' '+version.version),targets.length+' targets · '+(items.length?countState(items):'No builds')+' · Current stable releases','',base)+
+ return head(osIcon(d.name)+esc(d.label+' '+sub)+browse(d),targets.length+' targets · '+(items.length?countState(items):'No builds')+' · Current stable releases','',base)+
  section('stable','Current stable releases',groups.length?catalogMatrix(groups,'Repository','Release'):notice('No builds for current stable releases.'),'','matrix')+
  catalogAttention(items)+
  section('unused','Targets without current stable builds',list(unused,t=>row('target-'+t.id,subline(esc(t.name),esc(t.environment?.arch||'')))))
@@ -881,7 +880,7 @@ function matrix([l]){
  return catalogMatrix([...groups.values()].map(group=>{
   const e=targ(D,group[0]).environment||{},os=e.distribution;
   return {items:group,release:l,key:'targets-'+group[0].target_id,aria:[e.distribution_label||os,e.release].join(' '),
-   title:'<div class="system"><b>'+(os?distributionLink(os,osIcon(os)+esc(e.distribution_label||os)):osIcon(os)+'Unknown')+'</b></div><div class="osv"><span>'+(os&&e.release!=null?distributionVersionLink(os,e.release):'Unknown')+'</span></div>'}
+   title:'<div class="system"><b>'+(os?route(distributionPath(os),osIcon(os)+esc(e.distribution_label||os)):osIcon(os)+'Unknown')+'</b></div><div class="osv"><span>'+(os&&e.release!=null?route(distributionPath(os,e.release),esc(e.release)):'Unknown')+'</span></div>'}
  }),'Distribution','Version',l)
 }
 
@@ -1039,24 +1038,29 @@ function inspector(i){
  neighborhood(i,true)+'<h4>State history</h4>'+list(states,h=>'<div class="transition">'+code(tm(h.at,false))+'<span>'+esc(recordedCause(h)||title(h.disposition||h.state))+'</span>'+thin('#'+h.id)+'</div>')+'</div><div class="panefoot">'+route('build/'+i.id,'Open build'+ic('square-arrow-out-up-right',14),'more')+route('release/'+l.id,'Release details','more')+'</div></aside>'
 }
 
-function home(){
+function home(catalog=distributionCatalog()){
  let i=H('items',picked),stretch=!!i&&peekView();
  let controls='<div class="hd mainhd"><h2>'+route('repositories','Repositories','cardHeading')+num(R('repositories').length)+'</h2>'+seg([['Stable','stable'],['Checks','checks']],check?'checks':'stable')+'</div>';
- let distributions='<section class="pane repolist distributionPane" data-key="distributions"><div class="hd mainhd"><h2>'+route('distributions','Distributions','cardHeading')+num(distributionCatalog().length)+'</h2><span class="catalogScope">Current stable releases</span>'+jump('distributions','View all')+'</div><div class="paneScroll">'+distroProgress()+'</div></section>';
+ let distributions='<section class="pane repolist distributionPane" data-key="distributions"><div class="hd mainhd"><h2>'+route('distributions','Distributions','cardHeading')+num(catalog.length)+'</h2><span class="catalogScope">Current stable releases</span>'+jump('distributions','View all')+'</div><div class="paneScroll">'+distroProgress(catalog)+'</div></section>';
  let lower='<div class="desklower" data-key="deskLower">'+issuePane()+(i&&!stretch?inspector(i):activePane())+'<div class="pairpanes" data-key="events">'+wavePane()+feedPane()+'</div></div>';
  return '<div class="overview '+(stretch?'withDock':'')+'"><div class="bench"><div class="overviewCatalogs" data-key="catalogs">'+head('Overview')+'<section class="pane repolist" data-key="matrix">'+controls+'<div class="paneScroll">'+repositoryProgress()+'</div></section>'+distributions+'</div>'+lower+'</div>'+(stretch?inspector(i):'')+'</div>'
 }
-function runLink(a,compact=false){
- const base=M.github_web_base,parts=typeof M.workflow_repository==='string'?M.workflow_repository.split('/'):[],run=a?.run_id;
- const url=run&&typeof base==='string'&&/^https:\/\/([a-z\d.-]+)(?::(\d+))?(?:\/(?!\.{1,2}(?:\/|$))[\w.~-]+)*$/i.exec(base);
- let label=compact?'':run?code(run):'not observed';
+function externalLink(base,parts,tip,cls,label=''){
+ const url=typeof base==='string'&&/^https:\/\/([a-z\d.-]+)(?::(\d+))?(?:\/(?!\.{1,2}(?:\/|$))[\w.~-]+)*$/i.exec(base);
  if(url&&URL.canParse(base)&&url[1].length<=253&&/\.[a-z][^.]*$/i.test(url[1])&&(!url[2]||url[2]>0&&url[2]<=65535)&&
-    url[1].split('.').every(p=>/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(p))&&parts.length===2&&
-    parts.every(p=>p&&p!=='.'&&p!=='..'&&!/[\/\\\s\x00-\x1f\x7f]/.test(p))&&/^[1-9]\d{0,19}$/.test(run)&&uint(idValue(run),1)){
-  const href=base+'/'+parts.map(encodeURIComponent).join('/')+'/actions/runs/'+run;
-  label='<a class="textlink runLink" target="_blank" rel="noopener noreferrer" '+hint('Open workflow run on GitHub · Run '+run)+' href="'+esc(href)+'">'+ic('square-arrow-out-up-right',14)+label+'</a>'
+    url[1].split('.').every(p=>/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(p))&&
+    parts.every(p=>p&&p!=='.'&&p!=='..'&&!/[\/\\\s\x00-\x1f\x7f]/.test(p))){
+  const href=base+'/'+parts.map(encodeURIComponent).join('/');
+  label='<a class="textlink '+cls+'" target="_blank" rel="noopener noreferrer" '+hint(tip)+' href="'+esc(href)+'">'+ic('square-arrow-out-up-right',14)+label+'</a>'
  }
  return label
+}
+
+function runLink(a,compact=false){
+ const run=a?.run_id,parts=typeof M.workflow_repository==='string'?M.workflow_repository.split('/'):[];
+ const label=compact?'':run?code(run):'not observed';
+ return parts.length===2&&/^[1-9]\d{0,19}$/.test(run)&&uint(idValue(run),1)?
+  externalLink(M.github_web_base,[...parts,'actions','runs',String(run)],'Open workflow run on GitHub · Run '+run,'runLink',label):label
 }
 
 function gaps(){
@@ -1361,7 +1365,7 @@ function render(force=false,manual=false){
  updateNavigation();sync(footer,template(footer,foot()));
  if(activeMenu==='live'){popup('live',true)}
  if(pendingView){
-  for(const bar of main.querySelectorAll('.mix,[data-spot],.chain,.relationList .prospects,.releaseGrid .published')){
+  for(const bar of main.querySelectorAll('.mix,.browse,[data-spot],.chain,.relationList .prospects,.releaseGrid .published')){
    const detail=bar.matches('.chain,.prospects'),next=viewNode(viewPath(bar,main),tmp)||(detail?bar.cloneNode(false):null);
    if(detail){next.setAttribute('style','height:'+bar.getBoundingClientRect().height+'px')}
    if(next?.nodeName===bar.nodeName){sync(bar,next)}
@@ -1515,7 +1519,7 @@ function results(q){
  add('distributions','Distributions','Target catalog','layers');
  for(const d of distributionCatalog()){
   add(distributionPath(d.name),d.label,'Distribution · '+d.targets.length+' targets','layers');
-  for(const v of d.versions.values()){add(distributionPath(d.name,v.version),d.label+' '+v.version,'Distribution version · '+v.targets.length+' targets','layers')}
+  for(const {version,targets} of d.versions){add(distributionPath(d.name,version),d.label+' '+version,'Distribution version · '+targets.length+' targets','layers')}
  }
  Ws.slice().reverse().forEach(w=>add('wave/'+w.id,'Wave #'+w.id+' · '+waveTitle(w),w.running?'Live':'Settled','layers'));
  R('releases').slice().reverse().forEach(r=>add('release/'+r.id,lName(r),'Release #'+r.id+' · '+r.source_commit,'tag'));

@@ -664,7 +664,13 @@ try {
         await wait("page==='distributions'&&!requestedFrame");
     }
     await route("distributions");
-    stream.write(frame("snapshot",catalogSnapshot(example)));
+    const catalogRoot="https://mirrors.invalid:4443/projects/systems/tree/channel";
+    const systems=catalogSnapshot(example);
+    systems.package_browse_root=catalogRoot;
+    for(const [[id],target] of systems.rows.targets){
+        target.environment.distribution_browse_path="independent/dir-"+id;
+    }
+    stream.write(frame("snapshot",systems));
     await wait("page==='distributions'&&M.version===1&&D.targets.size===7&&!requestedFrame");
     for(const width of [1440,390]){
         await size(width);
@@ -684,6 +690,20 @@ try {
                 });
                 return aligned&&document.documentElement.scrollWidth<=innerWidth
             })()`);
+            if(hash!=="release/1"){
+                await check("sibling browse links "+hash+" "+width,`(()=>{
+                    const entries=[...document.querySelectorAll(".distroBars .rname")];
+                    return entries.every((inside,index)=>{
+                        const external=inside.nextElementSibling.querySelector("a");
+                        const a=inside.getBoundingClientRect(),b=external.getBoundingClientRect();
+                        return external.href==='${catalogRoot}/independent/dir-'+(index+1)&&
+                          external.ariaLabel==="Browse "+inside.innerText.trim()+" packages"&&
+                          external.target==="_blank"&&external.rel==="noopener noreferrer"&&
+                          external.querySelector('use').getAttribute('href').includes("square-arrow-out-up-right")&&
+                          Math.abs(a.right-b.left)<10&&b.right<=innerWidth&&b.width>0
+                    })&&!$('main a a')&&document.querySelectorAll(".browseLink").length===7
+                })()`);
+            }
             if(hash==="home"){
                 await check("catalog rows match repository heights "+width,`(()=>{
                     const rows=[...document.querySelectorAll('.repoBars .dataline')];
@@ -698,11 +718,68 @@ try {
             await wait("page==='distribution'&&sub==="+(hash.endsWith("stable")?"'stable'":"undefined")+"&&!requestedFrame");
             await check("one heading logo "+hash+" "+width,`$('h1').innerHTML.includes('#10B981')&&
                 document.querySelectorAll('main .osMark').length===1&&document.documentElement.scrollWidth<=innerWidth`);
+            await check("single distribution destination "+hash+" "+width,`
+                $('h1 .browseLink').href==='${catalogRoot}/independent/dir-5'&&
+                $('h1 .browseLink').ariaLabel==='Browse Rocky Linux packages'&&
+                document.querySelectorAll('main .browseLink').length===1&&!$('main a a')`);
         }
     }
     assert.deepEqual(reads,beforeReads);
     // Keep the new tab offline too. The fixture uses no resolvable public destinations.
     await command("Page.enable");
+    const [targetKey,rocky]=systems.rows.targets[4];
+    const move=async (v,path)=>update(v,{targets:[[targetKey,{environment:{...rocky.environment,distribution_browse_path:path}}]]});
+    await evaluate("getSelection().selectAllChildren($('.desc'))");
+    await move(2,"moved/content");
+    await check("held link follows committed change",`pendingView&&$('h1 .browseLink').href==='${catalogRoot}/moved/content'`);
+    await move(3,undefined);
+    await check("held link removal", "pendingView&&!$('main .browseLink')");
+    await move(4,"returned");
+    await check("held link addition",`pendingView&&$('h1 .browseLink').href==='${catalogRoot}/returned'`);
+    await evaluate("getSelection().removeAllRanges();render(false,true);$('h1 .browseLink').focus()");
+    assert(await evaluate("document.activeElement===$('h1 .browseLink')"));
+    expectedResume="fixture:4";
+    const tabs=async ()=>(await command("Target.getTargets")).targetInfos.filter(t=>t.type==="page");
+    const previous=await tabs();
+    for(const type of ["keyDown","keyUp"]){
+        await command("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    }
+    let tab;
+    for(let i=0;i<50&&!tab;i++){
+        await delay(20);
+        tab=(await tabs()).find(t=>!previous.some(b=>b.targetId===t.targetId));
+    }
+    assert(tab&&opened.at(-1)===catalogRoot+"/returned");
+    await command("Target.closeTarget",{targetId:tab.targetId});
+    await command("Page.bringToFront");
+    await wait("!document.hidden&&transport==='live'&&!requestedFrame");
+    await check("keyboard opening preserves page and resume destination",`location.hash==='#distribution/rocky/stable'&&
+        $('h1 .browseLink').href==='${catalogRoot}/returned'`);
+    stream.write(frame("snapshot",{...systems,version:5,package_browse_root:undefined}));
+    await wait("M.version===5&&!requestedFrame");
+    await check("unconfigured replacement removes browse links",`!$('main .browseLink')&&!!$('a[href="#distribution/rocky"]')`);
+    if(process.env.CORECI_BROWSE_CATALOG){
+        const actual=JSON.parse(readFileSync(process.env.CORECI_BROWSE_CATALOG));
+        await route("distributions");
+        await wait("page==='distributions'&&!requestedFrame");
+        stream.write(frame("snapshot",{...actual,run:"fixture",version:6}));
+        await wait("M.version===6&&!requestedFrame");
+        for(const width of [1440,390]){
+            await size(width);
+            for(const hash of ["home","distributions"]){
+                await route(hash);
+                await wait("page==='"+hash+"'&&!requestedFrame");
+                await check("actual catalog targets "+hash+" "+width,`(()=>{
+                    const links=[...document.querySelectorAll('.distroBars .browseLink')];
+                    return links.length===new Set(R('targets').map(t=>t.environment.distribution)).size&&
+                        R('targets').every(({environment:e})=>links.some(a=>a.ariaLabel==='Browse '+e.distribution_label+' packages'&&
+                            a.href===M.package_browse_root+'/'+e.distribution_browse_path&&a.getBoundingClientRect().right<=innerWidth))&&
+                        document.documentElement.scrollWidth<=innerWidth
+                })()`);
+            }
+        }
+    }
+    assert.deepEqual(reads,beforeReads);
     const high="18446744073709551614",writerRun="9007199254740993";
     const runs=structuredClone(example);
     Object.assign(runs,{run:"fixture",workflow_repository:"north/build+tasks",version:10});

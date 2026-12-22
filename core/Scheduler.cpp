@@ -139,10 +139,9 @@ namespace coreci {
             }
         }
         Json buildEnvironment(Json target) {
-            target.erase("distribution_label");
-            target.erase("runner_prefix");
-            target.erase("runner");
-            target.erase("emulated");
+            for (const auto* key : {"distribution_label", "distribution_browse_path", "runner_prefix", "runner", "emulated"}) {
+                target.erase(key);
+            }
             return target;
         }
         void reset(Changes& s, Item& item, Id eligible) {

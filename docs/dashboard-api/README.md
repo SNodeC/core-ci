@@ -210,7 +210,7 @@ Use a single subscription per client. Negotiate identity, gzip or deflate with `
 ```text
 Snapshot {
   run:S, version:I, generated_at:T, daemon_version:S, daemon_started_at:T,
-  email:S, load_error:S, discovery_ready:B, workflow_repository:S, github_web_base?:S, capacity:I,
+  email:S, load_error:S, discovery_ready:B, workflow_repository:S, github_web_base?:S, package_browse_root?:S, capacity:I,
   timing_seconds:{batch:I,unclaimed:I,execution:I,writer_grace:I,poll:I,retention:I},
   keys:{table:S[]}, rows:{table:[keyValues,columns][]},
   dependencies:[ID,ID][], retained_points:ID[], current_publication?:ID|null,
@@ -240,7 +240,9 @@ Try {
 
 The event stream carries the response header `X-CoreCI-Dashboard: 5`. Require it before installing any frame. Cookie-authenticated commands must send the same header. Refresh outdated clients after a 409.
 
-Refresh existing dashboard tabs with the coordinated service and asset update. Install a fresh R5 snapshot before resuming under these coverage rules. Snapshot gains github_web_base?:S, a validated public HTTPS web base with an optional path prefix and no trailing slash. Omission disables links. The base is fixed for the run and is not a patch field. Append the two separately encoded workflow_repository segments and /actions/runs/ followed by the exact decimal run ID. Never derive the origin from the API endpoint.
+Refresh existing dashboard tabs with the coordinated service and asset update. Install a fresh R5 snapshot before resuming under these coverage rules. Snapshot gains github_web_base?:S, a validated public HTTPS web base with an optional path prefix and no trailing slash. Omission disables run links. The base is fixed for the run and is not a patch field. Append the two separately encoded workflow_repository segments and /actions/runs/ followed by the exact decimal run ID. Never derive the origin from the API endpoint.
+
+When configured, `package_browse_root` is a separate public HTTPS tree URL, normalized in the same way and fixed for the run. Append the individually encoded segments of the current `targets.environment.distribution_browse_path` to browse the distribution. Omit the link if either value is absent. A patch that supplies `environment` replaces that whole column. Discard a previous path if the new object lacks it or the environment is null. No inventory or scoped read is needed. The destination makes no publication or availability claim.
 
 R11 declares publications, publication_items and publication_retirements in keys and carries the complete recorded row sets with all permitted columns. Each changed surviving publications and publication_items row in a patch contains all permitted columns, including nullable values. Keep unchanged rows absent, retirement links key-only, and unrelated changes sparse. The directory remains append-only. Confirm a fresh coordinated R5 baseline and a matching header for every publication ID. R4 can declare the same keys with partial historical coverage. Only then does a complete entries or retirements relation with no rows for a known publication represent an empty recorded set. An omitted patch relation means unchanged. Missing columns retain prior values, explicit column null clears, an empty column object can represent a key-only link and a null row deletes. Preserve tombstones across later detail reads. Only committed reinsertion or baseline replacement supersedes deletion knowledge. Apply each event as a unit. A replacement discards old scoped coverage and pending reads. The ordinary resume and authorization rules are unchanged.
 

@@ -49,17 +49,60 @@ def local(build, names='a', clock='wall', dependencies=False, configure=None, **
 
 
 def routing(build):
-    with local(build, **{'github-web-base':'https://github.example.org:8443/hosted///'}) as fx:
-        assert snapshot(fx)['github_web_base']=='https://github.example.org:8443/hosted'
+    from checks import Stream
+    roots = {'github-web-base': 'https://github.example.org:8443/hosted///',
+             'package-browse-root': 'https://museum.invalid/another/tree/stream/root///'}
+    def inline(fx):
+        fx.catalog['targets'][0].update(distribution_label='Test Linux', distribution_browse_path='ignored/value')
+
+    with local(build, configure=inline, **roots) as fx:
+        live = Stream(fx)
+        _, event, opened = live.next()
+        assert event == 'snapshot'
+        cursor = live.ids.get(timeout=4)
+        environments = {t['name']: t['environment'] for _, t in opened['rows']['targets']}
+        assert environments['t1']['distribution_label'] == 'Test Linux'
+        assert all('distribution_browse_path' not in env for env in environments.values())
+        assert opened['github_web_base'] == 'https://github.example.org:8443/hosted'
+        assert opened['package_browse_root'] == roots['package-browse-root'].rstrip('/')
         invalid = fx.work / 'invalid-web.conf'
-        for base in ('http://web.invalid', 'https://127.0.0.1', 'https://0x7f.0x1', 'https://127.0.0.0x1',
-                     'https://login@web.invalid', 'https://web.invalid:65536', 'https://web.invalid:0',
-                     'https://web.invalid/a/..', 'https://web.invalid/./b', 'https://web.invalid/a//b',
-                     'https://web.invalid/%2e', 'https://web.invalid/?q', 'https://web.invalid/#x'):
-            invalid.write_text(fx.config_path.read_text().replace('https://github.example.org:8443/hosted///', base))
-            rejected = subprocess.run([*fx.command[:2], str(invalid), *fx.command[3:]], env=fx.env,
-                                      capture_output=True, timeout=10)
-            assert rejected.returncode and b'invalid option: github-web-base' in rejected.stdout + rejected.stderr, base
+        for key, configured in roots.items():
+            for base in ('http://web.invalid', 'https://127.0.0.1', 'https://0x7f.0x1', 'https://127.0.0.0x1',
+                         'https://login@web.invalid', 'https://web.invalid:65536', 'https://web.invalid:0',
+                         'https://web.invalid/a/..', 'https://web.invalid/./b', 'https://web.invalid/a//b',
+                         'https://web.invalid/%2e', 'https://web.invalid/?q', 'https://web.invalid/#x'):
+                invalid.write_text(fx.config_path.read_text().replace(configured, base))
+                rejected = subprocess.run([*fx.command[:2], str(invalid), *fx.command[3:]], env=fx.env,
+                                          capture_output=True, timeout=10)
+                assert rejected.returncode and ('invalid option: '+key).encode() in rejected.stdout + rejected.stderr, base
+
+        changes = []
+        for directory in ('new/alpha', 'next/repo', None):
+            if directory:
+                fx.catalog['distribution_browse_paths'] = {'test': directory}
+            else:
+                del fx.catalog['distribution_browse_paths']
+            assert fx.post('/api/reconcile', {})[0] == 200
+            _, event, delta = live.next()
+            assert event == 'patch' and delta['version'] == opened['version'] + len(changes) + 1
+            assert 'package_browse_root' not in delta and set(delta['rows']) == {'targets'}, delta.keys()
+            fresh = snapshot(fx)
+            assert fresh['version'] == delta['version'] and fresh['waves'] == opened['waves']
+            assert len(delta['rows']['targets']) == len(fresh['rows']['targets']) == 2
+            for (pk, columns), (key, target) in zip(delta['rows']['targets'], fresh['rows']['targets']):
+                assert pk == key and columns == {'environment': target['environment']}
+                assert target['environment'].get('distribution_browse_path') == directory
+                if not directory:
+                    assert 'distribution_browse_path' not in target['environment']
+            changes.append(delta)
+
+        live.close()
+        resumed = Stream(fx, {'Last-Event-ID': cursor})
+        assert [resumed.next()[1:] for change in changes] == [('patch', change) for change in changes]
+        assert resumed.next()[1:] == ('caught-up', fresh['run']+':'+str(fresh['version']))
+        resumed.close()
+        assert fresh['rows'] == opened['rows'] and fx.dispatches.empty()
+
         stale = {'Content-Type':'application/json','Origin':fx.app,'X-CoreCI-Dashboard':'4'}
         assert fx.request('/api/dispatch-paused', b'{"paused":true}', stale).status == 409
         assert not fx.status()['paused']
@@ -361,7 +404,7 @@ def wire(build):
             return frame
         frames.append(take(live))
         initial = frames[0]['data']
-        assert 'github_web_base' not in initial
+        assert 'github_web_base' not in initial and 'package_browse_root' not in initial
         assert frames[0]['event'] == 'snapshot'
         assert initial['timing_seconds'] == dict(batch=37,unclaimed=321,execution=432,writer_grace=2,poll=900,retention=604800)
         assert initial['capacity']==5 and initial['keys']['wave_changes']==['event_id','sequence']

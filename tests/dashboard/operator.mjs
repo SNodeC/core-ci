@@ -257,6 +257,69 @@ await scenario("Catalog identities drive local marks independently of labels",()
         assert.deepEqual(actual,new Set(Object.keys(catalog).filter(key=>key!=="constructor")));
     }
 });
+await scenario("Distribution browsing follows committed targets across replacement and resume",()=>{
+    const s=catalogSnapshot(source);
+    const root="https://mirror.invalid:8443/other/tree/next";
+    const [key,target]=s.rows.targets.at(-1),env=target.environment;
+    const directory="lab-2/free_port/v1.3";
+    const change=(version,path)=>({version,rows:{targets:[[key,{environment:{...env,distribution_browse_path:path}}]]}});
+    const show=()=>run("id='constructor';sub=undefined;distributionPage()").match(/<a class="textlink browseLink".*?<\/a>/g)?.join("")||"";
+    const patchAt=delta=>deliver("patch",delta,"fixture:"+delta.version);
+    const cold=structuredClone(s);
+    cold.package_browse_root=root;
+    cold.rows.targets.at(-1)[1].environment.distribution_browse_path=directory;
+    cold.version=2;
+    deliver("snapshot",cold);
+    const initial=show();
+    assert(initial.includes('href="'+root+'/'+directory+'"'));
+    assert.equal((initial.match(/aria-label="Browse Other Linux packages"/g)||[]).length,1);
+    assert.equal(run("sub='stable';distributionPage()").includes(root+'/'+directory),true);
+    assert.equal(run("distributionIndex().includes('Browse Debian packages')"),false);
+
+    s.package_browse_root=root;
+    deliver("snapshot",s);
+    assert.doesNotMatch(show(),/browseLink/);
+    const add=change(2,directory);
+    patchAt(add);
+    assert.equal(show(),initial);
+    patchAt(change(3,"next/path"));
+    const updated=show();
+    assert(updated.includes(root+"/next/path")&&!updated.includes(directory));
+    deliver("snapshot",s);
+    patchAt(add);
+    patchAt(change(3,"next/path"));
+    deliver("caught-up","fixture:3","fixture:3");
+    assert.equal(show(),updated);
+    patchAt({version:4,rows:{targets:[[key,{environment:env}]]}});
+    assert.doesNotMatch(show(),/browseLink/);
+    patchAt({version:5,rows:{targets:[[key,{environment:null}]]}});
+    assert.doesNotMatch(show(),/Other Linux|browseLink/);
+    assert.doesNotMatch(run("distributionIndex()"),/Other Linux/);
+    patchAt({version:6,rows:{targets:[[key,cold.rows.targets.at(-1)[1]]]}});
+    assert.equal(show(),initial);
+
+    const extra={...env,distribution:"nova",distribution_label:null,distribution_browse_path:"alt/linux"};
+    patchAt({version:7,rows:{targets:[[[82],{name:"new-target",environment:extra}]]}});
+    assert.match(run("distributionIndex()"),/Browse nova packages/);
+    patchAt({version:8,rows:{targets:[[[82],null]]}});
+    assert.doesNotMatch(run("distributionIndex()"),/Browse nova packages/);
+
+    const other=structuredClone(cold);
+    for(const value of [undefined,"","http://mirror.invalid","https://mirror.invalid/../x","https://user@other.invalid"]){
+        other.package_browse_root=value;
+        deliver("snapshot",other);
+        assert.doesNotMatch(show(),/browseLink/);
+    }
+    other.package_browse_root="https://separate.invalid/tree/release";
+    deliver("snapshot",other);
+    assert(show().includes(other.package_browse_root+'/'+directory));
+    for(const path of ["","/a","a/","a//b","a/..","./a","a\\b","a\nb","a%2fb","?x","#x","z".repeat(256),42,null]){
+        other.rows.targets.at(-1)[1].environment.distribution_browse_path=path;
+        deliver("snapshot",other);
+        assert.doesNotMatch(show(),/browseLink/);
+    }
+    assert.deepEqual(requests,[]);
+});
 await scenario("F1 F3 attention counts and location",()=>{
     assert.match(run("attention()"),/Open \d+ groups/);
     run("handle('all')");

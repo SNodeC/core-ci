@@ -341,14 +341,14 @@ namespace {
                                   {"build", {{"deb", "ci/build.sh"}}}};
             tags.push_back({{"repo", repo}, {"tag", "v1.0.0"}, {"commit", std::string(40, 'a')}});
         }
-        void load() {
+        void load(char commit = 'a') {
             CHECK_EQ(apply([&](Changes& tx) {
-                         return scheduler.declarations(tx, {Text(40, 'a'), {{"native", target}}, declarations, tags});
+                         return scheduler.declarations(tx, {Text(40, commit), {{"native", target}}, declarations, tags});
                      }).code,
                      200);
             turn();
             Changes reload(state);
-            CHECK_EQ(scheduler.declarations(reload, {Text(40, 'a'), {{"native", target}}, declarations, tags}).code, 200);
+            CHECK_EQ(scheduler.declarations(reload, {Text(40, commit), {{"native", target}}, declarations, tags}).code, 200);
             CHECK(!reload.changed());
             CHECK(!reload.graphChanged);
         }
@@ -3072,8 +3072,32 @@ int schedulerTests() {
     graph.add("left", {});
     graph.add("right", {});
     graph.target["distribution_label"] = "Example Linux";
+    graph.target["distribution_browse_path"] = "other/system";
     graph.load();
     CHECK(!Json::parse(graph.op(1).at("body").get<Text>()).at("target").contains("distribution_label"));
+    CHECK(!Json::parse(graph.op(1).at("body").get<Text>()).at("target").contains("distribution_browse_path"));
+    const auto browsingOnly = [&graph] {
+        auto expected = graph.state.tables;
+        char commit = 'b';
+        for (const Text path : {"mirror/next", "", "other/system"}) {
+            if (path.empty()) {
+                graph.target.erase("distribution_browse_path");
+            } else {
+                graph.target["distribution_browse_path"] = path;
+            }
+
+            Json delta;
+            graph.changedRows = &delta;
+            graph.load(commit++);
+            graph.changedRows = nullptr;
+            CHECK_EQ(delta.size(), 1U);
+            CHECK_EQ(delta.at("targets").size(), 1U);
+            CHECK_EQ(delta.at("targets").front().at(1).at("environment"), graph.target);
+            std::get<Rows<Target>>(expected) = graph.state.rows<Target>();
+            CHECK_EQ(graph.state.tables, expected);
+        }
+    };
+    browsingOnly();
     CHECK_EQ(graph.state.rows<Request>().size(), 2U);
     graph.build(1);
     graph.publish(3);
@@ -3083,6 +3107,7 @@ int schedulerTests() {
     CHECK_EQ(graph.state.rows<Request>().size(), 3U);
     graph.build(5);
     graph.publish(6);
+    browsingOnly();
     const auto history = itemHistory(graph.state, "consumer/1.0.0/native").at("attempts");
     CHECK_EQ(history.size(), 1U);
     std::set<Text> inputs;

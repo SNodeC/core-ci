@@ -14,7 +14,8 @@
 
 namespace coreci {
     struct Options {
-        std::string workflowRepository, githubWebBase;
+        std::string workflowRepository;
+        Json webBases = Json::object();
         unsigned slots = 20;
         Time batch = 120, queue = 1800, execution = 21600, grace = 900, poll = 300;
         Time runDeadline(const Attempt& a) const {
