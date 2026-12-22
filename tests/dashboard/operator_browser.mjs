@@ -10,7 +10,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 
-const rightOrder=['Waiting','Queued','External queue','Building','Built','Publishing','Unknown','Archived',
+const progressOrder=['Publishing','Built','Building','External queue','Queued','Waiting','Unknown','Archived',
     'Withdrawn','Unsupported','Held','Blocked','Rejected','Failed'];
 const data=process.env.CORECI_OPERATOR_ROWS;
 const example=JSON.parse(readFileSync(new URL("../../docs/dashboard-api/writer.json",import.meta.url))).after;
@@ -119,7 +119,7 @@ try {
     // Exercise shipped item mapping, keyed DOM reconciliation and real Web Animations.
     const motion=await evaluate(`(()=>{
         const fixture=document.createElement("section");
-        fixture.style.width="400px";
+        fixture.style.width="600px";
         document.body.append(fixture);
         const facts=new Map(Array.from({length:80},(_,k)=>[k,{id:900+k,state:'enrolled'}]));
         const renderBars=(left,right)=>{
@@ -138,30 +138,38 @@ try {
         renderBars(initial,initial);
         const [left,right]=fixture.children;
         const layer=(bar,state)=>bar.querySelector('[data-stage="'+state+'"]');
-        const order=${JSON.stringify(rightOrder)};
-        const palette=['#bcc8d8','#9cbbf2','#659bea','#3379df','#bba6ed','#8960d7','#53667b',
+        const order=${JSON.stringify(progressOrder)};
+        const palette=['#8960d7','#bba6ed','#3379df','#659bea','#9cbbf2','#bcc8d8','#53667b',
             '#17263a','#596b81','#a45600','#ffcd74','#eda740','#a62c48','#e15469'];
         const color=document.createElement('i');
         const rgb=hex=>{color.style.backgroundColor=hex;return color.style.backgroundColor};
         const active=bar=>bar.getAnimations({subtree:true});
         const advance=(bar,t)=>active(bar).forEach(a=>{a.pause();a.currentTime=t});
         const near=(a,b)=>Math.abs(a-b)<.0001;
-        const share=edge=>parseFloat(getComputedStyle(edge).width)/parseFloat(getComputedStyle(edge.parentNode).width);
-        const success=bar=>1-share(layer(bar,'Waiting'));
-        const ordered=bar=>{
-            const widths=[...bar.children].map(share);
-            return widths.every((w,k)=>w>=0&&w<=(k?widths[k-1]:1));
+        const work=['Published','Passed',...order.slice(0,6)],exceptions=order.slice(6);
+        const share=edge=>edge.getBoundingClientRect().width/edge.parentNode.getBoundingClientRect().width;
+        const success=bar=>share(layer(bar,'Passed'));
+        const positions=bar=>{
+            const {left:x,right:end}=bar.getBoundingClientRect();
+            const rect=s=>layer(bar,s).getBoundingClientRect();
+            const edges=[...work.map(s=>rect(s).right-x),...exceptions.map(s=>rect(s).left-x)];
+            const anchored=work.every(s=>rect(s).left===x)&&exceptions.every(s=>rect(s).right===end);
+            return {edges,anchored};
         };
-        const boundary=layer(left,'Waiting');
+        const ordered=bar=>{
+            const {edges,anchored}=positions(bar);
+            return anchored&&edges[7]===edges[8]&&edges.every((x,k)=>!k||x>=edges[k-1]);
+        };
+        const boundary=layer(left,'Published');
         check('initial',!active(left).length&&success(left)===0);
-        check('physical order',Array.from(left.children,e=>e.dataset.stage).join()===order.join());
-        check('right anchors and palette',[...left.children].every((e,k)=>
-            getComputedStyle(e).right==='0px'&&getComputedStyle(e).backgroundColor===rgb(palette[k])));
-        check('success green',getComputedStyle(left).backgroundColor===rgb('#39ad88'));
+        check('physical order and anchors',ordered(left)&&left.children.length===16);
+        check('stage palette',order.every((s,k)=>getComputedStyle(layer(left,s)).backgroundColor===rgb(palette[k])));
+        check('green only on successes',getComputedStyle(left).backgroundColor==='rgba(0, 0, 0, 0)'&&
+            work.slice(0,2).every(s=>getComputedStyle(layer(left,s)).backgroundColor===rgb('#39ad88')));
         renderBars(forward,forward);
         advance(left,90);advance(right,90);
         const [inFlight]=boundary.getAnimations(),other=active(right)[0];
-        check('duration and target',inFlight.effect.getTiming().duration===300&&inFlight.effect.getKeyframes().at(-1).width==='75%');
+        check('duration and target',inFlight.effect.getTiming().duration===300&&inFlight.effect.getKeyframes().at(-1).width==='25%');
         check('success advances from left',near(success(left),.075));
         renderBars(forward,forward);
         check('unrelated',boundary.getAnimations()[0]===inFlight&&left.ariaLabel.includes('1 published / 4'));
@@ -239,36 +247,69 @@ try {
         install(mixed);
         check('mixed counts',left.ariaLabel.includes('1 published / '+mixed.length)&&left.ariaLabel.includes('2 passed / '+mixed.length));
         check('one success share',near(success(left),3/mixed.length));
+        const measured=positions(left).edges;
+        check('mixed exact anchors',ordered(left)&&near(measured[0]/600,1/mixed.length));
         for(const [k,s] of order.entries()){
-            const edge=layer(left,s),next=left.children[k+1];
-            check('exact visible '+s,near(share(edge)-(next?share(next):0),(k%3+1)/mixed.length));
+            const i=k+2;
+            const width=k<6?measured[i]-measured[i-1]:(measured[i+1]??600)-measured[i];
+            check('exact visible '+s,near(width/600,(k%3+1)/mixed.length));
         }
         install(initial.map(()=>'Waiting'));
         show(['Published','Failed','Blocked','Building']);
         advance(left,150);
         check('both directions',near(success(left),.125)&&near(share(failed),.125)&&near(share(layer(left,'Blocked')),.25));
-        check('work moves left',near(share(layer(left,'Building')),.375)&&near(share(layer(left,'Publishing')),.25));
+        check('work advances right',near(share(layer(left,'Building')),.25)&&near(share(layer(left,'Publishing')),.125));
         advance(left,300);
-        check('four quarters',near(success(left),.25)&&near(share(layer(left,'Building')),.75)&&
+        check('four quarters',near(success(left),.25)&&near(share(layer(left,'Building')),.5)&&
             near(share(layer(left,'Blocked')),.5)&&near(share(failed),.25));
         show(['Published','Failed','Building','Publishing']);
         check('unblock snaps whole bar',!active(left).length&&near(share(layer(left,'Publishing')),.5));
         show(['Published','Queued','Building','Published']);
         check('retry beats simultaneous completion',!active(left).length&&near(success(left),.5)&&share(failed)===0);
-        for(const [i,state] of order.slice(0,6).entries()){
-            install([state,'Waiting','Failed']);
-            const next=order[i+1];
-            if(state!=='Publishing'){
-                show([next,'Waiting','Failed']);
-                advance(left,150);
-                check(state+' to '+next,near(share(layer(left,next)),.5)&&success(left)===0);
-                advance(left,300);
+
+        const chain=['Waiting','Queued','External queue','Building','Built','Publishing','Published'];
+        const cohort=['Waiting',...chain];
+        const measurements=[];
+        const transition=(items,changes,expected)=>{
+            install(items);
+            const before=positions(left).edges;
+            const next=items.slice();
+            for(const [from,to] of changes){next[items.indexOf(from)]=to}
+            show(next);
+            const samples=[];
+            const name=changes.map(pair=>pair.join(' → ')).join(' + ');
+            for(const time of [0,75,150,225,300]){
+                advance(left,time);
+                const {edges}=positions(left);
+                check(name+' '+time,ordered(left)&&edges.every((x,k)=>
+                    x===before[k]+(expected[[...work,...exceptions][k]]||0)*time/300));
+                samples.push(edges);
             }
+            const moved=work.concat(exceptions).flatMap((stage,k)=>expected[stage]?[[stage,...samples.map(row=>row[k])]]:[]);
+            measurements.push({name,moved});
+            return samples;
+        };
+        transition(Array(8).fill('Waiting'),[['Waiting','Queued']],{Queued:75});
+        for(const [i,state] of chain.slice(0,-1).entries()){
+            const next=chain[i+1];
+            const ends=next==='Published'?{Published:75,Passed:75}:{[next]:75};
+            const samples=transition(cohort,[[state,next]],ends);
+            const pairs=samples[0].map((x,k)=>[x,samples.at(-1)[k]]).filter(([a,b])=>a!==b);
+            check('one physical edge '+state,new Set(pairs.map(String)).size===1&&pairs[0][1]===pairs[0][0]+75);
+            install([state,'Waiting','Failed']);
             show(['Published','Waiting','Failed']);
             advance(left,150);
             check('completion from '+state,near(success(left),1/6)&&near(share(failed),1/3)&&ordered(left));
             advance(left,300);
             check('completion converged '+state,near(success(left),1/3)&&near(share(layer(left,'Queued')),1/3));
+        }
+        const loss=Object.fromEntries(['Building','External queue','Queued','Waiting',...exceptions].map(s=>[s,-75]));
+        transition(cohort,[['Building','Failed']],loss);
+        transition(cohort,[['Publishing','Published'],['Building','Failed']],{...loss,Published:75,Passed:75});
+        for(const [action,from,to] of [['retry','Failed','Queued'],['rebuild','Published','Queued'],['re-queue','Building','Queued']]){
+            install([from,'Waiting']);
+            show([to,'Waiting']);
+            check(action+' snaps',!active(left).length&&ordered(left)&&share(layer(left,to))===.5&&share(layer(left,from))===0);
         }
         install(['Publishing','Publishing','Waiting','Waiting']);
         show(['Published','Publishing','Waiting','Waiting']);
@@ -281,7 +322,7 @@ try {
         check('completion deadline',near(success(left),.25)&&near(share(failed),.125));
         tick(1450);
         show(['Published','Building','Waiting','Waiting']);
-        check('recovery snaps',!active(left).length&&near(share(layer(left,'Building')),.25));
+        check('recovery snaps',!active(left).length&&near(share(layer(left,'Building')),.5));
         show(['Published','Passed','Waiting','Waiting']);
         advance(left,150);
         check('Check completes into shared green',near(success(left),.375)&&left.ariaLabel.includes('1 passed / 4'));
@@ -302,9 +343,9 @@ try {
         tick(2000);tick(2150);
         show(['Published','Publishing','Waiting']);
         tick(2150);tick(2300);tick(2450);
-        check('rapid stages converge',near(success(left),1/3)&&near(share(layer(left,'Publishing')),1/3));
+        check('rapid stages converge',near(success(left),1/3)&&near(share(layer(left,'Publishing')),2/3));
         show(['Published','Waiting','Waiting']);
-        check('work returns to waiting',!active(left).length&&share(layer(left,'Queued'))===0);
+        check('work returns to waiting',!active(left).length&&near(share(layer(left,'Queued')),1/3));
         install(['Building','Building','Building','Waiting']);
         show(['Published','Queued','Building','Waiting']);
         check('work retreat exceeds completion',!active(left).length&&near(success(left),.25));
@@ -318,6 +359,18 @@ try {
         check('populated baseline',!active(left).length&&success(left)===0&&near(share(failed),.5));
         check('accessible committed counts',left.tabIndex===0&&left.role==='img'&&left.dataset.tip===left.ariaLabel&&
             left.ariaLabel.includes('1 waiting / 2 (50%)')&&left.ariaLabel.includes('1 failed / 2 (50%)'));
+        // A second exception must not leave the first one behind the shared edge.
+        const waiting=Array(40).fill('Waiting');
+        install(waiting);
+        const firstFailures=[...Array(8).fill('Failed'),...waiting.slice(8)];
+        show(firstFailures);
+        tick(2500);tick(2650);
+        const rolling=failed.getAnimations()[0];
+        show([...firstFailures.slice(0,39),'Archived']);
+        tick(2650);tick(2725);tick(2800);
+        check('failure deadline during seam retarget',rolling.currentTime===300&&near(share(failed),.2));
+        tick(2950);
+        check('single shared edge',near(share(layer(left,'Unknown')),.225)&&near(share(layer(left,'Waiting')),.775));
         const evidence=${proof?readFileSync(proof,"utf8"):"[]"};
         if(evidence.length){
             const [failed,passed]=evidence;
@@ -352,9 +405,10 @@ try {
         page=oldPage;id=oldId;
         if(gateRow){gateRow.paused=paused}
         fixture.remove();
-        return steps
+        return {steps,measurements}
     })()`);
-    console.log("Progress",motion.length,JSON.stringify(motion));
+    console.log("Progress",motion.steps.length,JSON.stringify(motion.steps));
+    console.log("Edges",JSON.stringify(motion.measurements));
     await command("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     await check("reduced motion",`(()=>{
         const node=template(document.createElement('div'),mixStates(['Waiting','Waiting']));
@@ -389,14 +443,17 @@ try {
                 $('#cursor').dispatchEvent(new Event('input',{bubbles:true}));
                 const values=[...document.querySelectorAll('[data-key^="rs"] .tag')].map(e=>e.innerText.trim());
                 const bar=$('.mix');
-                let remaining=values.filter(s=>!['Published','Passed'].includes(s)).length;
-                const correct=[...bar.children].every(edge=>{
-                    const expected=100*remaining/values.length;
-                    remaining-=values.filter(s=>s===edge.dataset.stage).length;
-                    return Math.abs(parseFloat(edge.style.width)-expected)<.0001;
+                const order=['Published','Passed',...${JSON.stringify(progressOrder)}];
+                const bounds=bar.getBoundingClientRect();
+                const edge=name=>bar.querySelector('[data-stage="'+name+'"]').getBoundingClientRect();
+                const correct=order.every((name,i)=>{
+                    const members=i<8?order.slice(0,i+1):order.slice(i);
+                    const expected=values.filter(s=>members.includes(s)).length*bounds.width/values.length;
+                    const rect=edge(name);
+                    return (i<8?rect.left===bounds.left:rect.right===bounds.right)&&Math.abs(rect.width-expected)<.02;
                 });
                 return playback.pos===${pos}&&values.length===62&&bar.ariaLabel.endsWith(countStages(values))&&
-                    correct&&remaining===0&&!bar.getAnimations({subtree:true}).length&&
+                    correct&&edge('Waiting').right===edge('Unknown').left&&!bar.getAnimations({subtree:true}).length&&
                     document.querySelectorAll('.trackrow').length===document.querySelectorAll('[data-key^="ra"]').length
             })()`);
             assert(result,"Recorded position "+pos);
@@ -440,7 +497,7 @@ try {
                 }
                 await check("visible progress legend "+width,`(()=>{
                     const key=[...document.querySelectorAll('#primaryNavigation .navLegendItem')];
-                    const order=['Published','Passed',...${JSON.stringify(rightOrder)}];
+                    const order=['Published','Passed',...${JSON.stringify(progressOrder)}];
                     const names=key.map(e=>e.textContent);
                     return names[0]==='Published'&&names.at(-1)==='Failed'&&key.every(e=>e.offsetWidth>0)&&
                         names.join()===order.filter(s=>names.includes(s)).join()

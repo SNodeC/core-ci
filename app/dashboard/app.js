@@ -126,18 +126,18 @@ const itemWaves=(i,parents=planRows(D.item_pending_parents,i.id,'item_id'))=>i.p
 const wctrl=w=>M.waves[w]?.dispatch??'active';
 const ongoing=()=>Ws.filter(w=>w.running),capacityNow=()=>Ats.filter(busy),writerNow=()=>Ats.find(a=>!a.settled&&doc(D,a).kind!=='build');
 const schemes={
- 'Passed':['green','check','Verified without publication'], 'Archived':['gray','archive','Legacy work closed'],
- 'Published':['green','check','Published to the feed'],
- 'Building':['blue','loader-circle','Executing'],
- 'External queue':['blue','clock-3','Reserved · awaiting external claim'],
- 'Queued':['softblue','list','Ready · waiting for dispatch capacity'],
- 'Waiting':['gray','ellipsis','Waiting for prerequisite selection'],
- 'Built':['violet','package','Artifact ready · awaiting a publication batch'],
- 'Publishing':['violet','upload','Publication underway · waiting for accepted results'],
- 'Failed':['red','x','Build or publication writer failed'], 'Blocked':['amber','ban','Blocked by a prerequisite'],
- 'Rejected':['red','x','An accepted publication rejected this artifact'], 'Unsupported':['amber','minus','Unsupported target'],
- 'Held':['amber','pause','Pending work held · continue dispatch to proceed'],
- 'Withdrawn':['gray','minus','Dispatch authority withdrawn'], 'Unknown':['gray','circle-help','No recorded state']
+ 'Passed':['green','check','Verified without publication','#39ad88'], 'Archived':['gray','archive','Legacy work closed','#17263a'],
+ 'Published':['green','check','Published to the feed','#39ad88'],
+ 'Building':['blue','loader-circle','Executing','#3379df'],
+ 'External queue':['blue','clock-3','Reserved · awaiting external claim','#659bea'],
+ 'Queued':['softblue','list','Ready · waiting for dispatch capacity','#9cbbf2'],
+ 'Waiting':['gray','ellipsis','Waiting for prerequisite selection','#bcc8d8'],
+ 'Built':['violet','package','Artifact ready · awaiting a publication batch','#bba6ed'],
+ 'Publishing':['violet','upload','Publication underway · waiting for accepted results','#8960d7'],
+ 'Failed':['red','x','Build or publication writer failed','#e15469'], 'Blocked':['amber','ban','Blocked by a prerequisite','#eda740'],
+ 'Rejected':['red','x','An accepted publication rejected this artifact','#a62c48'], 'Unsupported':['amber','minus','Unsupported target','#a45600'],
+ 'Held':['amber','pause','Pending work held · continue dispatch to proceed','#ffcd74'],
+ 'Withdrawn':['gray','minus','Dispatch authority withdrawn','#596b81'], 'Unknown':['gray','circle-help','No recorded state','#53667b']
 };
 
 function stage(i){
@@ -718,9 +718,7 @@ function navPanel(){
 }
 
 const stages=['Published','Passed','Failed','Rejected','Blocked','Held','Unsupported','Withdrawn','Archived','Unknown','Publishing','Built','Building','External queue','Queued','Waiting'];
-const rightStages=stages.slice(2).reverse();
-const colors=['#39ad88','#39ad88','#e15469','#a62c48','#eda740','#ffcd74','#a45600','#596b81','#17263a','#53667b','#8960d7','#bba6ed','#3379df','#659bea','#9cbbf2','#bcc8d8'];
-const swatch=s=>colors[stages.indexOf(s)];
+const progressStages=stages.slice(2,10).concat(stages.slice(0,2),stages.slice(10));
 
 function progressLegend(){
  const release=page==='release'?H('releases',id):page==='build'?rel(D,H('items',id)||{}):null;
@@ -728,9 +726,9 @@ function progressLegend(){
  const releases=release?[release]:wave?uniq(wave.items.map(k=>H('items',k)?.release_id)).map(k=>H('releases',k)).filter(Boolean):
   page==='repo'?R('releases').filter(r=>repo(D,r)?.id===id):page==='repositories'?R('releases').filter(r=>!!r.check_number===check):R('releases');
  const writer=releases.some(r=>!r.verification_only),verify=releases.some(r=>r.verification_only);
- const applicable=stages.slice(0,2).concat(rightStages).filter(s=>s==='Passed'?verify:s==='Archived'?releases.some(r=>r.check_number&&!r.verification_only):
+ const applicable=progressStages.slice(8).concat(progressStages.slice(0,8).reverse()).filter(s=>s==='Passed'?verify:s==='Archived'?releases.some(r=>r.check_number&&!r.verification_only):
   writer||!['Published','Publishing','Built','Rejected'].includes(s));
- return '<section class="navLegend" data-key="progress-legend" aria-label="Progress bar color legend"><h2>Build progress</h2>'+list(applicable,s=>'<div class="navLegendItem"><i style="background:'+swatch(s)+'" aria-hidden="true"></i><span>'+s+'</span></div>')+'</section>'
+ return '<section class="navLegend" data-key="progress-legend" aria-label="Progress bar color legend"><h2>Build progress</h2>'+list(applicable,s=>'<div class="navLegendItem"><i style="background:'+schemes[s][3]+'" aria-hidden="true"></i><span>'+s+'</span></div>')+'</section>'
 }
 
 function navToggle(){
@@ -963,11 +961,11 @@ function countStages(values,counts={}){
 function mixStates(values,context=''){
  const counts={},label=(context?context+' · ':'')+(countStages(values,counts)||'No builds');
  let end=0;
- const layers=stages.slice(2).map(s=>{
-  end+=counts[s]||0;
-  return '<i data-stage="'+s+'" data-end="'+end+'" style="background:'+swatch(s)+';width:'+(values.length?100*end/values.length:0)+'%"></i>'
+ const layers=progressStages.map((s,k)=>{
+  end=(s==='Published'?0:end)+(counts[s]||0);
+  return '<i data-stage="'+s+'" data-end="'+end+'" style="'+(k<8?'right':'left')+':0;background:'+schemes[s][3]+';width:'+(values.length?100*end/values.length:0)+'%"></i>'
  });
- return '<span class="mix" role="img" tabindex="0" data-total="'+values.length+'" style="background:'+(values.length?swatch('Published'):'transparent')+'" data-key="bar-'+client.generation+'" '+hint(label)+'>'+layers.reverse().join('')+'</span>'
+ return '<span class="mix" role="img" tabindex="0" data-total="'+values.length+'" data-key="bar-'+client.generation+'" '+hint(label)+'>'+layers.reverse().join('')+'</span>'
 }
 
 function mix(items){
@@ -979,13 +977,12 @@ function updateBar(bar,next){
  const layers=[...bar.children],widths=[...next.children].map(layer=>layer.style.width);
  const growth=layers.map((layer,k)=>next.children[k].dataset.end*bar.dataset.total-layer.dataset.end*next.dataset.total);
  const snap=playback&&!playback.playing||matchMedia('(prefers-reduced-motion: reduce)').matches||
-  !+bar.dataset.total||!+next.dataset.total||growth[0]>0||growth.some((gain,k)=>gain<(k<=rightStages.indexOf('Publishing')?growth[0]:0));
- const starts=layers.map(layer=>layer.getBoundingClientRect().width);
- const scale=bar.getBoundingClientRect().width/100;
+  !+bar.dataset.total||!+next.dataset.total||growth.some((gain,k)=>gain<(k<6?growth[0]:0));
+ const [track,...starts]=[bar,...layers].map(node=>node.getBoundingClientRect().width);
  const paths=layers.map((layer,k)=>{
   const motion=!snap&&layer.style.width===widths[k]?layer.getAnimations()[0]:null;
   const future=motion?.effect.getKeyframes().slice(1).map(f=>[f.computedOffset-motion.currentTime/300,parseFloat(f.width)]).filter(([t])=>t>0);
-  return future?.length?[[0,starts[k]/scale],...future]:[]
+  return future?.length?[[0,100*starts[k]/track],...future]:[]
  });
  // Sample unchanged trajectories at every bend. Between these offsets all edges are linear.
  const offsets=uniq(paths.flat().map(([t])=>t).filter(t=>t>0&&t<1)).sort((a,b)=>a-b);
@@ -996,16 +993,18 @@ function updateBar(bar,next){
    const [a,x]=path[j-1]||[],[b,y]=path[j]||[];
    return j>0?x+(y-x)*(offset-a)/(b-a):layers[k].style.width===widths[k]?parseFloat(widths[k]):null
   });
+  const width=k=>(1-offset)*100*starts[k]/track+offset*parseFloat(widths[k]);
+  fixed[0]??=Math.max(fixed.slice(1,8).find(v=>v!=null)??0,Math.min(width(0),100-(fixed.slice(9).find(v=>v!=null)??0)));
+  fixed[8]=100-fixed[0];
   layers.forEach((layer,k)=>{
-   const high=fixed.slice(0,k).findLast(v=>v!=null)??100,low=fixed.slice(k+1).find(v=>v!=null)??0;
-   const width=(1-offset)*starts[k]/scale+offset*parseFloat(widths[k]);
-   frames[k].push({offset,width:Math.max(low,Math.min(high,width))+'%'})
+   const high=fixed.slice(k<8?0:8,k).findLast(v=>v!=null)??100,low=fixed.slice(k+1,k<8?8:16).find(v=>v!=null)??0;
+   frames[k].push({offset,width:Math.max(low,Math.min(high,fixed[k]??width(k)))+'%'})
   })
  }
  layers.forEach((layer,k)=>{
   if(snap||layer.style.width!==widths[k]){
    for(const motion of layer.getAnimations()){motion.cancel()}
-   if(!snap&&scale){layer.animate([{width:starts[k]+'px'},...frames[k],{width:widths[k]}],300)}
+   if(!snap&&track&&k!==8){layer.animate([{width:starts[k]+'px'},...frames[k],{width:widths[k]}],300)}
   }
  })
 }
