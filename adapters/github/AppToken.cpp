@@ -58,7 +58,8 @@ namespace coreci::github {
                 throw std::runtime_error("GitHub App signing failed");
             }
             signature.resize(size);
-            value += "." + base64(signature);
+            value.append(".").append(base64(signature));
+
             return value;
         }
     } // namespace

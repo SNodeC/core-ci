@@ -9,7 +9,8 @@ different times.
 ## What gets pinned
 
 The schema-2 declaration names the package `core-ci` and covers releases
-`>=1.0.0`. On admission, core-ci pins the validated declaration and the
+`>3.1.0`. Earlier sources lack the GCC 12 fix for Bookworm.
+On admission, core-ci pins the validated declaration and the
 `ci/` tree from the source repository’s default branch. The tag identifies
 the product source. A recipe change on the default branch applies to future
 admissions. It doesn’t silently change a retry of an existing release.
@@ -42,17 +43,17 @@ admissions. It doesn’t silently change a retry of an existing release.
 2. **Building** uses the workflow’s verified inputs. The workflow installs
    those packages in the target environment before CMake looks for them.
    A developer’s local build sees packages in the local search path.
-3. **Packaging** translates the frozen version and revision of each
-   dependency into exact native requirements. A downstream installer
-   must resolve those exact versions or reject the transaction.
+3. **Packaging** binds the SNode.C libraries used by the daemon to their
+   exact frozen version and revision. The IDP client is linked statically,
+   so the frozen IDP selection stays a build input.
 
-![Illustrative trixie amd64 build. The snodec range admits 5.0.1. The scheduler freezes revision 3. CMake finds the installed components and CPack requires snodec-http-client version 5.0.1-3~trixie.](../docs/figures/dependency-stages.svg)
+![Illustrative bookworm arm64 build. The snodec range admits 7.0.3. The scheduler freezes revision 1. CMake finds the installed components and CPack requires snodec-http-client version 7.0.3-1~bookworm.](../docs/figures/dependency-stages.svg)
 
 *Follow one component of the selected output. The range allows several versions, but this DEB requires exactly one.*
 
 ## Where core-ci builds
 
-The current declaration has **25 targets**. A configured target can still
+The current declaration has **26 targets**. A configured target can still
 be waiting for a compatible dependency. For current availability,
 check the target’s Build.
 
@@ -62,11 +63,12 @@ check the target’s Build.
 | Ubuntu | noble, resolute | amd64, arm64 | 4 |
 | Fedora | 43, 44 | x86_64, aarch64 | 4 |
 | Rocky Linux | 9, 10 | x86_64, aarch64 | 4 |
-| Raspberry Pi OS | trixie | arm64 | 1 |
+| Raspberry Pi OS | bookworm, trixie | arm64 | 2 |
 
-Both `deb` and `rpm` use [native.sh](package/native.sh). Raspberry Pi OS
-Bookworm is absent. An empty `openwrt` build-dependency list doesn’t add
-an OpenWrt target or hook.
+Both `deb` and `rpm` use [native.sh](package/native.sh). On Raspberry Pi OS
+Bookworm, use the catalog’s Debian arm64 image and signed Raspberry Pi
+archive with the distribution’s GCC 12 and C++20 standard library. The
+empty `openwrt` build-dependency list adds no target or hook.
 
 ## Follow one build
 
@@ -93,37 +95,30 @@ an OpenWrt target or hook.
 4. **Produce the package.** CPack reads the generated build configuration
    with `CPACK_PROJECT_CONFIG_FILE` set to `$CI_DIR/package/config.cmake`.
    DEB combines `PACKAGE_VERSION` and `PACKAGE_RELEASE` with a hyphen.
-   RPM receives them separately. The output directory also gets
-   `core-ci.packages` containing the package name.
+   RPM receives them separately. The hook leaves only native artifacts
+   at the top level of `OUTPUT_DIR`. Local CPack runs also write the
+   package name to `core-ci.packages`.
 5. **Hand off the artifact.** The workflow uploads the artifact and reports
    the result. A separate publication workflow signs and updates the feed.
    A successful package build alone doesn’t establish availability.
 
 ## Inspect native requirements
 
-[The base CPack settings](../cmake/Packing.cmake) enable Debian shared-library
-dependency discovery and specify `libmariadb3`, `systemd` and
-`init-system-helpers`. RPM explicitly requires `mariadb-connector-c`,
-`openssl-libs` and `systemd`. The project configuration attaches
-[postinst](package/postinst) and [postrm](package/postrm) for both formats.
-See [service operations](../packaging/README.md) for restart behavior.
+[The base CPack settings](../cmake/Packing.cmake) request systemd and,
+on Debian, the helpers used to restart an active service on upgrade.
+[postinst](package/postinst) and [postrm](package/postrm) handle service
+integration. See [service operations](../packaging/README.md) for details.
 
-When `DEPENDENCIES_JSON` is supplied, the hook expects two entries with
-`package`, `version` and `revision` and maps the package names as follows.
+With a packaged SNode.C SDK, Debian’s shared-library scanner reads the
+exact dependencies from the framework’s `shlibs` records. For RPM and
+unpackaged local SDKs, [the CPack hook](package/dependencies.cmake) reads
+the staged daemon’s ELF imports to identify the SNode.C components. The
+database module brings its MariaDB connector. Neither the full `snodec`
+installation nor `snodec-idp-client-dev` is a runtime prerequisite.
 
-| Frozen producer | Native packages receiving the exact bound |
-| --- | --- |
-| `snodec` | `snodec-db-mariadb`, `snodec-http-client`, `snodec-net-in-stream-tls`, `snodec-http-server-express-tls-in` |
-| `snodec-idp` | `snodec-idp-client-dev` |
-
-DEB uses `version-revision~codename` and RPM uses
-`version-revision.disttag`. The suffix comes from `TARGET_JSON`. Compare
-the resulting dependencies with **Frozen inputs** on the exact Build Try.
-Use `dpkg-deb --field "$DEB" Depends` or `rpm -qp --requires "$RPM"` on
-the artifact before publishing. Check that the release suffix matches the
-intended distribution.
-
-Local CPack defaults to the checkout’s `ci/package/config.cmake` and
-the project version from [VERSION](../VERSION). Without `DEPENDENCIES_JSON`
-it skips those exact bounds. A local package can help check the file layout,
-but it doesn’t demonstrate a match to a scheduled build.
+A scheduled build supplies both producer selections in `DEPENDENCIES_JSON`.
+The [artifact check](package/check.py) compares the daemon’s imports to
+`dpkg-deb --field "$DEB" Depends` or `rpm -qp --requires "$RPM"`, including
+the `version-revision~codename` or `version-revision.disttag` from the
+frozen framework selection and `TARGET_JSON`. Local CPack requires no
+CI variables. An unpackaged local SDK cannot provide a package revision.

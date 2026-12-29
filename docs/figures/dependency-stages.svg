@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="544" height="408" viewBox="0 0 512 384" role="img" aria-labelledby="title description">
   <title id="title">From one range to one exact native requirement</title>
-  <desc id="description">Illustrative Debian trixie amd64 build. Planning freezes snodec 5.0.1 revision 3. CMake discovers installed components. CPack encodes the exact dependency shown for snodec-http-client.</desc>
+  <desc id="description">Illustrative Raspberry Pi OS bookworm arm64 build. Planning freezes snodec 7.0.3 revision 1. CMake discovers installed components. CPack encodes the exact dependency shown for snodec-http-client.</desc>
   <style>
     :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --wash:#e7edf4; --blue:#105da9; --sky:#deedff; --green:#146944; --mint:#dbf2e7 }
     @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --wash:#253445; --blue:#82beff; --sky:#17385b; --green:#78dcaa; --mint:#163e32 } }
@@ -32,10 +32,10 @@
   <g>
     <use href="#package" transform="translate(34 32)" class="blue"/>
     <text x="60" y="39" class="big">snodec</text>
-    <text x="492" y="38" text-anchor="end" class="soft">Example · trixie amd64</text>
+    <text x="492" y="38" text-anchor="end" class="soft">Example · bookworm arm64</text>
     <path class="rule" d="M18 57H494"/>
     <text x="20" y="87" class="b">1   Scheduler</text>
-    <text x="491" y="87" text-anchor="end" class="mono">&gt;=5.0.0,&lt;6.0.0</text>
+    <text x="491" y="87" text-anchor="end" class="mono">&gt;=7.0.0,&lt;8.0.0</text>
     <rect x="32" y="110" width="448" height="9" rx="4" class="wash"/>
     <rect x="54" y="112" width="300" height="5" rx="2" class="blue"/>
     <circle cx="54" cy="114" r="7" class="blue"/>
@@ -43,24 +43,24 @@
     <circle cx="354" cy="114" r="5" class="paper"/>
     <circle cx="140" cy="114" r="11" class="paper"/>
     <circle cx="140" cy="114" r="7" class="blue"/>
-    <text x="54" y="151" text-anchor="middle" class="b blue">5.0.0</text>
-    <text x="354" y="151" text-anchor="middle" class="soft">6.0.0 excluded</text>
+    <text x="54" y="151" text-anchor="middle" class="b blue">7.0.0</text>
+    <text x="354" y="151" text-anchor="middle" class="soft">8.0.0 excluded</text>
     <path class="line" d="M140 126V163" marker-end="url(#arrow)"/>
     <rect x="69" y="168" width="374" height="39" rx="8" class="sky"/>
     <use href="#lock" transform="translate(97 187) scale(0.8)" class="blue"/>
-    <text x="271" y="194" text-anchor="middle" class="b blue">Freeze 5.0.1 · revision 3</text>
+    <text x="271" y="194" text-anchor="middle" class="b blue">Freeze 7.0.3 · revision 1</text>
   </g>
   <!-- Build-time discovery -->
   <g>
     <text x="20" y="243" class="b">2   CMake</text>
     <text x="147" y="243">Find installed components.</text>
-    <text x="147" y="270" class="soft">No version in the snodec lookup.</text>
+    <text x="147" y="270" class="soft">Request SNode.C 7.0.0 or later 7.x.</text>
   </g>
   <!-- One of the generated native constraints -->
   <g>
     <text x="20" y="306" class="b">3   CPack</text>
     <text x="147" y="306">Write the exact DEB dependency.</text>
     <rect x="18" y="322" width="476" height="44" rx="8" class="mint"/>
-    <text x="256" y="350" text-anchor="middle" class="mono green">snodec-http-client (= 5.0.1-3~trixie)</text>
+    <text x="256" y="350" text-anchor="middle" class="mono green">snodec-http-client (= 7.0.3-1~bookworm)</text>
   </g>
 </svg>

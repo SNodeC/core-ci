@@ -193,6 +193,9 @@ def check_sse_revocation(fx, _):
         for renewal in range(1, 4):
             fx.advance(99 if renewal == 1 else 74)
             assert eventually(lambda: fx.status() and len(fx.renewals) == renewal, seconds=4)
+            # The provider records a refresh before it returns the new token.
+            # Authentication on this session waits for the pending renewal.
+            assert fx.request("/api/dispatch-changes").status == 200
             fx.advance(25)  # Cross the preceding deadline on the same connection.
             assert fx.status()["discovery_ready"] and not streams[0].closed.wait(.1)
         token = max(fx.tokens, key=lambda token: fx.tokens[token]["exp"])

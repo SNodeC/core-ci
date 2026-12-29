@@ -2,7 +2,7 @@
   "schema": 2,
   "package": "core-ci",
   "title": "core-ci",
-  "releases": ">=1.0.0",
+  "releases": ">3.1.0",
   "depends_on": [
     {
       "package": "snodec",
@@ -74,6 +74,7 @@
     "rocky-9-aarch64",
     "rocky-10-x86_64",
     "rocky-10-aarch64",
+    "raspberrypios-bookworm-arm64",
     "raspberrypios-trixie-arm64"
   ]
 }

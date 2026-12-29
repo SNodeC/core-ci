@@ -3,47 +3,14 @@ set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
 )
 set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "${CMAKE_CURRENT_LIST_DIR}/postinst")
 set(CPACK_RPM_POST_UNINSTALL_SCRIPT_FILE "${CMAKE_CURRENT_LIST_DIR}/postrm")
-# Native metadata records the exact dependency selection frozen in the wave.
-if(DEFINED ENV{DEPENDENCIES_JSON})
-    set(dependencies "$ENV{DEPENDENCIES_JSON}")
-    string(JSON count LENGTH "${dependencies}")
-    if(NOT count EQUAL 2)
-        message(FATAL_ERROR "Expected two resolved dependencies")
-    endif()
-    if(CPACK_GENERATOR STREQUAL "DEB")
-        string(JSON suffix GET "$ENV{TARGET_JSON}" codename)
-        set(suffix "~${suffix}")
-        set(variable CPACK_DEBIAN_PACKAGE_DEPENDS)
-    else()
-        string(JSON suffix GET "$ENV{TARGET_JSON}" disttag)
-        set(suffix ".${suffix}")
-        set(variable CPACK_RPM_PACKAGE_REQUIRES)
-    endif()
-    foreach(index RANGE 0 1)
-        string(JSON package GET "${dependencies}" ${index} package)
-        string(JSON version GET "${dependencies}" ${index} version)
-        string(JSON revision GET "${dependencies}" ${index} revision)
-        if(CPACK_GENERATOR STREQUAL "DEB")
-            set(bound " (= ${version}-${revision}${suffix})")
-        else()
-            set(bound " = ${version}-${revision}${suffix}")
-        endif()
-        if(package STREQUAL "snodec")
-            set(names
-                snodec-db-mariadb snodec-http-client snodec-net-in-stream-tls
-                snodec-http-server-express-tls-in
-            )
-        elseif(package STREQUAL "snodec-idp")
-            set(names snodec-idp-client-dev)
-        else()
-            message(FATAL_ERROR "Unexpected resolved dependency: ${package}")
-        endif()
-        foreach(name IN LISTS names)
-            string(APPEND ${variable} ", ${name}${bound}")
-        endforeach()
-    endforeach()
+if(CPACK_GENERATOR MATCHES "^(DEB|RPM)$")
+    list(APPEND CPACK_PRE_BUILD_SCRIPTS
+         "${CMAKE_CURRENT_LIST_DIR}/dependencies.cmake"
+    )
 endif()
-file(MAKE_DIRECTORY "${CPACK_OUTPUT_FILE_PREFIX}")
-file(WRITE "${CPACK_OUTPUT_FILE_PREFIX}/core-ci.packages"
-     "${CPACK_PACKAGE_NAME}\n"
-)
+if(NOT DEFINED ENV{OUTPUT_DIR})
+    file(MAKE_DIRECTORY "${CPACK_OUTPUT_FILE_PREFIX}")
+    file(WRITE "${CPACK_OUTPUT_FILE_PREFIX}/core-ci.packages"
+         "${CPACK_PACKAGE_NAME}\n"
+    )
+endif()

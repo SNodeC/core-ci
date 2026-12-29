@@ -21,3 +21,4 @@ case "$family" in
 esac
 cpack --config "$build/CPackConfig.cmake" -B "$build" -D "CPACK_OUTPUT_FILE_PREFIX=$OUTPUT_DIR" \
     -D "CPACK_PROJECT_CONFIG_FILE=$CI_DIR/package/config.cmake" "$@"
+python3 "$CI_DIR/package/check.py" "$build/core-ci" "$OUTPUT_DIR"/*."$family"

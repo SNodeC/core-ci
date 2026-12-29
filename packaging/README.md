@@ -48,15 +48,15 @@ time to coordinate both sides of each connection before enabling dispatch.
 
 ## Install the native package
 
-Choose a [declared core-ci target](https://github.com/SNodeC/core-ci/blob/v2.3.3/ci/README.md#where-core-ci-builds)
+Choose a [declared core-ci target](https://github.com/SNodeC/core-ci/blob/main/ci/README.md#where-core-ci-builds)
 matching the host. A catalog entry alone doesn’t guarantee a package is
 available. To use the SNode.C feed, follow its repository setup through
 the point where the package manager can read the signed indexes.
 
 - [Debian, Ubuntu and Raspberry Pi OS](https://github.com/SNodeC/Packages#debian-ubuntu-and-raspberry-pi-os)
   use APT. Set the distribution as well as the codename. For core-ci on
-  Raspberry Pi OS use `distribution=raspberrypios`, `codename=trixie` and
-  arm64. The Bookworm example is for other packages.
+  Raspberry Pi OS arm64 use `distribution=raspberrypios` and choose
+  `codename=bookworm` or `codename=trixie` to match the installed system.
 - [Fedora and Rocky Linux](https://github.com/SNodeC/Packages#fedora-and-rocky-linux)
   use the RPM repository for the host’s distribution, release and architecture.
 
@@ -64,8 +64,10 @@ Before trusting the APT/RPM key, compare its full fingerprint with the
 [feed maintainer’s published fingerprint](https://github.com/SNodeC/Packages#key-fingerprints)
 and your approved trust record. Keep signature checks enabled. Replace
 the example’s final `snodec` installation with the transaction below.
-Check the proposed versions, including exact SNode.C and IDP client
-dependencies, for unexpected downgrades, removals or replacements.
+Check the proposed SNode.C component versions for unexpected downgrades,
+removals or replacements. The daemon includes the statically linked IDP
+client. You still need a configured identity provider. Upgrades leave
+previously requested development packages and full installations in place.
 
 | Host | Preview | Install |
 | --- | --- | --- |

@@ -222,9 +222,9 @@ release, a particular Try or a playback position.
 
 ## Where the daemon runs
 
-This repository [declares 25 native package targets](ci/README.md#where-core-ci-builds).
+This repository [declares 26 native package targets](ci/README.md#where-core-ci-builds).
 Debian trixie, forky and sid cover amd64, arm64, armhf and riscv64. Ubuntu
-noble and resolute cover amd64 and arm64. Raspberry Pi OS trixie covers
+noble and resolute cover amd64 and arm64. Raspberry Pi OS bookworm and trixie cover
 arm64. Fedora 43 and 44 and Rocky Linux 9 and 10 cover x86_64 and aarch64.
 Other repositories choose their own subset of the shared catalog.
 
