@@ -8,6 +8,12 @@ project(
 include(GNUInstallDirs)
 
 option(CORECI_WITH_SNODEC "Build SNode.C adapters" OFF)
+option(BUILD_PACKAGING_TESTS "Build functional tests for distribution packages"
+       OFF
+)
+option(BUILD_DEVELOPMENT_TESTS
+       "Build additional development and qualification tests" OFF
+)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -54,31 +60,7 @@ target_link_libraries(
 add_library(coreci_persistence persistence/StateSql.cpp)
 target_link_libraries(coreci_persistence PUBLIC coreci_core)
 
-add_executable(SchedulerTests tests/SchedulerTests.cpp)
-target_link_libraries(SchedulerTests PRIVATE coreci_persistence)
-add_test(NAME SchedulerTests COMMAND SchedulerTests)
-add_test(NAME Package_Upgrade
-         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_upgrade.sh
-                 ${CMAKE_CURRENT_SOURCE_DIR}/ci/package/postinst
-)
-add_test(NAME Y_SchemaRows
-         COMMAND ${Python3_EXECUTABLE}
-                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_rows.py
-)
 if(CORECI_WITH_SNODEC)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(BENCH_MARIADB REQUIRED IMPORTED_TARGET libmariadb)
-    add_executable(
-        transition_bench EXCLUDE_FROM_ALL tests/transition_bench.cpp
-                                          tests/bench_alloc.cpp
-    )
-    target_link_libraries(
-        transition_bench PRIVATE coreci_persistence PkgConfig::BENCH_MARIADB
-    )
-    add_library(coreci-test-clock SHARED tests/dashboard/Clock.cpp)
-    # The loader calls the clock interposer before the sanitizer runtime
-    # initializes.
-    target_compile_options(coreci-test-clock PRIVATE -fno-sanitize=all)
     find_package(
         snodec 7.0.0 REQUIRED
         COMPONENTS db-mariadb http-client net-in-stream-tls
@@ -102,8 +84,6 @@ if(CORECI_WITH_SNODEC)
     target_link_libraries(
         coreci_mariadb PUBLIC coreci_persistence snodec::db-mariadb
     )
-    add_executable(wave_payloads EXCLUDE_FROM_ALL tests/wave_payloads.cpp)
-    target_link_libraries(wave_payloads PRIVATE coreci_mariadb)
     add_library(
         coreci_app persistence/StateSession.cpp app/App.cpp app/Config.cpp
                    app/ApiRouter.cpp app/WebhookRouter.cpp app/Dashboard.cpp
@@ -122,14 +102,6 @@ if(CORECI_WITH_SNODEC)
         PUBLIC ZLIB::ZLIB coreci_github coreci_mariadb
                snodec::http-server-express-tls-in snodec-auth::auth-client
     )
-    add_executable(
-        coreci-test-apply-failure app/main.cpp tests/apply_failure.cpp
-    )
-    target_link_libraries(coreci-test-apply-failure PRIVATE coreci_app)
-    target_link_options(
-        coreci-test-apply-failure PRIVATE
-        "LINKER:--wrap=_ZN6coreci7Changes5applyERNS_5StateE"
-    )
     add_executable(core-ci app/main.cpp)
     target_link_libraries(core-ci PRIVATE coreci_app)
     install(TARGETS core-ci RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -146,13 +118,73 @@ if(CORECI_WITH_SNODEC)
     install(FILES adapters/mariadb/Schema.sql
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci
     )
+endif()
 
-    foreach(scenario A_WebhookHmac A_CallbackHmac A_TagPages A_AppToken)
-        add_executable(${scenario} tests/${scenario}.cpp)
-        target_link_libraries(${scenario} PRIVATE coreci_github)
-        add_test(NAME ${scenario} COMMAND ${scenario})
-        set_tests_properties(${scenario} PROPERTIES LABELS adapters)
-    endforeach()
+if(BUILD_DEVELOPMENT_TESTS)
+    add_test(NAME Y_SchemaRows
+             COMMAND ${Python3_EXECUTABLE} -B
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_rows.py
+    )
+    if(CORECI_WITH_SNODEC)
+        find_program(NODE_EXECUTABLE node)
+    endif()
+endif()
+
+# The dashboard forecast also uses SchedulerTests as its scenario driver.
+if(BUILD_PACKAGING_TESTS
+   OR (BUILD_DEVELOPMENT_TESTS
+       AND CORECI_WITH_SNODEC
+       AND NODE_EXECUTABLE)
+)
+    add_executable(SchedulerTests tests/SchedulerTests.cpp)
+    target_link_libraries(SchedulerTests PRIVATE coreci_persistence)
+endif()
+
+if(BUILD_PACKAGING_TESTS)
+    add_test(NAME SchedulerTests COMMAND SchedulerTests)
+    add_test(NAME Package_Upgrade
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/package_upgrade.sh
+                     ${CMAKE_CURRENT_SOURCE_DIR}/ci/package/postinst
+    )
+    add_test(NAME Y_SchemaDialect
+             COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/schema_dialect.py
+    )
+    if(CORECI_WITH_SNODEC)
+        foreach(scenario A_WebhookHmac A_CallbackHmac A_TagPages A_AppToken)
+            add_executable(${scenario} tests/${scenario}.cpp)
+            target_link_libraries(${scenario} PRIVATE coreci_github)
+            add_test(NAME ${scenario} COMMAND ${scenario})
+            set_tests_properties(${scenario} PROPERTIES LABELS adapters)
+        endforeach()
+    endif()
+endif()
+
+if(BUILD_DEVELOPMENT_TESTS AND CORECI_WITH_SNODEC)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(BENCH_MARIADB REQUIRED IMPORTED_TARGET libmariadb)
+    add_executable(
+        transition_bench EXCLUDE_FROM_ALL tests/transition_bench.cpp
+                                          tests/bench_alloc.cpp
+    )
+    target_link_libraries(
+        transition_bench PRIVATE coreci_persistence PkgConfig::BENCH_MARIADB
+    )
+    add_library(coreci-test-clock SHARED tests/dashboard/Clock.cpp)
+    # The loader calls the clock interposer before the sanitizer runtime
+    # initializes.
+    target_compile_options(coreci-test-clock PRIVATE -fno-sanitize=all)
+    add_executable(wave_payloads EXCLUDE_FROM_ALL tests/wave_payloads.cpp)
+    target_link_libraries(wave_payloads PRIVATE coreci_mariadb)
+    add_executable(
+        coreci-test-apply-failure app/main.cpp tests/apply_failure.cpp
+    )
+    target_link_libraries(coreci-test-apply-failure PRIVATE coreci_app)
+    target_link_options(
+        coreci-test-apply-failure PRIVATE
+        "LINKER:--wrap=_ZN6coreci7Changes5applyERNS_5StateE"
+    )
+
     add_test(
         NAME A_SlimSource
         COMMAND
@@ -202,7 +234,6 @@ if(CORECI_WITH_SNODEC)
         )
     endforeach()
     find_program(CHROME_BROWSER NAMES google-chrome chromium chromium-browser)
-    find_program(NODE_EXECUTABLE node)
     add_test(NAME Y_API_examples
              COMMAND ${Python3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_examples.py

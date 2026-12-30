@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="544" height="386.75" viewBox="0 0 512 364" role="img" aria-labelledby="title description">
   <title id="title">One native hook, two package formats</title>
-  <desc id="description">The workflow verifies and installs the bound inputs. The pinned native hook builds Release and runs checks outside the mariadb label. CPack packages for the selected target. The build job uploads an artifact and never signs the feed.</desc>
+  <desc id="description">The workflow verifies and installs the bound inputs. The pinned native hook builds Release and runs the functional packaging tests. CPack packages for the selected target. The build job uploads an artifact and never signs the feed.</desc>
   <style>
     :root { --paper:#f6f8fb; --ink:#152b42; --soft:#455c73; --line:#546e88; --rule:#cfdae5; --white:#ffffff; --blue:#105da9; --sky:#deedff; --amber:#8e5300 }
     @media (prefers-color-scheme: dark) { :root { --paper:#151c26; --ink:#eff5fc; --soft:#b4c6da; --line:#a3bad2; --rule:#374b60; --white:#1e2937; --blue:#82beff; --sky:#17385b; --amber:#ffd17a } }
@@ -44,7 +44,7 @@
     <path class="rule" d="M40 130H472"/>
     <text x="41" y="154" class="b">Build Release</text>
     <path class="line" d="M171 148H208" marker-end="url(#arrow)"/>
-    <text x="224" y="154" class="mono">ctest -LE mariadb</text>
+    <text x="224" y="154" class="mono">ctest --no-tests=error</text>
     <text x="41" y="178" class="soft">CPack reads the recipe’s config.cmake.</text>
   </g>
   <!-- One output family per target -->

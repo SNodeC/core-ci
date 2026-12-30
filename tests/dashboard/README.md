@@ -14,7 +14,7 @@ quickly? Each needs a different check.
 | Did grouping change what a user sees or waits for? | [Revision comparison](#compare-dashboard-revisions) | Matched screenshots, geometry, visibility and rendering times |
 
 **First checkout?** Run the [standalone build](../../README.md#try-the-scheduler-locally)
-first. Expect `SchedulerTests`, `Package_Upgrade` and `Y_SchemaRows`. You can
+first. Expect `SchedulerTests`, `Package_Upgrade` and `Y_SchemaDialect`. You can
 work on the scheduler without preparing a database, IDP, browser or GitHub
 App. Continue below for the daemon and browser checks.
 
@@ -67,6 +67,12 @@ for each qualification so earlier evidence stays intact.
 
 ## Build and check discovery
 
+Enable both test suites for full qualification. The packaging suite uses a
+small SQL fixture to exercise the row generator. The development suite also
+checks generated C++ bindings against the complete scheduler schema. It adds
+the source gate, dashboard fixtures and integration tests when the daemon
+is enabled.
+
 ```sh
 base=/tmp/codex/build/core-ci/qualification
 release="$base/Release"
@@ -77,9 +83,11 @@ mkdir -p "$out"
 export TMPDIR="$out" PYTHONDONTWRITEBYTECODE=1
 unset CORECI_DASHBOARD_BENCH
 
-cmake -S . -B "$release" -DCORECI_WITH_SNODEC=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B "$release" -DCORECI_WITH_SNODEC=ON -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_PACKAGING_TESTS=ON -DBUILD_DEVELOPMENT_TESTS=ON
 cmake --build "$release" --parallel 4
 cmake -S . -B "$san" -DCORECI_WITH_SNODEC=ON -DCMAKE_BUILD_TYPE=Debug \
+  -DBUILD_PACKAGING_TESTS=ON -DBUILD_DEVELOPMENT_TESTS=ON \
   -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
 cmake --build "$san" --parallel 4
 ctest --test-dir "$release" -N
@@ -87,11 +95,8 @@ ctest --test-dir "$san" -N
 ```
 
 For a quick prerequisite check, inspect the reported compiler, Python
-interpreter and package locations, then run `ctest --test-dir "$release" -N -LE mariadb`.
-Expect eight checks. This lists tests without running them.
-
-With all dependencies and the previous API build configured, expect **85 tests**.
-Check the registration list for `Y_Discovery_order`, `Y_Discovery_tls`,
+interpreter and package locations. The `-N` commands list tests without
+running them. Check for `Y_SchemaRows`, `A_SlimSource`, `Y_Discovery_order`, `Y_Discovery_tls`,
 `Y_WavesHistory`, `Y_WaveControlsBrowser` and `Y_WavesBrowser`. Correct
 dependency discovery and configure again if an expected check is absent.
 
@@ -129,12 +134,11 @@ request in a log can’t hide subsequent diagnostic lines.
 daemon symbols. `--gate-1` enforces the ceiling. Count C++, headers, JS,
 HTML, CSS and Python including the row generator under
 `core/`, `persistence/`, `adapters/` and `app/`, then add the DDL once.
-The physical ceiling is **11,614**. Count nonblank lines in those same
-files against the separate **11,323** limit. Only the font and its licence
-are exempt in the dashboard directory. Report the 859 generated binding
-lines and test changes separately.
+Use the current physical and nonblank ceilings in [SPEC.md](../../SPEC.md).
+Only the font and its licence are exempt in the dashboard directory.
+Report generated binding lines and test changes separately.
 The gate here covers core-ci. Cross-repository checks in the specification
-require their own evidence. This revision has no local workflow files.
+require their own evidence.
 
 For a focused investigation, choose the relevant check instead of
 repeating a passing full suite. The optional `format-check` target requires

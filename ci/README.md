@@ -72,7 +72,7 @@ empty `openwrt` build-dependency list adds no target or hook.
 
 ## Follow one build
 
-![The workflow verifies and installs inputs. The pinned hook builds Release, runs tests outside the mariadb label and generates DEB Depends or RPM Requires. Signing happens during publication.](../docs/figures/native-package.svg)
+![The workflow verifies and installs inputs. The pinned hook builds Release, runs the functional packaging tests and generates DEB Depends or RPM Requires. Signing happens during publication.](../docs/figures/native-package.svg)
 
 *Each target takes one branch. The suffix on a dependency comes from that target’s codename or distribution tag.*
 
@@ -89,8 +89,10 @@ empty `openwrt` build-dependency list adds no target or hook.
    On armhf, sign-compare warnings remain warnings.
 3. **Compile and test.** The hook uses `/tmp/codex/build/core-ci/wave`
    inside the isolated job as its build directory and `TMPDIR`. It enables
-   `CORECI_WITH_SNODEC`, builds Release for `/usr` and runs CTest with
-   `-LE mariadb`. That selection excludes the database and browser tests.
+   `CORECI_WITH_SNODEC` and `BUILD_PACKAGING_TESTS`, disables
+   `BUILD_DEVELOPMENT_TESTS` and builds Release for `/usr`. CTest runs the
+   standalone functional checks and GitHub adapter tests. The hook rejects
+   sources without the packaging selector and fails if CTest finds no tests.
    The [full qualification](../tests/dashboard/README.md) runs separately.
 4. **Produce the package.** CPack reads the generated build configuration
    with `CPACK_PROJECT_CONFIG_FILE` set to `$CI_DIR/package/config.cmake`.

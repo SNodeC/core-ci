@@ -238,17 +238,22 @@ installation or running database.
 
 ```sh
 build=$(mktemp -d)
-cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_PACKAGING_TESTS=ON
 cmake --build "$build" --parallel 4
-ctest --test-dir "$build" --output-on-failure
+ctest --test-dir "$build" --no-tests=error --output-on-failure
 ```
 
-Expect three passing checks. They exercise scheduling, the package upgrade
-script with simulated system commands, and SQL row generation. This builds
-the core libraries and tests. It doesn’t start a dashboard or send any jobs.
+This runs the same three functional checks as the standalone workflow.
+They exercise scheduling, the package upgrade script with simulated system
+commands and the SQL row generator on a small fixture. No dashboard starts
+and no jobs are sent.
 
-For the daemon and dashboard, enable `CORECI_WITH_SNODEC=ON` in a
-separate build.
+Both test options default to OFF. Select `BUILD_PACKAGING_TESTS` for the
+functional checks and `BUILD_DEVELOPMENT_TESTS` for development checks.
+Enable both for the combined suite. Set `CORECI_WITH_SNODEC=ON` in a
+separate build to include the daemon and dashboard. With the daemon enabled,
+packaging adds the GitHub adapter tests and development adds source checks,
+database integration and the available Node.js and browser tests.
 The [developer guide](tests/dashboard/README.md) covers prerequisites,
 simulated runs, browser checks and private historical fixtures.
 

@@ -10,9 +10,10 @@ ci:
   cmake_options:
   - -DCMAKE_BUILD_TYPE=Release
   - -DCORECI_WITH_SNODEC=ON
+  - -DBUILD_PACKAGING_TESTS=ON
+  - -DBUILD_DEVELOPMENT_TESTS=OFF
   ctest_args:
   - --output-on-failure
-  - -L
-  - ^(core|persistence|adapters)$
+  - --no-tests=error
   parallel: 14
   runtime_dirs: true
