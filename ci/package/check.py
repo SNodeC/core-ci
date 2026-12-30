@@ -19,6 +19,10 @@ if target["family"] == "deb":
 else:
     bound = f" = {release}.{target['disttag']}"
     requirements = subprocess.check_output(["rpm", "-qp", "--requires", package], text=True).splitlines()
+    modes = subprocess.check_output(["rpm", "-qp", "--qf", "[%{FILEMODES:perms} %{FILENAMES}\n]", package], text=True)
+    for entry in modes.splitlines():
+        if entry.startswith("d") and (entry[5] == "w" or entry[8] == "w"):
+            raise SystemExit(f"Unexpected writable package directory: {entry}")
 
 actual = {entry.strip() for entry in requirements if entry.strip().startswith("snodec")}
 expected = {name + bound for name in needed}
