@@ -1,5 +1,9 @@
 #include "Check.h"
 #include "adapters/github/Protocol.h"
+
+#include <optional>
+#include <string>
+#include <variant>
 using namespace coreci::github;
 int main() {
     const Url origin{"api.example", "", 443};

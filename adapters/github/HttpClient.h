@@ -4,6 +4,9 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 namespace coreci::github {
     using Completion = std::function<void(int status, std::string body, std::string link)>;
     class HttpClient {

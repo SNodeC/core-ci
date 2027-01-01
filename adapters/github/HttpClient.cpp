@@ -1,11 +1,16 @@
 #include "HttpClient.h"
 
+#include "adapters/github/Protocol.h"
+
 #include <algorithm>
 #include <charconv>
 #include <core/timer/Timer.h>
 #include <openssl/ssl.h>
+#include <openssl/x509.h>
 #include <openssl/x509v3.h>
-#include <web/http/client/SocketContext.h>
+#include <ranges>
+#include <system_error>
+#include <utility>
 #include <web/http/http_utils.h>
 #include <web/http/tls/in/Client.h>
 

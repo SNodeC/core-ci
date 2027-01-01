@@ -1,6 +1,15 @@
 #pragma once
+#include <cstdint>
 #include <map>
-#include <utils/SubCommand.h>
+#include <string>
+
+namespace CLI {
+    class Option;
+} // namespace CLI
+
+namespace utils {
+    class SubCommand;
+} // namespace utils
 
 namespace coreci::app {
     class Config {

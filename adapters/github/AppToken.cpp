@@ -1,13 +1,19 @@
 #include "AppToken.h"
 
+#include "adapters/github/HttpClient.h"
+#include "adapters/github/Protocol.h"
+
 #include <algorithm>
-#include <ctime>
-#include <iomanip>
+#include <cstddef>
+#include <exception>
+#include <memory>
 #include <nlohmann/json.hpp>
+#include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
-#include <sstream>
+#include <openssl/types.h>
 #include <stdexcept>
+#include <utility>
 namespace coreci::github {
     namespace {
         using Key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;

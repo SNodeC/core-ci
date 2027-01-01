@@ -1,11 +1,21 @@
+#include "Rows.h"
 #include "adapters/mariadb/MariaDBStateStore.h"
+#include "core/Model.h"
 #include "core/SNodeC.h"
 #include "core/Scheduler.h"
 #include "persistence/StateSql.h"
 
+#include <cstddef>
+#include <database/mariadb/MariaDBConnectionDetails.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 int main(int argc, char** argv) {
     int result = 1;

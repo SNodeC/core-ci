@@ -1,5 +1,4 @@
 #pragma once
-#include "adapters/mariadb/MariaDBStateStore.h"
 #include "core/Model.h"
 #include "core/Scheduler.h"
 
@@ -7,6 +6,11 @@
 #include <deque>
 #include <functional>
 #include <memory>
+
+namespace coreci::mariadb {
+    class MariaDBStateStore;
+    struct StoreError;
+} // namespace coreci::mariadb
 
 namespace coreci::persistence {
     using mariadb::StoreError;

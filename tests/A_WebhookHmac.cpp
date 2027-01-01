@@ -1,5 +1,8 @@
 #include "Check.h"
 #include "adapters/github/Protocol.h"
+
+#include <string>
+#include <variant>
 using namespace coreci::github;
 int main() {
     CHECK_EQ(hmac("key", "The quick brown fox jumps over the lazy dog"),

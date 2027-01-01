@@ -1,9 +1,23 @@
 #include "Http.h"
 #include "Routers.h"
+#include "adapters/github/Protocol.h"
 #include "core/Badge.h"
+#include "core/Model.h"
+#include "core/Scheduler.h"
+#include "persistence/StateSession.h"
 
 #include <charconv>
+#include <exception>
+#include <express/Router.h>
 #include <limits>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace coreci::app {
     namespace {

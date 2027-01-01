@@ -1,6 +1,17 @@
 #pragma once
 #include "HttpClient.h"
-#include "core/Scheduler.h"
+#include "adapters/github/Protocol.h"
+#include "core/Model.h"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <variant>
+
+namespace coreci {
+    struct LoadedDeclarations;
+} // namespace coreci
 
 namespace coreci::github {
     struct DeclarationFile {

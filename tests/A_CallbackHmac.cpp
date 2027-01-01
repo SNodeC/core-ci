@@ -1,5 +1,9 @@
 #include "Check.h"
 #include "adapters/github/Protocol.h"
+
+#include <map>
+#include <string>
+#include <variant>
 using namespace coreci;
 using namespace coreci::github;
 int main() {

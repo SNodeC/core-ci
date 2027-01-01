@@ -1,12 +1,28 @@
+#include "Rows.h"
+#include "core/Model.h"
 #include "core/Scheduler.h"
 #include "persistence/StateSql.h"
 
+#include <algorithm>
 #include <chrono>
-#include <cstdlib>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <mysql.h>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <ranges>
+#include <ratio>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 using namespace coreci;
 extern std::size_t allocated, allocations;

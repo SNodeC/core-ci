@@ -1,9 +1,15 @@
 #include "MariaDBStateStore.h"
 
+#include "Rows.h"
 #include "Schema.h"
+#include "persistence/StateSql.h"
 
-#include <algorithm>
+#include <exception>
+#include <map>
+#include <mysql.h>
+#include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace coreci::mariadb {
     MariaDBStateStore::MariaDBStateStore(const database::mariadb::MariaDBConnectionDetails& details, bool initiallyPaused)

@@ -1,9 +1,14 @@
 #pragma once
-#include "persistence/StateSql.h"
+#include "core/Model.h"
 
+#include <cstddef>
 #include <database/mariadb/MariaDBClient.h>
+#include <functional>
 #include <memory>
 #include <mysqld_error.h>
+#include <set>
+#include <string>
+#include <string_view>
 
 namespace coreci::mariadb {
     struct StoreError {

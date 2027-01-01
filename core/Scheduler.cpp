@@ -17,6 +17,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace coreci {
     std::string hex(const unsigned char* bytes, std::size_t length) {

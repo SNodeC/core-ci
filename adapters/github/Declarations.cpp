@@ -1,11 +1,19 @@
 #include "Declarations.h"
 
+#include "core/Scheduler.h"
 #include "core/Version.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <exception>
+#include <nlohmann/json.hpp>
+#include <optional>
 #include <regex>
 #include <set>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace coreci::github {
     bool repository(const std::string& value) {

@@ -1,8 +1,12 @@
 #pragma once
-#include "adapters/github/Declarations.h"
 #include "persistence/StateSession.h"
 
 #include <express/Router.h>
+#include <string>
+
+namespace coreci::github {
+    struct DeclarationFile;
+} // namespace coreci::github
 
 namespace coreci::app {
     express::Router apiRouter(persistence::StateSession& state, const std::string& secret);

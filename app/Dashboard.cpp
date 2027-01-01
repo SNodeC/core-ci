@@ -1,17 +1,27 @@
 #include "Dashboard.h"
 
 #include "Http.h"
+#include "Rows.h"
+#include "adapters/github/Protocol.h"
 #include "auth/OAuth2CallbackHandler.h"
+#include "core/Scheduler.h"
 #include "core/file/FileReader.h"
 #include "persistence/StateSql.h"
 #include "web/http/MimeTypes.h"
 #include "web/http/server/SocketContext.h"
 
+#include <algorithm>
 #include <charconv>
+#include <compare>
+#include <exception>
+#include <express/Router.h>
 #include <fcntl.h>
 #include <openssl/rand.h>
+#include <stdexcept>
 #include <sys/stat.h>
+#include <system_error>
 #include <unistd.h>
+#include <utility>
 
 namespace coreci::app {
     namespace {

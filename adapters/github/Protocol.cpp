@@ -5,11 +5,14 @@
 #include <charconv>
 #include <ctime>
 #include <iomanip>
-#include <limits>
 #include <nlohmann/json.hpp>
 #include <openssl/crypto.h>
+#include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <sstream>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
 namespace coreci::github {
     namespace {
         template <class T>

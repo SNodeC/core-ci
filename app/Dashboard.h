@@ -1,14 +1,19 @@
 #pragma once
 #include "Http.h"
-#include "adapters/github/Declarations.h"
-#include "auth/JwtAuthMiddleware.h"
+#include "core/Model.h"
 #include "express/Router.h"
 #include "persistence/StateSession.h"
 
+#include <auth/OAuthClient.h>
 #include <chrono>
 #include <core/timer/Timer.h>
+#include <cstddef>
 #include <deque>
+#include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
+#include <string>
+#include <vector>
 namespace coreci::app {
     class Dashboard {
     public:

@@ -1,6 +1,12 @@
 #include "StateSession.h"
 
+#include "adapters/mariadb/MariaDBStateStore.h"
+#include "core/Scheduler.h"
+
 #include <algorithm>
+#include <ctime>
+#include <exception>
+#include <string>
 #include <utility>
 
 namespace coreci::persistence {

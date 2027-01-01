@@ -1,9 +1,20 @@
 #include "Http.h"
 #include "Routers.h"
+#include "Rows.h"
+#include "adapters/github/Declarations.h"
+#include "adapters/github/Protocol.h"
+#include "core/Model.h"
+#include "core/Scheduler.h"
+#include "persistence/StateSession.h"
 
 #include <algorithm>
 #include <deque>
+#include <express/Router.h>
+#include <string>
 #include <strings.h>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace coreci::app {
     express::Router webhookRouter(persistence::StateSession& state,

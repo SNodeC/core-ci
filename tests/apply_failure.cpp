@@ -1,4 +1,8 @@
+#include "Rows.h"
 #include "core/Model.h"
+
+#include <map>
+#include <utility>
 
 // Link this injector only into the integration-test executable. Fail after the
 // publication rows have been applied, forcing recovery from a partially updated model.

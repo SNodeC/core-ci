@@ -1,5 +1,11 @@
 #pragma once
 #include "HttpClient.h"
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 namespace coreci::github {
     // One authority for installation authentication; transport and clock are injected for tests.
     class AppToken {
