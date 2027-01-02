@@ -248,7 +248,7 @@ They exercise scheduling, the package upgrade script with simulated system
 commands and the SQL row generator on a small fixture. No dashboard starts
 and no jobs are sent.
 
-Both test options default to OFF. Select `BUILD_PACKAGING_TESTS` for the
+The test options default to OFF. Select `BUILD_PACKAGING_TESTS` for the
 functional checks and `BUILD_DEVELOPMENT_TESTS` for development checks.
 Enable both for the combined suite. Set `CORECI_WITH_SNODEC=ON` in a
 separate build to include the daemon and dashboard. With the daemon enabled,
@@ -256,6 +256,18 @@ packaging adds the GitHub adapter tests and development adds source checks,
 database integration and the available Node.js and browser tests.
 The [developer guide](tests/dashboard/README.md) covers prerequisites,
 simulated runs, browser checks and private historical fixtures.
+
+### Run core-ci against local GitHub workflows
+
+[GitHubSim](GitHubSim/README.md) is part of this checkout. From the
+repository root, run `./GitHubSim/scripts/run-coreci.sh` to build both
+executables and start the dashboard at <https://localhost:9444/>.
+See the [build instructions](GitHubSim/README.md#build-and-test) for
+the required local repositories and the eight simulator tests.
+
+Only `BUILD_GITHUBSIM=ON` enables the simulator in a daemon build.
+It defaults to OFF even with development tests enabled. The simulator
+and its dependencies stay out of core-ci packages.
 
 ## Further reading
 

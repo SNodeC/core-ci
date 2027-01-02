@@ -8,6 +8,7 @@ project(
 include(GNUInstallDirs)
 
 option(CORECI_WITH_SNODEC "Build SNode.C adapters" OFF)
+option(BUILD_GITHUBSIM "Build the local GitHub simulator and its tests" OFF)
 option(BUILD_PACKAGING_TESTS "Build functional tests for distribution packages"
        OFF
 )
@@ -118,6 +119,10 @@ if(CORECI_WITH_SNODEC)
     install(FILES adapters/mariadb/Schema.sql
             DESTINATION ${CMAKE_INSTALL_DATADIR}/core-ci
     )
+endif()
+
+if(BUILD_GITHUBSIM)
+    add_subdirectory(GitHubSim)
 endif()
 
 if(BUILD_DEVELOPMENT_TESTS)
@@ -461,12 +466,15 @@ file(
     adapters/mariadb/*.cpp
     tests/*.h
     tests/*.cpp
+    GitHubSim/src/*.h
+    GitHubSim/src/*.cpp
 )
 find_program(CLANG_FORMAT clang-format)
 find_program(CMAKE_FORMAT cmake-format)
 if(CLANG_FORMAT AND CMAKE_FORMAT)
     file(GLOB CORECI_FORMAT_CMAKE CONFIGURE_DEPENDS
          "${CMAKE_CURRENT_SOURCE_DIR}/cmake/*.cmake"
+         "${CMAKE_CURRENT_SOURCE_DIR}/GitHubSim/CMakeLists.txt"
     )
     add_custom_target(
         format
@@ -485,6 +493,12 @@ endif()
 include(cmake/Packing.cmake)
 find_program(CLANG_TIDY clang-tidy)
 if(CLANG_TIDY)
+    if(TARGET githubsim)
+        get_target_property(GITHUBSIM_SOURCES githubsim SOURCES)
+        list(TRANSFORM GITHUBSIM_SOURCES
+             PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/GitHubSim/"
+        )
+    endif()
     add_custom_target(
         analyze
         COMMAND
@@ -495,5 +509,6 @@ if(CLANG_TIDY)
             ${CMAKE_CURRENT_SOURCE_DIR}/core/Badge.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/persistence/StateSession.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/persistence/StateSql.cpp
+            ${GITHUBSIM_SOURCES}
     )
 endif()

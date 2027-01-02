@@ -28,7 +28,7 @@ set(CPACK_RPM_PACKAGE_RELEASE 1)
 set(CPACK_RPM_PACKAGE_RELEASE_DIST OFF)
 set(CPACK_RPM_PACKAGE_RELOCATABLE OFF)
 set(CPACK_SOURCE_IGNORE_FILES
-    "/build[^/]*/;/checkouts/;/.git/;/.qtcreator/;/.local-credentials/;/secrets/;~$"
+    "/build[^/]*/;/checkouts/;/GitHubSim/;/.git/;/.qtcreator/;/.local-credentials/;/secrets/;~$"
 )
 set(CPACK_PROJECT_CONFIG_FILE "${PROJECT_SOURCE_DIR}/ci/package/config.cmake")
 if(CORECI_WITH_SNODEC)

@@ -11,7 +11,7 @@ build=/tmp/codex/build/core-ci/wave
 mkdir -p "$build" "$OUTPUT_DIR"
 export TMPDIR="$build"
 cmake -S "$SOURCE_DIR" -B "$build" -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_PACKAGING_TESTS=ON -DBUILD_DEVELOPMENT_TESTS=OFF \
+    -DBUILD_PACKAGING_TESTS=ON -DBUILD_DEVELOPMENT_TESTS=OFF -DBUILD_GITHUBSIM=OFF \
     -DCMAKE_INSTALL_PREFIX=/usr -DCORECI_WITH_SNODEC=ON
 # A frozen source revision must implement the selected test suite.
 grep -qx 'BUILD_PACKAGING_TESTS:BOOL=ON' "$build/CMakeCache.txt" || {

@@ -1,4 +1,5 @@
 [
     { "include": ["@<nlohmann/detail/.*>", "private", "<nlohmann/json.hpp>", "public"] },
-    { "include": ["<nlohmann/json_fwd.hpp>", "public", "<nlohmann/json.hpp>", "public"] }
+    { "include": ["<nlohmann/json_fwd.hpp>", "public", "<nlohmann/json.hpp>", "public"] },
+    { "include": ["@<git2/.*>", "public", "<git2.h>", "public"] }
 ]

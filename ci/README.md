@@ -90,7 +90,8 @@ empty `openwrt` build-dependency list adds no target or hook.
 3. **Compile and test.** The hook uses `/tmp/codex/build/core-ci/wave`
    inside the isolated job as its build directory and `TMPDIR`. It enables
    `CORECI_WITH_SNODEC` and `BUILD_PACKAGING_TESTS`, disables
-   `BUILD_DEVELOPMENT_TESTS` and builds Release for `/usr`. CTest runs the
+   `BUILD_DEVELOPMENT_TESTS` and `BUILD_GITHUBSIM`, and builds Release for
+   `/usr`. CTest runs the
    standalone functional checks and GitHub adapter tests. The hook rejects
    sources without the packaging selector and fails if CTest finds no tests.
    The [full qualification](../tests/dashboard/README.md) runs separately.

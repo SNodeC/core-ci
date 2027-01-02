@@ -8,7 +8,7 @@ quickly? Each needs a different check.
 | Question | Use | Evidence |
 | --- | --- | --- |
 | Did the scheduling rules change? | [Standalone tests](../../README.md#try-the-scheduler-locally) | Scheduler assertions, package upgrade policy with stubbed commands and SQL row generation |
-| Do callbacks, history and live updates agree? | Full daemon tests with GitHubSim | CTest logs, database comparisons and signed HTTP exchanges |
+| Do callbacks, history and live updates agree? | Full daemon tests with the dashboard fixture | CTest logs, database comparisons and signed HTTP exchanges |
 | Can an operator work through a live update? | `Y_WavesBrowser` | Native input, screenshots, transfers and a minute of anchor measurements |
 | Can a retained history be reconstructed and inspected? | [Private restore](#reconstruct-a-retained-history) | Column coverage, payload sizes, browser walk and cache checks |
 | Did grouping change what a user sees or waits for? | [Revision comparison](#compare-dashboard-revisions) | Matched screenshots, geometry, visibility and rendering times |
@@ -158,9 +158,10 @@ python3 tests/waves_browser.py "$release" "$out/live"
 python3 tests/dashboard/reference.py "$out/design"
 ```
 
-**History.** The [in-process GitHub and OAuth simulation](fixture.py)
-provides the GitHubSim scenarios here. No separate simulator installation,
-real App credentials or hosted runners are needed. The fixture runs on loopback
+**History.** These dashboard tests control GitHub and OAuth responses
+through the [in-process fixture](fixture.py). They run independently of the
+[GitHubSim workflow tests](../../GitHubSim/README.md#build-and-test).
+The fixture runs on loopback
 with temporary credentials, a real daemon and a private socket-only
 [MariaDB instance](../database.py). [Y_WavesHistory](../waves_history.py)
 joins mid-Wave, compares reconstructed rows with committed data and checks
