@@ -18,13 +18,15 @@ first. Expect `SchedulerTests`, `Package_Upgrade` and `Y_SchemaDialect`. You can
 work on the scheduler without preparing a database, IDP, browser or GitHub
 App. Continue below for the daemon and browser checks.
 
-The [test scope figure](../../docs/figures/test-scope.svg),
-[window qualification](../../docs/dashboard/measurements/guide-window/README.md) and
-[illustrated labs](../../docs/dashboard/measurements/guide-labs/README.md)
-document earlier revisions. The current dashboard uses the approved handoff
-navigation and cards. The [operator review](../../docs/dashboard/measurements/operator-first/README.md)
-explains the before-and-after measurements. Keep your results separate
-from those historical runs.
+With the daemon enabled, the packaging suite adds four adapter tests
+for webhook signatures, callback signatures, tag pagination and App tokens.
+The development suite adds database, API and dashboard tests. Browser and
+Node.js test discovery depends on the tools available at configure time.
+List the registered tests after configuring as shown below.
+
+The [GitHubSim tests](../../GitHubSim/README.md#build-and-test) require
+`BUILD_GITHUBSIM=ON` in a daemon build. Use a separate build directory
+to keep them independent of the dashboard fixture runs below.
 
 ## Prepare a Linux test host
 
@@ -33,7 +35,7 @@ Use separate out-of-tree directories for Release and sanitizers. The
 examples assume fresh build and output directories. Choose a new path
 for each qualification so earlier evidence stays intact.
 
-- Start with CMake 3.20+, a C++20 toolchain, a build tool, Python 3,
+- Start with CMake 3.20+, a C++20 toolchain, a build tool, include-what-you-use, Python 3,
   nlohmann_json, OpenSSL and zlib development files. Use Python 3.11+
   for the revision-floor check, which uses `hashlib.file_digest`.
 - For `CORECI_WITH_SNODEC=ON` provide pkg-config, `libmariadb` and
@@ -48,9 +50,8 @@ for each qualification so earlier evidence stays intact.
   Select an auth library built against the same framework. Pass
   `-Dsnodec-auth_DIR=/absolute/path/to/the/config-directory` to both
   configure commands if needed. That directory contains the package’s
-  CMake config file. See the [link failure during lab qualification](../../docs/dashboard/measurements/guide-labs/README.md#qualification)
-  for an example. Use a compiler with the address and undefined behavior
-  sanitizer runtimes for the Debug build.
+  CMake config file. For Debug, use a compiler with the AddressSanitizer
+  and UndefinedBehaviorSanitizer runtimes.
 - The integration fixtures use `mariadb-install-db`, `mariadbd`,
   `mariadb` and, for `Y_RevisionFloors`, `mariadb-dump`. Allow local
   sockets and loopback ports. The database helper
@@ -82,11 +83,14 @@ umask 077
 mkdir -p "$out"
 export TMPDIR="$out" PYTHONDONTWRITEBYTECODE=1
 unset CORECI_DASHBOARD_BENCH
+iwyu=$(command -v include-what-you-use)
 
 cmake -S . -B "$release" -DCORECI_WITH_SNODEC=ON -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_INCLUDE_WHAT_YOU_USE="$iwyu;-Xiwyu;--error=12" \
   -DBUILD_PACKAGING_TESTS=ON -DBUILD_DEVELOPMENT_TESTS=ON
 cmake --build "$release" --parallel 4
 cmake -S . -B "$san" -DCORECI_WITH_SNODEC=ON -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_INCLUDE_WHAT_YOU_USE="$iwyu;-Xiwyu;--error=12" \
   -DBUILD_PACKAGING_TESTS=ON -DBUILD_DEVELOPMENT_TESTS=ON \
   -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
 cmake --build "$san" --parallel 4
@@ -122,29 +126,23 @@ Check each exit status and log. Keep failed runs and any
 `fixture-startup.log` or `fixture-failure.log` from the build. A lost
 response leaves the operation’s outcome unknown. Check the recorded
 attempt before considering another action. A passing rerun cannot
-establish what happened to an earlier request. The [connection investigation](../../docs/dashboard/measurements/corrective-review/README.md)
-couldn’t establish the original POST outcome. The [matrix click and
-last-second playback findings](../../docs/dashboard/measurements/operator-first/README.md#three-earlier-intermittent-observations)
-and [retained browser timeout](../../docs/dashboard/measurements/guide-labs/README.md#what-failed-during-qualification)
-also lack conclusive original traces. Preserve logs as bytes. The
-[fixture](fixture.py) uses UTF-8 with surrogate escape so a malformed
+establish what happened to an earlier request. Preserve logs as bytes.
+The [fixture](fixture.py) uses UTF-8 with surrogate escape so a malformed
 request in a log can’t hide subsequent diagnostic lines.
 
 [The source gate](../slim_source.py) checks the source tree and unstripped
-daemon symbols. `--gate-1` enforces the ceiling. Count C++, headers, JS,
-HTML, CSS and Python including the row generator under
-`core/`, `persistence/`, `adapters/` and `app/`, then add the DDL once.
-Use the current physical and nonblank ceilings in [SPEC.md](../../SPEC.md).
-Only the font and its licence are exempt in the dashboard directory.
-Report generated binding lines and test changes separately.
-The gate here covers core-ci. Cross-repository checks in the specification
-require their own evidence.
+daemon symbols. `--gate-1` checks the physical line limit. Check the
+nonblank limit separately against [SPEC.md](../../SPEC.md#8-acceptance-and-rollout).
+Count C++, headers, JS, HTML, CSS and Python under `core/`, `persistence/`,
+`adapters/` and `app/`, including the row generator. Add the DDL once.
+Report generated bindings, tests and documentation separately.
 
 For a focused investigation, choose the relevant check instead of
 repeating a passing full suite. The optional `format-check` target requires
-clang-format and cmake-format. Its CMake scope is the top-level build file
-and `cmake/*.cmake`. The optional `analyze` target runs clang-tidy on the
-translation units listed in [CMakeLists.txt](../../CMakeLists.txt).
+clang-format and cmake-format. It covers the root and GitHubSim build
+files, `cmake/*.cmake` and the C++ sources selected in
+[CMakeLists.txt](../../CMakeLists.txt). The optional `analyze` target runs
+clang-tidy and includes the simulator when enabled.
 
 ## Watch the live system locally
 
@@ -189,22 +187,18 @@ scheduler clock jump. Stream revalidation keeps its monotonic clock. Inspect the
 failed requests, active streams, focus, pointer and layout samples across
 all 18 live views. The operator explicitly applies deferred changes.
 
-**Design study.** [reference.py](reference.py) renders the
-[illustrative reference](../../docs/dashboard/entity-pages-reference.html)
-using the local font. Review the PNGs and `appearance.json` for layout
-and entry points. Use the actual browser runs for behavior. The older
-[overview](../../docs/dashboard/overview-redesign.html) and
-[timeline](../../docs/dashboard/timeline-reference.html) studies preserve
-earlier design work.
+**Reference rendering.** [reference.py](reference.py) renders the
+[historical HTML fixture](entity-pages-reference.html) with the local
+font. Its Help window belongs to that fixture. Check the generated PNGs
+and `appearance.json` for reference geometry. Use `Y_WavesBrowser` to
+check the current dashboard.
 
 ## Reconstruct a retained history
 
-The [checked-in production fixtures](../data/production/README.md) are
-historical declarations. The live test fixture uses its own [dashboard
-data](../data/dashboard/) and synthetic cases. The following commands
-need a **separate, approved schema-25 SQL dump**. Use only a trusted,
-database-local dump suitable for
-import into the disposable `probe` database. The retained walkthrough
+The live fixture uses [dashboard declarations](../data/dashboard/) and
+synthetic cases. The commands below need a **separate, approved
+schema-25 SQL dump**. Use only a trusted, database-local dump suitable
+for import into the disposable `probe` database. The retained walkthrough
 expects the recorded core-ci 2.2.1 release, settled Waves and specific
 historical identities. An arbitrary recent database won’t reproduce it.
 
@@ -223,7 +217,7 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   "$out/dump/largest-running.json"
 ```
 
-- [waves_dump.py](../waves_dump.py) upgrades a private copy from 25 to 29,
+- [waves_dump.py](../waves_dump.py) upgrades a private copy from schema 25 to 31,
   checks the epoch and recorded retry roots, then compares projected
   columns from the snapshot and pieces with MariaDB. Inspect
   `dump-verification.json` for coverage and raw and compressed sizes.
@@ -237,9 +231,8 @@ python3 tests/waves_transport.py "$release" "$DUMP" "$out/retained" \
   optional fourth argument. Budgets are 1,000,000 compressed bytes per
   snapshot and 5,000,000 per settled piece.
 
-![Recorded gzip sizes. The resting snapshot used 36.9% of its budget. Modeling the largest Wave as running used 84.4%. The settled piece used 10.5% of its larger budget.](../../docs/figures/transport-budget.svg)
-
-*In the [window qualification](../../docs/dashboard/measurements/guide-window/transport-measurements.json), the settled piece was larger than the resting snapshot in bytes. Its bar is shorter because its limit is five times as high.*
+Compare the resting and modeled snapshots against the snapshot budget.
+Check each settled piece against its own larger limit.
 
 ### Check the retained browser run
 
@@ -286,15 +279,3 @@ Record the exact revision and tool versions with each result. Note whether
 the evidence came from GitHubSim, the retained database, a recorded replay
 or a synthetic projection. Emulated touch in Chrome doesn’t establish
 physical-device or cross-browser coverage.
-
-## Reading older reports
-
-Use the source revision named in each report. Two older investigations
-refer to code or line numbers that have since moved.
-
-- The [acknowledgement excerpts](../../docs/dashboard/measurements/acknowledgement-spec-passages.md)
-  match [this SPEC revision](https://github.com/SNodeC/core-ci/blob/329b5d808e36d0579fca1c919e4a4130640753a4/SPEC.md) by SHA-256.
-- The [event-stream review](../../docs/dashboard/measurements/complete-event-stream.md)
-  refers to the [earlier selection table](https://github.com/SNodeC/core-ci/blob/f14ae6d82af696a8bbf37975d7b93248213be382/adapters/mariadb/Schema.sql#L220)
-  and [retired timeline test](https://github.com/SNodeC/core-ci/blob/7c0ec790c3f8a5f9c7925fee955a7e0ab673d9da/tests/dashboard/timeline.mjs).
-  For current playback checks see [browser.mjs](browser.mjs).

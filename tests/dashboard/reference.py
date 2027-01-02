@@ -7,7 +7,7 @@ import sys
 import threading
 
 root = Path(__file__).resolve().parents[2]
-reference = (root / 'docs/dashboard/entity-pages-reference.html').read_text()
+reference = Path(__file__).with_name('entity-pages-reference.html').read_text()
 # These are test-rendering substitutions only: omit the mockup toolbar and resolve
 # the reference's Geist face locally. The rendering substitutions do not ship.
 reference = re.sub(r'<link[^>]+(?:fonts.googleapis|fonts.gstatic)[^>]+>', '', reference)

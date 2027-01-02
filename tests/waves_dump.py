@@ -23,7 +23,8 @@ def measure(build, dump, output):
 
         with dump.open('rb') as source:
             subprocess.run([*cli, 'probe'], stdin=source, check=True)
-        assert sql('SELECT version FROM control') == '25'
+        initial_version = sql('SELECT version FROM control')
+        assert initial_version == '25'
         epoch = sql('SELECT epoch FROM control')
         retries = sql("SELECT attempt_id,acted_at,acted_by FROM attempt_actions WHERE action='retry' ORDER BY acted_at,attempt_id").splitlines()
         with tempfile.TemporaryDirectory(prefix='payloads-', dir=output) as directory:
@@ -31,7 +32,8 @@ def measure(build, dump, output):
             result = subprocess.run([str(Path(build) / 'wave_payloads'), environment['CORECI_TEST_DB_SOCKET'],
                 environment['CORECI_TEST_DB_USER'], 'probe', str(work)], capture_output=True, text=True, timeout=180)
             assert result.returncode == 0, result.stdout + result.stderr
-            assert sql('SELECT version FROM control') == '31'
+            upgraded_version = sql('SELECT version FROM control')
+            assert upgraded_version == '31'
             assert sql('SELECT epoch FROM control') == epoch
             assert sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='requests' AND column_name='event_id'") == '0'
             after = sql("SELECT repeated_attempt_id,at,started_by FROM wave_events WHERE kind='retry' ORDER BY at,repeated_attempt_id").splitlines()
@@ -53,7 +55,8 @@ def measure(build, dump, output):
                 assert coverage[table] == rows, (table, len(coverage[table]), len(rows),
                     list(rows.keys() - coverage[table].keys())[:5])
             report = {'dump_sha256': hashlib.file_digest(dump.open('rb'), 'sha256').hexdigest(),
-                      'schema_upgrade': '25 to 30 in place; epoch preserved', 'recorded_retry_roots': len(retries),
+                      'schema_upgrade': f'{initial_version} to {upgraded_version} in place; epoch preserved',
+                      'recorded_retry_roots': len(retries),
                       'coverage': {table: len(rows) for table, rows in coverage.items()}, 'snapshots': {}, 'pieces': []}
             for name in ['current.json', 'largest-running.json']:
                 raw = (work / name).read_bytes()

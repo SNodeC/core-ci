@@ -82,9 +82,9 @@ A fresh installation leaves activation to you. The executable is
 
 These paths assume the native package’s `/usr` prefix. The installed
 guide and [configuration example](coreci.conf.example) are together in
-`/usr/share/doc/core-ci/`. For a source reference, use the
-[specification for v2.3.3](https://github.com/SNodeC/core-ci/blob/v2.3.3/SPEC.md)
-or the tag matching your package.
+`/usr/share/doc/core-ci/`. For the matching specification, open
+[the core-ci repository](https://github.com/SNodeC/core-ci), select the
+tag for the installed version and read `SPEC.md` at that tag.
 
 Copy the example **once**, before editing. The
 package doesn’t manage your live configuration. These commands assume
@@ -128,7 +128,7 @@ a reference. Running it by hand skips the daemon’s initialization steps.
 Keep unrelated tables out of this database.
 
 Set **`dispatch-paused=true`** as in the example. This only seeds a new
-database. After that, **Pause** and **Resume** persist across restarts.
+database. The global dispatch setting then persists across restarts.
 Editing the file cannot pause an existing scheduler. A pause prevents
 new Builds and publications from starting. Discovery and admission can
 still populate the queue, and an authorized restore can run while paused.
@@ -247,10 +247,21 @@ changing the queue deadline.
 The default package directory is `/usr/share/core-ci/dashboard`. Startup
 checks **all five** regular, readable files there — `index.html`, `style.css`,
 `rows.js`, `app.js` and `timeline.js`. Keep the matching `geist-latin.woff2`
-and `Geist-OFL.txt` alongside them. The User Guide ships in the page.
-Help requests a reusable 1100 × 800 window at `/?guide`. The browser may
-choose a tab instead. If you use a reverse proxy, preserve the query
-string. The guide loads static assets and needs no scheduler connection.
+and `Geist-OFL.txt` alongside them. The header provides search,
+keyboard shortcuts and global dispatch controls.
+
+Two optional settings under `[coreci]` control external links. Use public
+HTTPS URLs with a DNS name and an optional port and path. Omit query
+strings and fragments. Leave a setting empty to hide its links.
+
+- `github-web-base` is the web origin, including any required path prefix,
+  for the configured `workflow-repository`. Confirm that this repository
+  owns the recorded runs. The dashboard never derives this address from
+  `github-api-url`.
+- `package-browse-root` is the tree URL for the published packages,
+  including the branch and any prefix. The dashboard appends the
+  distribution directory from the target catalog. The feed can live
+  in a different repository from the workflows.
 
 Use `dashboard-assets` to select a complete alternate directory, such as
 the absolute path to `app/dashboard` for development. The daemon opens
@@ -263,13 +274,9 @@ assets before diagnosing a browser error.
 
 Use a modern browser with JavaScript and cookies enabled. Live updates
 use `EventSource`. The dashboard also uses `Map.groupBy`, iterator helpers,
-`Array.prototype.toSorted`, native dialogs and CSS `:has()`. Test sign-in,
-live changes and Help under your browser policy. If the browser blocks
-Help, allow a window or tab for this origin and choose Help again.
-The [lab checks](https://github.com/SNodeC/core-ci/blob/v2.3.3/docs/dashboard/measurements/guide-labs/README.md#qualification)
-used headless Chrome 159 on Linux. The [window checks](https://github.com/SNodeC/core-ci/blob/v2.3.3/docs/dashboard/measurements/guide-window/README.md)
-include emulated touch and viewport sizes. Other engines and physical
-devices need separate verification.
+`Array.prototype.toSorted`, native dialogs and CSS `:has()`. Verify sign-in, live
+updates, keyboard navigation and playback with the browsers and devices
+your operators use.
 
 ## Start and verify
 
@@ -294,7 +301,7 @@ journalctl -u coreci.service -b -n 100
    accessible independently of dashboard sign-in. Account for that when
    deciding who can reach the service.
 3. Sign in at `/`. Check **Live**, the expected repositories and targets,
-   pending work and the current publication if one exists. **Reconcile**
+   pending work and any current publication. **Controls → Reconcile**
    refreshes discovery and can admit real releases.
 4. Review the latest webhook delivery and check that the intended
    workflows and credentials are available. Don’t use a release tag as
@@ -303,14 +310,15 @@ journalctl -u coreci.service -b -n 100
 
 ## Normal operation
 
-Use **Resume** only after the owner authorizes dispatch. Ready work can
-start immediately. On Overview, check the connection, dispatch state,
+Use **Resume dispatch** only after the owner authorizes dispatch.
+Ready work can start immediately. On Overview, check the connection, dispatch state,
 occupied slots and active Waves. Follow a Build from its runner claim to
 the final report, then check Publication for the feed change. A successful
 Build alone doesn’t make a package available.
 
-Before maintenance, use **Pause** and watch outstanding work settle.
-A pause leaves existing jobs in flight. Check for pending restores too. If a submission loses its response,
+Before maintenance, use **Pause dispatch** and watch outstanding work
+settle. A pause leaves existing jobs in flight. Check for pending restores
+too. If a submission loses its response,
 [check the recorded state](#recover-without-losing-history) before acting again.
 
 ## Upgrade safely
@@ -338,18 +346,23 @@ authorize dispatch, a feed change or a new release.
    A stopped service stays stopped. The RPM hook reloads unit definitions
    under systemd but doesn’t request that restart. Plan an explicit restart
    when required and check which daemon is running.
-4. Repeat the startup checks. Confirm schema **26**, the previous epoch,
+4. Repeat the startup checks. Confirm schema **31**, the previous epoch,
    dispatch state, acknowledgements, publication and outstanding operations.
    Investigate differences before resuming. Never point an older binary at
    an upgraded database on the assumption that it will downgrade the schema.
 
 | Starting database | Procedure |
 | --- | --- |
-| Empty | Let core-ci create schema 26 and initialize its own epoch. |
-| Scheduler schema 26 | Reopen the existing database with the matching table set. |
-| Scheduler schemas 18–25 | The daemon upgrades in place. The 25 → 26 step moves causes to individual attempts and reconstructs retry and restore Waves from recorded evidence. Missing history stays unknown. |
+| Empty | Let core-ci create schema 31 and initialize its own epoch. |
+| Scheduler schema 31 | The daemon checks the existing schema before loading state. |
+| Scheduler schema 30 | The daemon verifies the complete schema 30 definition before upgrading to 31. Intermediate drafts are rejected. |
+| Supported scheduler schemas 18–29 | The daemon upgrades in place through schema 30. Verify the original epoch and history after migration. |
 | Scheduler schemas 13–17 | Upgrade through core-ci v2.0.6 first. Verify the intermediate result before continuing. |
-| Other or incomplete database | Stop and establish its provenance. Don’t change the version row to bypass a failed check. |
+| Other or incomplete database | Stop and establish its provenance. Never change the version row to bypass a failed check. |
+
+Schema 31 distinguishes independent verification from historical Check
+records. A historical Check can have published outputs. Its history stays
+intact, and its outputs remain ineligible for new dependency selections.
 
 If MariaDB denies a required operation, check the exact table and privilege
 in the journal with the database administrator. The daemon retries after
@@ -364,12 +377,14 @@ grace period. After an uncertain response, verify the recorded outcome
 before submitting another action.
 
 **A publication failed.** Check the plan and the individual results. If
-offered, **Retry publication** reuses the frozen plan. An expired artifact
-or changed served checksum may require a new Build revision instead.
+offered, review the **Retry publication** confirmation. The daemon can
+replan obsolete work. An expired artifact or changed served checksum may
+require a new Build revision.
 
 **The feed must return to a retained point.** A restore affects every
-consumer. On Publication, check the point, date and output count. A point
-being rotated is temporarily unavailable. Confirm once and follow the
+consumer. Open **Publications → Rollback points**, select a point and
+review the membership comparison. A point being rotated is temporarily
+unavailable. Confirm once and follow the
 restore Wave. Dispatch pauses while ongoing builds and the writer settle.
 A successful restore changes effective membership and keeps later history
 and revision high-water marks. Check the resulting feed and any pending

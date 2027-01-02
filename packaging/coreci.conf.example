@@ -26,6 +26,9 @@ idp-base-url="REPLACE_WITH_IDP_HTTPS_BASE_URL"
 idp-client-id="REPLACE_WITH_IDP_CLIENT_ID"
 idp-public-key-path="REPLACE_WITH_IDP_PUBLIC_KEY_PATH"
 dashboard-users="REPLACE_WITH_ALLOWED_IDP_SUBJECTS"
+# Optional links for the workflow repository and published feed.
+# github-web-base="https://github.com"
+# package-browse-root="https://github.com/SNodeC/Packages/tree/feed"
 # dashboard-assets="/path/to/dashboard-assets"
 
 [coreci.local]

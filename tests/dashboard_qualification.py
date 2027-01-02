@@ -1,4 +1,4 @@
-"""Additional Revision 4 assertions. All daemons, databases and actors are disposable."""
+"""Qualify dashboard commands, migrations and Check verification with disposable fixtures."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib

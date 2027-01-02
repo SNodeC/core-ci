@@ -22,7 +22,7 @@ and a single publication can carry work from several releases.
 | I want to… | Start here |
 | --- | --- |
 | Install a released package | Choose your distribution in [SNodeC/Packages](https://github.com/SNodeC/Packages#installation). For the daemon, follow the [core-ci installation guide](packaging/README.md#install-the-native-package). |
-| Monitor builds or investigate a failure | [Read the dashboard](#start-with-the-dashboard) or preview the [illustrated User Guide](docs/dashboard/measurements/guide-labs/README.md) without a login. |
+| Monitor builds or investigate a failure | [Read the dashboard](#start-with-the-dashboard) or [run it locally with GitHubSim](#run-core-ci-against-local-github-workflows). |
 | Evaluate the scheduler locally | [Build and run three standalone checks](#try-the-scheduler-locally). No service credentials are needed. |
 | Add a project or maintain a package | [Follow a release across repositories](#how-repositories-participate) and inspect [core-ci’s own packaging recipe](ci/README.md). |
 | Run a service | [Plan the deployment](packaging/README.md#before-you-install) before connecting a database, workflows or a package feed. |
@@ -60,49 +60,36 @@ registered. Check your supported version range first.
 
 Ask the operator for the service address and sign in over HTTPS. On
 **Overview**, check that the data is live and whether dispatch is paused.
-If **Needs attention** appears, start with the root problem. Otherwise, check the running Waves, occupied lanes and
-current publication. Collapsed repository rows show the active version,
-including retries, or the last attempted version when idle. A failed
-release stays visible. Expand the row to see totals and details for all
-versions. Distribution comparisons, **Depends on** and **Used by** follow
-the same rule within their respective groups.
+Start with **Needs attention** to trace a failure or blocked work.
+Check **Executions** for occupied slots and **Publications** for feed changes.
+
+In **Repositories**, switch between **Stable** and **Checks**. Each row
+shows the highest Stable version or the most recently admitted Check.
+Select the repository name for the full history or a version for its
+target matrix. **Distributions** compares current Stable releases.
 
 | When you want to know… | Open | What to look for |
 | --- | --- | --- |
 | Where do I need to act? | Overview | Root failures, blocked work, runner capacity and feed activity |
-| Which versions are affected? | Repository | Highest version, earlier releases and distribution comparisons |
+| Which versions are affected? | Repository | Current Stable release, earlier versions, Check runs and rebuild settings |
 | How far did one version get? | Release | Published for Stable or Passed for independent Checks, then the outstanding platforms |
 | Why did this run produce that package? | Build | Selected Try, run, timing, frozen inputs, files and present availability |
-| What caused work in another repository? | Wave | Cause tree, shared work, retries and event-by-event playback |
+| What caused work in another repository? | Wave | Causal tries, shared work, retries and event-by-event playback |
 | What changed in the feed? | Publication | One plan and its results, retirements, earlier publications and restores |
 
-In this [recorded core-ci 2.3.1 example](tests/dashboard/wave6.json), **20 of 25** targets
-reached publication. One is building and four are waiting for publication.
-The Debian group tells you which five. Aligned bars and counts let you
-compare distributions without opening the finished groups. Select a cell
-to inspect the exact Build.
+On a **Release**, select a target in the matrix to inspect its Build.
+An amber minus marks an unsupported target. A plain dash fills an empty
+architecture cell. Only actual targets contribute to the total.
 
-![Release replay with the five outstanding Debian targets above the architecture matrix](docs/dashboard/measurements/guide-labs/images/default-wave6-390.png)
-
-Coverage counts supported targets, including unsuccessful ones. A dash marks
-an unsupported target. A dot marks a combination that doesn’t exist. Neither
-counts as a failure. **Published** records that an output reached the feed.
-To check current feed membership, open its Build and look for **Available
-now**. This describes the selected Try’s output today. When selecting inputs
-for new work, core-ci also excludes outputs marked for retirement.
+**Published** records that an output reached the feed. Open the output
+to check its current membership. **Available** means it is in the feed
+and has no pending retirement. An output marked **Pending retirement**
+is excluded from new dependency selections.
 
 ![One output over time. Its Try succeeds before it reaches the feed. Retirement ends availability but preserves both the Try and its publication.](docs/figures/availability.svg)
 
-**Help** asks your browser to open a separate window at the chapter for
-your current page. Your browser may use a tab instead. The same guide
-keeps your place as you change pages or play a Wave. Choose Help again
-to read about the current page. Use the guide’s Back control to return
-to what you were reading.
-To experiment, search for `lab` in Contents. Try changing runner capacity,
-blocking a dependency or restoring a feed. The examples run entirely in the
-reader. You can close the dashboard and keep reading.
-See [how the labs work](docs/dashboard/measurements/guide-labs/README.md#what-the-eight-labs-teach)
-and [which window behaviors were verified](docs/dashboard/measurements/guide-window/README.md).
+Use **Go to identity** in the header to find a specific record. Open
+**Keyboard shortcuts** beside it to see the available navigation keys.
 
 ## From a tag to a package
 
@@ -136,29 +123,34 @@ New Checks consume compatible Stable inputs. They never publish, supply dependen
 
 ## Reading the dashboard
 
-The dark header keeps search, shortcuts, dispatch and **+ Admit tag** beside the connection menu. The Dispatch open or Dispatch paused chip shows the committed state and opens its history. Pause dispatch and Resume dispatch update here even while a list stays in place. Dispatch can be paused while the connection is Live. Review an uncertain outcome before acting again. Use header overflow on small screens. Each page has a title above its content.
+The connection indicator tells you whether updates are live. The global
+gate reads **Dispatch open** or **Dispatch paused**. Select it to inspect
+the history. Use **Pause dispatch** or **Resume dispatch** to change
+the setting. If a response is lost, check what the daemon recorded
+before acting again.
 
 Read the progress key from left to right. Published/Passed, Failed, Rejected, Blocked, Held, Unsupported, Withdrawn, Archived, Unknown, Publishing, Built, Building, External queue, Queued, Waiting. The same order applies everywhere. Independent Checks skip Built and Publishing. Green represents success. Published and Passed have separate counts. Forward changes sweep right. If any boundary moves back, the entire affected bar updates immediately. Hover or focus for counts and percentages. Settled bars use recorded history. Seeking selects a recorded second immediately.
 
 Overview shows the newest five publication batches and any additional active or retry writer. Publications shows 25 batches per page and Outputs shows 50 outputs per page. Use Newer, Older or the first ID field. The URL keeps your position when new rows arrive. Outputs keeps the repository selection. Open a publication for its writer history and current decisions. A missing entry result is not proof of success. A batch with no artifacts can still retire outputs.
 
-Set github-web-base only after confirming the public HTTPS web location and that workflow-repository identifies the Actions repository for the displayed history. Keep any required path prefix. Leave it empty for plain run IDs. The dashboard never infers a web location from the API URL. Opening a run uses your browser and the destination's access rules. Local observation times and limits do not establish an external job timeout.
+Operators can [configure links to workflow runs and distribution directories](packaging/README.md#dashboard-files).
+A link opens the destination with your browser’s access rights. Check the
+output record to establish which packages entered the feed.
 
-Set `package-browse-root` to the public HTTPS tree URL for the published package repository, including its branch and any prefix. It is independent of the workflow repository. The dashboard appends the distribution directory from the Packages catalog. Leave the setting empty to hide these links. Opening a directory does not establish that a particular package was published or is available.
+### Control automatic rebuilds
 
-On the provider’s **Repository** page, clear **Trigger downstream rebuilds**
-to pause automatic triggers for all direct consumers. Their choices are
-preserved and marked **Paused by provider**.
+Open **Controls → Automatic rebuilds** for all repositories, or choose
+**Rebuild settings** on a repository page to focus on its relationships.
 
-On the consumer’s **Repository** page, open **Depends on**. Each direct
-provider has **Automatic rebuild** checked by default. Clear a box to stop
-that provider’s publications from triggering a rebuild directly. Another
-checked provider can still trigger a build that uses the latest compatible
-outputs from both. Explicit builds and work already admitted are unaffected.
+- **By provider** controls whether a provider’s publications can trigger
+  work for any of its direct consumers. Disabling it preserves each pair’s setting.
+- **Consumer and provider pairs** controls one dependency. Look for
+  **Effective**, **Provider off** or **Pair off** to see whether it can trigger work.
 
-When both boxes are checked again, each affected target rebuilds once with
-current compatible inputs. Up-to-date targets need no work.
-**Used by** is read-only.
+Both settings must be enabled. Disabling a trigger leaves admitted work
+and explicit builds alone. Another provider can still trigger a build
+using the latest compatible inputs from both. Re-enabling a trigger checks
+each affected target once and skips those already up to date.
 
 ### Follow the cause
 
@@ -171,24 +163,25 @@ new versions. Both publish before Editor runs again.
 
 *Both publications lead to Try 2. The dashed arrow marks the operator’s decision to retry.*
 
-The tree shows the publication that made a refresh possible. Follow the
-producer Try to see which output caused it. Waves can overlap and share an
-execution. Seeing that Try along two paths still means one run. A Wave
+On the Wave page, expand a Try under **Causal tries** to see its parents.
+**Shared work** lists Tries that belong to multiple Waves. A shared Try
+runs once even when several paths lead to it. A Wave
 settles when its attempts are final and no refresh it caused is pending.
 It can settle with failures. A retry has its own Wave and leaves the first
 outcome intact. Even if Try 3 succeeds, its artifact still needs publication.
 
-On **Wave**, step between recorded events or play through the run. The
-runner lanes, tree and counts refer to the selected instant. The recorded
-end and **Live** answer different questions. Return to Live to check later
-retries or take action. Older Tries recorded before Waves remain accessible
-through their Builds.
+Open **Playback** on a Wave to step through recorded events or play the
+sequence. Return to the live Wave for current decisions and actions.
 
-![Playback lab in the independent guide, showing the recorded wait, build and publication intervals](docs/dashboard/measurements/guide-labs/images/lab-time-768.png)
+Under **Dispatch authority**, **Pause** holds future work that only this
+Wave authorizes. **Continue** lifts that hold. **Cancel** permanently
+withdraws this Wave’s authority. Jobs already handed off can still finish,
+and another active Wave can authorize shared work. These controls leave
+the global dispatch setting unchanged.
 
 ## When work stops
 
-- **Failed or blocked?** Read the first failure and follow **Blocked by**.
+- **Failed or blocked?** Open **Attention** and trace the blocking prerequisite.
   One unavailable dependency can explain many blocked targets. Red in the
   live view calls for intervention. An acknowledgement records review of
   that state. A newer published Stable version on that target can supersede an
@@ -196,8 +189,9 @@ through their Builds.
   a success.
 - **Retry or rebuild?** Retry a failed Build after checking the cause.
   Reusing a revision requires unchanged identity and available, matching
-  inputs. Rebuild requests new work for an eligible published Stable Build or a proven eligible terminal Stable rejection. An
-  already published revision can only be republished from its original artifact.
+  inputs. Rebuild requests new work for an eligible published
+  Stable Build or a verified terminal rejection of a Stable artifact.
+  Republishing an existing revision requires the original artifact.
 - **Waiting for publication?** Check the active publication or restore
   before rerunning a Build.
   A publication lists the changes in that operation. The complete feed also
@@ -273,4 +267,4 @@ and its dependencies stay out of core-ci packages.
 
 - See how [dependency ranges become exact native requirements](ci/README.md#three-dependency-checks).
 - [SPEC.md](SPEC.md) defines the contract. Section 7 governs scheduling, execution and publication. Section 8 covers acceptance and rollout.
-- [Dashboard design reference](docs/dashboard/entity-pages-reference.html) illustrates the layout. The [operator walkthrough](docs/dashboard/measurements/operator-first/README.md) preserves the review screenshots and measurements. It shows an earlier version of Help.
+- [Dashboard API](docs/dashboard-api/README.md) describes the live stream, detail reads and operator commands.

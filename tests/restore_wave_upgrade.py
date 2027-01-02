@@ -1,4 +1,4 @@
-"""Preserve recorded restore targets and republication causes across schema 25 to 30."""
+"""Preserve recorded restore targets and republication causes when upgrading schema 25 to 31."""
 import json
 import os
 import subprocess

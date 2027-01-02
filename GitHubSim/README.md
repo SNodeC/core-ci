@@ -2,8 +2,6 @@
 
 GitHubSim runs the core-ci dashboard against local GitHub, GitHub Actions and OAuth responses. It uses real package declarations and tags from local Git repositories. A workflow step supplies a label and a duration. The simulator never executes the step.
 
-![Live core-ci dashboard with simulated builds in progress](docs/dashboard.png)
-
 ## Start core-ci
 
 From the [core-ci](../README.md) repository root, run
@@ -14,7 +12,7 @@ From the [core-ci](../README.md) repository root, run
 
 Open **https://localhost:9444/** and accept the disposable localhost certificate. OAuth signs in the fixed user **simulator** (`simulator@example.invalid`) automatically. The launcher prints the URL and run directory. Ctrl+C stops the two services and MariaDB and removes the disposable database, keys and logs.
 
-Place Packages and the repositories listed in `Packages/ci/registry.json` beside core-ci, with their local tags and `refs/remotes/origin/HEAD` available. The launcher builds the daemon and simulator from the current core-ci working tree in `../build/codex/core-ci/githubsim`. The simulator serves the committed Packages HEAD as the simulated workflow default branch. Source declarations come from their local default-branch tips. A checkout can stay on a feature branch throughout the run.
+Keep core-ci, Packages and the other repositories listed in `Packages/ci/registry.json` in the same parent directory. Each checkout needs its local tags and `refs/remotes/origin/HEAD`. The launcher builds the daemon and simulator from the current core-ci working tree in `../build/codex/core-ci/githubsim`. The simulator serves the committed Packages HEAD as the simulated workflow default branch. Source declarations come from their local default-branch tips. A checkout can stay on a feature branch throughout the run.
 
 To exercise daemon recovery, send SIGUSR1 to the PID in the run directory’s `launcher.pid`. The launcher kills and restarts core-ci with the same MariaDB and simulator processes.
 
@@ -115,6 +113,7 @@ Rules use shell-style label patterns. The last matching rule wins within each li
 | `scale` | empty | Comma-separated `label-pattern:multiplier` rules |
 | `fail-rate` | 0 | Global failure percentage, 0–100 |
 | `fail-rules` | empty | Comma-separated `label-pattern:percentage` overrides |
+| `publication-failure` | `artifact-unavailable` | Failure class for an injected publication failure. Use `artifact-unavailable` for a transient failure or `artifact-invalid` for a terminal rejection. |
 
 ## SNode.C instance options
 
